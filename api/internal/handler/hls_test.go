@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/go-chi/chi/v5"
@@ -229,4 +230,91 @@ func TestHostFromURLish(t *testing.T) {
 		}
 	}
 	_ = url.URL{}
+}
+
+// Restreamer answers a media playlist requested without ?session= with a stub
+// that points back at the same playlist plus a session, and puts the session
+// on every segment URI. The proxy has to carry it both ways; dropping it sent
+// the player round the stub forever (every Restreamer camera, first deploy of
+// the proxy).
+func TestHLSRestreamerSessionIsCarried(t *testing.T) {
+	const sess = "mhf2bS9qYK3n752Vtv7Mxq"
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.URL.Query().Get("session")
+		switch r.URL.Path {
+		case "/memfs/cam.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\ncam_output_0.m3u8?session=" + sess + "\n"))
+		case "/memfs/cam_output_0.m3u8":
+			if got != sess {
+				_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1024\ncam_output_0.m3u8?session=" + sess + "\n"))
+				return
+			}
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3.3,\ncam_output_0_0001.ts?session=" + sess + "\n"))
+		case "/memfs/cam_output_0_0001.ts":
+			_, _ = w.Write([]byte("TS:" + got))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(up.Close)
+
+	store := fakeHLSStore{srcs: map[int32]string{1: up.URL + "/memfs/cam.m3u8"}}
+	manifest, segment, _ := newHLSHandlers(store, nil, up.Client())
+	r := chi.NewRouter()
+	r.Get("/hls/{video_id}/index.m3u8", manifest)
+	r.Get("/hls/{video_id}/{segment}", segment)
+	hdr := map[string]string{"Referer": "https://nationcam.com/"}
+
+	// uri returns the first URI line of a playlist, as a path under the test
+	// router (which mounts the handlers without the /api prefix).
+	uri := func(body string) string {
+		for _, l := range strings.Split(body, "\n") {
+			if l != "" && !strings.HasPrefix(l, "#") {
+				return strings.TrimPrefix(l, "/api")
+			}
+		}
+		t.Fatalf("no URI in playlist:\n%s", body)
+		return ""
+	}
+
+	master := hlsGet(r, "/hls/1/index.m3u8", hdr).Body.String()
+	variantURL := uri(master)
+	if want := "/hls/1/cam_output_0.m3u8?session=" + sess; variantURL != want {
+		t.Fatalf("variant URI = %q, want %q", variantURL, want)
+	}
+
+	variant := hlsGet(r, variantURL, hdr).Body.String()
+	if strings.Contains(variant, "EXT-X-STREAM-INF") {
+		t.Fatalf("variant request got the session stub again:\n%s", variant)
+	}
+	segURL := uri(variant)
+	if want := "/hls/1/cam_output_0_0001.ts?session=" + sess; segURL != want {
+		t.Fatalf("segment URI = %q, want %q", segURL, want)
+	}
+	if got := hlsGet(r, segURL, hdr).Body.String(); got != "TS:"+sess {
+		t.Errorf("segment body = %q, want the session passed upstream", got)
+	}
+
+	// A session that is not a plain token is not passed on.
+	if got := hlsGet(r, "/hls/1/cam_output_0_0001.ts?session=a%26b%3Dc", hdr).Body.String(); got != "TS:" {
+		t.Errorf("bad session reached upstream: %q", got)
+	}
+
+	// Signed URLs (native players) keep the session next to the signature.
+	exp := hlsNow().Add(time.Hour).Unix()
+	out := string(rewriteHLSManifest(
+		[]byte("#EXTM3U\ncam_output_0.m3u8?session="+sess+"\n"), 1,
+		mustParseURL(t, up.URL+"/memfs/cam.m3u8"), hlsURISigner(1, exp)))
+	if !strings.Contains(out, "sig=") || !strings.Contains(out, "&session="+sess) {
+		t.Errorf("signed URI lost the session:\n%s", out)
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
