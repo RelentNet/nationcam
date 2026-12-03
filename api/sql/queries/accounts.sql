@@ -22,6 +22,20 @@ ORDER BY a.name, a.account_id;
 INSERT INTO accounts (name, created_by) VALUES ($1, $2)
 RETURNING account_id;
 
+-- name: RenameAccount :execrows
+UPDATE accounts SET name = $2 WHERE account_id = $1;
+
+-- name: CountAccountSublocations :one
+SELECT COUNT(*)::int FROM sublocations WHERE account_id = sqlc.arg(account_id)::int;
+
+-- DeleteAccount removes the account row; its members, their camera picks
+-- and its invites go with it (ON DELETE CASCADE). The handler refuses while
+-- the account still owns a location or camera, under LockAccount: a new row
+-- pointing at the account needs a key-share lock on it, so none can slip in
+-- between the count and the delete and be left with account_id NULL.
+-- name: DeleteAccount :execrows
+DELETE FROM accounts WHERE account_id = $1;
+
 -- name: GetPersonalAccountID :one
 SELECT account_id FROM accounts WHERE personal_owner_id = sqlc.arg(user_id)::text;
 

@@ -466,6 +466,143 @@ func TestNationCamAdminAccounts(t *testing.T) {
 	}
 }
 
+func TestRenameAccount(t *testing.T) {
+	h := newOwnerHarness(t, true)
+	acct, _, _, _ := sharedAccount(h)
+	path := "/accounts/" + itos(acct)
+
+	// NationCam admins only — not even the account's own admin.
+	wantStatus(t, h.do(as(userA, ""), http.MethodPut, path, `{"name":"Mine"}`), http.StatusForbidden)
+	wantStatus(t, h.do(adminCtx, http.MethodPut, "/accounts/abc", `{"name":"X"}`), http.StatusBadRequest)
+	wantStatus(t, h.do(adminCtx, http.MethodPut, "/accounts/999", `{"name":"X"}`), http.StatusNotFound)
+	wantStatus(t, h.do(adminCtx, http.MethodPut, path, `{`), http.StatusBadRequest)
+	for _, body := range []string{`{}`, `{"name":"   "}`, `{"name":"` + strings.Repeat("x", accountMaxName+1) + `"}`} {
+		wantStatus(t, h.do(adminCtx, http.MethodPut, path, body), http.StatusBadRequest)
+	}
+	if got := h.store.accounts[acct].Name; got != "Acme" {
+		t.Fatalf("a rejected rename changed the name to %q", got)
+	}
+
+	// The name is trimmed; the response is the list shape with its counts.
+	rec := h.do(adminCtx, http.MethodPut, path, `{"name":"  Acme Marine  "}`)
+	wantStatus(t, rec, http.StatusOK)
+	if a := decode[accountResponse](t, rec); a.AccountID != acct || a.Name != "Acme Marine" || a.Personal ||
+		a.MemberCount != 3 || a.SublocationCount != 1 || a.VideoCount != 2 {
+		t.Errorf("renamed account = %+v", a)
+	}
+	rec = h.do(as(userB, ""), http.MethodGet, "/me/accounts", "")
+	if got := decode[[]db.ListMyAccountsRow](t, rec); len(got) != 1 || got[0].Name != "Acme Marine" {
+		t.Errorf("member's accounts after rename = %+v", got)
+	}
+
+	// A personal account keeps its name.
+	personal := h.store.personal(userD)
+	rec = h.do(adminCtx, http.MethodPut, "/accounts/"+itos(personal), `{"name":"Dana's cameras"}`)
+	wantStatus(t, rec, http.StatusConflict)
+	if msg := decode[map[string]string](t, rec)["error"]; !strings.Contains(msg, "personal account") {
+		t.Errorf("message = %q", msg)
+	}
+	if got := h.store.accounts[personal].Name; got != "Personal account" {
+		t.Errorf("personal account renamed to %q", got)
+	}
+}
+
+func TestDeleteAccount(t *testing.T) {
+	h := newOwnerHarness(t, true)
+	acct, sub, cam1, cam2 := sharedAccount(h)
+	other := h.store.addAccount("Other", userD)
+	path := "/accounts/" + itos(acct)
+	bg := context.Background()
+
+	// A pending invite, to see it go with the account.
+	rec := h.do(adminCtx, http.MethodPost, path+"/invites", `{"role":"viewer"}`)
+	wantStatus(t, rec, http.StatusCreated)
+	token := decode[inviteResponse](t, rec).Token
+
+	// NationCam admins only — not even the account's own admin.
+	wantStatus(t, h.do(as(userA, ""), http.MethodDelete, path, ""), http.StatusForbidden)
+	wantStatus(t, h.do(adminCtx, http.MethodDelete, "/accounts/abc", ""), http.StatusBadRequest)
+	wantStatus(t, h.do(adminCtx, http.MethodDelete, "/accounts/999", ""), http.StatusNotFound)
+
+	// 409 while it owns a location or a camera, with the counts.
+	inUse := func(wantSubs, wantVids float64) {
+		t.Helper()
+		rec := h.do(adminCtx, http.MethodDelete, path, "")
+		wantStatus(t, rec, http.StatusConflict)
+		body := decode[map[string]any](t, rec)
+		if body["sublocation_count"] != wantSubs || body["video_count"] != wantVids {
+			t.Errorf("409 body = %v, want %v locations and %v cameras", body, wantSubs, wantVids)
+		}
+		if msg, _ := body["error"].(string); !strings.Contains(msg, "still owns") {
+			t.Errorf("409 message = %q", msg)
+		}
+		if _, err := h.store.GetAccount(bg, acct); err != nil {
+			t.Fatalf("a refused delete removed the account: %v", err)
+		}
+	}
+	inUse(1, 2)
+	if msg := (&accountInUseError{sublocations: 1, videos: 2}).Error(); !strings.Contains(msg, "1 location and 2 cameras") {
+		t.Errorf("message = %q", msg)
+	}
+	// A camera alone still blocks it: move the location (with its cameras)
+	// away, then one camera back.
+	wantStatus(t, h.do(adminCtx, http.MethodPut, "/sublocations/"+itos(sub)+"/account", `{"account_id":`+itos(other)+`}`), http.StatusOK)
+	wantStatus(t, h.do(adminCtx, http.MethodPut, "/videos/"+itos(cam1)+"/account", `{"account_id":`+itos(acct)+`}`), http.StatusOK)
+	inUse(0, 1)
+	wantStatus(t, h.do(adminCtx, http.MethodPut, "/videos/"+itos(cam1)+"/account", `{"account_id":`+itos(other)+`}`), http.StatusOK)
+
+	// Empty: the account goes, with its members and its invite.
+	wantStatus(t, h.do(adminCtx, http.MethodDelete, path, ""), http.StatusNoContent)
+	if _, err := h.store.GetAccount(bg, acct); !isNotFound(err) {
+		t.Errorf("account after delete: %v", err)
+	}
+	for _, u := range []string{userA, userB, userC} {
+		if _, err := h.store.GetAccountMember(bg, db.GetAccountMemberParams{AccountID: acct, UserID: u}); !isNotFound(err) {
+			t.Errorf("member %s survived the delete: %v", u, err)
+		}
+	}
+	rec = h.do(as(userB, ""), http.MethodGet, "/me/accounts", "")
+	if got := decode[[]db.ListMyAccountsRow](t, rec); len(got) != 0 {
+		t.Errorf("former member's accounts = %+v", got)
+	}
+	wantStatus(t, h.do(as("newcomer", ""), http.MethodPost, "/invites/accept", `{"token":"`+token+`"}`), http.StatusNotFound)
+	wantStatus(t, h.do(adminCtx, http.MethodGet, path+"/members", ""), http.StatusNotFound)
+	wantStatus(t, h.do(adminCtx, http.MethodDelete, path, ""), http.StatusNotFound)
+	// The moved rows are untouched and still belong to the other account.
+	for _, id := range []int32{cam1, cam2} {
+		if v := h.store.video(id); v.AccountID == nil || *v.AccountID != other {
+			t.Errorf("camera %d after delete = %+v", id, v)
+		}
+	}
+	for _, a := range decode[[]accountResponse](t, h.do(adminCtx, http.MethodGet, "/accounts", "")) {
+		if a.AccountID == acct {
+			t.Error("deleted account still listed")
+		}
+	}
+}
+
+func TestDeletePersonalAccountRefused(t *testing.T) {
+	h := newOwnerHarness(t, true)
+	// Empty or not, a personal account is never deleted.
+	empty := h.store.personal(userA)
+	used := h.store.personal(userB)
+	h.store.addSub(userB, statusApproved, 1)
+
+	for _, id := range []int32{empty, used} {
+		rec := h.do(adminCtx, http.MethodDelete, "/accounts/"+itos(id), "")
+		wantStatus(t, rec, http.StatusConflict)
+		if msg := decode[map[string]string](t, rec)["error"]; !strings.Contains(msg, "personal account") {
+			t.Errorf("message = %q", msg)
+		}
+		if _, err := h.store.GetAccount(context.Background(), id); err != nil {
+			t.Errorf("personal account %d was deleted: %v", id, err)
+		}
+	}
+	if _, err := h.store.GetAccountMember(context.Background(), db.GetAccountMemberParams{AccountID: empty, UserID: userA}); err != nil {
+		t.Errorf("personal account lost its member: %v", err)
+	}
+}
+
 func TestPersonalAccountCreatedOnFirstLocation(t *testing.T) {
 	h := newOwnerHarness(t, true)
 	if _, err := h.store.GetPersonalAccountID(context.Background(), "newcomer"); err == nil {

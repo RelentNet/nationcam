@@ -71,6 +71,65 @@ func (f *fakeStore) CreateAccount(_ context.Context, arg db.CreateAccountParams)
 	return f.nextAcct, nil
 }
 
+func (f *fakeStore) RenameAccount(_ context.Context, arg db.RenameAccountParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.accounts[arg.AccountID]
+	if !ok {
+		return 0, nil
+	}
+	a.Name = arg.Name
+	f.accounts[arg.AccountID] = a
+	return 1, nil
+}
+
+func (f *fakeStore) CountAccountSublocations(_ context.Context, account int32) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int32
+	for _, s := range f.subs {
+		if sameAccount(s.AccountID, &account) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// DeleteAccount mirrors the foreign keys: members, picks and invites cascade,
+// locations and cameras are left with no account.
+func (f *fakeStore) DeleteAccount(_ context.Context, id int32) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.accounts[id]; !ok {
+		return 0, nil
+	}
+	delete(f.accounts, id)
+	for k := range f.members {
+		if k.account == id {
+			delete(f.members, k)
+			delete(f.picks, k)
+		}
+	}
+	for iid, inv := range f.invites {
+		if inv.AccountID == id {
+			delete(f.invites, iid)
+		}
+	}
+	for sid, s := range f.subs {
+		if sameAccount(s.AccountID, &id) {
+			s.AccountID = nil
+			f.subs[sid] = s
+		}
+	}
+	for vid, v := range f.vids {
+		if sameAccount(v.AccountID, &id) {
+			v.AccountID = nil
+			f.vids[vid] = v
+		}
+	}
+	return 1, nil
+}
+
 func (f *fakeStore) GetPersonalAccountID(_ context.Context, user string) (int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

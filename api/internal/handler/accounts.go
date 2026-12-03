@@ -31,8 +31,8 @@ import (
 //   - an account admin, or a NationCam admin (admin scope): list members,
 //     change a member's role or camera selection, remove a member, create an
 //     invite;
-//   - a NationCam admin only: list every account, create an account, assign
-//     an existing camera or location to an account.
+//   - a NationCam admin only: list every account, create, rename or delete
+//     an account, assign an existing camera or location to an account.
 //
 // An account always keeps at least one admin: removing or demoting the last
 // one is a 409. Membership changes run in a transaction that locks the
@@ -49,7 +49,27 @@ var (
 	errMemberMissing = errors.New("member not found")
 	errAlreadyMember = errors.New("you are already a member of this account")
 	errInviteUsed    = errors.New("this invite has already been used")
+
+	errAccountMissing  = errors.New("account not found")
+	errAccountPersonal = errors.New("a personal account cannot be deleted: it belongs to its user and is created again the next time they add a location")
+	errRenamePersonal  = errors.New("a personal account cannot be renamed: it is shown as \"Personal\" to its user")
 )
+
+// accountInUseError is why DeleteAccount refused: the account still owns
+// locations or cameras.
+type accountInUseError struct{ sublocations, videos int32 }
+
+func (e *accountInUseError) Error() string {
+	return "this account still owns " + plural(e.sublocations, "location") + " and " + plural(e.videos, "camera") +
+		"; move them to another account or delete them first"
+}
+
+func plural(n int32, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(int(n)) + " " + noun + "s"
+}
 
 // accountResponse is an account as the API returns it (personal_owner_id as
 // a plain string rather than pgtype.Text).
@@ -577,9 +597,9 @@ func CreateAccount(store ownerStore) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 			return
 		}
-		req.Name = strings.TrimSpace(req.Name)
 		req.AdminUserID = strings.TrimSpace(req.AdminUserID)
-		if req.Name == "" || len(req.Name) > accountMaxName {
+		var nameOK bool
+		if req.Name, nameOK = validAccountName(req.Name); !nameOK {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required (at most 120 characters)"})
 			return
 		}
@@ -611,6 +631,137 @@ func CreateAccount(store ownerStore) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusCreated, a)
+	}
+}
+
+// validAccountName trims a requested account name and reports whether it is
+// acceptable (non-empty, at most accountMaxName bytes).
+func validAccountName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	return name, name != "" && len(name) <= accountMaxName
+}
+
+// RenameAccount handles PUT /accounts/{id} — `{ name }` (NationCam admin).
+// The name is a label for the admin console and members' dashboards; no
+// public response carries it, so no cache is flushed. A personal account is
+// a 409: every screen shows it as "Personal", whatever its stored name.
+func RenameAccount(store ownerStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := accountIDParam(w, r)
+		if !ok {
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		name, ok := validAccountName(req.Name)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required (at most 120 characters)"})
+			return
+		}
+		ctx := r.Context()
+		cur, err := store.GetAccount(ctx, id)
+		if err != nil && !isNotFound(err) {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if err == nil && cur.PersonalOwnerID.Valid {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": errRenamePersonal.Error()})
+			return
+		}
+		var n int64
+		if err == nil {
+			n, err = store.RenameAccount(ctx, db.RenameAccountParams{AccountID: id, Name: name})
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if n == 0 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": errAccountMissing.Error()})
+			return
+		}
+		a, err := accountByID(ctx, store, id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, a)
+	}
+}
+
+// DeleteAccount handles DELETE /accounts/{id} (NationCam admin) → 204.
+//
+//   - 409 while the account still owns a location or a camera (the body
+//     carries `sublocation_count` and `video_count`). The foreign keys would
+//     otherwise set those rows' account_id to NULL, turning a customer's
+//     cameras into admin-owned ones nobody outside NationCam can manage; the
+//     admin moves or deletes them first.
+//   - 409 for a personal account. It is tied to its user rather than made by
+//     an admin, and both `POST /me/sublocations` and the boot-time backfill
+//     in schema.sql create a missing one again, so a delete would not last.
+//   - Otherwise the account goes, and with it its members, their camera
+//     picks and its invites (pending links answer 404 from then on).
+//
+// The checks and the delete run in one transaction under the account row
+// lock. Nothing public changes (the account owns no rows by then), so no
+// cache is flushed.
+func DeleteAccount(store ownerStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := accountIDParam(w, r)
+		if !ok {
+			return
+		}
+		ctx := r.Context()
+		err := store.Tx(ctx, func(q ownerQueries) error {
+			if _, err := q.LockAccount(ctx, id); err != nil {
+				if isNotFound(err) {
+					return errAccountMissing
+				}
+				return err
+			}
+			a, err := q.GetAccount(ctx, id)
+			if err != nil {
+				return err
+			}
+			if a.PersonalOwnerID.Valid {
+				return errAccountPersonal
+			}
+			subs, err := q.CountAccountSublocations(ctx, id)
+			if err != nil {
+				return err
+			}
+			vids, err := q.CountAccountVideos(ctx, &id)
+			if err != nil {
+				return err
+			}
+			if subs > 0 || vids > 0 {
+				return &accountInUseError{sublocations: subs, videos: vids}
+			}
+			_, err = q.DeleteAccount(ctx, id)
+			return err
+		})
+		var inUse *accountInUseError
+		switch {
+		case err == nil:
+			w.WriteHeader(http.StatusNoContent)
+		case errors.Is(err, errAccountMissing):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		case errors.Is(err, errAccountPersonal):
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		case errors.As(err, &inUse):
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":             err.Error(),
+				"sublocation_count": inUse.sublocations,
+				"video_count":       inUse.videos,
+			})
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
 	}
 }
 

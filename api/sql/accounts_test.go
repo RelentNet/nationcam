@@ -287,7 +287,57 @@ func TestAccountsMigration(t *testing.T) {
 		t.Errorf("second accept rows = %d", n)
 	}
 
-	// Deleting an account leaves its rows unowned, never deletes them.
+	// Rename, and the two counts DELETE /accounts/{id} checks.
+	if n, err := q.RenameAccount(ctx, db.RenameAccountParams{AccountID: shared, Name: "Renamed"}); err != nil || n != 1 {
+		t.Errorf("RenameAccount = %d, %v", n, err)
+	}
+	if a, _ := q.GetAccount(ctx, shared); a.Name != "Renamed" {
+		t.Errorf("name after rename = %q", a.Name)
+	}
+	if n, _ := q.RenameAccount(ctx, db.RenameAccountParams{AccountID: -1, Name: "x"}); n != 0 {
+		t.Errorf("rename of a missing account matched %d rows", n)
+	}
+	if n, err := q.CountAccountSublocations(ctx, p1); err != nil || n == 0 {
+		t.Errorf("CountAccountSublocations(owner 1) = %d, %v", n, err)
+	}
+
+	// An account with no rows goes with its members, picks and invites.
+	var empty int32
+	if empty, err = q.CreateAccount(ctx, db.CreateAccountParams{Name: "Empty", CreatedBy: "boss"}); err != nil {
+		t.Fatalf("create empty account: %v", err)
+	}
+	if err := q.AddAccountMember(ctx, db.AddAccountMemberParams{AccountID: empty, UserID: "boss", Role: "admin", AllCameras: true}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	if _, err := q.CreateInvite(ctx, db.CreateInviteParams{
+		AccountID: empty, TokenHash: "empty-invite", Role: "viewer", AllCameras: true,
+		VideoIds: []int32{}, CreatedBy: "boss", ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("create invite: %v", err)
+	}
+	if n, _ := q.CountAccountSublocations(ctx, empty); n != 0 {
+		t.Errorf("CountAccountSublocations(empty) = %d", n)
+	}
+	if n, err := q.DeleteAccount(ctx, empty); err != nil || n != 1 {
+		t.Fatalf("DeleteAccount = %d, %v", n, err)
+	}
+	var left int
+	if err := tx.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM account_members WHERE account_id = $1)
+		+ (SELECT COUNT(*) FROM account_invites WHERE account_id = $1)`, empty).Scan(&left); err != nil || left != 0 {
+		t.Errorf("members + invites left after delete = %d, %v", left, err)
+	}
+	if n, _ := q.DeleteAccount(ctx, empty); n != 0 {
+		t.Errorf("second delete matched %d rows", n)
+	}
+	// Re-running the schema (every boot) does not bring a deleted shared
+	// account back.
+	apply()
+	if _, err := q.GetAccount(ctx, empty); err == nil {
+		t.Error("the boot migration recreated a deleted account")
+	}
+
+	// At the SQL level, deleting an account that still owns rows leaves them
+	// unowned, never deletes them (the endpoint refuses before that).
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE account_id = $1`, shared); err != nil {
 		t.Fatalf("delete account: %v", err)
 	}
