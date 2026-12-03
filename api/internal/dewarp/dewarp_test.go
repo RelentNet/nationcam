@@ -140,7 +140,8 @@ func TestResolveIsInDegrees(t *testing.T) {
 	want := Resolved{
 		Profile: ProfileAxisP3807, Sensors: 4, PanelAspect: 16.0 / 9.0,
 		Spacing: 45, Focal: 1.08, K1: 0.079, K2: -0.086, SensorPitch: 2.2,
-		CenterY: 0.5, Blend: 4, Tilt: -45, Roll: 3, HFov: 180, VFov: 80,
+		CenterY: 0.5, Blend: 4, Tilt: -45, Roll: 3, HFov: 180, VFov: 90,
+		VShift: 2.2,
 	}
 	if r != want {
 		t.Errorf("Resolve = %+v\nwant      %+v", r, want)
@@ -171,7 +172,7 @@ func TestMapSensorCentres(t *testing.T) {
 			yaw := (float64(i) - (n-1)/2) * p.Spacing
 			u := 0.5 + yaw/p.HFov
 			// The sensor's own pitch lifts its axis off the horizon.
-			v := 0.5 - math.Tan(p.SensorPitch)/(2*math.Tan(p.VFov/2))
+			v := 0.5 - (p.SensorPitch-p.VShift)/p.VFov
 			s := p.Map(u, v)
 			if !s.AOK {
 				t.Fatalf("%s sensor %d: centre is not visible: %+v", raw, i, s)
@@ -287,10 +288,9 @@ func TestMapTiltMovesTheHorizon(t *testing.T) {
 		}
 		return s.BY
 	}
-	half := math.Tan(flat.VFov / 2)
 	want := height(flat.Map(0.5, 0.5))
 	// The head's forward axis sits 20° above the world horizon.
-	v := 0.5 - math.Tan(deg(20))/(2*half)
+	v := 0.5 - deg(20)/flat.VFov
 	if got := height(tilted.Map(0.5, v)); !near(got, want, 1e-9) {
 		t.Errorf("tilted forward axis reads height %v, want %v", got, want)
 	}
@@ -358,9 +358,9 @@ func flatPanels(w, h int) *image.RGBA {
 func TestOutputSize(t *testing.T) {
 	p := mustParams(t, defaultProjection)
 	w, h := p.OutputSize(1008)
-	// 180° over 2·tan(40°): 1008 / 1.87198... = 538.47 → 538.
-	if w != 1008 || h != 538 {
-		t.Errorf("OutputSize(1008) = %dx%d, want 1008x538", w, h)
+	// 180° wide over 90° tall: half as high as it is wide.
+	if w != 1008 || h != 504 {
+		t.Errorf("OutputSize(1008) = %dx%d, want 1008x504", w, h)
 	}
 	if w, h := p.OutputSize(10000); w != MaxOutputWidth || h%2 != 0 {
 		t.Errorf("OutputSize(10000) = %dx%d, want width capped at %d and an even height", w, h, MaxOutputWidth)
@@ -373,8 +373,8 @@ func TestOutputSize(t *testing.T) {
 	}
 	// A narrow, tall window is taller than it is wide.
 	tall := mustParams(t, `{"profile":"axis-p3807-pve","hfov":30,"vfov":120}`)
-	if w, h := tall.OutputSize(400); w != 400 || h != 2646 {
-		t.Errorf("OutputSize(400) tall = %dx%d, want 400x2646", w, h)
+	if w, h := tall.OutputSize(400); w != 400 || h != 1600 {
+		t.Errorf("OutputSize(400) tall = %dx%d, want 400x1600", w, h)
 	}
 }
 

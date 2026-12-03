@@ -25,6 +25,9 @@ export interface DewarpSample {
   wb: number
 }
 
+/** Keeps tan(pitch) finite for a window that reaches the zenith. */
+const MAX_PITCH = 1.48
+
 function smoothstep(t: number): number {
   if (t <= 0) return 0
   if (t >= 1) return 1
@@ -69,13 +72,16 @@ function sensor(
 
 /**
  * Source position(s) for output point (u, v), both 0..1 with v growing
- * downward. The output is a cylinder around the world vertical: u is yaw,
- * v the tangent of pitch.
+ * downward. The output is an equirectangular panorama around the world
+ * vertical: u is yaw and v is pitch, both linear in angle.
  */
 export function mapPoint(p: DewarpParams, u: number, v: number): DewarpSample {
   const yaw = (u - 0.5) * p.hfov
-  const half = Math.tan(p.vfov / 2)
-  const y = (0.5 - v) * 2 * half + Math.tan(p.vshift)
+  const pitch = Math.min(
+    Math.max((0.5 - v) * p.vfov + p.vshift, -MAX_PITCH),
+    MAX_PITCH,
+  )
+  const y = Math.tan(pitch)
 
   // World ray, then into the camera head's frame (undo roll, then tilt).
   let dx = Math.sin(yaw)

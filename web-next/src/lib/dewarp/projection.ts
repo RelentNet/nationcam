@@ -69,6 +69,7 @@ interface Profile {
   blend: number
   hfov: number
   vfov: number
+  vshift: number
 }
 
 /** Known camera models. Keep in step with `profiles` in projection.go. */
@@ -85,7 +86,9 @@ export const PROFILES: Record<string, Profile> = {
     center_y: 0.5,
     blend: 2,
     hfov: 180,
-    vfov: 80,
+    // The tallest window every sensor fills at tilt 0: no empty corners.
+    vfov: 90,
+    vshift: 2.2,
   },
 }
 
@@ -101,7 +104,7 @@ export const TUNING_FIELDS: Array<{
   {
     key: 'tilt',
     label: 'Tilt',
-    hint: 'How far the camera is aimed below (negative) or above (positive) the horizon. Adjust until upright things stand upright.',
+    hint: 'Straightens a bowed horizon: how far the camera is aimed below (negative) or above (positive) it. Any tilt leaves empty corners unless the view is also made smaller.',
     min: -80,
     max: 80,
     step: 1,
@@ -171,14 +174,14 @@ export function resolveProjection(
     roll: rad(num(p.roll, 0)),
     hfov: rad(num(p.hfov, pr.hfov)),
     vfov: rad(num(p.vfov, pr.vfov)),
-    vshift: rad(num(p.vshift, 0)),
+    vshift: rad(num(p.vshift, pr.vshift)),
   }
 }
 
 /**
- * Natural width/height of the dewarped picture: a cylinder unrolled, so the
- * width is the yaw span and the height the tangent of the pitch span.
+ * Natural width/height of the dewarped picture: yaw span over pitch span,
+ * since both axes are linear in angle.
  */
 export function dewarpAspect(p: DewarpParams): number {
-  return p.hfov / (2 * Math.tan(p.vfov / 2))
+  return p.hfov / p.vfov
 }

@@ -1191,7 +1191,7 @@ maths and a pure-Go still remap.
   (`GetPlayableVideoSource`) and the snapshot archive (`ListArchiveSources` →
   `archive.Source.Projection` → the job's `Capture`). The output keeps the
   source width (capped at 4320) and takes its height from the projection
-  (`Params.OutputSize`; 180° x 80° is about 1.87:1). A stored projection this
+  (`Params.OutputSize`; the default 180° x 90° window is 2:1, both axes linear in angle, the tallest window every sensor fills with no empty corners at tilt 0). A stored projection this
   build cannot parse is logged once per fetch (WARN) and the still is served
   as the camera sent it. Frames archived before a projection was set stay as
   captured; archive thumbnails are resized copies of stored frames. One remap
@@ -1236,7 +1236,8 @@ maths and a pure-Go still remap.
   `requestAnimationFrame`. Zoom, pan and the cover/contain fit are a
   uniform (`viewTransform` in `mapping.ts`), so a zoomed view samples the
   full-resolution frame; the pointer handlers move from the video to the
-  canvas host. If WebGL is missing, the context is lost, or the frame cannot
+  canvas host. A `fluid` player's box takes the panorama's own aspect (2:1)
+  instead of 16:9 while the dewarp is on. If WebGL is missing, the context is lost, or the frame cannot
   be read (a cross-origin MP4 without CORS), the player drops back to the
   plain video with no error. `renderer.destroy()` releases the context
   (`WEBGL_lose_context`) so wall tiles do not pile up contexts.
@@ -1250,7 +1251,7 @@ maths and a pure-Go still remap.
   with `PUT /videos/{id}/projection`.
 - **Trying a profile locally**: in a dev build only, a projection JSON in
   localStorage `nationcam.dewarp.preview` overrides the prop, e.g.
-  `{"profile":"axis-p3807-pve","tilt":42,"vshift":22}`, so the shader can be
+  `{"profile":"axis-p3807-pve"}`, so the shader can be
   checked against the production stream before the API has the setting.
 
 ### Caching

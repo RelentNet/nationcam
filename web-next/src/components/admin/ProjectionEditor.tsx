@@ -148,9 +148,10 @@ export default function ProjectionEditor({
             ))}
           </div>
           <p className="mb-0 text-xs text-subtext0">
-            Tilt is the one to set per installation: negative when the camera is
-            aimed below the horizon. Leave a field empty for the profile
-            default.
+            Leave every field empty for the full picture, as the camera's own
+            dewarp shows it. Tilt levels a bowed horizon (negative when the
+            camera is aimed below it) but leaves empty corners, so narrow the
+            height of view with it.
           </p>
           {preview ? (
             <StreamPlayer

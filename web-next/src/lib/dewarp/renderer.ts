@@ -119,6 +119,7 @@ export function createDewarpRenderer(
   g.uniform4f(uView, 1, 1, 0.5, 0.5)
   g.clearColor(0, 0, 0, 0)
 
+  const maxTexture = g.getParameter(g.MAX_TEXTURE_SIZE) as number
   let dead = false
   let hasFrame = false
   let draws = 0
@@ -143,6 +144,12 @@ export function createDewarpRenderer(
   const present = () => {
     if (dead) return
     if (video.readyState < 2 || video.videoWidth === 0) return
+    // A frame larger than the GPU's texture limit (4096 on older phones;
+    // the P3807's full 4320-wide stream exceeds that) cannot be uploaded.
+    if (Math.max(video.videoWidth, video.videoHeight) > maxTexture) {
+      fail()
+      return
+    }
     const t0 = performance.now()
     try {
       g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, video)

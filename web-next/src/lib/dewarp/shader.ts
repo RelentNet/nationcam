@@ -27,7 +27,7 @@ precision mediump float;
 varying vec2 v_pos;
 uniform sampler2D u_tex;
 uniform vec4 u_view;   // scale.xy, centre.xy: canvas point -> output point
-uniform vec4 u_out;    // hfov, 2*tan(vfov/2), tan(vshift), sensors
+uniform vec4 u_out;    // hfov, vfov, vshift, sensors
 uniform vec4 u_rot;    // sin roll, cos roll, sin tilt, cos tilt
 uniform vec4 u_lens;   // focal, k1, k2, spacing
 uniform vec4 u_panel;  // sin pitch, cos pitch, centreY*aspect, aspect
@@ -64,7 +64,8 @@ void main() {
   }
 
   float yaw = (uv.x - 0.5) * u_out.x;
-  vec3 d = vec3(sin(yaw), (0.5 - uv.y) * u_out.y + u_out.z, cos(yaw));
+  float pitch = clamp((0.5 - uv.y) * u_out.y + u_out.z, -1.48, 1.48);
+  vec3 d = vec3(sin(yaw), tan(pitch), cos(yaw));
   d = vec3(u_rot.y * d.x - u_rot.x * d.y, u_rot.x * d.x + u_rot.y * d.y, d.z);
   d = vec3(d.x, u_rot.w * d.y - u_rot.z * d.z, u_rot.z * d.y + u_rot.w * d.z);
 
@@ -99,7 +100,7 @@ void main() {
 /** Uniform values for a set of params, in the order the shader declares. */
 export function shaderUniforms(p: DewarpParams) {
   return {
-    out: [p.hfov, 2 * Math.tan(p.vfov / 2), Math.tan(p.vshift), p.sensors],
+    out: [p.hfov, p.vfov, p.vshift, p.sensors],
     rot: [
       Math.sin(p.roll),
       Math.cos(p.roll),

@@ -73,6 +73,7 @@ type profile struct {
 	centerY     float64
 	blend       float64
 	hfov, vfov  float64
+	vshift      float64
 }
 
 // ProfileAxisP3807 is the AXIS P3807-PVE in "8.3MP client dewarp" capture
@@ -94,7 +95,9 @@ var profiles = map[string]profile{
 		centerY:     0.5,
 		blend:       2,
 		hfov:        180,
-		vfov:        80,
+		// The tallest window every sensor fills at tilt 0: no empty corners.
+		vfov:   90,
+		vshift: 2.2,
 	},
 }
 
@@ -165,7 +168,7 @@ func (p *Projection) Params() (Params, error) {
 		Roll:        deg(pick("roll", p.Roll, 0, -30, 30)),
 		HFov:        deg(pick("hfov", p.HFov, pr.hfov, 30, 200)),
 		VFov:        deg(pick("vfov", p.VFov, pr.vfov, 20, 120)),
-		VShift:      deg(pick("vshift", p.VShift, 0, -45, 45)),
+		VShift:      deg(pick("vshift", p.VShift, pr.vshift, -45, 45)),
 		Focal:       pick("focal", p.Focal, pr.focal, 0.3, 3),
 		K1:          pick("k1", p.K1, pr.k1, -1, 1),
 		K2:          pick("k2", p.K2, pr.k2, -1, 1),
@@ -180,10 +183,10 @@ func (p *Projection) Params() (Params, error) {
 	return out, nil
 }
 
-// Aspect is the natural width/height of the dewarped picture: a cylinder
-// unrolled, so width is the yaw span and height the tangent of the pitch span.
+// Aspect is the natural width/height of the dewarped picture: yaw span over
+// pitch span, since both axes are linear in angle.
 func (p Params) Aspect() float64 {
-	return p.HFov / (2 * math.Tan(p.VFov/2))
+	return p.HFov / p.VFov
 }
 
 // Resolved is the wire form of Params handed to the browser, in the units of

@@ -16,7 +16,7 @@ import type { StreamToken } from '@/lib/api'
 import type { DewarpRenderer } from '@/lib/dewarp/renderer'
 import type { Projection } from '@/lib/dewarp/projection'
 import { createDewarpRenderer } from '@/lib/dewarp/renderer'
-import { resolveProjection } from '@/lib/dewarp/projection'
+import { dewarpAspect, resolveProjection } from '@/lib/dewarp/projection'
 import { viewFor } from '@/lib/dewarp/mapping'
 import LiveBadge from '@/components/LiveBadge'
 import { fetchStreamToken, hlsProxyVideoId } from '@/lib/api'
@@ -785,7 +785,15 @@ export default function StreamPlayer({
   return (
     <div
       ref={containerRef}
-      className={`stream-player group ${fluid ? 'aspect-video' : ''} ${xform.zoom > 1 ? 'is-zoomed' : ''} ${className}`}
+      // A dewarped camera's box takes the panorama's own shape (2:1 for the
+      // P3807) instead of 16:9, so the whole width shows with nothing
+      // cropped and no bars.
+      className={`stream-player group ${fluid && !dewarpOn ? 'aspect-video' : ''} ${xform.zoom > 1 ? 'is-zoomed' : ''} ${className}`}
+      style={
+        fluid && dewarpOn
+          ? { aspectRatio: String(dewarpAspect(dewarp)) }
+          : undefined
+      }
     >
       <video
         ref={videoRef}

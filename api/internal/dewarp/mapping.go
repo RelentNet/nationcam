@@ -15,10 +15,12 @@ type Sample struct {
 }
 
 // Map returns the source position(s) for output point (u, v), both 0..1 with
-// v growing downward. The output is a cylinder around the world vertical:
-// u is yaw, v is the tangent of pitch.
+// v growing downward. The output is an equirectangular panorama around the
+// world vertical: u is yaw and v is pitch, both linear in angle. (Linear
+// pitch, rather than its tangent, is what lets the full ~90° sensor height
+// fit without the top and bottom being stretched to twice their size.)
 //
-//	world ray  d = (sin yaw, tan-pitch, cos yaw)
+//	world ray  d = (sin yaw, tan pitch, cos yaw)
 //	head ray   h = Rx(tilt) · Rz(roll) · d          (undo the mount's tilt)
 //	sensor i   picked by h's yaw; s = Rx(pitch) · Ry(-yaw_i) · h
 //	lens       r = f(θ + k1 θ³ + k2 θ⁵), θ = angle of s off the optical axis
@@ -26,8 +28,9 @@ type Sample struct {
 // The GLSL in web-next/src/lib/dewarp/shader.ts is this function line for line.
 func (p Params) Map(u, v float64) Sample {
 	yaw := (u - 0.5) * p.HFov
-	half := math.Tan(p.VFov / 2)
-	y := (0.5-v)*2*half + math.Tan(p.VShift)
+	pitch := (0.5-v)*p.VFov + p.VShift
+	pitch = math.Min(math.Max(pitch, -maxPitch), maxPitch)
+	y := math.Tan(pitch)
 
 	// World ray, then into the camera head's frame.
 	dx, dy, dz := math.Sin(yaw), y, math.Cos(yaw)
@@ -96,6 +99,9 @@ func (p Params) sensor(i, dx, dy, dz float64) (x, y float64, ok bool) {
 	}
 	return (i + px) / n, py / p.PanelAspect, true
 }
+
+// maxPitch keeps tan(pitch) finite for a window that reaches the zenith.
+const maxPitch = 1.48
 
 func smoothstep(t float64) float64 {
 	if t <= 0 {
