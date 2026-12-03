@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import {
+  Aperture,
   Building2,
   CalendarDays,
   ClipboardCheck,
@@ -48,6 +49,7 @@ import AdsPanel from '@/components/admin/AdsPanel'
 import NotesPanel from '@/components/admin/NotesPanel'
 import EventsPanel from '@/components/admin/EventsPanel'
 import AudioPanel from '@/components/admin/AudioPanel'
+import DewarpProfilesPanel from '@/components/admin/DewarpProfilesPanel'
 import ReviewQueuePanel from '@/components/admin/ReviewQueuePanel'
 import UsersPanel from '@/components/admin/UsersPanel'
 import AccountsPanel from '@/components/admin/AccountsPanel'
@@ -66,6 +68,7 @@ type Tab =
   | 'notes'
   | 'events'
   | 'audio'
+  | 'dewarp'
   | 'submissions'
   | 'review'
   | 'users'
@@ -80,6 +83,7 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof Film }> = [
   { id: 'notes', label: 'Notes', icon: Newspaper },
   { id: 'events', label: 'Events', icon: CalendarDays },
   { id: 'audio', label: 'Audio', icon: Music2 },
+  { id: 'dewarp', label: 'Dewarp', icon: Aperture },
   { id: 'submissions', label: 'Inbox', icon: Inbox },
   { id: 'review', label: 'Review', icon: ClipboardCheck },
   { id: 'users', label: 'Users', icon: Users },
@@ -500,6 +504,13 @@ function AdminConsole({ userName }: { userName: string | null }) {
             getToken={getToken}
             onSuccess={refreshAll}
             loading={dataLoading}
+          />
+        )}
+        {activeTab === 'dewarp' && (
+          <DewarpProfilesPanel
+            videos={allVideos}
+            getToken={getToken}
+            onSuccess={refreshAll}
           />
         )}
         {activeTab === 'submissions' && <SubmissionsInbox />}

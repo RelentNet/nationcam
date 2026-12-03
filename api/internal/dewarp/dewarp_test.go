@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -147,9 +148,9 @@ func TestResolveIsInDegrees(t *testing.T) {
 		t.Errorf("Resolve = %+v\nwant      %+v", r, want)
 	}
 	// Every known profile resolves with no overrides.
-	for _, name := range Profiles() {
-		if _, err := (&Projection{Profile: name}).Params(); err != nil {
-			t.Errorf("profile %s: %v", name, err)
+	for _, pr := range Profiles() {
+		if _, err := (&Projection{Profile: pr.Slug}).Params(); err != nil {
+			t.Errorf("profile %s: %v", pr.Slug, err)
 		}
 	}
 }
@@ -543,20 +544,46 @@ type vectorPoint struct {
 	WB  float64 `json:"wb"`
 }
 
+// A case carries its whole profile, not just the slug: profiles are data
+// (dewarp_profiles), so the TypeScript side resolves each projection against
+// the profile in the file, exactly as the player resolves a camera against a
+// profile fetched from the API.
 type vectorCase struct {
 	Name       string          `json:"name"`
+	Profile    Profile         `json:"profile"`
 	Projection json.RawMessage `json:"projection"`
 	Resolved   Resolved        `json:"resolved"`
 	Aspect     float64         `json:"aspect"`
 	Points     []vectorPoint   `json:"points"`
 }
 
+// vectorFile also pins the two tables the TypeScript side copies: the
+// built-in fallback profiles and the accepted range of every number.
 type vectorFile struct {
-	Cases []vectorCase `json:"cases"`
+	Limits   map[string]Limit `json:"limits"`
+	Builtins []Profile        `json:"builtins"`
+	Cases    []vectorCase     `json:"cases"`
 }
 
 // round9 rounds to nine decimals (and turns -0 into 0).
 func round9(x float64) float64 { return math.Round(x*1e9)/1e9 + 0 }
+
+// Profiles that exist only here: nothing about the mapping may depend on the
+// one camera model that is built in. Three landscape sensors with barrel
+// distortion the other way, and two wide ones with no blend.
+var vectorProfiles = map[string]Profile{
+	ProfileAxisP3807: builtins[0],
+	"test-three-landscape": {
+		Slug: "test-three-landscape", Label: "Test: three landscape sensors",
+		Sensors: 3, PanelAspect: 0.75, Spacing: 50, Focal: 0.9, K1: -0.05, K2: 0.01,
+		SensorPitch: -3, CenterY: 0.55, Blend: 5, HFov: 150, VFov: 40, VShift: -4,
+	},
+	"test-two-wide": {
+		Slug: "test-two-wide", Label: "Test: two wide sensors",
+		Sensors: 2, PanelAspect: 1.2, Spacing: 80, Focal: 0.62, K1: 0.02, K2: 0,
+		SensorPitch: 0, CenterY: 0.5, Blend: 0, HFov: 160, VFov: 70, VShift: 0,
+	},
+}
 
 var vectorProjections = []struct{ name, raw string }{
 	{"defaults", `{"profile":"axis-p3807-pve"}`},
@@ -564,17 +591,30 @@ var vectorProjections = []struct{ name, raw string }{
 	{"tilt-down-rolled", `{"profile":"axis-p3807-pve","tilt":-45,"roll":3}`},
 	{"lens-overrides", `{"profile":"axis-p3807-pve","focal":1.2,"k1":0.05,"k2":-0.02,"spacing":44,"blend":6}`},
 	{"window-and-mount", `{"profile":"axis-p3807-pve","roll":-4,"hfov":120,"vfov":60,"vshift":-8,"sensor_pitch":-5,"center_y":0.45,"blend":0}`},
+	{"three-sensor-defaults", `{"profile":"test-three-landscape"}`},
+	{"three-sensor-tuned", `{"profile":"test-three-landscape","tilt":-12,"roll":2,"hfov":140,"k1":-0.02,"blend":8}`},
+	{"two-sensor-defaults", `{"profile":"test-two-wide"}`},
 }
 
 func buildVectors(t testing.TB) vectorFile {
-	var file vectorFile
+	file := vectorFile{Limits: Limits, Builtins: Builtins()}
 	for _, c := range vectorProjections {
-		proj := mustParse(t, c.raw)
-		params, err := proj.Params()
+		proj, err := decodeProjection([]byte(c.raw))
+		if err != nil || proj == nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		profile, ok := vectorProfiles[proj.Profile]
+		if !ok {
+			t.Fatalf("%s: no test profile %q", c.name, proj.Profile)
+		}
+		if err := profile.Validate(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		params, err := proj.ParamsFor(profile)
 		if err != nil {
 			t.Fatal(err)
 		}
-		resolved, err := proj.Resolve()
+		resolved, err := proj.ResolveFor(profile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -603,6 +643,7 @@ func buildVectors(t testing.TB) vectorFile {
 
 		vc := vectorCase{
 			Name:       c.name,
+			Profile:    profile,
 			Projection: proj.Canonical(),
 			Resolved:   resolved,
 			Aspect:     round9(params.Aspect()),
@@ -628,15 +669,36 @@ func buildVectors(t testing.TB) vectorFile {
 // a line diff.
 func encodeVectors(file vectorFile) ([]byte, error) {
 	var b bytes.Buffer
-	b.WriteString("{\"cases\":[\n")
+	limits, err := json.Marshal(file.Limits) // map keys are written sorted
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&b, "{\"limits\":%s,\n\"builtins\":[\n", limits)
+	for i, p := range file.Builtins {
+		line, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		b.WriteByte(' ')
+		b.Write(line)
+		if i < len(file.Builtins)-1 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("],\n\"cases\":[\n")
 	for i, c := range file.Cases {
 		name, _ := json.Marshal(c.Name)
+		profile, err := json.Marshal(c.Profile)
+		if err != nil {
+			return nil, err
+		}
 		resolved, err := json.Marshal(c.Resolved)
 		if err != nil {
 			return nil, err
 		}
 		aspect, _ := json.Marshal(c.Aspect)
-		fmt.Fprintf(&b, "{\"name\":%s,\n \"projection\":%s,\n \"resolved\":%s,\n \"aspect\":%s,\n \"points\":[\n", name, c.Projection, resolved, aspect)
+		fmt.Fprintf(&b, "{\"name\":%s,\n \"profile\":%s,\n \"projection\":%s,\n \"resolved\":%s,\n \"aspect\":%s,\n \"points\":[\n", name, profile, c.Projection, resolved, aspect)
 		for j, p := range c.Points {
 			line, err := json.Marshal(p)
 			if err != nil {
@@ -685,21 +747,46 @@ func TestVectors(t *testing.T) {
 	if len(want.Cases) != len(got.Cases) || len(want.Cases) < 4 {
 		t.Fatalf("%d cases in %s, code produces %d", len(want.Cases), path, len(got.Cases))
 	}
+	if !reflect.DeepEqual(want.Limits, got.Limits) {
+		t.Errorf("limits: file %+v, code %+v", want.Limits, got.Limits)
+	}
+	if !reflect.DeepEqual(want.Builtins, got.Builtins) {
+		t.Errorf("builtins: file %+v, code %+v", want.Builtins, got.Builtins)
+	}
+	for _, p := range want.Builtins {
+		if err := p.Validate(); err != nil {
+			t.Errorf("builtin %s: %v", p.Slug, err)
+		}
+	}
+	models := map[string]bool{}
 	// The file is rounded to 1e-9; allow one unit of that rounding plus the
 	// few ulps by which CPUs differ.
 	const tol = 2e-9
 	for i, w := range want.Cases {
 		g := got.Cases[i]
-		if w.Name != g.Name || string(w.Projection) != string(g.Projection) || w.Resolved != g.Resolved || !near(w.Aspect, g.Aspect, tol) {
-			t.Errorf("case %d header: file %s %s %+v %v, code %s %s %+v %v",
-				i, w.Name, w.Projection, w.Resolved, w.Aspect, g.Name, g.Projection, g.Resolved, g.Aspect)
+		if w.Name != g.Name || w.Profile != g.Profile || string(w.Projection) != string(g.Projection) || w.Resolved != g.Resolved || !near(w.Aspect, g.Aspect, tol) {
+			t.Errorf("case %d header: file %s %+v %s %+v %v, code %s %+v %s %+v %v",
+				i, w.Name, w.Profile, w.Projection, w.Resolved, w.Aspect, g.Name, g.Profile, g.Projection, g.Resolved, g.Aspect)
 			continue
 		}
-		// The stored projection must itself be valid and resolve to what the
-		// file says: that is how the TypeScript side gets its parameters.
-		stored, err := Parse(w.Projection)
+		models[w.Profile.Slug] = true
+		// The profile and projection in the file must themselves be valid and
+		// resolve to what the file says: that is how the TypeScript side gets
+		// its parameters. The profile goes through the same strict parser as
+		// an import.
+		profileJSON, _ := json.Marshal(w.Profile)
+		profile, err := ParseProfile(profileJSON)
+		if err != nil {
+			t.Errorf("case %s: profile does not parse: %v", w.Name, err)
+			continue
+		}
+		stored, err := decodeProjection(w.Projection)
 		if err != nil || stored == nil {
 			t.Errorf("case %s: stored projection does not parse: %v", w.Name, err)
+			continue
+		}
+		if r, err := stored.ResolveFor(profile); err != nil || r != w.Resolved {
+			t.Errorf("case %s: file's profile and projection resolve to %+v, %v", w.Name, r, err)
 			continue
 		}
 		if len(w.Points) != len(g.Points) || len(w.Points) < 135 {
@@ -725,6 +812,9 @@ func TestVectors(t *testing.T) {
 			}
 		}
 		t.Logf("case %s: %d points, %d blended, %d unseen", w.Name, len(w.Points), blended, unseen)
+	}
+	if len(models) < 3 || !models[ProfileAxisP3807] {
+		t.Errorf("cases cover %d profiles (%v); want the built-in and at least two others", len(models), models)
 	}
 }
 

@@ -325,6 +325,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **posts**: `post_id`, `title`, `slug`, `body_md`, `excerpt`, `cover_url`, `state_id` / `sublocation_id` / `video_id` (all nullable FKs, `ON DELETE SET NULL` — at most one set, this is the "Field notes" attachment), `status` (`draft` | `published`), `published_at` (nullable), `created_by`, `created_at`, `updated_at`
 - **events**: `event_id`, `title`, `description_md`, `starts_at` (`TIMESTAMPTZ NOT NULL`), `ends_at` (nullable), `url` (nullable), `sublocation_id` (FK, `NOT NULL ON DELETE CASCADE` — an event always belongs to one place), `video_id` (nullable FK, `ON DELETE SET NULL` — an optional "watch here" pointer to a camera in that sublocation), `created_by`, `created_at`, `updated_at`
 - **audio_stations**: `audio_station_id`, `name`, `stream_url` (https only), `enabled`, `sort_order`, `state_id` / `sublocation_id` (both nullable FKs, `ON DELETE CASCADE` — at most one set, optional single-level scope; no per-camera scope), `created_at`, `updated_at`
+- **dewarp_profiles**: `slug` (PK; what a camera's `projection.profile` stores, never renamed), `label`, `sensors`, `panel_aspect`, `spacing`, `focal`, `k1`, `k2`, `sensor_pitch`, `center_y`, `blend`, `hfov`, `vfov`, `vshift` (all `DOUBLE PRECISION` but `sensors`; degrees), `created_at`, `updated_at`. One row per camera model; seeded with `axis-p3807-pve` (`ON CONFLICT DO NOTHING`). No FK from `videos` (the reference is inside JSONB); see "Camera projection (dewarp)"
 
 - **accounts** (DAN-381): `account_id`, `name`, `personal_owner_id` (nullable, unique — the Logto `sub` whose personal account this is; NULL = shared account), `created_by`, `created_at`, `updated_at`
 - **account_members**: (`account_id` FK `ON DELETE CASCADE`, `user_id` Logto `sub`) primary key, `role` (`admin` | `viewer`), `all_cameras` (an admin is always TRUE — CHECK), `created_at`, `updated_at`
@@ -374,6 +375,11 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | PUT    | `/videos/{id}/visibility`        | `{ visibility: public\|private }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | PUT    | `/sublocations/{id}/visibility`  | Same, for a location (a private one hides every camera in it) | Admin (Logto) |
 | PUT    | `/videos/{id}/projection`        | `{ projection: {profile, ...tuning} \| null }` — set or clear the camera's dewarp (DAN-567); validated by `internal/dewarp` (400 with the reason), 404 for an unknown id; responds `{ video_id, projection }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
+| GET    | `/dewarp-profiles`               | `{ profiles: [{slug, label, sensors, panel_aspect, spacing, focal, k1, k2, sensor_pitch, center_y, blend, hfov, vfov, vshift, builtin, stored}] }` — the camera models a projection can name, stored rows over the built-in fallback; the player resolves a camera's projection with it; cached as `dewarp-profiles:list`; never errors (database down = the profiles already loaded) | None |
+| GET    | `/dewarp-profiles/usage`         | `{ usage: { slug: cameras } }`, cameras of every status and visibility | Admin (Logto) |
+| POST   | `/dewarp-profiles`               | Create a profile (also how an imported file is saved): the whole profile, every field required, unknown fields rejected, numbers in range (400 with the reason); 409 if the slug is stored | Admin (Logto) |
+| PUT    | `/dewarp-profiles/{slug}`        | Replace a stored profile's label and numbers (body slug must equal the path's); 404 if not stored, except a built-in slug, which is stored by the call | Admin (Logto) |
+| DELETE | `/dewarp-profiles/{slug}`        | Delete a profile; 409 `{error, cameras}` while any camera's projection names it; 404 if not stored. All three writes reload the active profiles and flush `dewarp-profiles:*`, `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | GET    | `/videos/paginated?page=&per_page=` | Every camera, any status and visibility, with raw `src`, `visibility` and `sublocation_visibility` — the admin list | Admin (Logto) |
 | GET    | `/videos/{state}/{sub}/{slug}/frames?day=YYYY-MM-DD` | Archived stills for one local day (default today), sorted by time | None |
 | GET    | `/videos/{state}/{sub}/{slug}/frames/days`  | Days with at least one archived still, newest first | None |
@@ -1160,14 +1166,47 @@ maths and a pure-Go still remap.
 - **Column**: `videos.projection JSONB`, nullable, added idempotently in the
   "Column additions" section of `schema.sql`. NULL (every existing camera) =
   no dewarp, and such a camera goes through exactly the old code paths. A
-  value is a profile name plus optional per-installation tuning, e.g.
-  `{"profile":"axis-p3807-pve","tilt":-45}`. Keys: `profile` (required; only
-  `axis-p3807-pve` today), `tilt`, `roll`, `hfov`, `vfov`, `vshift` (degrees;
+  value is a profile slug plus optional per-installation tuning, e.g.
+  `{"profile":"axis-p3807-pve","tilt":-45}`. Keys: `profile` (required; the
+  slug of a dewarp profile, see **Profiles** below), `tilt`, `roll`, `hfov`, `vfov`, `vshift` (degrees;
   how the head is mounted and which window is shown) and the per-unit lens
   corrections `focal`, `k1`, `k2`, `spacing`, `sensor_pitch`, `center_y`,
   `blend` (leave unset to use the profile's). Postgres does not check the
   shape; `dewarp.Parse` does (unknown profile, unknown key and out-of-range
   value are errors; empty/`null` means none).
+- **Profiles** are data, not constants: one `dewarp_profiles` row per camera
+  model (sensor layout, lens calibration, default window), made, edited,
+  imported and exported by admins. `dewarp.Profile` is the row, the wire
+  form and the exported file; `Profile.Validate` / `dewarp.ParseProfile`
+  check it (`dewarp.Limits` is the one range table, shared with a camera's
+  overrides). Three things keep a camera from ever losing its dewarp:
+  `schema.sql` seeds `axis-p3807-pve` on every boot (`DO NOTHING`, so an
+  edit survives); `builtins` in `internal/dewarp/profile.go` is the same
+  profile compiled in, used when the row is missing or the table cannot be
+  read; and a stored row with a built-in's slug replaces it rather than the
+  other way round. `api/sql`'s `TestSchemaSeedsBuiltins` fails if the seed
+  and the built-in differ.
+  - **Active table**: `dewarp.Parse` / `Projection.Params` resolve against
+    a process-wide table (`dewarp.SetProfiles`: built-ins overlaid with the
+    stored rows), so stills, the archive job and the projection endpoint
+    need no database handle. `handler.SyncDewarpProfiles` loads it at boot,
+    after every profile write, on every uncached `GET /dewarp-profiles`,
+    and every 30 s (`RunDewarpProfileSync`, for a second replica or a row
+    changed by hand). A failed load keeps the table as it was.
+    `Projection.ParamsFor(profile)` resolves against an explicit profile.
+  - **Endpoints**: `GET /dewarp-profiles` (public), `/dewarp-profiles/usage`,
+    `POST`, `PUT /{slug}`, `DELETE /{slug}` (admin) in
+    `handler/dewarp_profiles.go`. Delete is refused (409) while a camera's
+    projection names the profile; the check and the delete are one SQL
+    statement. A profile edit changes every camera on it, so the writes
+    flush the catalog caches (and with them every cached still).
+  - **Why a list and not resolved numbers in the camera payload**: the
+    camera row is read through a dozen queries and response shapes; a
+    public list leaves all of them (and every camera without a projection)
+    untouched, is one small cached request shared by every player on a
+    page, and is the same data the admin editor needs for its draft
+    preview. The cost is that the browser resolves too, which is what the
+    vectors file pins.
 - **Read**: every camera row a player or a stills fetch reads carries
   `"projection": null` or the stored object — the public lists
   (`GET /videos`, all filters and sorts), the camera page (`camera`, not
@@ -1203,7 +1242,12 @@ maths and a pure-Go still remap.
   raw frame, not a dewarped one.
 - **`testdata/vectors.json`** is the contract between the Go maths
   (`Params.Map`) and its TypeScript/GLSL mirror in `web-next/src/lib/dewarp`:
-  `{"cases":[{name, projection, resolved, aspect, points:[{u,v,ax,ay,aok,bx,by,bok,wb}]}]}`,
+  `{"limits":{field:{min,max}}, "builtins":[profile], "cases":[{name, profile, projection, resolved, aspect, points:[{u,v,ax,ay,aok,bx,by,bok,wb}]}]}`.
+  Each case carries its whole profile, and some cases use profiles that
+  exist only in the test (three landscape sensors, two wide ones), so the
+  TypeScript side resolves a projection against a profile given as data,
+  as the player does, and cannot pass by sharing a constant. `limits` and
+  `builtins` pin the two tables `projection.ts` copies. Point
   numbers rounded to 9 decimals, coordinates 0 when the matching `aok`/`bok`
   is false. `go test ./internal/dewarp` checks the file against the code;
   `go test ./internal/dewarp -update` rewrites it and the golden PNGs beside
@@ -1214,22 +1258,47 @@ maths and a pure-Go still remap.
   disk, so a profile or a camera's tuning can be checked without a deploy.
   With `-fit` it searches the lens numbers (`focal`, `k1`, `k2`, `spacing`,
   `sensor_pitch`) that make neighbouring sensors agree where they overlap and
-  prints them — use a frame of a distant, detailed scene.
+  prints them, followed by the whole profile as importable JSON — use a
+  frame of a distant, detailed scene. `-profile-file acme.json` adds a
+  profile from a file (an export, or a draft) to the built-in ones.
+- **Making a profile for a new camera model**: Admin → Dewarp → New Profile
+  (or Duplicate the closest one), set the sensor count and panel aspect,
+  pick a camera of that model under Live preview and tune the calibration
+  fields by eye; or grab a frame, run `cmd/dewarp -fit`, and Import the JSON
+  it prints. Export gives the same JSON back
+  (`<slug>.dewarp-profile.json`: the profile object and nothing else).
 - **Deploy order**: api first, then web-next (see "Home"). The column and the
   field are additive: an old frontend ignores `projection`, and the dewarped
-  stills need no frontend change.
+  stills need no frontend change. The same holds for profiles: the table is
+  created and seeded at API boot; a web-next older than the profiles list
+  keeps its compiled-in copy (so do not edit a profile until web-next is
+  out, or its player and the stills disagree), and a web-next newer than the
+  API gets a 404 for the list and uses its built-in fallback.
 - **Tests**: `internal/dewarp/dewarp_test.go` (Parse, Map, Remap, goldens,
   vectors, `BenchmarkRemap`), `handler/projection_test.go` (the endpoint,
   the field in responses and through the Redis response cache, poster /
   private still / archive dewarped, NULL-projection stills byte-identical to
-  the old pipeline) and `sql/projection_test.go` (`TEST_DATABASE_URL`).
+  the old pipeline), `sql/projection_test.go` (`TEST_DATABASE_URL`),
+  `internal/dewarp/profile_test.go` (ParseProfile, the active table and
+  its fallback), `handler/dewarp_profiles_test.go` (CRUD, auth, the delete
+  guard, the list with the database down, stills following a stored
+  profile) and `sql/dewarp_profiles_test.go` (the seed against the
+  built-in, with no database; the table itself with `TEST_DATABASE_URL`).
 
 - **Player** (`web-next/src/lib/dewarp/`, used by `StreamPlayer`): a camera
   object's `projection` is passed as `StreamPlayer`'s `projection` prop at
   every call site (`CameraPlayer`, the embed route, `WallTile`, the home
   hero, the review queue, `/dashboard/cameras/$videoId`, and the admin
-  preview). When it resolves to a known profile (`resolveProjection`; an
-  unknown profile is null), the `<video>` stays in the box as the decoder at
+  preview). `StreamPlayer` gets the profiles from `useDewarpProfiles`
+  (`profiles.ts`): one `GET /dewarp-profiles` per page load, shared by every
+  player, requested only when some player has a projection. Until it
+  arrives, and if it fails, the table is `BUILTIN_PROFILES`, so a camera on
+  a built-in model dewarps at once; a camera on any other profile keeps its
+  raw frame hidden until the list settles, then dewarps (or plays plain if
+  its profile is gone). The `dewarpProfile` prop resolves
+  against a given profile instead (the admin's unsaved draft). When the
+  projection resolves (`resolveProjection(projection, table)`; a profile
+  not in the table is null), the `<video>` stays in the box as the decoder at
   opacity 0 and a canvas above it shows each frame through a raw WebGL 1
   fragment shader (`shader.ts`, one quad, one texture, no library). Frames
   are drawn from `requestVideoFrameCallback`, falling back to
@@ -1243,12 +1312,23 @@ maths and a pure-Go still remap.
   (`WEBGL_lose_context`) so wall tiles do not pile up contexts.
   `mapping.ts` is the same maths in plain TypeScript for `vitest`
   (`npm test` in `web-next/`), which reads `vectors.json` from the API tree.
-  `PROFILES` in `projection.ts` is a copy of the Go profile table: add a
-  camera model in both, regenerate the vectors, and both suites must pass.
+  `BUILTIN_PROFILES` and `LIMITS` in `projection.ts` are copies of the Go
+  `builtins` and `Limits`; the vectors file holds both, so a change on
+  either side fails the other's suite until it follows. A new camera model
+  is a row, not a code change.
 - **Admin**: Edit Camera has a Dewarp section
-  (`components/admin/ProjectionEditor.tsx`): on/off, a profile dropdown,
-  tilt/roll/window fields and a live preview of the draft, saved on its own
-  with `PUT /videos/{id}/projection`.
+  (`components/admin/ProjectionEditor.tsx`): on/off, a profile dropdown
+  filled from `GET /dewarp-profiles`, tilt/roll/window fields and a live
+  preview of the draft, saved on its own with
+  `PUT /videos/{id}/projection`. The admin's Dewarp tab
+  (`components/admin/DewarpProfilesPanel.tsx`) lists the profiles with how
+  many cameras use each, and creates, edits, duplicates, exports, imports
+  and deletes them. Its editor has every profile number (layout,
+  calibration, default view) and plays a chosen camera through the unsaved
+  draft; a camera already on the profile keeps its own tilt/roll/window in
+  that preview. An imported file is checked in the browser
+  (`parseProfile`, same rules) and opens in the editor; nothing is stored
+  until Save, and the API validates again.
 - **Trying a profile locally**: in a dev build only, a projection JSON in
   localStorage `nationcam.dewarp.preview` overrides the prop, e.g.
   `{"profile":"axis-p3807-pve"}`, so the shader can be

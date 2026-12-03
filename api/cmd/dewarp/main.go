@@ -5,13 +5,22 @@
 //	go run ./cmd/dewarp -in frame.jpg -out flat.jpg \
 //	    -projection '{"profile":"axis-p3807-pve","tilt":12}'
 //
+// The profile a projection names is looked up among the built-in ones. To try
+// a profile that is not built in (one exported from the admin's Dewarp
+// profiles page, or a draft written by hand), pass its JSON file:
+//
+//	go run ./cmd/dewarp -in frame.jpg -out flat.jpg -profile-file acme.json \
+//	    -projection '{"profile":"acme-quad"}'
+//
 // With -fit it instead searches the lens numbers (focal, k1, k2, spacing) that
 // make neighbouring sensors agree where they overlap, and prints them. Use a
 // frame of a distant, detailed scene: nearby objects sit at different angles
-// in two sensors (parallax) and pull the fit off.
+// in two sensors (parallax) and pull the fit off. The fitted profile is also
+// printed whole, as JSON the admin page imports.
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"image"
@@ -28,11 +37,23 @@ func main() {
 	in := flag.String("in", "", "source still (JPEG or PNG)")
 	out := flag.String("out", "", "output JPEG")
 	proj := flag.String("projection", `{"profile":"axis-p3807-pve"}`, "projection JSON")
+	profileFile := flag.String("profile-file", "", "a profile JSON file (as exported by the admin) to use besides the built-in profiles")
 	fit := flag.Bool("fit", false, "fit focal/k1/k2/spacing to the seams and print them")
 	flag.Parse()
 	if *in == "" || (*out == "" && !*fit) {
 		flag.Usage()
 		os.Exit(2)
+	}
+	if *profileFile != "" {
+		raw, err := os.ReadFile(*profileFile)
+		if err != nil {
+			fail("%v", err)
+		}
+		pr, err := dewarp.ParseProfile(raw)
+		if err != nil {
+			fail("%s: %v", *profileFile, err)
+		}
+		dewarp.SetProfiles([]dewarp.Profile{pr})
 	}
 	p, err := dewarp.Parse([]byte(*proj))
 	if err != nil || p == nil {
@@ -54,6 +75,18 @@ func main() {
 		fmt.Printf("seam cost %.3f\n", cost)
 		fmt.Printf(`"focal":%.4f,"k1":%.4f,"k2":%.4f,"spacing":%.3f,"sensor_pitch":%.3f`+"\n",
 			best.Focal, best.K1, best.K2, best.Spacing*180/math.Pi, best.SensorPitch*180/math.Pi)
+		// The same profile with the fitted numbers, ready to import.
+		if pr, ok := dewarp.LookupProfile(p.Profile); ok {
+			r4 := func(x float64) float64 { return math.Round(x*1e4) / 1e4 }
+			pr.Focal, pr.K1, pr.K2 = r4(best.Focal), r4(best.K1), r4(best.K2)
+			pr.Spacing = r4(best.Spacing * 180 / math.Pi)
+			pr.SensorPitch = r4(best.SensorPitch * 180 / math.Pi)
+			if err := pr.Validate(); err != nil {
+				fmt.Fprintf(os.Stderr, "the fit left the accepted range: %v\n", err)
+			} else if b, err := json.MarshalIndent(pr, "", "  "); err == nil {
+				fmt.Printf("%s\n", b)
+			}
+		}
 		params = best
 		if *out == "" {
 			return

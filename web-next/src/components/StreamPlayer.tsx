@@ -14,10 +14,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type HlsType from 'hls.js'
 import type { StreamToken } from '@/lib/api'
 import type { DewarpRenderer } from '@/lib/dewarp/renderer'
-import type { Projection } from '@/lib/dewarp/projection'
+import type {
+  DewarpParams,
+  DewarpProfile,
+  Projection,
+} from '@/lib/dewarp/projection'
 import { createDewarpRenderer } from '@/lib/dewarp/renderer'
 import { dewarpAspect, resolveProjection } from '@/lib/dewarp/projection'
 import { viewFor } from '@/lib/dewarp/mapping'
+import { singleProfile, useDewarpProfiles } from '@/lib/dewarp/profiles'
 import LiveBadge from '@/components/LiveBadge'
 import { fetchStreamToken, hlsProxyVideoId } from '@/lib/api'
 
@@ -61,6 +66,12 @@ interface StreamPlayerProps {
    * browser without WebGL all show the plain video exactly as before.
    */
   projection?: Projection | null
+  /**
+   * Resolve the projection against this profile instead of the one the API
+   * serves under that slug. For the admin's preview of a profile that is
+   * being edited and is not saved yet.
+   */
+  dewarpProfile?: DewarpProfile | null
 }
 
 /**
@@ -126,6 +137,7 @@ export default function StreamPlayer({
   poster,
   getToken,
   projection,
+  dewarpProfile,
 }: StreamPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -194,10 +206,29 @@ export default function StreamPlayer({
     }
   }, [])
   const projectionKey = JSON.stringify(devProjection ?? projection ?? null)
+  // Profiles are data the API serves. The list is only fetched for a camera
+  // that has a projection; every other camera never asks.
+  const hasProjection = projectionKey !== 'null'
+  const profiles = useDewarpProfiles(hasProjection && !dewarpProfile)
+  const draftProfileKey = dewarpProfile ? JSON.stringify(dewarpProfile) : ''
+  // Keyed by the resolved numbers, so the list arriving with the same
+  // profile (the usual case for a built-in one) does not rebuild the renderer.
+  const dewarpKey = useMemo(() => {
+    const table = draftProfileKey
+      ? singleProfile(JSON.parse(draftProfileKey) as DewarpProfile)
+      : profiles.table
+    return JSON.stringify(
+      resolveProjection(JSON.parse(projectionKey) as Projection | null, table),
+    )
+  }, [projectionKey, draftProfileKey, profiles.table])
   const dewarp = useMemo(
-    () => resolveProjection(JSON.parse(projectionKey) as Projection | null),
-    [projectionKey],
+    () => JSON.parse(dewarpKey) as DewarpParams | null,
+    [dewarpKey],
   )
+  // The camera names a profile that is not built in and the list has not
+  // arrived: keep the raw multi-sensor frame hidden until we know.
+  const dewarpPending =
+    hasProjection && dewarp === null && !draftProfileKey && !profiles.settled
   // WebGL missing, context lost, or the frame could not be read: show the
   // plain video for the rest of this camera's session, with no error.
   const [dewarpFailed, setDewarpFailed] = useState(false)
@@ -425,7 +456,7 @@ export default function StreamPlayer({
   // A new camera or projection gets a fresh attempt at the dewarp.
   useEffect(() => {
     setDewarpFailed(false)
-  }, [src, projectionKey])
+  }, [src, dewarpKey])
 
   // ── Dewarp renderer lifecycle ──
   // The canvas is created here rather than in JSX: a WebGL context cannot be
@@ -813,7 +844,7 @@ export default function StreamPlayer({
         className={
           dewarpOn
             ? 'pointer-events-none'
-            : `${isReady ? 'stream-ready' : ''} ${zoomClass}`
+            : `${isReady && !dewarpPending ? 'stream-ready' : ''} ${zoomClass}`
         }
         style={
           dewarpOn

@@ -158,6 +158,13 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", SetSublocationVisibility(db.New(pool), c))
 	// Camera projection (DAN-567): how a multi-sensor camera is dewarped.
 	r.With(mw.RequireAdmin).Put("/videos/{id}/projection", SetVideoProjection(db.New(pool), c))
+	// Dewarp profiles: the camera models a projection names. The list is
+	// public (the player resolves a camera's projection with it).
+	r.Get("/dewarp-profiles", ListDewarpProfiles(db.New(pool), c))
+	r.With(mw.RequireAdmin).Get("/dewarp-profiles/usage", DewarpProfileUsage(db.New(pool)))
+	r.With(mw.RequireAdmin).Post("/dewarp-profiles", CreateDewarpProfile(db.New(pool), c))
+	r.With(mw.RequireAdmin).Put("/dewarp-profiles/{slug}", UpdateDewarpProfile(db.New(pool), c))
+	r.With(mw.RequireAdmin).Delete("/dewarp-profiles/{slug}", DeleteDewarpProfile(db.New(pool), c))
 
 	// ── Events (DAN-27) ────────────────────────────────────────────
 	// Hosts' events shown on the cameras that can watch them and on the

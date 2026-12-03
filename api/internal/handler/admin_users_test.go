@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -153,6 +154,38 @@ func (fr *fakeRedisServer) handleConn(conn net.Conn) {
 			} else {
 				_, _ = fmt.Fprintf(conn, "$%d\r\n%s\r\n", len(v), v)
 			}
+		case "SCAN": // SCAN cursor MATCH pattern COUNT n — everything in one page
+			pattern := "*"
+			for i := 2; i+1 < len(args); i += 2 {
+				if strings.EqualFold(args[i], "MATCH") {
+					pattern = args[i+1]
+				}
+			}
+			fr.mu.Lock()
+			var keys []string
+			for k := range fr.data {
+				if ok, _ := path.Match(pattern, k); ok {
+					keys = append(keys, k)
+				}
+			}
+			fr.mu.Unlock()
+			var b strings.Builder
+			fmt.Fprintf(&b, "*2\r\n$1\r\n0\r\n*%d\r\n", len(keys))
+			for _, k := range keys {
+				fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(k), k)
+			}
+			_, _ = conn.Write([]byte(b.String()))
+		case "DEL":
+			fr.mu.Lock()
+			n := 0
+			for _, k := range args[1:] {
+				if _, ok := fr.data[k]; ok {
+					delete(fr.data, k)
+					n++
+				}
+			}
+			fr.mu.Unlock()
+			_, _ = fmt.Fprintf(conn, ":%d\r\n", n)
 		default:
 			// Unknown command (including HELLO): a real RESP error reply, which
 			// go-redis/v9 treats as "this server doesn't support HELLO" and
