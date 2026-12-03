@@ -90,7 +90,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r.With(mw.RequireAdmin).Delete("/audio/stations/{id}", DeleteAudioStation(pool, c))
 
 	// Streams (Restreamer proxy) — only mounted if configured.
-	// Accepts both X-API-Key (external tools) and Logto JWT (dashboard).
+	// Accepts X-API-Key (external tools) or an admin sign-in (admin console).
 	if rc != nil && streamerAPIKey != "" {
 		rl := mw.NewRateLimiter(10, time.Minute)
 		r.Route("/streams", func(r chi.Router) {
@@ -174,8 +174,8 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// Read-only view into Logto's users/roles via a machine-to-machine app,
 	// for the admin console's Users panel and for Home. Mounted only when
 	// the M2M app is configured; guarded the same way as /streams —
-	// RequireAPIKeyOrAdmin accepts either the ops API key or a signed-in
-	// Logto user.
+	// RequireAPIKeyOrAdmin accepts either the ops API key or an admin
+	// sign-in.
 	if la != nil && la.Configured() {
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(mw.RequireAPIKeyOrAdmin(opsAPIKey))
