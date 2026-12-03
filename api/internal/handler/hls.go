@@ -57,6 +57,27 @@ const (
 // with a media extension. No slashes, no "..", no query.
 var hlsSegmentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.(m3u8|ts|m4s|mp4|aac|mp3|vtt|webvtt)$`)
 
+// hlsSessionParam is the query parameter Restreamer uses to tie a viewer's
+// requests together. A media playlist asked for without it is answered with a
+// one-line stub that points back at the same playlist plus ?session=..., so
+// the proxy has to carry it both ways or the player loops on the stub forever.
+const hlsSessionParam = "session"
+
+// hlsSessionID is the only shape of session value the proxy passes on.
+var hlsSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// withHLSSession copies the viewer's Restreamer session, if it sent a valid
+// one, onto the upstream URL.
+func withHLSSession(upstream *url.URL, r *http.Request) *url.URL {
+	sess := r.URL.Query().Get(hlsSessionParam)
+	if !hlsSessionID.MatchString(sess) {
+		return upstream
+	}
+	u := *upstream
+	u.RawQuery = url.Values{hlsSessionParam: {sess}}.Encode()
+	return &u
+}
+
 // hlsStore is the slice of the database the proxy needs, so tests can run on a
 // fake.
 type hlsStore interface {
@@ -383,7 +404,7 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 		if !ok {
 			return
 		}
-		serveHLSUpstream(w, r, client, id, upstream, access)
+		serveHLSUpstream(w, r, client, id, withHLSSession(upstream, r), access)
 	}
 
 	segment = func(w http.ResponseWriter, r *http.Request) {
@@ -398,7 +419,7 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 		}
 		u := *base
 		u.Path = path.Join(path.Dir(base.Path), name)
-		serveHLSUpstream(w, r, client, id, &u, access)
+		serveHLSUpstream(w, r, client, id, withHLSSession(&u, r), access)
 	}
 
 	// poster is the camera's latest watermarked still, public like snapshot.jpg
@@ -556,10 +577,20 @@ func rewriteHLSManifest(body []byte, videoID int32, manifestURL *url.URL, sign f
 		if !hlsSegmentName.MatchString(name) {
 			return "", false
 		}
+		out := fmt.Sprintf("%s/%d/%s", hlsPathPrefix, videoID, name)
 		if sign != nil {
-			return sign(name), true
+			out = sign(name)
 		}
-		return fmt.Sprintf("%s/%d/%s", hlsPathPrefix, videoID, name), true
+		// Keep Restreamer's viewer session on the URI (see hlsSessionParam).
+		// It is outside the signature, which covers the file and expiry only.
+		if sess := abs.Query().Get(hlsSessionParam); hlsSessionID.MatchString(sess) {
+			sep := "?"
+			if strings.Contains(out, "?") {
+				sep = "&"
+			}
+			out += sep + hlsSessionParam + "=" + sess
+		}
+		return out, true
 	}
 
 	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
