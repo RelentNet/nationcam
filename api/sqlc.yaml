@@ -13,6 +13,11 @@ sql:
         overrides:
           - db_type: "jsonb"
             go_type: "encoding/json.RawMessage"
+          # A nullable jsonb column (videos.projection) would otherwise be
+          # []byte, which marshals as base64; nil RawMessage marshals as null.
+          - db_type: "jsonb"
+            nullable: true
+            go_type: "encoding/json.RawMessage"
           - db_type: "timestamptz"
             go_type: "time.Time"
           - db_type: "pg_catalog.int4"

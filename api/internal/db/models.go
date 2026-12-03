@@ -188,22 +188,23 @@ type Submission struct {
 }
 
 type Video struct {
-	VideoID       int32       `json:"video_id"`
-	Title         string      `json:"title"`
-	Src           string      `json:"src"`
-	Type          string      `json:"type"`
-	StateID       int32       `json:"state_id"`
-	SublocationID *int32      `json:"sublocation_id"`
-	Status        string      `json:"status"`
-	CreatedBy     string      `json:"created_by"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
-	Slug          string      `json:"slug"`
-	ViewCount     int64       `json:"view_count"`
-	About         string      `json:"about"`
-	OwnerID       string      `json:"owner_id"`
-	StreamID      pgtype.Text `json:"stream_id"`
-	ReviewNote    string      `json:"review_note"`
-	Visibility    string      `json:"visibility"`
-	AccountID     *int32      `json:"account_id"`
+	VideoID       int32           `json:"video_id"`
+	Title         string          `json:"title"`
+	Src           string          `json:"src"`
+	Type          string          `json:"type"`
+	StateID       int32           `json:"state_id"`
+	SublocationID *int32          `json:"sublocation_id"`
+	Status        string          `json:"status"`
+	CreatedBy     string          `json:"created_by"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	Slug          string          `json:"slug"`
+	ViewCount     int64           `json:"view_count"`
+	About         string          `json:"about"`
+	OwnerID       string          `json:"owner_id"`
+	StreamID      pgtype.Text     `json:"stream_id"`
+	ReviewNote    string          `json:"review_note"`
+	Visibility    string          `json:"visibility"`
+	Projection    json.RawMessage `json:"projection"`
+	AccountID     *int32          `json:"account_id"`
 }

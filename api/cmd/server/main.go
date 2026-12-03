@@ -160,12 +160,12 @@ func run() error {
 			}
 			sources := make([]archive.Source, 0, len(rows))
 			for _, v := range rows {
-				sources = append(sources, archive.Source{VideoID: v.VideoID, Src: v.Src})
+				sources = append(sources, archive.Source{VideoID: v.VideoID, Src: v.Src, Projection: v.Projection})
 			}
 			return sources, nil
 		},
-		Capture: func(ctx context.Context, src string) ([]byte, error) {
-			return handler.SnapshotForSource(ctx, snapshotClient, src)
+		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
+			return handler.SnapshotForSource(ctx, snapshotClient, s.Src, s.Projection)
 		},
 	}
 	jobDone := make(chan struct{})

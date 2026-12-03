@@ -12,6 +12,9 @@ import (
 type Source struct {
 	VideoID int32
 	Src     string
+	// Projection is the camera's raw videos.projection JSON (DAN-567), nil
+	// when it has none. The job only carries it to Capture.
+	Projection []byte
 }
 
 // ErrSkip is returned by a Capture func for cameras that have no still to
@@ -26,8 +29,9 @@ type Job struct {
 
 	// ListSources returns the cameras to capture (active videos).
 	ListSources func(ctx context.Context) ([]Source, error)
-	// Capture returns the watermarked JPEG for one camera source.
-	Capture func(ctx context.Context, src string) ([]byte, error)
+	// Capture returns the watermarked JPEG for one camera (dewarped first
+	// when the source has a projection).
+	Capture func(ctx context.Context, s Source) ([]byte, error)
 
 	// Interval between captures; ticks are aligned to multiples of it
 	// (15 minutes → :00/:15/:30/:45). Default 15m.
@@ -175,7 +179,7 @@ func (j *Job) captureOne(ctx context.Context, s Source, at time.Time) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, j.Timeout)
 	defer cancel()
-	jpeg, err := j.Capture(ctx, s.Src)
+	jpeg, err := j.Capture(ctx, s)
 	if err != nil {
 		return err
 	}

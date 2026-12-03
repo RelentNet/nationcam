@@ -318,7 +318,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 
 - **states**: `state_id`, `name`, `description`, `slug`, `created_at`, `updated_at`
 - **sublocations**: `sublocation_id`, `name`, `description`, `state_id` (FK), `slug`, `lat`/`lng` (nullable, unlock the weather panel), `host_name`, `host_url`, `host_since` (nullable date), `address`, `noaa_station_id`/`usgs_site_id` (nullable, pin or disable the conditions page's tide station / river gauge — see API Endpoints), `status` (`pending` | `approved` | `rejected`, default `approved`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`; NULL = admin-owned), `review_note`, `visibility` (`public` | `private`, default `public` — a private location hides itself and every camera in it, DAN-205), `created_at`, `updated_at`
-- **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status` (`pending` | `active` | `inactive` | `paused` | `rejected`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`), `stream_id` (nullable — the Restreamer process UUID when the API created the ingest), `review_note`, `visibility` (`public` | `private`, default `public`; see "Private cameras"), `created_by`, `created_at`, `updated_at`
+- **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status` (`pending` | `active` | `inactive` | `paused` | `rejected`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`), `stream_id` (nullable — the Restreamer process UUID when the API created the ingest), `review_note`, `visibility` (`public` | `private`, default `public`; see "Private cameras"), `projection` (nullable `JSONB` — how a multi-sensor camera's frame is dewarped, NULL = no dewarp; see "Camera projection (dewarp)"), `created_by`, `created_at`, `updated_at`
 - **ads**: `ad_id`, `name`, `video_url`, `click_url`, `weight`, `starts_at`, `ends_at`, `enabled`, `state_id` / `sublocation_id` / `video_id` (all nullable FKs — at most one set, this is the targeting scope), `created_by`, `created_at`, `updated_at`
 - **ad_impressions**: `impression_id`, `ad_id` (FK), `video_id` (nullable FK), `kind` (`impression` | `click`), `created_at`
 - **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status`, `slug`, `view_count`, `created_by`, `created_at`, `updated_at`
@@ -373,6 +373,7 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | GET    | `/private/videos/{id}/frames/{day}/{HHMM}.jpg` | One archived still (`?w=320\|640`), `Cache-Control: private, max-age=3600` | User + `CanViewCamera` |
 | PUT    | `/videos/{id}/visibility`        | `{ visibility: public\|private }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | PUT    | `/sublocations/{id}/visibility`  | Same, for a location (a private one hides every camera in it) | Admin (Logto) |
+| PUT    | `/videos/{id}/projection`        | `{ projection: {profile, ...tuning} \| null }` — set or clear the camera's dewarp (DAN-567); validated by `internal/dewarp` (400 with the reason), 404 for an unknown id; responds `{ video_id, projection }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | GET    | `/videos/paginated?page=&per_page=` | Every camera, any status and visibility, with raw `src`, `visibility` and `sublocation_visibility` — the admin list | Admin (Logto) |
 | GET    | `/videos/{state}/{sub}/{slug}/frames?day=YYYY-MM-DD` | Archived stills for one local day (default today), sorted by time | None |
 | GET    | `/videos/{state}/{sub}/{slug}/frames/days`  | Days with at least one archived still, newest first | None |
@@ -1147,6 +1148,111 @@ from `main.go` runs on the server's root context and stops with it:
 - **Private cameras** (DAN-205) are captured like any other active camera,
   but `/snapshots/*` 404s for them; members read them through
   `/private/videos/{id}/frames…` (see "Private cameras").
+
+### Camera projection (dewarp)
+
+DAN-567: the AXIS P3807-PVE in its 25/30 fps "client dewarp" capture mode sends
+its four portrait sensor images side by side in one 9:4 frame — un-stitched,
+overlapping, each with its own lens distortion — and expects the viewer to
+correct it. `api/internal/dewarp` holds the per-camera setting, the mapping
+maths and a pure-Go still remap.
+
+- **Column**: `videos.projection JSONB`, nullable, added idempotently in the
+  "Column additions" section of `schema.sql`. NULL (every existing camera) =
+  no dewarp, and such a camera goes through exactly the old code paths. A
+  value is a profile name plus optional per-installation tuning, e.g.
+  `{"profile":"axis-p3807-pve","tilt":-45}`. Keys: `profile` (required; only
+  `axis-p3807-pve` today), `tilt`, `roll`, `hfov`, `vfov`, `vshift` (degrees;
+  how the head is mounted and which window is shown) and the per-unit lens
+  corrections `focal`, `k1`, `k2`, `spacing`, `sensor_pitch`, `center_y`,
+  `blend` (leave unset to use the profile's). Postgres does not check the
+  shape; `dewarp.Parse` does (unknown profile, unknown key and out-of-range
+  value are errors; empty/`null` means none).
+- **Read**: every camera row a player or a stills fetch reads carries
+  `"projection": null` or the stored object — the public lists
+  (`GET /videos`, all filters and sorts), the camera page (`camera`, not
+  `related`), `GET /videos/paginated`, the `POST`/`PUT /videos` responses,
+  `/me/videos` (list and single) and `/review`. sqlc maps the nullable column
+  to `json.RawMessage` (the `nullable: true` jsonb override in `sqlc.yaml`;
+  without it the field is `[]byte` and marshals as base64).
+- **Write**: `PUT /videos/{id}/projection` (NationCam admin),
+  `{ "projection": {...} | null }`. The object is validated by `dewarp.Parse`
+  and stored as `Canonical()` (known keys, stable order); explicit `null`
+  clears it; a body without the `projection` key is a 400. Flushes
+  `videos:*`, `sublocations:*`, `states:*`, which also drops every cached
+  still of the camera. `POST /videos` and `PUT /videos/{id}` neither read nor
+  change it, so a client that does not know the field cannot clear it.
+- **Stills** are dewarped in one place, `SnapshotForSource` /
+  `brandedSnapshot` in `handler/snapshot.go`: fetch, decode, `dewarp.Remap`
+  when the camera has a projection, then the watermark (so the watermark is
+  never warped), then any `?w=` resize. Its callers pass the camera's raw
+  projection: `snapshot.jpg`, `/hls/{id}/poster.jpg`
+  (`GetPublicVideoSource`), `/private/videos/{id}/snapshot.jpg`
+  (`GetPlayableVideoSource`) and the snapshot archive (`ListArchiveSources` →
+  `archive.Source.Projection` → the job's `Capture`). The output keeps the
+  source width (capped at 4320) and takes its height from the projection
+  (`Params.OutputSize`; the default 180° x 90° window is 2:1, both axes linear in angle, the tallest window every sensor fills with no empty corners at tilt 0). A stored projection this
+  build cannot parse is logged once per fetch (WARN) and the still is served
+  as the camera sent it. Frames archived before a projection was set stay as
+  captured; archive thumbnails are resized copies of stored frames. One remap
+  costs about 25 ms for a 2016x896 frame and 110 ms for 4320x1920 on 12
+  cores (130 ms / 610 ms on one), on top of the JPEG decode and encode;
+  stills are cached for 60 s and the archive captures four at a time.
+- **`first_src`** on locations and states is still the raw Restreamer URL of
+  the first camera; a poster derived from it in the browser is the camera's
+  raw frame, not a dewarped one.
+- **`testdata/vectors.json`** is the contract between the Go maths
+  (`Params.Map`) and its TypeScript/GLSL mirror in `web-next/src/lib/dewarp`:
+  `{"cases":[{name, projection, resolved, aspect, points:[{u,v,ax,ay,aok,bx,by,bok,wb}]}]}`,
+  numbers rounded to 9 decimals, coordinates 0 when the matching `aok`/`bok`
+  is false. `go test ./internal/dewarp` checks the file against the code;
+  `go test ./internal/dewarp -update` rewrites it and the golden PNGs beside
+  it. Change the mapping and the web-next test suite fails until the mirror
+  follows.
+- **Tool**: `go run ./cmd/dewarp -in frame.jpg -out flat.jpg -projection
+  '{"profile":"axis-p3807-pve","tilt":12}'` applies a projection to a still on
+  disk, so a profile or a camera's tuning can be checked without a deploy.
+  With `-fit` it searches the lens numbers (`focal`, `k1`, `k2`, `spacing`,
+  `sensor_pitch`) that make neighbouring sensors agree where they overlap and
+  prints them — use a frame of a distant, detailed scene.
+- **Deploy order**: api first, then web-next (see "Home"). The column and the
+  field are additive: an old frontend ignores `projection`, and the dewarped
+  stills need no frontend change.
+- **Tests**: `internal/dewarp/dewarp_test.go` (Parse, Map, Remap, goldens,
+  vectors, `BenchmarkRemap`), `handler/projection_test.go` (the endpoint,
+  the field in responses and through the Redis response cache, poster /
+  private still / archive dewarped, NULL-projection stills byte-identical to
+  the old pipeline) and `sql/projection_test.go` (`TEST_DATABASE_URL`).
+
+- **Player** (`web-next/src/lib/dewarp/`, used by `StreamPlayer`): a camera
+  object's `projection` is passed as `StreamPlayer`'s `projection` prop at
+  every call site (`CameraPlayer`, the embed route, `WallTile`, the home
+  hero, the review queue, `/dashboard/cameras/$videoId`, and the admin
+  preview). When it resolves to a known profile (`resolveProjection`; an
+  unknown profile is null), the `<video>` stays in the box as the decoder at
+  opacity 0 and a canvas above it shows each frame through a raw WebGL 1
+  fragment shader (`shader.ts`, one quad, one texture, no library). Frames
+  are drawn from `requestVideoFrameCallback`, falling back to
+  `requestAnimationFrame`. Zoom, pan and the cover/contain fit are a
+  uniform (`viewTransform` in `mapping.ts`), so a zoomed view samples the
+  full-resolution frame; the pointer handlers move from the video to the
+  canvas host. A `fluid` player's box takes the panorama's own aspect (2:1)
+  instead of 16:9 while the dewarp is on. If WebGL is missing, the context is lost, or the frame cannot
+  be read (a cross-origin MP4 without CORS), the player drops back to the
+  plain video with no error. `renderer.destroy()` releases the context
+  (`WEBGL_lose_context`) so wall tiles do not pile up contexts.
+  `mapping.ts` is the same maths in plain TypeScript for `vitest`
+  (`npm test` in `web-next/`), which reads `vectors.json` from the API tree.
+  `PROFILES` in `projection.ts` is a copy of the Go profile table: add a
+  camera model in both, regenerate the vectors, and both suites must pass.
+- **Admin**: Edit Camera has a Dewarp section
+  (`components/admin/ProjectionEditor.tsx`): on/off, a profile dropdown,
+  tilt/roll/window fields and a live preview of the draft, saved on its own
+  with `PUT /videos/{id}/projection`.
+- **Trying a profile locally**: in a dev build only, a projection JSON in
+  localStorage `nationcam.dewarp.preview` overrides the prop, e.g.
+  `{"profile":"axis-p3807-pve"}`, so the shader can be
+  checked against the production stream before the API has the setting.
 
 ### Caching
 

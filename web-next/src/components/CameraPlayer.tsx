@@ -48,6 +48,7 @@ export default function CameraPlayer({ camera }: { camera: Video }) {
         audioChannels
         videoId={camera.video_id}
         poster={poster}
+        projection={camera.projection}
         className="shadow-xl"
       />
     </PrerollGate>

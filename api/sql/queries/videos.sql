@@ -13,7 +13,7 @@
 
 -- name: ListVideos :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -26,7 +26,7 @@ ORDER BY v.title;
 
 -- name: ListVideosByState :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -40,7 +40,7 @@ ORDER BY v.title;
 
 -- name: ListVideosBySublocation :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -57,7 +57,7 @@ ORDER BY v.title;
 -- name: GetVideoByID :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.owner_id, v.stream_id, v.review_note,
-       v.created_by, v.created_at, v.updated_at,
+       v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -70,7 +70,7 @@ WHERE v.video_id = $1;
 -- match on an empty sublocation_slug.
 -- name: GetVideoBySlug :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -107,7 +107,7 @@ LIMIT 6;
 -- ties broken by title so the order is stable.
 -- name: ListVideosByViews :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -122,7 +122,7 @@ ORDER BY v.view_count DESC, v.title;
 -- ties broken by title so the order is stable.
 -- name: ListVideosByCreated :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -139,7 +139,7 @@ ORDER BY v.created_at DESC, v.title;
 -- purpose: private cameras keep being archived (DAN-205); their frames are
 -- served only through the authenticated /private/videos routes.
 -- name: ListArchiveSources :many
-SELECT v.video_id, v.src
+SELECT v.video_id, v.src, v.projection
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.status = 'active'
@@ -172,7 +172,7 @@ DELETE FROM videos WHERE video_id = $1;
 -- name: ListVideosPaginated :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.owner_id, v.stream_id, v.review_note,
-       v.created_by, v.created_at, v.updated_at,
+       v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name,
        v.visibility,
@@ -189,7 +189,7 @@ LIMIT $1 OFFSET $2;
 -- pending, inactive, rejected or private camera never streams or posters
 -- publicly. Returns no row otherwise.
 -- name: GetPublicVideoSource :one
-SELECT v.src
+SELECT v.src, v.projection
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1
@@ -203,7 +203,7 @@ WHERE v.video_id = $1
 -- whether it is private (its own visibility or its sublocation's). Callers
 -- gate a private one on CanViewCamera / a private-scope signature.
 -- name: GetPlayableVideoSource :one
-SELECT v.src,
+SELECT v.src, v.projection,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -223,3 +223,8 @@ WHERE v.video_id = $1;
 -- SetVideoVisibility is the NationCam-admin visibility switch for a camera.
 -- name: SetVideoVisibility :execrows
 UPDATE videos SET visibility = $2 WHERE video_id = $1;
+
+-- SetVideoProjection is the NationCam-admin dewarp switch for a camera
+-- (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
+-- name: SetVideoProjection :execrows
+UPDATE videos SET projection = $2 WHERE video_id = $1;

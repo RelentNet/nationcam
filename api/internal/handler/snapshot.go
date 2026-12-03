@@ -19,6 +19,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -78,7 +79,7 @@ func CameraSnapshot(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 				return
 			}
-			b, err := SnapshotForSource(ctx, client, camera.Src)
+			b, err := SnapshotForSource(ctx, client, camera.Src, camera.Projection)
 			if err != nil {
 				slog.Warn("snapshot fetch failed", "key", key, "error", err)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
@@ -131,12 +132,18 @@ func CameraStream(pool *pgxpool.Pool) http.HandlerFunc {
 // URL, or archive.ErrSkip when the source is not a Restreamer HLS stream (no
 // still exists to fetch). Shared by the on-demand snapshot.jpg endpoint and the
 // snapshot archive job.
-func SnapshotForSource(ctx context.Context, client *http.Client, src string) ([]byte, error) {
+//
+// projection is the camera's raw videos.projection JSON (DAN-567). When set,
+// the still is dewarped before the watermark is stamped, so every still of
+// such a camera — snapshot.jpg, the poster, the private still, the archive —
+// is the corrected picture and the watermark itself is never warped. nil (or
+// JSON null) is the unchanged pipeline.
+func SnapshotForSource(ctx context.Context, client *http.Client, src string, projection []byte) ([]byte, error) {
 	m := memfsHLS.FindStringSubmatch(src)
 	if m == nil {
 		return nil, archive.ErrSkip
 	}
-	return brandedSnapshot(ctx, client, m[1]+".jpg")
+	return brandedSnapshot(ctx, client, m[1]+".jpg", projection)
 }
 
 // NewSnapshotClient is the HTTP client the snapshot fetchers use: a hard
@@ -145,8 +152,9 @@ func NewSnapshotClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-// brandedSnapshot fetches a JPEG and stamps the watermark on it.
-func brandedSnapshot(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+// brandedSnapshot fetches a JPEG, dewarps it when the camera has a
+// projection, and stamps the watermark on it.
+func brandedSnapshot(ctx context.Context, client *http.Client, url string, projection []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -163,7 +171,27 @@ func brandedSnapshot(ctx context.Context, client *http.Client, url string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	return stampWatermark(src)
+	return stampWatermark(dewarpStill(src, projection))
+}
+
+// dewarpStill applies a camera's stored projection to a decoded still. No
+// projection returns img itself. A stored projection this build cannot use
+// (e.g. a profile it no longer knows) is logged and the still is served as
+// the camera sent it rather than failing.
+func dewarpStill(img image.Image, projection []byte) image.Image {
+	p, err := dewarp.Parse(projection)
+	if err != nil {
+		slog.Warn("snapshot: stored projection is invalid, serving the still as sent", "projection", string(projection), "error", err)
+		return img
+	}
+	if p == nil {
+		return img
+	}
+	params, err := p.Params()
+	if err != nil { // Parse already validated; unreachable.
+		return img
+	}
+	return dewarp.Remap(img, params)
 }
 
 // stampWatermark draws the watermark in the bottom-right corner and re-encodes.

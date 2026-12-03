@@ -156,6 +156,8 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	mountPrivateRoutes(r, pgHLSStore{pool}, c, snapshots, NewSnapshotClient())
 	r.With(mw.RequireAdmin).Put("/videos/{id}/visibility", SetVideoVisibility(db.New(pool), c))
 	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", SetSublocationVisibility(db.New(pool), c))
+	// Camera projection (DAN-567): how a multi-sensor camera is dewarped.
+	r.With(mw.RequireAdmin).Put("/videos/{id}/projection", SetVideoProjection(db.New(pool), c))
 
 	// ── Events (DAN-27) ────────────────────────────────────────────
 	// Hosts' events shown on the cameras that can watch them and on the

@@ -1,3 +1,5 @@
+import type { Projection } from '@/lib/dewarp/projection'
+
 /**
  * Per-location branding, editable in the dashboard and stored on both states and
  * sublocations. Empty fields fall back to the site defaults in the hero. `hero_url`
@@ -285,6 +287,8 @@ export interface Video extends Editorial {
    *  without needing a stricter prop type at every `CameraPlayer` call site. */
   state_slug?: string
   sublocation_slug?: string
+  /** The camera's dewarp setting (DAN-567); null/absent = plain video. */
+  projection?: Projection | null
   /** Only on the admin list (`GET /videos/paginated`, DAN-205). */
   visibility?: Visibility
   /** Only on the admin list: the camera's location visibility, '' when it
@@ -814,6 +818,8 @@ export interface OwnerVideo {
   sublocation_name: string
   sublocation_slug: string
   sublocation_status: string
+  /** The camera's dewarp setting (DAN-567); null/absent = plain video. */
+  projection?: Projection | null
   /** The owning account (DAN-381); null on legacy admin-owned rows. */
   account_id?: number | null
   /** The camera's own visibility and its location's (DAN-205). A camera is

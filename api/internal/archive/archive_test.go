@@ -248,9 +248,10 @@ func TestCaptureAllIsolatesFailures(t *testing.T) {
 	j := &Job{
 		Store: s,
 		ListSources: func(context.Context) ([]Source, error) {
-			return []Source{{1, "ok"}, {2, "fail"}, {3, "skip"}, {4, "ok"}}, nil
+			return []Source{{VideoID: 1, Src: "ok"}, {VideoID: 2, Src: "fail"}, {VideoID: 3, Src: "skip"}, {VideoID: 4, Src: "ok"}}, nil
 		},
-		Capture: func(_ context.Context, src string) ([]byte, error) {
+		Capture: func(_ context.Context, s Source) ([]byte, error) {
+			src := s.Src
 			switch src {
 			case "fail":
 				return nil, errors.New("boom")
@@ -273,7 +274,7 @@ func TestRunStopsOnCancel(t *testing.T) {
 	j := &Job{
 		Store:       &Store{Dir: t.TempDir()},
 		ListSources: func(context.Context) ([]Source, error) { return nil, nil },
-		Capture:     func(context.Context, string) ([]byte, error) { return nil, ErrSkip },
+		Capture:     func(context.Context, Source) ([]byte, error) { return nil, ErrSkip },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

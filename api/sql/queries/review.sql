@@ -17,7 +17,7 @@ ORDER BY sub.created_at;
 -- name: ListPendingVideos :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.state_id, v.sublocation_id,
        v.status, v.owner_id, v.account_id, v.stream_id, v.review_note, v.about,
-       v.created_at, v.updated_at,
+       v.created_at, v.updated_at, v.projection,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug,
