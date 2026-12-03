@@ -186,16 +186,11 @@ function DashboardContent({ userName }: { userName: string | null }) {
       )}
 
       {videos.length > 0 && (
-        <Link
-          to="/dashboard/command-center"
-          className="group block no-underline"
-        >
+        <Link to="/dashboard/overwatch" className="group block no-underline">
           <Panel className="flex items-center gap-3 transition-colors duration-150 group-hover:border-accent">
             <LayoutGrid size={17} className="shrink-0 text-accent" />
             <div className="min-w-0 flex-1">
-              <p className="mb-0 text-sm font-medium text-text">
-                Command center
-              </p>
+              <p className="mb-0 text-sm font-medium text-text">Overwatch</p>
               <p className="mb-0 text-xs text-subtext1">
                 Every camera you can view on one wall, grouped by location, with
                 live status.

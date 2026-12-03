@@ -780,7 +780,7 @@ export interface OwnerSublocation {
   account_id?: number | null
 }
 
-/** A camera's live state on the command center wall (`GET /me/videos/status`). */
+/** A camera's live state on the Overwatch wall (`GET /me/videos/status`). */
 export type VideoState = 'live' | 'offline' | 'paused' | 'pending' | 'unknown'
 
 export interface VideoStatus {

@@ -14,7 +14,7 @@ const includedItems = [
     text: 'Only your team can see the stream.',
   },
   {
-    title: 'Command center',
+    title: 'Overwatch',
     text: 'Every one of your cameras on one screen.',
   },
   {
@@ -60,15 +60,15 @@ export function Section({
 }
 
 /**
- * Illustrative command-center screen. The current page has no hero visual,
+ * Illustrative Overwatch screen. The current page has no hero visual,
  * so this is a drawn mock built from the theme tokens, labelled as such.
  */
-function CommandCenterMock() {
+function OverwatchMock() {
   return (
     <figure className="m-0">
       <div
         role="img"
-        aria-label="Illustrative command center screen: four camera stills on one screen, with time-lapse, site conditions and team rows"
+        aria-label="Illustrative Overwatch screen: four camera stills on one screen, with time-lapse, site conditions and team rows"
         className="glow-accent overflow-hidden rounded-xl bg-surface0"
       >
         <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5 font-mono text-[11px] leading-none tracking-[0.02em] text-label uppercase">
@@ -77,7 +77,7 @@ function CommandCenterMock() {
             <i className="block h-2 w-2 rounded-full bg-overlay1" />
             <i className="block h-2 w-2 rounded-full bg-overlay1" />
           </span>
-          Command center
+          Overwatch
           <span className="ml-auto">4 cameras</span>
         </div>
         <div className="grid grid-cols-2 gap-px bg-border">
@@ -173,7 +173,7 @@ export function ConstructionHero() {
             </a>
           </div>
         </div>
-        <CommandCenterMock />
+        <OverwatchMock />
       </div>
 
       <div className="mt-16" role="group" aria-label="Starting prices">
@@ -252,7 +252,7 @@ export function ComparePlans() {
           {
             key: 'live',
             cells: [
-              'Private live view and command center',
+              'Private live view and Overwatch',
               included,
               included,
               included,

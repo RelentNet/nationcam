@@ -26,6 +26,7 @@ import { Route as ApiSplatRouteImport } from './routes/api.$'
 import { Route as CamerasNewRouteImport } from './routes/cameras.new'
 import { Route as CamerasPopularRouteImport } from './routes/cameras.popular'
 import { Route as DashboardCommandCenterRouteImport } from './routes/dashboard_.command-center'
+import { Route as DashboardOverwatchRouteImport } from './routes/dashboard_.overwatch'
 import { Route as LocationsIndexRouteImport } from './routes/locations/index'
 import { Route as NotesIndexRouteImport } from './routes/notes.index'
 import { Route as NotesSlugRouteImport } from './routes/notes.$slug'
@@ -122,6 +123,11 @@ const DashboardCommandCenterRoute = DashboardCommandCenterRouteImport.update({
   path: '/dashboard/command-center',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardOverwatchRoute = DashboardOverwatchRouteImport.update({
+  id: '/dashboard_/overwatch',
+  path: '/dashboard/overwatch',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LocationsIndexRoute = LocationsIndexRouteImport.update({
   id: '/locations/',
   path: '/locations/',
@@ -196,6 +202,7 @@ export interface FileRoutesByFullPath {
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard/command-center': typeof DashboardCommandCenterRoute
+  '/dashboard/overwatch': typeof DashboardOverwatchRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
@@ -225,6 +232,7 @@ export interface FileRoutesByTo {
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard/command-center': typeof DashboardCommandCenterRoute
+  '/dashboard/overwatch': typeof DashboardOverwatchRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations': typeof LocationsIndexRoute
   '/notes': typeof NotesIndexRoute
@@ -255,6 +263,7 @@ export interface FileRoutesById {
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard_/command-center': typeof DashboardCommandCenterRoute
+  '/dashboard_/overwatch': typeof DashboardOverwatchRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
@@ -286,6 +295,7 @@ export interface FileRouteTypes {
     | '/cameras/new'
     | '/cameras/popular'
     | '/dashboard/command-center'
+    | '/dashboard/overwatch'
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
@@ -315,6 +325,7 @@ export interface FileRouteTypes {
     | '/cameras/new'
     | '/cameras/popular'
     | '/dashboard/command-center'
+    | '/dashboard/overwatch'
     | '/notes/$slug'
     | '/locations'
     | '/notes'
@@ -344,6 +355,7 @@ export interface FileRouteTypes {
     | '/cameras/new'
     | '/cameras/popular'
     | '/dashboard_/command-center'
+    | '/dashboard_/overwatch'
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
@@ -374,6 +386,7 @@ export interface RootRouteChildren {
   CamerasNewRoute: typeof CamerasNewRoute
   CamerasPopularRoute: typeof CamerasPopularRoute
   DashboardCommandCenterRoute: typeof DashboardCommandCenterRoute
+  DashboardOverwatchRoute: typeof DashboardOverwatchRoute
   NotesSlugRoute: typeof NotesSlugRoute
   LocationsIndexRoute: typeof LocationsIndexRoute
   NotesIndexRoute: typeof NotesIndexRoute
@@ -507,6 +520,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardCommandCenterRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard_/overwatch': {
+      id: '/dashboard_/overwatch'
+      path: '/dashboard/overwatch'
+      fullPath: '/dashboard/overwatch'
+      preLoaderRoute: typeof DashboardOverwatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/locations/': {
       id: '/locations/'
       path: '/locations'
@@ -598,6 +618,7 @@ const rootRouteChildren: RootRouteChildren = {
   CamerasNewRoute: CamerasNewRoute,
   CamerasPopularRoute: CamerasPopularRoute,
   DashboardCommandCenterRoute: DashboardCommandCenterRoute,
+  DashboardOverwatchRoute: DashboardOverwatchRoute,
   NotesSlugRoute: NotesSlugRoute,
   LocationsIndexRoute: LocationsIndexRoute,
   NotesIndexRoute: NotesIndexRoute,

@@ -11,7 +11,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
-// GET /me/videos/status (DAN-207): the command center's per-tile badge.
+// GET /me/videos/status (DAN-207): Overwatch's per-tile badge (the wall once called the command center).
 //
 // One entry per camera the caller can view (the ListOwnerVideos rule, so the
 // list always matches GET /me/videos). The state comes from the row where it

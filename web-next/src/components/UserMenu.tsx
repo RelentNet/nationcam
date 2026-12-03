@@ -100,9 +100,9 @@ export default function UserMenu() {
             onClick={() => setOpen(false)}
           />
           <MenuLink
-            to="/dashboard/command-center"
+            to="/dashboard/overwatch"
             icon={LayoutGrid}
-            label="Command center"
+            label="Overwatch"
             onClick={() => setOpen(false)}
           />
           <MenuExternalLink

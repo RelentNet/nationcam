@@ -1,7 +1,7 @@
 import type { OwnerVideo } from '@/lib/types'
 
 /**
- * Pure helpers for the command center wall (DAN-207): layout sizes, grouping
+ * Pure helpers for the Overwatch wall (DAN-207): layout sizes, grouping
  * by location, paging, the live-player cap, and the localStorage-backed
  * choices. Kept out of the components so the rules read in one place.
  */
