@@ -9,22 +9,19 @@ import {
   ToggleRow,
   useAutoHide,
 } from '@/components/dashboardUi'
-import { PROFILES, TUNING_FIELDS } from '@/lib/dewarp/projection'
+import { TUNING_FIELDS } from '@/lib/dewarp/projection'
+import { useDewarpProfiles } from '@/lib/dewarp/profiles'
 import { setVideoProjection } from '@/lib/api'
 import StreamPlayer from '@/components/StreamPlayer'
 
 /**
  * Per-camera dewarp setting (DAN-567), inside the admin Edit Camera dialog.
  * Off means the camera plays untouched. On picks the camera model's profile
- * and, optionally, tunes it for this installation; the preview plays the
+ * (the API's list; made and edited in the admin's Dewarp tab) and,
+ * optionally, tunes it for this installation; the preview plays the
  * live stream through the draft so tilt can be set by eye before saving.
  * Saved on its own (`PUT /videos/{id}/projection`), apart from the form above.
  */
-
-const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({
-  value,
-  label: p.label,
-}))
 
 type TuningKey = (typeof TUNING_FIELDS)[number]['key']
 
@@ -50,24 +47,39 @@ export default function ProjectionEditor({
 }) {
   const saved = video.projection ?? null
   const [enabled, setEnabled] = useState(saved !== null)
-  const [profile, setProfile] = useState(
-    saved?.profile ?? PROFILE_OPTIONS[0].value,
-  )
+  // The profiles the API serves (the built-in ones until they arrive).
+  const profiles = useDewarpProfiles(true)
+  const profileOptions = profiles.list.map((p) => ({
+    value: p.slug,
+    label: p.label,
+  }))
+  const [picked, setPicked] = useState(saved?.profile ?? '')
+  const profile = picked || (profileOptions[0]?.value ?? '')
   const [tuning, setTuning] = useState(() => draftFrom(saved))
   const [preview, setPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
   useAutoHide(msg, setMsg)
 
-  // A profile this build does not list (set through the API by a newer
-  // release) is kept selectable rather than silently replaced.
-  const options = PROFILE_OPTIONS.some((o) => o.value === profile)
-    ? PROFILE_OPTIONS
-    : [...PROFILE_OPTIONS, { value: profile, label: `${profile} (unknown)` }]
+  // A profile the list does not have (deleted, or the list is still
+  // loading) is kept selectable rather than silently replaced.
+  const options =
+    profile === '' || profileOptions.some((o) => o.value === profile)
+      ? profileOptions
+      : [
+          ...profileOptions,
+          {
+            value: profile,
+            label: profiles.settled ? `${profile} (not found)` : profile,
+          },
+        ]
 
   /** The draft as it would be stored, or a message naming the bad field. */
   const build = (): { projection: Projection | null; error?: string } => {
     if (!enabled) return { projection: null }
+    if (profile === '') {
+      return { projection: null, error: 'Pick a camera profile.' }
+    }
     // Calibration overrides are not editable here; keep any already stored.
     const next: Projection = { ...(saved ?? {}), profile }
     for (const f of TUNING_FIELDS) {
@@ -132,7 +144,7 @@ export default function ProjectionEditor({
             label="Camera profile"
             options={options}
             selectedValue={profile}
-            onSelect={(v) => setProfile(String(v))}
+            onSelect={(v) => setPicked(String(v))}
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {TUNING_FIELDS.map((f) => (

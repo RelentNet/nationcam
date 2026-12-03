@@ -222,6 +222,46 @@ ALTER TABLE sublocations ADD CONSTRAINT sublocations_visibility_check
 -- existing row). The shape is validated by internal/dewarp, not by Postgres.
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS projection JSONB;
 
+-- Dewarp profiles: the camera models a videos.projection can name by slug
+-- (projection->>'profile'). One row is a model's sensor layout, lens
+-- calibration and default window; angles are degrees. Admins create, edit,
+-- import and export them (/dewarp-profiles). Values are validated by
+-- internal/dewarp (Profile.Validate), not by Postgres. There is no foreign
+-- key from videos: the reference lives inside JSONB, so the delete handler
+-- checks for cameras that still use a profile instead.
+CREATE TABLE IF NOT EXISTS dewarp_profiles (
+  slug         TEXT PRIMARY KEY,
+  label        TEXT NOT NULL,
+  sensors      INTEGER NOT NULL,
+  panel_aspect DOUBLE PRECISION NOT NULL,
+  spacing      DOUBLE PRECISION NOT NULL,
+  focal        DOUBLE PRECISION NOT NULL,
+  k1           DOUBLE PRECISION NOT NULL,
+  k2           DOUBLE PRECISION NOT NULL,
+  sensor_pitch DOUBLE PRECISION NOT NULL,
+  center_y     DOUBLE PRECISION NOT NULL,
+  blend        DOUBLE PRECISION NOT NULL,
+  hfov         DOUBLE PRECISION NOT NULL,
+  vfov         DOUBLE PRECISION NOT NULL,
+  vshift       DOUBLE PRECISION NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE TRIGGER trg_dewarp_profiles_updated
+  BEFORE UPDATE ON dewarp_profiles
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Seed: the AXIS P3807-PVE, the one profile that was compiled in before
+-- profiles became data. DO NOTHING keeps an admin's later edits; a deleted
+-- row comes back on the next boot. The numbers are the built-in fallback in
+-- internal/dewarp/profile.go (TestSchemaSeedsBuiltins fails if they differ).
+INSERT INTO dewarp_profiles
+  (slug, label, sensors, panel_aspect, spacing, focal, k1, k2, sensor_pitch, center_y, blend, hfov, vfov, vshift)
+VALUES
+  ('axis-p3807-pve', 'AXIS P3807-PVE (client dewarp, 4 sensors)', 4, 1.7777777777777777, 45, 1.08, 0.079, -0.086, 2.2, 0.5, 2, 180, 90, 2.2)
+ON CONFLICT (slug) DO NOTHING;
+
 -- ────────────────────────────────────────────────
 -- Indexes
 -- ────────────────────────────────────────────────

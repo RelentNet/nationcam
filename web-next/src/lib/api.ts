@@ -1,4 +1,5 @@
-import type { Projection } from '@/lib/dewarp/projection'
+import type { DewarpProfile, Projection } from '@/lib/dewarp/projection'
+import type { ListedProfile } from '@/lib/dewarp/profiles'
 import type {
   AccountMember,
   Ad,
@@ -630,6 +631,66 @@ export function setVideoProjection(
     'PUT',
     `/videos/${id}/projection`,
     { projection },
+    token,
+  )
+}
+
+/**
+ * `GET /dewarp-profiles` — the camera models a projection can name. Public:
+ * the player resolves a camera's projection with it.
+ */
+export async function fetchDewarpProfiles(): Promise<Array<ListedProfile>> {
+  const res = await get<{ profiles?: Array<ListedProfile> }>('/dewarp-profiles')
+  return Array.isArray(res.profiles) ? res.profiles : []
+}
+
+/** `GET /dewarp-profiles/usage` — cameras per profile slug. Admins only. */
+export async function fetchDewarpProfileUsage(
+  token?: string | null,
+): Promise<Record<string, number>> {
+  const res = await meGet<{ usage?: Record<string, number> }>(
+    '/dewarp-profiles/usage',
+    token,
+  )
+  return res.usage ?? {}
+}
+
+/**
+ * `POST /dewarp-profiles` — create (or import) a profile. Admins only.
+ * Throws the API's own message: the invalid field, or that the slug is taken.
+ */
+export function createDewarpProfile(
+  profile: DewarpProfile,
+  token?: string | null,
+): Promise<ListedProfile> {
+  return meWrite<ListedProfile>('POST', '/dewarp-profiles', profile, token)
+}
+
+/** `PUT /dewarp-profiles/{slug}` — replace a profile's numbers. Admins only. */
+export function updateDewarpProfile(
+  profile: DewarpProfile,
+  token?: string | null,
+): Promise<ListedProfile> {
+  return meWrite<ListedProfile>(
+    'PUT',
+    `/dewarp-profiles/${encodeURIComponent(profile.slug)}`,
+    profile,
+    token,
+  )
+}
+
+/**
+ * `DELETE /dewarp-profiles/{slug}` — admins only. Throws the API's message
+ * when cameras still use the profile.
+ */
+export function deleteDewarpProfile(
+  slug: string,
+  token?: string | null,
+): Promise<unknown> {
+  return meWrite<unknown>(
+    'DELETE',
+    `/dewarp-profiles/${encodeURIComponent(slug)}`,
+    undefined,
     token,
   )
 }

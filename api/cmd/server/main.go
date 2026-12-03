@@ -144,6 +144,15 @@ func run() error {
 
 	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore)
 
+	// ── Dewarp profiles ────────────────────────────────────────────
+	// The camera models stills are dewarped with are rows of dewarp_profiles.
+	// Load them before anything fetches a still, then keep them fresh. If the
+	// table cannot be read the built-in profiles stay in effect.
+	if _, err := handler.SyncDewarpProfiles(ctx, db.New(pool)); err != nil {
+		slog.Warn("dewarp profiles: initial load failed, using the built-in profiles", "error", err)
+	}
+	go handler.RunDewarpProfileSync(ctx, db.New(pool), 30*time.Second)
+
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes, plus hourly
 	// retention. Runs on the server's root context, so cancelling it below is

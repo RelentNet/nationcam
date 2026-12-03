@@ -90,6 +90,25 @@ type AudioStation struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+type DewarpProfile struct {
+	Slug        string    `json:"slug"`
+	Label       string    `json:"label"`
+	Sensors     int32     `json:"sensors"`
+	PanelAspect float64   `json:"panel_aspect"`
+	Spacing     float64   `json:"spacing"`
+	Focal       float64   `json:"focal"`
+	K1          float64   `json:"k1"`
+	K2          float64   `json:"k2"`
+	SensorPitch float64   `json:"sensor_pitch"`
+	CenterY     float64   `json:"center_y"`
+	Blend       float64   `json:"blend"`
+	Hfov        float64   `json:"hfov"`
+	Vfov        float64   `json:"vfov"`
+	Vshift      float64   `json:"vshift"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type Event struct {
 	EventID       int32              `json:"event_id"`
 	Title         string             `json:"title"`
