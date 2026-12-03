@@ -35,7 +35,7 @@ import {
  * private ones included (DAN-383). The live player asks for its stream token
  * with the caller's bearer token; the latest still and the archive come from
  * the bearer-authenticated `/private/videos/{id}/…` routes and are shown from
- * object URLs, since an `<img>` cannot send a header. DAN-207's command center
+ * object URLs, since an `<img>` cannot send a header. DAN-207's Overwatch
  * links here.
  *
  * `/dashboard_` (trailing underscore) keeps this route out of the dashboard's

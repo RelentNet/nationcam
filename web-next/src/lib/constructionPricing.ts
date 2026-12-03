@@ -43,7 +43,7 @@ export const plans: Array<Plan> = [
     monthly: 79,
     lead: null,
     features: [
-      'Private live view and command center',
+      'Private live view and Overwatch',
       'Unlimited team users',
       'Site conditions: weather, satellite-detected lightning, NWS alerts',
       'Time-lapse photo every 15 minutes',
@@ -423,7 +423,7 @@ export function howItWorks(c: QuoteConfig): Array<HowStep> {
 
   steps.push({
     title: `Your ${cam} ${plural(n, 'comes', 'come')} online`,
-    text: 'We set up your private account, so you can invite your team to the live view and the command center.',
+    text: 'We set up your private account, so you can invite your team to the live view and Overwatch.',
   })
 
   if (c.acquisition === 'rent') {

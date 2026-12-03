@@ -237,7 +237,7 @@ new-nationcam/                        # Repo root
         ad.go                         # /ads/next, impression + click tracking, admin CRUD
         stream.go                     # CRUD handlers for /streams (Restreamer proxy); createIngestStream shared with /me/videos
         me.go                         # Owner endpoints: GET /me, /me/sublocations, /me/videos, pause/resume (DAN-39)
-        mestatus.go                   # GET /me/videos/status — command center live/offline badges (DAN-207)
+        mestatus.go                   # GET /me/videos/status — Overwatch live/offline badges (DAN-207)
         review.go                     # GET /review, approve/reject for videos and sublocations (DAN-39)
         status.go                     # Owner limits + the status transition tables (the one place they live)
         ownerstore.go                 # ownerStore interface (sqlc queries + Tx) so handler tests run on a fake
@@ -665,7 +665,7 @@ console with a review queue and a users panel. Both routes are `ssr:false`
     no Embed code.
   - **`/dashboard/cameras/$videoId`** (`routes/dashboard_.cameras.$videoId.tsx`,
     `ssr:false`; the trailing underscore keeps it out of `/dashboard`'s
-    layout, DAN-207's command center links to it): finds the camera in `GET
+    layout, DAN-207's Overwatch links to it): finds the camera in `GET
     /me/videos` (a NationCam admin who is not a member falls back to the admin
     list), else "Camera not found" (a restricted viewer opening an unpicked
     camera lands there too). It shows the live `StreamPlayer`, the latest
@@ -710,9 +710,10 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   cameras" → `/dashboard` for every signed-in user, and "Admin" → `/admin`
   only when `isAdmin`. `Navbar.tsx` itself carries no auth-aware links (both
   its desktop and mobile menus render `UserMenu`).
-- **Command center** (DAN-207): `/dashboard/command-center`
-  (`routes/dashboard_.command-center.tsx`, `ssr:false`, underscore pattern as
-  above; linked from a card on `/dashboard` and "Command center" in
+- **Overwatch** (DAN-207; named "command center" until 2026-12, and
+  `/dashboard/command-center` still redirects): `/dashboard/overwatch`
+  (`routes/dashboard_.overwatch.tsx`, `ssr:false`, underscore pattern as
+  above; linked from a card on `/dashboard` and "Overwatch" in
   `UserMenu`). Every camera the caller can view (`GET /me/videos`) in one
   account on one wall. The account picker appears with more than one account;
   with no saved choice the first account that has cameras is shown. Tiles are
