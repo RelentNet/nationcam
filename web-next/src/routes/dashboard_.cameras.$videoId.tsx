@@ -18,6 +18,7 @@ import Button, { buttonClasses } from '@/components/Button'
 import Dropdown from '@/components/Dropdown'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
+import SnapshotStrip from '@/components/SnapshotStrip'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StatusPill, VisibilityPill } from '@/components/owner/ownerUi'
 import {
@@ -35,8 +36,9 @@ import {
  * private ones included (DAN-383). The live player asks for its stream token
  * with the caller's bearer token; the latest still and the archive come from
  * the bearer-authenticated `/private/videos/{id}/…` routes and are shown from
- * object URLs, since an `<img>` cannot send a header. DAN-207's Overwatch
- * links here.
+ * object URLs, since an `<img>` cannot send a header. The archive is the
+ * public camera page's still viewer (`SnapshotStrip`, in its member mode) over
+ * one day at a time. DAN-207's Overwatch links here.
  *
  * `/dashboard_` (trailing underscore) keeps this route out of the dashboard's
  * layout: it is its own page, at `/dashboard/cameras/$videoId`.
@@ -350,15 +352,18 @@ function LiveSection({
 }
 
 /* ════════════════════════════════════════════════
-   Archive — day picker and frames
+   Archive — day picker and the still viewer
    ════════════════════════════════════════════════ */
 
 function Archive({ videoId, title }: { videoId: number; title: string }) {
   const { getToken } = useAuth()
   const [days, setDays] = useState<Array<string> | null>(null)
   const [day, setDay] = useState<string | null>(null)
-  const [frames, setFrames] = useState<Array<Frame>>([])
-  const [loadingFrames, setLoadingFrames] = useState(false)
+  // The frames of `loaded.day`; null while a day's listing is on its way.
+  const [loaded, setLoaded] = useState<{
+    day: string
+    frames: Array<Frame>
+  } | null>(null)
   const [open, setOpen] = useState<Frame | null>(null)
 
   // Days with stills, newest first; the newest one opens by default.
@@ -377,18 +382,14 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
   }, [videoId])
 
   useEffect(() => {
-    if (!day) {
-      setFrames([])
-      return
-    }
+    setLoaded(null)
+    if (!day) return
     const run = { cancelled: false }
-    setLoadingFrames(true)
     ;(async () => {
       const token = await getToken()
       const res = await fetchPrivateFrames(videoId, day, token)
       if (run.cancelled) return
-      setFrames(res.frames)
-      setLoadingFrames(false)
+      setLoaded({ day, frames: res.frames })
     })()
     return () => {
       run.cancelled = true
@@ -400,7 +401,7 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
       <SectionHead
         eyebrow="Archive"
         title="Snapshot archive"
-        body="Stills captured every 15 minutes. Only your team can see them."
+        body="Stills captured every 15 minutes. Scrub or play through a day; only your team can see them."
         className="mb-6"
       />
 
@@ -422,24 +423,24 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
             />
           </div>
 
-          {loadingFrames ? (
+          {!loaded ? (
             <p className="text-subtext0">Loading…</p>
-          ) : frames.length === 0 ? (
+          ) : loaded.frames.length === 0 ? (
             <p className="text-subtext0">
-              No stills were captured on {day && dayLabel(day)}.
+              No stills were captured on {dayLabel(loaded.day)}.
             </p>
           ) : (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
-              {frames.map((frame) => (
-                <FrameTile
-                  key={frame.url}
-                  frame={frame}
-                  title={title}
-                  getToken={getToken}
-                  onOpen={() => setOpen(frame)}
-                />
-              ))}
-            </div>
+            // Keyed by day: a new day starts the viewer again at its last still.
+            <SnapshotStrip
+              key={loaded.day}
+              sublocationName={title}
+              frames={loaded.frames}
+              member={{
+                getToken,
+                dayLabel: dayLabel(loaded.day),
+                onOpen: setOpen,
+              }}
+            />
           )}
         </>
       )}
@@ -456,44 +457,20 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
   )
 }
 
-/** A thumbnail that only fetches (with the bearer) once it nears the viewport:
- *  a day holds up to 96 frames. */
-function FrameTile({
+/** The full-size frame, fetched with the bearer when opened, with Download. */
+function Lightbox({
   frame,
   title,
   getToken,
-  onOpen,
+  onClose,
 }: {
   frame: Frame
   title: string
   getToken: () => Promise<string | null>
-  onOpen: () => void
+  onClose: () => void
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [near, setNear] = useState(false)
+  const full = usePrivateImage(frame.url, getToken)
   const [downloading, setDownloading] = useState(false)
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    if (typeof IntersectionObserver === 'undefined') {
-      setNear(true)
-      return
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setNear(true)
-          io.disconnect()
-        }
-      },
-      { rootMargin: '300px' },
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [])
-
-  const thumb = usePrivateImage(near ? `${frame.url}?w=320` : null, getToken)
 
   const download = async () => {
     setDownloading(true)
@@ -513,63 +490,6 @@ function FrameTile({
       setDownloading(false)
     }
   }
-
-  return (
-    <div
-      ref={ref}
-      className="overflow-hidden rounded-xl border border-border bg-surface0"
-    >
-      <button
-        type="button"
-        onClick={onOpen}
-        className="block w-full"
-        aria-label={`Open ${title} still at ${timeLabel(frame.time)}`}
-      >
-        <div className="aspect-video w-full bg-crust">
-          {thumb.url && (
-            <img
-              src={thumb.url}
-              alt={`${title} still at ${timeLabel(frame.time)}`}
-              className="h-full w-full object-cover"
-            />
-          )}
-        </div>
-      </button>
-      <div className="flex items-center justify-between px-3 py-2">
-        <span className="font-mono text-xs text-text tabular-nums">
-          {timeLabel(frame.time)}
-        </span>
-        <button
-          type="button"
-          onClick={download}
-          disabled={downloading}
-          className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline disabled:opacity-50"
-        >
-          {downloading ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <Download size={12} />
-          )}
-          Download
-        </button>
-      </div>
-    </div>
-  )
-}
-
-/** The full-size frame, fetched with the bearer when opened. */
-function Lightbox({
-  frame,
-  title,
-  getToken,
-  onClose,
-}: {
-  frame: Frame
-  title: string
-  getToken: () => Promise<string | null>
-  onClose: () => void
-}) {
-  const full = usePrivateImage(frame.url, getToken)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -610,9 +530,22 @@ function Lightbox({
             {full.failed ? 'This still could not be loaded.' : 'Loading…'}
           </p>
         )}
-        <p className="mt-2 mb-0 text-center font-mono text-xs text-subtext1">
-          {timeLabel(frame.time)}
-        </p>
+        <div className="mt-2 flex items-center justify-center gap-4 font-mono text-xs text-subtext1">
+          <span className="tabular-nums">{timeLabel(frame.time)}</span>
+          <button
+            type="button"
+            onClick={download}
+            disabled={downloading}
+            className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline disabled:opacity-50"
+          >
+            {downloading ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Download size={12} />
+            )}
+            Download
+          </button>
+        </div>
       </div>
     </div>
   )

@@ -696,9 +696,24 @@ console with a review queue and a users panel. Both routes are `ssr:false`
     /me/videos` (a NationCam admin who is not a member falls back to the admin
     list), else "Camera not found" (a restricted viewer opening an unpicked
     camera lands there too). It shows the live `StreamPlayer`, the latest
-    still with Refresh, and the archive day picker with lazily loaded frame
-    thumbnails, a lightbox and Download. A paused or not-yet-live camera
-    shows a placeholder instead of the player.
+    still with Refresh, and the archive: a day picker over the public camera
+    page's still viewer (`SnapshotStrip` in member mode, below), one day at
+    a time, for every camera the member can view, public ones included.
+    "Full size" on the still opens a lightbox with Download. A paused or
+    not-yet-live camera shows a placeholder instead of the player. There is
+    no thumbnail grid, and no sunrise/sunset marks (the page has no weather
+    for a private location).
+  - **`SnapshotStrip` member mode**: the `member` prop (`getToken`,
+    `dayLabel`, optional `onOpen`) makes the strip load its frames with the
+    bearer instead of as plain `<img>` URLs, and drops the section head and
+    the public archive link (the page supplies its own). Only frames near
+    the scrub position are fetched: the selected one, one behind and six
+    ahead at `?w=640`, and the thumbnails six either side at `?w=320`;
+    other thumbnails are time-labelled placeholders, and the thumbnail row
+    scrolls itself to keep the selected one in view. The preview holds the
+    last loaded frame until the next arrives, so scrubbing and playback
+    never flash empty. Without `member` the strip renders and loads exactly
+    as before (plain `/api/snapshots` URLs, no object URLs).
   - **Bearer-token player**: `StreamPlayer` takes an optional `getToken`;
     when set, every `GET /videos/{id}/stream-token` (mount, 60 s-early
     renewal, fatal-network-error recovery) sends `Authorization: Bearer`, and
@@ -713,7 +728,15 @@ console with a review queue and a users panel. Both routes are `ssr:false`
     with the bearer (`fetchPrivateImage`, `fetchPrivateFrames`,
     `fetchPrivateFrameDays`) and are shown from object URLs
     (`hooks/usePrivateImage.ts`), revoked when the image unmounts, its path
-    changes or the still is refreshed.
+    changes or the still is refreshed. The viewer's many frames go through
+    `hooks/usePrivateImages.ts` over `lib/privateImageCache.ts` (unit
+    tested): it holds at most 64 object URLs, revokes the least recently
+    wanted past that and all of them on unmount (a day change remounts the
+    strip), and never creates one for a frame dropped while still loading.
+    A frame that fails to load is reported (`failed`) and never silently
+    retried: the strip shows "could not be loaded" with a Try again button
+    in place of the previous still, and retries once each time that frame
+    is selected again. Never show the previous still under a new time.
 - **Shared UI**: `components/dashboardUi.tsx` holds every building block
   used by more than one panel — `PanelHeader`, `CreatePanel`, `AboutField`,
   `FormField`/`FormFooter`, `ConfirmDeleteDialog`/`ModalShell`, `ToggleRow`,
