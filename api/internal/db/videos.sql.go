@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -83,7 +84,7 @@ func (q *Queries) DeleteVideo(ctx context.Context, videoID int32) error {
 }
 
 const getPlayableVideoSource = `-- name: GetPlayableVideoSource :one
-SELECT v.src,
+SELECT v.src, v.projection,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -93,8 +94,9 @@ WHERE v.video_id = $1
 `
 
 type GetPlayableVideoSourceRow struct {
-	Src     string `json:"src"`
-	Private bool   `json:"private"`
+	Src        string          `json:"src"`
+	Projection json.RawMessage `json:"projection"`
+	Private    bool            `json:"private"`
 }
 
 // GetPlayableVideoSource backs the HLS proxy, the stream-token endpoint and
@@ -105,12 +107,12 @@ type GetPlayableVideoSourceRow struct {
 func (q *Queries) GetPlayableVideoSource(ctx context.Context, videoID int32) (GetPlayableVideoSourceRow, error) {
 	row := q.db.QueryRow(ctx, getPlayableVideoSource, videoID)
 	var i GetPlayableVideoSourceRow
-	err := row.Scan(&i.Src, &i.Private)
+	err := row.Scan(&i.Src, &i.Projection, &i.Private)
 	return i, err
 }
 
 const getPublicVideoSource = `-- name: GetPublicVideoSource :one
-SELECT v.src
+SELECT v.src, v.projection
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1
@@ -119,21 +121,26 @@ WHERE v.video_id = $1
   AND (v.sublocation_id IS NULL OR (sub.status = 'approved' AND sub.visibility = 'public'))
 `
 
+type GetPublicVideoSourceRow struct {
+	Src        string          `json:"src"`
+	Projection json.RawMessage `json:"projection"`
+}
+
 // GetPublicVideoSource backs the HLS proxy (DAN-241): the stored (raw) src of
 // a camera that is publicly visible — same predicate as GetVideoBySlug — so a
 // pending, inactive, rejected or private camera never streams or posters
 // publicly. Returns no row otherwise.
-func (q *Queries) GetPublicVideoSource(ctx context.Context, videoID int32) (string, error) {
+func (q *Queries) GetPublicVideoSource(ctx context.Context, videoID int32) (GetPublicVideoSourceRow, error) {
 	row := q.db.QueryRow(ctx, getPublicVideoSource, videoID)
-	var src string
-	err := row.Scan(&src)
-	return src, err
+	var i GetPublicVideoSourceRow
+	err := row.Scan(&i.Src, &i.Projection)
+	return i, err
 }
 
 const getVideoByID = `-- name: GetVideoByID :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.owner_id, v.stream_id, v.review_note,
-       v.created_by, v.created_at, v.updated_at,
+       v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -143,23 +150,24 @@ WHERE v.video_id = $1
 `
 
 type GetVideoByIDRow struct {
-	VideoID         int32       `json:"video_id"`
-	Title           string      `json:"title"`
-	Src             string      `json:"src"`
-	Type            string      `json:"type"`
-	Slug            string      `json:"slug"`
-	StateID         int32       `json:"state_id"`
-	SublocationID   *int32      `json:"sublocation_id"`
-	Status          string      `json:"status"`
-	About           string      `json:"about"`
-	OwnerID         string      `json:"owner_id"`
-	StreamID        pgtype.Text `json:"stream_id"`
-	ReviewNote      string      `json:"review_note"`
-	CreatedBy       string      `json:"created_by"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
-	StateName       string      `json:"state_name"`
-	SublocationName string      `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	About           string          `json:"about"`
+	OwnerID         string          `json:"owner_id"`
+	StreamID        pgtype.Text     `json:"stream_id"`
+	ReviewNote      string          `json:"review_note"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 // GetVideoByID backs the admin create/update responses, so it returns any
@@ -183,6 +191,7 @@ func (q *Queries) GetVideoByID(ctx context.Context, videoID int32) (GetVideoByID
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Projection,
 		&i.StateName,
 		&i.SublocationName,
 	)
@@ -191,7 +200,7 @@ func (q *Queries) GetVideoByID(ctx context.Context, videoID int32) (GetVideoByID
 
 const getVideoBySlug = `-- name: GetVideoBySlug :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -213,23 +222,24 @@ type GetVideoBySlugParams struct {
 }
 
 type GetVideoBySlugRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	ViewCount       int64     `json:"view_count"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	StateSlug       string    `json:"state_slug"`
-	SublocationName string    `json:"sublocation_name"`
-	SublocationSlug string    `json:"sublocation_slug"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	ViewCount       int64           `json:"view_count"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	StateSlug       string          `json:"state_slug"`
+	SublocationName string          `json:"sublocation_name"`
+	SublocationSlug string          `json:"sublocation_slug"`
 }
 
 // GetVideoBySlug backs the public per-camera page at
@@ -252,6 +262,7 @@ func (q *Queries) GetVideoBySlug(ctx context.Context, arg GetVideoBySlugParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Projection,
 		&i.StateName,
 		&i.StateSlug,
 		&i.SublocationName,
@@ -292,7 +303,7 @@ func (q *Queries) IsVideoPrivate(ctx context.Context, videoID int32) (bool, erro
 }
 
 const listArchiveSources = `-- name: ListArchiveSources :many
-SELECT v.video_id, v.src
+SELECT v.video_id, v.src, v.projection
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.status = 'active'
@@ -301,8 +312,9 @@ ORDER BY v.video_id
 `
 
 type ListArchiveSourcesRow struct {
-	VideoID int32  `json:"video_id"`
-	Src     string `json:"src"`
+	VideoID    int32           `json:"video_id"`
+	Src        string          `json:"src"`
+	Projection json.RawMessage `json:"projection"`
 }
 
 // ListArchiveSources is the snapshot archive's source list: active cameras
@@ -319,7 +331,7 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 	items := []ListArchiveSourcesRow{}
 	for rows.Next() {
 		var i ListArchiveSourcesRow
-		if err := rows.Scan(&i.VideoID, &i.Src); err != nil {
+		if err := rows.Scan(&i.VideoID, &i.Src, &i.Projection); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -439,7 +451,7 @@ func (q *Queries) ListVideoSources(ctx context.Context) ([]string, error) {
 const listVideos = `-- name: ListVideos :many
 
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -452,20 +464,21 @@ ORDER BY v.title
 `
 
 type ListVideosRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	SublocationName string    `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 // Public visibility (DAN-39): a camera is public when its status is 'active'
@@ -502,6 +515,7 @@ func (q *Queries) ListVideos(ctx context.Context) ([]ListVideosRow, error) {
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 		); err != nil {
@@ -517,7 +531,7 @@ func (q *Queries) ListVideos(ctx context.Context) ([]ListVideosRow, error) {
 
 const listVideosByCreated = `-- name: ListVideosByCreated :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -530,21 +544,22 @@ ORDER BY v.created_at DESC, v.title
 `
 
 type ListVideosByCreatedRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	ViewCount       int64     `json:"view_count"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	SublocationName string    `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	ViewCount       int64           `json:"view_count"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 // ListVideosByCreated backs GET /videos?sort=newest — the "Newest" ranking,
@@ -572,6 +587,7 @@ func (q *Queries) ListVideosByCreated(ctx context.Context) ([]ListVideosByCreate
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 		); err != nil {
@@ -587,7 +603,7 @@ func (q *Queries) ListVideosByCreated(ctx context.Context) ([]ListVideosByCreate
 
 const listVideosByState = `-- name: ListVideosByState :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -601,20 +617,21 @@ ORDER BY v.title
 `
 
 type ListVideosByStateRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	SublocationName string    `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 func (q *Queries) ListVideosByState(ctx context.Context, stateID int32) ([]ListVideosByStateRow, error) {
@@ -639,6 +656,7 @@ func (q *Queries) ListVideosByState(ctx context.Context, stateID int32) ([]ListV
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 		); err != nil {
@@ -654,7 +672,7 @@ func (q *Queries) ListVideosByState(ctx context.Context, stateID int32) ([]ListV
 
 const listVideosBySublocation = `-- name: ListVideosBySublocation :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -668,20 +686,21 @@ ORDER BY v.title
 `
 
 type ListVideosBySublocationRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	SublocationName string    `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 func (q *Queries) ListVideosBySublocation(ctx context.Context, sublocationID *int32) ([]ListVideosBySublocationRow, error) {
@@ -706,6 +725,7 @@ func (q *Queries) ListVideosBySublocation(ctx context.Context, sublocationID *in
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 		); err != nil {
@@ -721,7 +741,7 @@ func (q *Queries) ListVideosBySublocation(ctx context.Context, sublocationID *in
 
 const listVideosByViews = `-- name: ListVideosByViews :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name
 FROM videos v
@@ -734,21 +754,22 @@ ORDER BY v.view_count DESC, v.title
 `
 
 type ListVideosByViewsRow struct {
-	VideoID         int32     `json:"video_id"`
-	Title           string    `json:"title"`
-	Src             string    `json:"src"`
-	Type            string    `json:"type"`
-	Slug            string    `json:"slug"`
-	StateID         int32     `json:"state_id"`
-	SublocationID   *int32    `json:"sublocation_id"`
-	Status          string    `json:"status"`
-	ViewCount       int64     `json:"view_count"`
-	About           string    `json:"about"`
-	CreatedBy       string    `json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	StateName       string    `json:"state_name"`
-	SublocationName string    `json:"sublocation_name"`
+	VideoID         int32           `json:"video_id"`
+	Title           string          `json:"title"`
+	Src             string          `json:"src"`
+	Type            string          `json:"type"`
+	Slug            string          `json:"slug"`
+	StateID         int32           `json:"state_id"`
+	SublocationID   *int32          `json:"sublocation_id"`
+	Status          string          `json:"status"`
+	ViewCount       int64           `json:"view_count"`
+	About           string          `json:"about"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	Projection      json.RawMessage `json:"projection"`
+	StateName       string          `json:"state_name"`
+	SublocationName string          `json:"sublocation_name"`
 }
 
 // ListVideosByViews backs GET /videos?sort=views — the "Most watched" ranking,
@@ -776,6 +797,7 @@ func (q *Queries) ListVideosByViews(ctx context.Context) ([]ListVideosByViewsRow
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 		); err != nil {
@@ -792,7 +814,7 @@ func (q *Queries) ListVideosByViews(ctx context.Context) ([]ListVideosByViewsRow
 const listVideosPaginated = `-- name: ListVideosPaginated :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.owner_id, v.stream_id, v.review_note,
-       v.created_by, v.created_at, v.updated_at,
+       v.created_by, v.created_at, v.updated_at, v.projection,
        s.name AS state_name,
        COALESCE(sub.name, '') AS sublocation_name,
        v.visibility,
@@ -811,26 +833,27 @@ type ListVideosPaginatedParams struct {
 }
 
 type ListVideosPaginatedRow struct {
-	VideoID               int32       `json:"video_id"`
-	Title                 string      `json:"title"`
-	Src                   string      `json:"src"`
-	Type                  string      `json:"type"`
-	Slug                  string      `json:"slug"`
-	StateID               int32       `json:"state_id"`
-	SublocationID         *int32      `json:"sublocation_id"`
-	Status                string      `json:"status"`
-	About                 string      `json:"about"`
-	OwnerID               string      `json:"owner_id"`
-	StreamID              pgtype.Text `json:"stream_id"`
-	ReviewNote            string      `json:"review_note"`
-	CreatedBy             string      `json:"created_by"`
-	CreatedAt             time.Time   `json:"created_at"`
-	UpdatedAt             time.Time   `json:"updated_at"`
-	StateName             string      `json:"state_name"`
-	SublocationName       string      `json:"sublocation_name"`
-	Visibility            string      `json:"visibility"`
-	SublocationVisibility string      `json:"sublocation_visibility"`
-	TotalCount            int32       `json:"total_count"`
+	VideoID               int32           `json:"video_id"`
+	Title                 string          `json:"title"`
+	Src                   string          `json:"src"`
+	Type                  string          `json:"type"`
+	Slug                  string          `json:"slug"`
+	StateID               int32           `json:"state_id"`
+	SublocationID         *int32          `json:"sublocation_id"`
+	Status                string          `json:"status"`
+	About                 string          `json:"about"`
+	OwnerID               string          `json:"owner_id"`
+	StreamID              pgtype.Text     `json:"stream_id"`
+	ReviewNote            string          `json:"review_note"`
+	CreatedBy             string          `json:"created_by"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
+	Projection            json.RawMessage `json:"projection"`
+	StateName             string          `json:"state_name"`
+	SublocationName       string          `json:"sublocation_name"`
+	Visibility            string          `json:"visibility"`
+	SublocationVisibility string          `json:"sublocation_visibility"`
+	TotalCount            int32           `json:"total_count"`
 }
 
 // ListVideosPaginated backs the admin dashboard, so it deliberately returns
@@ -864,6 +887,7 @@ func (q *Queries) ListVideosPaginated(ctx context.Context, arg ListVideosPaginat
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.SublocationName,
 			&i.Visibility,
@@ -878,6 +902,25 @@ func (q *Queries) ListVideosPaginated(ctx context.Context, arg ListVideosPaginat
 		return nil, err
 	}
 	return items, nil
+}
+
+const setVideoProjection = `-- name: SetVideoProjection :execrows
+UPDATE videos SET projection = $2 WHERE video_id = $1
+`
+
+type SetVideoProjectionParams struct {
+	VideoID    int32           `json:"video_id"`
+	Projection json.RawMessage `json:"projection"`
+}
+
+// SetVideoProjection is the NationCam-admin dewarp switch for a camera
+// (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
+func (q *Queries) SetVideoProjection(ctx context.Context, arg SetVideoProjectionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setVideoProjection, arg.VideoID, arg.Projection)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setVideoVisibility = `-- name: SetVideoVisibility :execrows

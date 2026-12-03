@@ -300,6 +300,7 @@ function VideoReviewRow({
               controls
               fluid
               getToken={getToken}
+              projection={v.projection}
             />
           </div>
         </div>

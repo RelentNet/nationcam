@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,21 +20,23 @@ type fakeHLSStore struct {
 	private map[int32]string   // live private cameras (DAN-205)
 	members map[int32][]string // camera -> users who can view it (account admins)
 	hosts   []string
+	// projections is videos.projection per camera (DAN-567); absent = NULL.
+	projections map[int32]json.RawMessage
 }
 
-func (f fakeHLSStore) PublicVideoSource(_ context.Context, id int32) (string, error) {
+func (f fakeHLSStore) PublicVideoSource(_ context.Context, id int32) (db.GetPublicVideoSourceRow, error) {
 	if s, ok := f.srcs[id]; ok {
-		return s, nil
+		return db.GetPublicVideoSourceRow{Src: s, Projection: f.projections[id]}, nil
 	}
-	return "", pgx.ErrNoRows
+	return db.GetPublicVideoSourceRow{}, pgx.ErrNoRows
 }
 
 func (f fakeHLSStore) PlayableVideoSource(_ context.Context, id int32) (db.GetPlayableVideoSourceRow, error) {
 	if s, ok := f.srcs[id]; ok {
-		return db.GetPlayableVideoSourceRow{Src: s}, nil
+		return db.GetPlayableVideoSourceRow{Src: s, Projection: f.projections[id]}, nil
 	}
 	if s, ok := f.private[id]; ok {
-		return db.GetPlayableVideoSourceRow{Src: s, Private: true}, nil
+		return db.GetPlayableVideoSourceRow{Src: s, Private: true, Projection: f.projections[id]}, nil
 	}
 	return db.GetPlayableVideoSourceRow{}, pgx.ErrNoRows
 }

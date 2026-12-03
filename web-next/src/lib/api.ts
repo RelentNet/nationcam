@@ -1,3 +1,4 @@
+import type { Projection } from '@/lib/dewarp/projection'
 import type {
   AccountMember,
   Ad,
@@ -611,6 +612,24 @@ export function setVideoVisibility(
     'PUT',
     `/videos/${id}/visibility`,
     { visibility },
+    token,
+  )
+}
+
+/**
+ * `PUT /videos/{id}/projection` — set or clear (null) a camera's dewarp
+ * setting. NationCam admins only (DAN-567). Throws the API's own message,
+ * e.g. an out-of-range tilt.
+ */
+export function setVideoProjection(
+  id: number,
+  projection: Projection | null,
+  token?: string | null,
+): Promise<unknown> {
+  return meWrite<unknown>(
+    'PUT',
+    `/videos/${id}/projection`,
+    { projection },
     token,
   )
 }

@@ -32,6 +32,7 @@ import {
 } from '@/lib/api'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import EmbedSnippet from '@/components/EmbedSnippet'
+import ProjectionEditor from '@/components/admin/ProjectionEditor'
 
 /* ════════════════════════════════════════════════
    Cameras Panel — moved from routes/dashboard.tsx
@@ -386,6 +387,7 @@ export default function CamerasPanel({
             setEditing(null)
             onSuccess()
           }}
+          onProjectionSaved={onSuccess}
           onClose={() => setEditing(null)}
         />
       )}
@@ -446,6 +448,14 @@ function VideoRow({
             <span className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0">
               {typeLabel}
             </span>
+            {video.projection && (
+              <span
+                className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
+                title={`Dewarp profile: ${video.projection.profile}`}
+              >
+                Dewarp
+              </span>
+            )}
           </div>
         </div>
 
@@ -509,6 +519,7 @@ function EditVideoModal({
   sublocations,
   getToken,
   onSuccess,
+  onProjectionSaved,
   onClose,
 }: {
   video: Video
@@ -516,6 +527,8 @@ function EditVideoModal({
   sublocations: Array<Sublocation>
   getToken: () => Promise<string | null>
   onSuccess: () => void
+  /** The dewarp setting saved; the list reloads but the dialog stays open. */
+  onProjectionSaved: () => void
   onClose: () => void
 }) {
   const [title, setTitle] = useState(video.title)
@@ -619,6 +632,11 @@ function EditVideoModal({
         <AboutField value={about} onChange={setAbout} />
         <FormFooter msg={msg} submitting={submitting} label="Save Changes" />
       </form>
+      <ProjectionEditor
+        video={video}
+        getToken={getToken}
+        onSaved={onProjectionSaved}
+      />
     </ModalShell>
   )
 }

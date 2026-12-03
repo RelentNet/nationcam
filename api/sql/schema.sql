@@ -217,6 +217,11 @@ ALTER TABLE sublocations DROP CONSTRAINT IF EXISTS sublocations_visibility_check
 ALTER TABLE sublocations ADD CONSTRAINT sublocations_visibility_check
   CHECK (visibility IN ('public', 'private'));
 
+-- Camera projection (DAN-567): how a multi-sensor camera's frame is dewarped,
+-- e.g. {"profile":"axis-p3807-pve","tilt":-45}. NULL = no dewarp (every
+-- existing row). The shape is validated by internal/dewarp, not by Postgres.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS projection JSONB;
+
 -- ────────────────────────────────────────────────
 -- Indexes
 -- ────────────────────────────────────────────────

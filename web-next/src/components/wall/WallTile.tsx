@@ -228,6 +228,7 @@ export default function WallTile({
           videoId={camera.video_id}
           poster={stillUrl ?? undefined}
           getToken={getToken}
+          projection={camera.projection}
           className="absolute inset-0 h-full w-full rounded-none"
         />
       )}

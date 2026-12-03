@@ -40,7 +40,7 @@ func TestArchiveCapturePipeline(t *testing.T) {
 	defer upstream.Close()
 
 	client := NewSnapshotClient()
-	if _, err := SnapshotForSource(context.Background(), client, "https://example.com/live/x.m3u8"); !errors.Is(err, archive.ErrSkip) {
+	if _, err := SnapshotForSource(context.Background(), client, "https://example.com/live/x.m3u8", nil); !errors.Is(err, archive.ErrSkip) {
 		t.Errorf("non-memfs source err = %v, want ErrSkip", err)
 	}
 
@@ -54,8 +54,8 @@ func TestArchiveCapturePipeline(t *testing.T) {
 				{VideoID: 3, Src: "https://example.com/plain.mp4"},      // skipped
 			}, nil
 		},
-		Capture: func(ctx context.Context, src string) ([]byte, error) {
-			return SnapshotForSource(ctx, client, src)
+		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
+			return SnapshotForSource(ctx, client, s.Src, s.Projection)
 		},
 	}
 	// Two ticks 15 minutes apart, 2026-09-25 17:00/17:15 UTC = 12:00/12:15 CDT.

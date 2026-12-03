@@ -213,6 +213,7 @@ function HomeHero({
                   autoplay
                   muted
                   live={featured.status === 'active'}
+                  projection={featured.projection}
                   fluid
                   audioChannels
                 />

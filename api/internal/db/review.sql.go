@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -96,7 +97,7 @@ func (q *Queries) ListPendingSublocations(ctx context.Context) ([]ListPendingSub
 const listPendingVideos = `-- name: ListPendingVideos :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.state_id, v.sublocation_id,
        v.status, v.owner_id, v.account_id, v.stream_id, v.review_note, v.about,
-       v.created_at, v.updated_at,
+       v.created_at, v.updated_at, v.projection,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug,
@@ -111,28 +112,29 @@ ORDER BY v.created_at
 `
 
 type ListPendingVideosRow struct {
-	VideoID               int32       `json:"video_id"`
-	Title                 string      `json:"title"`
-	Slug                  string      `json:"slug"`
-	Src                   string      `json:"src"`
-	Type                  string      `json:"type"`
-	StateID               int32       `json:"state_id"`
-	SublocationID         *int32      `json:"sublocation_id"`
-	Status                string      `json:"status"`
-	OwnerID               string      `json:"owner_id"`
-	AccountID             *int32      `json:"account_id"`
-	StreamID              pgtype.Text `json:"stream_id"`
-	ReviewNote            string      `json:"review_note"`
-	About                 string      `json:"about"`
-	CreatedAt             time.Time   `json:"created_at"`
-	UpdatedAt             time.Time   `json:"updated_at"`
-	StateName             string      `json:"state_name"`
-	StateSlug             string      `json:"state_slug"`
-	SublocationName       string      `json:"sublocation_name"`
-	SublocationSlug       string      `json:"sublocation_slug"`
-	SublocationStatus     string      `json:"sublocation_status"`
-	Visibility            string      `json:"visibility"`
-	SublocationVisibility string      `json:"sublocation_visibility"`
+	VideoID               int32           `json:"video_id"`
+	Title                 string          `json:"title"`
+	Slug                  string          `json:"slug"`
+	Src                   string          `json:"src"`
+	Type                  string          `json:"type"`
+	StateID               int32           `json:"state_id"`
+	SublocationID         *int32          `json:"sublocation_id"`
+	Status                string          `json:"status"`
+	OwnerID               string          `json:"owner_id"`
+	AccountID             *int32          `json:"account_id"`
+	StreamID              pgtype.Text     `json:"stream_id"`
+	ReviewNote            string          `json:"review_note"`
+	About                 string          `json:"about"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
+	Projection            json.RawMessage `json:"projection"`
+	StateName             string          `json:"state_name"`
+	StateSlug             string          `json:"state_slug"`
+	SublocationName       string          `json:"sublocation_name"`
+	SublocationSlug       string          `json:"sublocation_slug"`
+	SublocationStatus     string          `json:"sublocation_status"`
+	Visibility            string          `json:"visibility"`
+	SublocationVisibility string          `json:"sublocation_visibility"`
 }
 
 func (q *Queries) ListPendingVideos(ctx context.Context) ([]ListPendingVideosRow, error) {
@@ -160,6 +162,7 @@ func (q *Queries) ListPendingVideos(ctx context.Context) ([]ListPendingVideosRow
 			&i.About,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Projection,
 			&i.StateName,
 			&i.StateSlug,
 			&i.SublocationName,

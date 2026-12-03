@@ -333,6 +333,7 @@ function EmbedPage() {
             controls
             live={isLive}
             poster={poster}
+            projection={camera.projection}
             className="h-[150px] rounded-lg"
           />
         ) : (

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -132,7 +134,7 @@ func privateSnapshot(store privateStore, c *cache.Cache, client *http.Client) ht
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 				return
 			}
-			b, err := SnapshotForSource(ctx, client, src.Src)
+			b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
 			if err != nil {
 				slog.Warn("private snapshot fetch failed", "video_id", id, "error", err)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
@@ -337,6 +339,64 @@ func SetSublocationVisibility(store visibilityStore, c *cache.Cache) http.Handle
 		}
 		invalidateCatalog(r.Context(), c)
 		writeJSON(w, http.StatusOK, map[string]any{"sublocation_id": id, "visibility": vis})
+	}
+}
+
+// ── Admin projection switch (DAN-567) ─────────────────────────────
+
+// projectionStore is the one query the projection switch needs; *db.Queries
+// satisfies it.
+type projectionStore interface {
+	SetVideoProjection(ctx context.Context, arg db.SetVideoProjectionParams) (int64, error)
+}
+
+// projectionRequest keeps the raw value so a missing key (nil) and an
+// explicit null ("null") can be told apart.
+type projectionRequest struct {
+	Projection json.RawMessage `json:"projection"`
+}
+
+// SetVideoProjection handles PUT /videos/{id}/projection — { projection:
+// {profile, ...tuning} | null }, NationCam admin only. The object is validated
+// by dewarp.Parse and stored in its canonical form; null clears it (no
+// dewarp). Flushes the catalog caches, which hold both the lists that carry
+// the projection and every cached still of the camera.
+func SetVideoProjection(store projectionStore, c *cache.Cache) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 32)
+		if err != nil || id <= 0 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
+			return
+		}
+		var req projectionRequest
+		if err := readJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		if req.Projection == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "projection is required (an object, or null to clear)"})
+			return
+		}
+		p, err := dewarp.Parse(req.Projection)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var stored json.RawMessage // nil = SQL NULL
+		if p != nil {
+			stored = p.Canonical()
+		}
+		n, err := store.SetVideoProjection(r.Context(), db.SetVideoProjectionParams{VideoID: int32(id), Projection: stored})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if n == 0 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
+			return
+		}
+		invalidateCatalog(r.Context(), c)
+		writeJSON(w, http.StatusOK, map[string]any{"video_id": id, "projection": stored})
 	}
 }
 

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Frame, OwnerVideoStatus, Visibility } from '@/lib/types'
+import type { Projection } from '@/lib/dewarp/projection'
 import { isPrivateCamera } from '@/lib/types'
 import { useAuth } from '@/hooks/useAuth'
 import { usePrivateImage } from '@/hooks/usePrivateImage'
@@ -56,6 +57,7 @@ interface WatchCamera {
   sublocation_name: string
   visibility?: Visibility
   sublocation_visibility?: Visibility | ''
+  projection?: Projection | null
 }
 
 /** "2026-09-26" → "Sat, Sep 26" (UTC so the calendar date never shifts). */
@@ -279,6 +281,7 @@ function LiveSection({
             poster={still.url ?? undefined}
             getToken={getToken}
             className="shadow-xl"
+            projection={camera.projection}
           />
         ) : (
           <div className="stream-player aspect-video shadow-xl">

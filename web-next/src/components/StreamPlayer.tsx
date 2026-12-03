@@ -10,9 +10,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type HlsType from 'hls.js'
 import type { StreamToken } from '@/lib/api'
+import type { DewarpRenderer } from '@/lib/dewarp/renderer'
+import type { Projection } from '@/lib/dewarp/projection'
+import { createDewarpRenderer } from '@/lib/dewarp/renderer'
+import { resolveProjection } from '@/lib/dewarp/projection'
+import { viewFor } from '@/lib/dewarp/mapping'
 import LiveBadge from '@/components/LiveBadge'
 import { fetchStreamToken, hlsProxyVideoId } from '@/lib/api'
 
@@ -49,7 +54,20 @@ interface StreamPlayerProps {
    * header, exactly as before.
    */
   getToken?: () => Promise<string | null>
+  /**
+   * The camera's projection (DAN-567). When set to a known profile, the
+   * picture is drawn through the dewarp shader onto a canvas instead of
+   * showing the `<video>` directly. Null/undefined, an unknown profile, or a
+   * browser without WebGL all show the plain video exactly as before.
+   */
+  projection?: Projection | null
 }
+
+/**
+ * Development only: a projection in this localStorage key overrides the
+ * prop, so a profile can be tried against any stream before the API has one.
+ */
+const DEV_PROJECTION_KEY = 'nationcam.dewarp.preview'
 
 interface AudioStation {
   name: string
@@ -107,6 +125,7 @@ export default function StreamPlayer({
   videoId,
   poster,
   getToken,
+  projection,
 }: StreamPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -160,6 +179,33 @@ export default function StreamPlayer({
 
   const resolvedType = type ?? detectType(src)
   const isHls = resolvedType === 'application/x-mpegURL'
+
+  // ── Dewarp (DAN-567) ──
+  // The projection is keyed by its JSON so a new object with the same
+  // contents (every parent render) never rebuilds the renderer.
+  const [devProjection, setDevProjection] = useState<Projection | null>(null)
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    try {
+      const raw = window.localStorage.getItem(DEV_PROJECTION_KEY)
+      if (raw) setDevProjection(JSON.parse(raw) as Projection)
+    } catch {
+      /* no override */
+    }
+  }, [])
+  const projectionKey = JSON.stringify(devProjection ?? projection ?? null)
+  const dewarp = useMemo(
+    () => resolveProjection(JSON.parse(projectionKey) as Projection | null),
+    [projectionKey],
+  )
+  // WebGL missing, context lost, or the frame could not be read: show the
+  // plain video for the rest of this camera's session, with no error.
+  const [dewarpFailed, setDewarpFailed] = useState(false)
+  // The canvas fades in on its first drawn frame, not on MANIFEST_PARSED.
+  const [dewarpDrawn, setDewarpDrawn] = useState(false)
+  const dewarpOn = dewarp !== null && !dewarpFailed
+  const dewarpHostRef = useRef<HTMLDivElement>(null)
+  const rendererRef = useRef<DewarpRenderer | null>(null)
 
   /** Tear down any active HLS instance + timeout. */
   const cleanup = useCallback(() => {
@@ -281,74 +327,77 @@ export default function StreamPlayer({
               if (!token) throw new Error('no stream token')
             })
 
-      Promise.all([import('hls.js'), ready]).then(([{ default: Hls }]) => {
-        if (cancelled) return
+      Promise.all([import('hls.js'), ready]).then(
+        ([{ default: Hls }]) => {
+          if (cancelled) return
 
-        if (Hls.isSupported()) {
-          const hls = new Hls({
-            enableWorker: true,
-            lowLatencyMode: true,
-            xhrSetup:
-              proxyVideoId === null
-                ? undefined
-                : (xhr, url) => {
-                    // Headers can only be set on an opened request; hls.js
-                    // opens it itself afterwards when we have not.
-                    if (!xhr.readyState) xhr.open('GET', url, true)
-                    if (token) xhr.setRequestHeader(token.header, token.token)
-                  },
-          })
-          hls.loadSource(proxyVideoId === null ? proxyHlsUrl(src) : src)
-          hls.attachMedia(video)
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            markReady()
-            if (autoplay) {
-              video.play().catch(() => {
-                /* browser may block autoplay */
-              })
-            }
-          })
-          hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal) {
-              retriesRef.current++
-              console.warn(
-                `[StreamPlayer] fatal HLS error (${retriesRef.current}/${MAX_RETRIES})`,
-                data.type,
-                data.details,
-              )
-              if (retriesRef.current >= MAX_RETRIES) {
-                markError()
-                return
-              }
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                // A 403 here is most likely an expired token (a laptop that
-                // slept through the renewal): fetch a fresh one first.
-                void renewToken().then(() => {
-                  if (!cancelled) hls.startLoad()
+          if (Hls.isSupported()) {
+            const hls = new Hls({
+              enableWorker: true,
+              lowLatencyMode: true,
+              xhrSetup:
+                proxyVideoId === null
+                  ? undefined
+                  : (xhr, url) => {
+                      // Headers can only be set on an opened request; hls.js
+                      // opens it itself afterwards when we have not.
+                      if (!xhr.readyState) xhr.open('GET', url, true)
+                      if (token) xhr.setRequestHeader(token.header, token.token)
+                    },
+            })
+            hls.loadSource(proxyVideoId === null ? proxyHlsUrl(src) : src)
+            hls.attachMedia(video)
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              markReady()
+              if (autoplay) {
+                video.play().catch(() => {
+                  /* browser may block autoplay */
                 })
-              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                hls.recoverMediaError()
-              } else {
-                markError()
               }
-            }
-          })
-          hlsRef.current = hls
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          // Safari native HLS (no MSE/MMS) cannot attach a header, so it
-          // plays a signed manifest URL whose segment URIs the proxy signs.
-          video.src =
-            proxyVideoId === null || !token
-              ? proxyHlsUrl(src)
-              : token.signed_manifest_url
-          video.addEventListener('loadedmetadata', markReady)
-          video.addEventListener('error', markError)
-        } else {
-          markError()
-        }
-      }, () => {
-        if (!cancelled) markError()
-      })
+            })
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+              if (data.fatal) {
+                retriesRef.current++
+                console.warn(
+                  `[StreamPlayer] fatal HLS error (${retriesRef.current}/${MAX_RETRIES})`,
+                  data.type,
+                  data.details,
+                )
+                if (retriesRef.current >= MAX_RETRIES) {
+                  markError()
+                  return
+                }
+                if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                  // A 403 here is most likely an expired token (a laptop that
+                  // slept through the renewal): fetch a fresh one first.
+                  void renewToken().then(() => {
+                    if (!cancelled) hls.startLoad()
+                  })
+                } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                  hls.recoverMediaError()
+                } else {
+                  markError()
+                }
+              }
+            })
+            hlsRef.current = hls
+          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            // Safari native HLS (no MSE/MMS) cannot attach a header, so it
+            // plays a signed manifest URL whose segment URIs the proxy signs.
+            video.src =
+              proxyVideoId === null || !token
+                ? proxyHlsUrl(src)
+                : token.signed_manifest_url
+            video.addEventListener('loadedmetadata', markReady)
+            video.addEventListener('error', markError)
+          } else {
+            markError()
+          }
+        },
+        () => {
+          if (!cancelled) markError()
+        },
+      )
 
       return () => {
         cancelled = true
@@ -372,6 +421,75 @@ export default function StreamPlayer({
       }
     }
   }, [src, isHls, autoplay, cleanup, retryCounter])
+
+  // A new camera or projection gets a fresh attempt at the dewarp.
+  useEffect(() => {
+    setDewarpFailed(false)
+  }, [src, projectionKey])
+
+  // ── Dewarp renderer lifecycle ──
+  // The canvas is created here rather than in JSX: a WebGL context cannot be
+  // re-created on a canvas that has released one, and this effect may run
+  // more than once for the same DOM node.
+  useEffect(() => {
+    const video = videoRef.current
+    const host = dewarpHostRef.current
+    const box = containerRef.current
+    if (!dewarp || dewarpFailed || !video || !host || !box) return
+    setDewarpDrawn(false)
+    const canvas = document.createElement('canvas')
+    host.appendChild(canvas)
+    const renderer = createDewarpRenderer(canvas, video, dewarp, {
+      onFirstFrame: () => setDewarpDrawn(true),
+      onFail: () => setDewarpFailed(true),
+    })
+    if (!renderer) {
+      canvas.remove()
+      setDewarpFailed(true)
+      return
+    }
+    rendererRef.current = renderer
+    const layout = () => {
+      renderer.resize(box.clientWidth, box.clientHeight)
+      renderer.setView(
+        viewFor(
+          dewarp,
+          box.clientWidth,
+          box.clientHeight,
+          document.fullscreenElement === box ? 'contain' : 'cover',
+          xformRef.current,
+        ),
+      )
+    }
+    layout()
+    const ro =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(layout)
+    ro?.observe(box)
+    document.addEventListener('fullscreenchange', layout)
+    return () => {
+      ro?.disconnect()
+      document.removeEventListener('fullscreenchange', layout)
+      rendererRef.current = null
+      renderer.destroy()
+      canvas.remove()
+    }
+  }, [dewarp, dewarpFailed])
+
+  // Zoom and pan are applied inside the shader, so a zoomed view reads the
+  // full-resolution frame instead of enlarging a finished canvas.
+  useEffect(() => {
+    const box = containerRef.current
+    if (!dewarp || !box) return
+    rendererRef.current?.setView(
+      viewFor(
+        dewarp,
+        box.clientWidth,
+        box.clientHeight,
+        isFullscreen ? 'contain' : 'cover',
+        xform,
+      ),
+    )
+  }, [dewarp, xform, isFullscreen])
 
   // ── Sync playing state ──
   useEffect(() => {
@@ -511,9 +629,10 @@ export default function StreamPlayer({
   }, [clampPan])
 
   // Pointer-based pan (single pointer, zoom > 1) and pinch-zoom (two
-  // pointers) on the video itself, so the controls bar keeps its own clicks.
+  // pointers) on the video itself (or the dewarp canvas standing in for it),
+  // so the controls bar keeps its own clicks.
   const onVideoPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLVideoElement>) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const pts = [...pointersRef.current.values()]
       if (pts.length === 2) {
@@ -536,7 +655,7 @@ export default function StreamPlayer({
   )
 
   const onVideoPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLVideoElement>) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       if (!pointersRef.current.has(e.pointerId)) return
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const pts = [...pointersRef.current.values()]
@@ -569,14 +688,11 @@ export default function StreamPlayer({
     [clampPan],
   )
 
-  const onVideoPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLVideoElement>) => {
-      pointersRef.current.delete(e.pointerId)
-      if (pointersRef.current.size < 2) pinchRef.current = null
-      if (pointersRef.current.size === 0) dragRef.current = null
-    },
-    [],
-  )
+  const onVideoPointerUp = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    pointersRef.current.delete(e.pointerId)
+    if (pointersRef.current.size < 2) pinchRef.current = null
+    if (pointersRef.current.size === 0) dragRef.current = null
+  }, [])
 
   // ── Audio channels: fetch station list (client-only) ──
   // Empty list (unset/unreachable AzuraCast) → no picker renders.
@@ -661,6 +777,11 @@ export default function StreamPlayer({
     }
   }, [channel, stations])
 
+  const zoomClass =
+    xform.zoom > 1
+      ? 'touch-none cursor-grab active:cursor-grabbing'
+      : 'touch-pan-y'
+
   return (
     <div
       ref={containerRef}
@@ -678,12 +799,35 @@ export default function StreamPlayer({
         // reaches the player instead of zooming the whole page.
         // Size and object-fit live in styles.css (`.stream-player video`) so the
         // fullscreen override is a plain cascade, not a fight with utilities.
-        className={`${isReady ? 'stream-ready' : ''} ${xform.zoom > 1 ? 'touch-none cursor-grab active:cursor-grabbing' : 'touch-pan-y'}`}
-        style={{
-          transform: `translate(${xform.panX}px, ${xform.panY}px) scale(${xform.zoom})`,
-          transformOrigin: 'center center',
-        }}
+        // While the dewarp canvas is showing, the video stays in place as the
+        // decoder (never `stream-ready`, so it stays transparent) and the
+        // canvas above it takes the pointer events and the zoom.
+        className={
+          dewarpOn
+            ? 'pointer-events-none'
+            : `${isReady ? 'stream-ready' : ''} ${zoomClass}`
+        }
+        style={
+          dewarpOn
+            ? undefined
+            : {
+                transform: `translate(${xform.panX}px, ${xform.panY}px) scale(${xform.zoom})`,
+                transformOrigin: 'center center',
+              }
+        }
       />
+
+      {/* Dewarped picture (DAN-567): the renderer's canvas is mounted in here. */}
+      {dewarpOn && (
+        <div
+          ref={dewarpHostRef}
+          onPointerDown={onVideoPointerDown}
+          onPointerMove={onVideoPointerMove}
+          onPointerUp={onVideoPointerUp}
+          onPointerCancel={onVideoPointerUp}
+          className={`stream-dewarp ${isReady && dewarpDrawn ? 'stream-ready' : ''} ${zoomClass}`}
+        />
+      )}
 
       {/* Hidden radio audio — replaces native audio when a station is picked. */}
       <audio ref={audioRef} className="hidden" />

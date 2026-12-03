@@ -61,8 +61,9 @@ var hlsSegmentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.(m3u8|ts|m
 // fake.
 type hlsStore interface {
 	// PublicVideoSource returns the stored src of a publicly visible camera
-	// (never a private one), or pgx.ErrNoRows. Backs the public poster.
-	PublicVideoSource(ctx context.Context, videoID int32) (string, error)
+	// (never a private one) and its projection (DAN-567), or pgx.ErrNoRows.
+	// Backs the public poster.
+	PublicVideoSource(ctx context.Context, videoID int32) (db.GetPublicVideoSourceRow, error)
 	// PlayableVideoSource returns the stored src of a live camera whatever
 	// its visibility, and whether it is private (DAN-205), or pgx.ErrNoRows.
 	// Backs the proxy, the stream token and the private routes, which gate a
@@ -77,7 +78,7 @@ type hlsStore interface {
 
 type pgHLSStore struct{ pool *pgxpool.Pool }
 
-func (s pgHLSStore) PublicVideoSource(ctx context.Context, id int32) (string, error) {
+func (s pgHLSStore) PublicVideoSource(ctx context.Context, id int32) (db.GetPublicVideoSourceRow, error) {
 	return db.New(s.pool).GetPublicVideoSource(ctx, id)
 }
 
@@ -418,11 +419,11 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 		}
 		if img == "" {
 			src, err := store.PublicVideoSource(ctx, int32(id))
-			if err != nil || !memfsHLS.MatchString(src) {
+			if err != nil || !memfsHLS.MatchString(src.Src) {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 				return
 			}
-			b, err := SnapshotForSource(ctx, client, src)
+			b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
 			if err != nil {
 				slog.Warn("poster fetch failed", "video_id", id, "error", err)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
