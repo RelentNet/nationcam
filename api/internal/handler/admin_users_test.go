@@ -320,19 +320,30 @@ func TestAdminUsersStatsWithLogtoUser(t *testing.T) {
 	srv := newFakeLogtoServer(t)
 	c := newTestCache(t)
 	la := logtoadmin.NewClient(srv.URL, "app-id", "app-secret")
-	h := buildAdminTestRouter(la, c, "") // empty ops key: only a signed-in Logto user passes
+	h := buildAdminTestRouter(la, c, "") // empty ops key: only an admin sign-in passes
 
 	// No credentials at all still fails even with an empty ops key.
 	if rec := doGet(t, h, "/admin/users/stats", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no creds, empty ops key: status = %d, want 401", rec.Code)
 	}
 
-	// A signed-in Logto user (UserIDKey set in context, as Authenticate would
-	// do after validating a JWT) passes.
-	req := httptest.NewRequest(http.MethodGet, "/admin/users/stats", nil)
-	req = req.WithContext(context.WithValue(req.Context(), mw.UserIDKey, "logto-user-id"))
+	// A signed-in user without the admin permission (a customer account) is
+	// refused: being signed in is not enough to read the user directory.
+	signedIn := func(scopes string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/admin/users/stats", nil)
+		ctx := context.WithValue(req.Context(), mw.UserIDKey, "logto-user-id")
+		return req.WithContext(mw.WithScopes(ctx, scopes))
+	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, signedIn("openid profile"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin sign-in: status = %d, want 403", rec.Code)
+	}
+
+	// An admin sign-in (UserIDKey and the admin scope set in context, as
+	// Authenticate would do after validating a JWT) passes.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, signedIn("openid admin"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}

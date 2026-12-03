@@ -409,11 +409,11 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | POST   | `/submissions`                   | Public form submit (rate-limited, 16 KB cap): `{ name, email, message, kind?, company?, phone?, site_city?, site_state?, details? }`. Caps: company 200, phone 40, city 100, state 60 chars; `details` = flat object, ≤30 keys matching `^[a-z0-9_]{1,40}$`, values string (≤500) / number / boolean / array of ≤20 strings (≤100 each), else 400 | None |
 | GET    | `/submissions?kind=a,b`          | Latest 200 submissions, newest first, with the structured fields; optional comma-separated `kind` filter (each ≤40 chars) | Admin (Logto) |
 | PATCH  | `/submissions/{id}`              | `{ handled }`                  | Admin (Logto) |
-| GET    | `/streams`                       | List all active streams        | API Key       |
-| POST   | `/streams`                       | Create RTSP-to-HLS stream      | API Key       |
-| GET    | `/streams/{id}`                  | Get stream status              | API Key       |
-| DELETE | `/streams/{id}`                  | Remove a stream                | API Key       |
-| POST   | `/streams/{id}/restart`          | Restart a stream               | API Key       |
+| GET    | `/streams`                       | List all active streams        | API Key or Admin (Logto) |
+| POST   | `/streams`                       | Create RTSP-to-HLS stream      | API Key or Admin (Logto) |
+| GET    | `/streams/{id}`                  | Get stream status              | API Key or Admin (Logto) |
+| DELETE | `/streams/{id}`                  | Remove a stream                | API Key or Admin (Logto) |
+| POST   | `/streams/{id}/restart`          | Restart a stream               | API Key or Admin (Logto) |
 | GET    | `/ads/next?video_id=N`           | Ad to play before this camera  | None          |
 | POST   | `/ads/{id}/impression?video_id=N`| Record one impression          | None          |
 | GET    | `/ads/{id}/click?video_id=N`     | Record a click, then redirect  | None          |
@@ -871,9 +871,10 @@ line at startup either way, and never logs the app secret or an issued token.
   token exchange and each Management API call — has its own 10s timeout.
 - **Endpoints**: `GET /admin/users`, `/admin/users/stats`, and `/admin/roles`
   (see API Endpoints above) are guarded by `RequireAPIKeyOrAdmin(OPS_API_KEY)`
-  — the same pattern as `/streams` — so either a signed-in Logto user or the
-  `X-API-Key: $OPS_API_KEY` header gets in; with `OPS_API_KEY` unset, only a
-  signed-in Logto user does. Per-user and per-role role/scope lookups run
+  — the same pattern as `/streams` — so either an admin sign-in (a token
+  carrying the admin permission, as `RequireAdmin` checks) or the
+  `X-API-Key: $OPS_API_KEY` header gets in; with `OPS_API_KEY` unset, only an
+  admin sign-in does. A signed-in user without the admin permission gets 403. Per-user and per-role role/scope lookups run
   with bounded concurrency (5 at a time) since Logto has no batch endpoint
   for "roles for these users". Responses are cached 60s in Redis
   (`admin:users:*`, `admin:roles`), shorter than the usual 5 minutes since
@@ -1115,8 +1116,8 @@ added idempotently in `schema.sql`; every existing row stays public.
 ### Stream Management
 
 The `/streams` endpoints proxy to a self-hosted datarhei Restreamer instance. They are only
-available when `RESTREAMER_URL` and `STREAMER_API_KEY` are configured. Auth is via `X-API-Key`
-header (not Logto). Stream creation is rate-limited to 10 requests per minute.
+available when `RESTREAMER_URL` and `STREAMER_API_KEY` are configured. Auth is via the `X-API-Key`
+header, or an admin sign-in (the admin console); a signed-in user without the admin permission gets 403. Stream creation is rate-limited to 10 requests per minute.
 
 - **HLS output**: Streams are accessible at `{RESTREAMER_URL}/memfs/{streamId}.m3u8`
 - **Codec**: Passthrough (`-codec:v copy -codec:a copy`) by default — no re-encoding
