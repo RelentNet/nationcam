@@ -31,12 +31,12 @@ func ReviewQueue(store ownerStore) http.HandlerFunc {
 		ctx := r.Context()
 		subs, err := store.ListPendingSublocations(ctx)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		vids, err := store.ListPendingVideos(ctx)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, reviewQueue{Sublocations: subs, Videos: vids})
@@ -71,14 +71,14 @@ func readRejectNote(w http.ResponseWriter, r *http.Request) (string, bool) {
 var errSublocationRejected = errors.New("its sublocation was rejected; the camera cannot be approved")
 
 // writeReviewError maps the errors a review action can return.
-func writeReviewError(w http.ResponseWriter, err error, kind string) {
+func writeReviewError(w http.ResponseWriter, r *http.Request, err error, kind string) {
 	switch {
 	case isNotFound(err):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": kind + " not found"})
 	case errors.Is(err, errInvalidTransition), errors.Is(err, errSublocationRejected):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, r, err)
 	}
 }
 
@@ -128,12 +128,12 @@ func ApproveVideo(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			return q.SetVideoStatus(ctx, db.SetVideoStatusParams{VideoID: id, Status: to})
 		})
 		if err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		row, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -157,23 +157,23 @@ func RejectVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client) http.H
 		ctx := r.Context()
 		v, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		to, err := videoTransition(v.Status, actionReject)
 		if err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		if err := store.SetVideoStatus(ctx, db.SetVideoStatusParams{VideoID: id, Status: to, ReviewNote: note}); err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		stopIngestStream(ctx, rc, v.VideoID, v.StreamID)
 
 		row, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -194,21 +194,21 @@ func ApproveSublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		ctx := r.Context()
 		sub, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		to, err := sublocationTransition(sub.Status, actionApprove)
 		if err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		if err := store.SetSublocationStatus(ctx, db.SetSublocationStatusParams{SublocationID: id, Status: to}); err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		row, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -250,7 +250,7 @@ func RejectSublocation(store ownerStore, c *cache.Cache, rc *restreamer.Client) 
 			return err
 		})
 		if err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		for _, v := range cascaded {
@@ -259,7 +259,7 @@ func RejectSublocation(store ownerStore, c *cache.Cache, rc *restreamer.Client) 
 
 		row, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		invalidateCatalog(ctx, c)

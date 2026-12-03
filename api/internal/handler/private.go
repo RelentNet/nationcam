@@ -308,7 +308,7 @@ func SetVideoVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc 
 		}
 		n, err := store.SetVideoVisibility(r.Context(), db.SetVideoVisibilityParams{VideoID: id, Visibility: vis})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
@@ -330,7 +330,7 @@ func SetSublocationVisibility(store visibilityStore, c *cache.Cache) http.Handle
 		}
 		n, err := store.SetSublocationVisibility(r.Context(), db.SetSublocationVisibilityParams{SublocationID: id, Visibility: vis})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
@@ -388,7 +388,7 @@ func SetVideoProjection(store projectionStore, c *cache.Cache) http.HandlerFunc 
 		}
 		n, err := store.SetVideoProjection(r.Context(), db.SetVideoProjectionParams{VideoID: int32(id), Projection: stored})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {

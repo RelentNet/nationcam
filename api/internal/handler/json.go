@@ -2,14 +2,32 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
+
+	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeInternalError answers 500 for a failure the caller did not cause. The
+// real error goes to the log with the request id; the caller gets a fixed
+// message and the same id to quote, never the error text, which can carry
+// SQL, table names or upstream addresses.
+func writeInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	id := mw.RequestIDFrom(r.Context())
+	slog.Error("internal error",
+		"request_id", id, "method", r.Method, "path", r.URL.Path, "error", err)
+	body := map[string]string{"error": "internal error"}
+	if id != "" {
+		body["request_id"] = id
+	}
+	writeJSON(w, http.StatusInternalServerError, body)
 }
 
 func readJSON(r *http.Request, v any) error {

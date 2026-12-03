@@ -195,7 +195,7 @@ func ListAudioStations(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.New(pool).ListAudioStations(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -264,7 +264,7 @@ func CreateAudioStation(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			SublocationID: req.SublocationID,
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -321,7 +321,7 @@ func DeleteAudioStation(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		}
 
 		if err := db.New(pool).DeleteAudioStation(r.Context(), int32(id)); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

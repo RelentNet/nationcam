@@ -27,7 +27,7 @@ func ListSublocationsByState(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFun
 		cachedHandler(c, key, func(w http.ResponseWriter, r *http.Request) {
 			rows, err := db.New(pool).ListSublocationsByState(r.Context(), state.StateID)
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, rows)
@@ -63,7 +63,7 @@ func DeleteSublocation(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		}
 
 		if err := db.New(pool).DeleteSublocation(r.Context(), int32(id)); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -90,7 +90,7 @@ func ListSublocationsPaginated(pool *pgxpool.Pool, c *cache.Cache) http.HandlerF
 			Offset: offset,
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -174,14 +174,14 @@ func UpdateSublocation(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			NoaaStationID: overrideText(req.NoaaStationID),
 			UsgsSiteID:    overrideText(req.UsgsSiteID),
 		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		// Re-fetch to return the updated rich type.
 		row, err := db.New(pool).GetSublocationByID(r.Context(), int32(id))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -254,14 +254,14 @@ func CreateSublocation(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			UsgsSiteID:    overrideText(req.UsgsSiteID),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		// Re-fetch with JOINs to return the rich type (includes state_name, video_count).
 		row, err := db.New(pool).GetSublocationByID(r.Context(), created.SublocationID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

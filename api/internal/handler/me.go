@@ -65,7 +65,7 @@ func GetMe(store ownerStore) http.HandlerFunc {
 
 		accounts, err := store.ListMyAccounts(ctx, user)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		resp := meResponse{
@@ -129,7 +129,7 @@ func ListMySublocations(store ownerStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.ListOwnerSublocations(r.Context(), middleware.UserID(r.Context()))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -156,7 +156,7 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if accountID == nil {
 			id, err := ensurePersonalAccount(ctx, store, middleware.UserID(ctx))
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 			accountID = &id
@@ -182,13 +182,13 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown state_id"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		row, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -231,13 +231,13 @@ func UpdateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown state_id"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		row, err := store.GetSublocationForOwner(ctx, sub.SublocationID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -258,7 +258,7 @@ func DeleteMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		id := sub.SublocationID
 		n, err := store.CountVideosInSublocation(ctx, &id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if n > 0 {
@@ -266,7 +266,7 @@ func DeleteMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			return
 		}
 		if err := store.DeleteSublocation(ctx, id); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -298,7 +298,7 @@ func ListMyVideos(store ownerStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.ListOwnerVideos(r.Context(), middleware.UserID(r.Context()))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, redactOwnerVideos(rows))
@@ -355,7 +355,7 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "sublocation not found"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if !requireAccountAdmin(w, r, store, sub.AccountID, "sublocation") {
@@ -369,7 +369,7 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 		// Limits, per account, before anything is created on Restreamer.
 		total, err := store.CountAccountVideos(ctx, sub.AccountID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if total >= ownerMaxCameras {
@@ -383,7 +383,7 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			CreatedAt: now().Add(-24 * time.Hour),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if today >= ownerCamerasPerDay {
@@ -419,13 +419,13 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			if derr := deleteIngestStream(ctx, rc, streamID); derr != nil {
 				slog.Error("orphaned stream after failed camera insert", "stream_id", streamID, "error", derr)
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		row, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -464,12 +464,12 @@ func UpdateMyVideo(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if err := store.UpdateOwnerVideo(ctx, db.UpdateOwnerVideoParams{
 			VideoID: v.VideoID, Title: req.Title, About: req.About,
 		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		row, err := store.GetVideoForOwner(ctx, v.VideoID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -521,12 +521,12 @@ func ownerVideoAction(store ownerStore, c *cache.Cache, rc *restreamer.Client, a
 		}
 
 		if err := store.SetVideoStatus(ctx, db.SetVideoStatusParams{VideoID: v.VideoID, Status: to, ReviewNote: v.ReviewNote}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		row, err := store.GetVideoForOwner(ctx, v.VideoID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -556,7 +556,7 @@ func DeleteMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client) http
 			}
 		}
 		if err := store.DeleteVideo(ctx, v.VideoID); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -579,7 +579,7 @@ func loadOwnedSublocation(w http.ResponseWriter, r *http.Request, store ownerSto
 		if isNotFound(err) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "sublocation not found"})
 		} else {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 		}
 		return db.GetSublocationForOwnerRow{}, false
 	}
@@ -601,7 +601,7 @@ func loadOwnedVideo(w http.ResponseWriter, r *http.Request, store ownerStore) (d
 		if isNotFound(err) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 		} else {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 		}
 		return db.GetVideoForOwnerRow{}, false
 	}

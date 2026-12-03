@@ -29,7 +29,7 @@ func ListVideos(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 				subID32 := int32(subID)
 				rows, err := db.New(pool).ListVideosBySublocation(r.Context(), &subID32)
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				for i := range rows {
@@ -50,7 +50,7 @@ func ListVideos(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			cachedHandler(c, key, func(w http.ResponseWriter, r *http.Request) {
 				rows, err := db.New(pool).ListVideosByState(r.Context(), int32(stateID))
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				for i := range rows {
@@ -70,7 +70,7 @@ func ListVideos(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			cachedHandler(c, "videos:all:views", func(w http.ResponseWriter, r *http.Request) {
 				rows, err := db.New(pool).ListVideosByViews(r.Context())
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				for i := range rows {
@@ -83,7 +83,7 @@ func ListVideos(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			cachedHandler(c, "videos:all:newest", func(w http.ResponseWriter, r *http.Request) {
 				rows, err := db.New(pool).ListVideosByCreated(r.Context())
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				for i := range rows {
@@ -97,7 +97,7 @@ func ListVideos(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		cachedHandler(c, "videos:all", func(w http.ResponseWriter, r *http.Request) {
 			rows, err := db.New(pool).ListVideos(r.Context())
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 			for i := range rows {
@@ -151,7 +151,7 @@ func GetVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 				StateID:       camera.StateID,
 			})
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 
@@ -223,7 +223,7 @@ func DeleteVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		}
 
 		if err := db.New(pool).DeleteVideo(r.Context(), int32(id)); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -250,7 +250,7 @@ func ListVideosPaginated(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			Offset: offset,
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -329,14 +329,14 @@ func UpdateVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			Status:        req.Status,
 			About:         req.About,
 		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		// Re-fetch to return the updated rich type.
 		row, err := db.New(pool).GetVideoByID(r.Context(), int32(id))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -394,14 +394,14 @@ func CreateVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			CreatedBy:     middleware.UserID(r.Context()),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
 		// Re-fetch with JOINs to return the rich type (includes state_name, sublocation_name).
 		row, err := db.New(pool).GetVideoByID(r.Context(), created.VideoID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

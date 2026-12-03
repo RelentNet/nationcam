@@ -20,6 +20,7 @@ func Logger(next http.Handler) http.Handler {
 			"status", sw.status,
 			"duration", time.Since(start).String(),
 			"remote", r.RemoteAddr,
+			"request_id", RequestIDFrom(r.Context()),
 		)
 	})
 }

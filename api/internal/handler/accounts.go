@@ -168,7 +168,7 @@ func ListMyAccounts(store ownerStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.ListMyAccounts(r.Context(), middleware.UserID(r.Context()))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -189,7 +189,7 @@ func loadManagedAccount(w http.ResponseWriter, r *http.Request, store ownerStore
 		if isNotFound(err) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "account not found"})
 		} else {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 		}
 		return 0, false
 	}
@@ -220,7 +220,7 @@ func ListAccountMembers(store ownerStore) http.HandlerFunc {
 		}
 		rows, err := store.ListAccountMembers(r.Context(), id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		out := make([]memberResponse, 0, len(rows))
@@ -262,7 +262,7 @@ func UpdateAccountMember(store ownerStore) http.HandlerFunc {
 		ctx := r.Context()
 		all, ids, msg, err := req.normalize(ctx, store, accountID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if msg != "" {
@@ -303,11 +303,11 @@ func UpdateAccountMember(store ownerStore) http.HandlerFunc {
 			}
 			return nil
 		})
-		if writeMemberError(w, err) {
+		if writeMemberError(w, r, err) {
 			return
 		}
 		m, err := findMember(ctx, store, accountID, userID)
-		if writeMemberError(w, err) {
+		if writeMemberError(w, r, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, m)
@@ -361,7 +361,7 @@ func DeleteAccountMember(store ownerStore) http.HandlerFunc {
 			}
 			return q.DeleteAccountMember(ctx, db.DeleteAccountMemberParams{AccountID: accountID, UserID: userID})
 		})
-		if writeMemberError(w, err) {
+		if writeMemberError(w, r, err) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -370,7 +370,7 @@ func DeleteAccountMember(store ownerStore) http.HandlerFunc {
 
 // writeMemberError maps the membership sentinel errors to statuses; it
 // reports whether it wrote a response.
-func writeMemberError(w http.ResponseWriter, err error) bool {
+func writeMemberError(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
 	case err == nil:
 		return false
@@ -379,7 +379,7 @@ func writeMemberError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, errLastAdmin), errors.Is(err, errAlreadyMember), errors.Is(err, errInviteUsed):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, r, err)
 	}
 	return true
 }
@@ -434,7 +434,7 @@ func createInvite(store ownerStore, now func() time.Time) http.HandlerFunc {
 		ctx := r.Context()
 		all, ids, msg, err := req.normalize(ctx, store, accountID)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if msg != "" {
@@ -443,7 +443,7 @@ func createInvite(store ownerStore, now func() time.Time) http.HandlerFunc {
 		}
 		token, hash, err := newInviteToken()
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		expires := now().Add(inviteTTL)
@@ -452,7 +452,7 @@ func createInvite(store ownerStore, now func() time.Time) http.HandlerFunc {
 			VideoIds: ids, CreatedBy: middleware.UserID(ctx), ExpiresAt: expires,
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, inviteResponse{
@@ -493,7 +493,7 @@ func acceptInvite(store ownerStore, now func() time.Time) http.HandlerFunc {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "invite not found"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if inv.AcceptedAt.Valid {
@@ -531,11 +531,11 @@ func acceptInvite(store ownerStore, now func() time.Time) http.HandlerFunc {
 			}
 			return nil
 		})
-		if writeMemberError(w, err) {
+		if writeMemberError(w, r, err) {
 			return
 		}
 		m, err := findMember(ctx, store, inv.AccountID, user)
-		if writeMemberError(w, err) {
+		if writeMemberError(w, r, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, m)
@@ -558,7 +558,7 @@ func ListAllAccounts(store ownerStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.ListAccounts(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		out := make([]accountResponse, 0, len(rows))
@@ -622,12 +622,12 @@ func CreateAccount(store ownerStore) http.HandlerFunc {
 			return q.AddAccountMember(ctx, db.AddAccountMemberParams{AccountID: id, UserID: admin, Role: roleAdmin, AllCameras: true})
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		a, err := accountByID(ctx, store, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, a)
@@ -666,7 +666,7 @@ func RenameAccount(store ownerStore) http.HandlerFunc {
 		ctx := r.Context()
 		cur, err := store.GetAccount(ctx, id)
 		if err != nil && !isNotFound(err) {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		if err == nil && cur.PersonalOwnerID.Valid {
@@ -677,7 +677,7 @@ func RenameAccount(store ownerStore) http.HandlerFunc {
 		if err == nil {
 			n, err = store.RenameAccount(ctx, db.RenameAccountParams{AccountID: id, Name: name})
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 		}
@@ -687,7 +687,7 @@ func RenameAccount(store ownerStore) http.HandlerFunc {
 		}
 		a, err := accountByID(ctx, store, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, a)
@@ -760,7 +760,7 @@ func DeleteAccount(store ownerStore) http.HandlerFunc {
 				"video_count":       inUse.videos,
 			})
 		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 		}
 	}
 }
@@ -782,7 +782,7 @@ func readAssignTarget(w http.ResponseWriter, r *http.Request, store ownerStore) 
 		if isNotFound(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown account_id"})
 		} else {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 		}
 		return 0, false
 	}
@@ -801,7 +801,7 @@ func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		if _, err := store.GetVideoForOwner(ctx, id); err != nil {
-			writeReviewError(w, err, "camera")
+			writeReviewError(w, r, err, "camera")
 			return
 		}
 		accountID, ok := readAssignTarget(w, r, store)
@@ -815,12 +815,12 @@ func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			return q.DropStaleVideoPicks(ctx)
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		row, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
@@ -839,7 +839,7 @@ func AssignSublocationAccount(store ownerStore, c *cache.Cache) http.HandlerFunc
 		}
 		ctx := r.Context()
 		if _, err := store.GetSublocationForOwner(ctx, id); err != nil {
-			writeReviewError(w, err, "sublocation")
+			writeReviewError(w, r, err, "sublocation")
 			return
 		}
 		accountID, ok := readAssignTarget(w, r, store)
@@ -857,12 +857,12 @@ func AssignSublocationAccount(store ownerStore, c *cache.Cache) http.HandlerFunc
 			return q.DropStaleVideoPicks(ctx)
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		row, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		invalidateCatalog(ctx, c)
