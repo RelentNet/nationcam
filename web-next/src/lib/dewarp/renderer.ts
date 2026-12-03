@@ -115,6 +115,8 @@ export function createDewarpRenderer(
   g.uniform4fv(g.getUniformLocation(program, 'u_lens'), u.lens)
   g.uniform4fv(g.getUniformLocation(program, 'u_panel'), u.panel)
   g.uniform1f(g.getUniformLocation(program, 'u_blend'), u.blend)
+  g.uniform4fv(g.getUniformLocation(program, 'u_calA'), u.calA)
+  g.uniform4fv(g.getUniformLocation(program, 'u_calB'), u.calB)
   const uView = g.getUniformLocation(program, 'u_view')
   g.uniform4f(uView, 1, 1, 0.5, 0.5)
   g.clearColor(0, 0, 0, 0)

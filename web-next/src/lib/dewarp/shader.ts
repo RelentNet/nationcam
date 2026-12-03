@@ -1,3 +1,4 @@
+import { MAX_SENSORS } from './projection'
 import type { DewarpParams } from './projection'
 
 /**
@@ -30,28 +31,46 @@ uniform vec4 u_view;   // scale.xy, centre.xy: canvas point -> output point
 uniform vec4 u_out;    // hfov, vfov, vshift, sensors
 uniform vec4 u_rot;    // sin roll, cos roll, sin tilt, cos tilt
 uniform vec4 u_lens;   // focal, k1, k2, spacing
-uniform vec4 u_panel;  // sin pitch, cos pitch, centreY*aspect, aspect
+uniform vec4 u_panel;  // sensor pitch, unused, centreY*aspect, aspect
 uniform float u_blend;
+// Per-sensor calibration. WebGL 1 only indexes a uniform array with a loop
+// counter, hence the loop in sensor().
+uniform vec4 u_calA[${MAX_SENSORS}];  // yaw, pitch, roll, scale
+uniform vec4 u_calB[${MAX_SENSORS}];  // centre shift x, y
 
 // Project a head-frame ray into sensor i's panel: xy in the whole frame,
 // z = 1 when the sensor sees it.
 vec3 sensor(float i, vec3 d) {
   float n = u_out.w;
-  float psi = (i - (n - 1.0) * 0.5) * u_lens.w;
+  vec4 ca = vec4(0.0);
+  vec2 cb = vec2(0.0);
+  for (int k = 0; k < ${MAX_SENSORS}; k++) {
+    if (float(k) == i) {
+      ca = u_calA[k];
+      cb = u_calB[k].xy;
+    }
+  }
+  float psi = (i - (n - 1.0) * 0.5) * u_lens.w + ca.x;
   float sp = sin(psi);
   float cp = cos(psi);
-  float x1 = cp * d.x - sp * d.z;
+  float x0 = cp * d.x - sp * d.z;
   float z1 = sp * d.x + cp * d.z;
-  float y1 = u_panel.y * d.y - u_panel.x * z1;
-  float z2 = u_panel.x * d.y + u_panel.y * z1;
+  float st = sin(u_panel.x + ca.y);
+  float ct = cos(u_panel.x + ca.y);
+  float y0 = ct * d.y - st * z1;
+  float z2 = st * d.y + ct * z1;
+  float sr = sin(ca.z);
+  float cr = cos(ca.z);
+  float x1 = cr * x0 + sr * y0;
+  float y1 = cr * y0 - sr * x0;
 
   float rho = length(vec2(x1, y1));
   float theta = atan(rho, z2);
   if (theta > 1.4) return vec3(0.0);
   float t2 = theta * theta;
-  float r = u_lens.x * theta * (1.0 + t2 * (u_lens.y + t2 * u_lens.z));
+  float r = u_lens.x * (1.0 + ca.w) * theta * (1.0 + t2 * (u_lens.y + t2 * u_lens.z));
   vec2 p = rho > 1e-6 ? vec2(x1, y1) * (r / rho) : vec2(0.0);
-  p = vec2(0.5 + p.x, u_panel.z - p.y);
+  p = vec2(0.5 + cb.x + p.x, u_panel.z + cb.y - p.y);
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > u_panel.w) return vec3(0.0);
   return vec3((i + p.x) / n, p.y / u_panel.w, 1.0);
 }
@@ -99,7 +118,16 @@ void main() {
 
 /** Uniform values for a set of params, in the order the shader declares. */
 export function shaderUniforms(p: DewarpParams) {
+  // Flat vec4 arrays, zero beyond the sensors the profile has.
+  const calA = new Array<number>(MAX_SENSORS * 4).fill(0)
+  const calB = new Array<number>(MAX_SENSORS * 4).fill(0)
+  p.cal.slice(0, MAX_SENSORS).forEach((c, i) => {
+    calA.splice(i * 4, 4, c.yaw, c.pitch, c.roll, c.scale)
+    calB.splice(i * 4, 2, c.cx, c.cy)
+  })
   return {
+    calA,
+    calB,
     out: [p.hfov, p.vfov, p.vshift, p.sensors],
     rot: [
       Math.sin(p.roll),
@@ -108,12 +136,7 @@ export function shaderUniforms(p: DewarpParams) {
       Math.cos(p.tilt),
     ],
     lens: [p.focal, p.k1, p.k2, p.spacing],
-    panel: [
-      Math.sin(p.sensorPitch),
-      Math.cos(p.sensorPitch),
-      p.centerY * p.panelAspect,
-      p.panelAspect,
-    ],
+    panel: [p.sensorPitch, 0, p.centerY * p.panelAspect, p.panelAspect],
     blend: p.blend,
   }
 }

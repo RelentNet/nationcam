@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -143,7 +144,9 @@ func TestResolveIsInDegrees(t *testing.T) {
 		CenterY: 0.5, Blend: 4, Tilt: -45, Roll: 3, HFov: 180, VFov: 90,
 		VShift: 2.2,
 	}
-	if r != want {
+	want.SensorPitch, want.VShift = 0.48, 0.48
+	want.SensorCal = r.SensorCal // checked on its own in TestSensorCal
+	if !reflect.DeepEqual(r, want) {
 		t.Errorf("Resolve = %+v\nwant      %+v", r, want)
 	}
 	// Every known profile resolves with no overrides.
@@ -156,6 +159,128 @@ func TestResolveIsInDegrees(t *testing.T) {
 
 // ── Map ───────────────────────────────────────────────────────────
 
+// ideal returns raw with every sensor exactly as the profile's shared
+// geometry says, for the tests that check that geometry. (The real profile
+// carries a per-sensor calibration, so its sensors are not quite alike.)
+func ideal(raw string) string {
+	return strings.TrimSuffix(raw, "}") + `,"sensor_cal":[{},{},{},{}]}`
+}
+
+// ── per-sensor calibration ────────────────────────────────────────
+
+func TestSensorCal(t *testing.T) {
+	// The profile's own calibration resolves to one entry per sensor.
+	r, err := mustParse(t, defaultProjection).Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.SensorCal) != r.Sensors {
+		t.Fatalf("resolved sensor_cal has %d entries, want %d", len(r.SensorCal), r.Sensors)
+	}
+	if r.SensorCal[0] == (SensorCal{}) {
+		t.Error("the P3807 profile should carry its fitted per-sensor calibration")
+	}
+
+	// A camera's own calibration replaces the profile's entirely, in degrees.
+	own := `{"profile":"axis-p3807-pve","sensor_cal":[{"yaw":1},{"pitch":-2},{"roll":0.5,"cx":0.01,"cy":-0.02},{"scale":0.03}]}`
+	p := mustParams(t, own)
+	want := [MaxSensors]SensorCal{
+		{Yaw: deg(1)}, {Pitch: deg(-2)}, {Roll: deg(0.5), CX: 0.01, CY: -0.02}, {Scale: 0.03},
+	}
+	if p.Cal != want {
+		t.Errorf("Cal = %+v\nwant  %+v", p.Cal, want)
+	}
+	if got := string(mustParse(t, own).Canonical()); got != own {
+		t.Errorf("Canonical = %s\nwant        %s", got, own)
+	}
+
+	for name, raw := range map[string]string{
+		"too few":       `{"profile":"axis-p3807-pve","sensor_cal":[{},{},{}]}`,
+		"too many":      `{"profile":"axis-p3807-pve","sensor_cal":[{},{},{},{},{}]}`,
+		"empty":         `{"profile":"axis-p3807-pve","sensor_cal":[]}`,
+		"yaw range":     `{"profile":"axis-p3807-pve","sensor_cal":[{"yaw":11},{},{},{}]}`,
+		"pitch range":   `{"profile":"axis-p3807-pve","sensor_cal":[{},{"pitch":-10.5},{},{}]}`,
+		"roll range":    `{"profile":"axis-p3807-pve","sensor_cal":[{},{},{"roll":12},{}]}`,
+		"centre range":  `{"profile":"axis-p3807-pve","sensor_cal":[{},{},{},{"cx":0.3}]}`,
+		"scale range":   `{"profile":"axis-p3807-pve","sensor_cal":[{"scale":-0.5},{},{},{}]}`,
+		"unknown field": `{"profile":"axis-p3807-pve","sensor_cal":[{"tilt":1},{},{},{}]}`,
+	} {
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("%s: accepted %s", name, raw)
+		}
+	}
+}
+
+// Each calibration knob moves its own sensor's picture the way its comment
+// says, and leaves the other sensors alone.
+func TestSensorCalMovesOnlyItsSensor(t *testing.T) {
+	base := mustParams(t, ideal(defaultProjection))
+	n := float64(base.Sensors)
+	centre := func(p Params, i int) Sample {
+		yaw := (float64(i) - (n-1)/2) * p.Spacing
+		return p.Map(0.5+yaw/p.HFov, 0.5-(p.SensorPitch-p.VShift)/p.VFov)
+	}
+	off := func(p Params, i int) Sample { // a point up and to the right of centre
+		yaw := (float64(i)-(n-1)/2)*p.Spacing + deg(8)
+		return p.Map(0.5+yaw/p.HFov, 0.5-(p.SensorPitch-p.VShift+deg(8))/p.VFov)
+	}
+	for i := 0; i < base.Sensors; i++ {
+		b := centre(base, i)
+
+		p := base
+		p.Cal[i].Yaw = deg(2) // sensor turned right: the same ray lands further left
+		if s := centre(p, i); !(s.AX < b.AX) || !near(s.AY, b.AY, 1e-4) {
+			t.Errorf("sensor %d yaw: %+v vs %+v", i, s, b)
+		}
+		p = base
+		p.Cal[i].Pitch = deg(2) // sensor tipped up: the same ray lands lower
+		if s := centre(p, i); !(s.AY > b.AY) || !near(s.AX, b.AX, 1e-9) {
+			t.Errorf("sensor %d pitch: %+v vs %+v", i, s, b)
+		}
+		p = base
+		p.Cal[i].CX, p.Cal[i].CY = 0.02, 0.03
+		if s := centre(p, i); !near(s.AX, b.AX+0.02/n, 1e-9) || !near(s.AY, b.AY+0.03/p.PanelAspect, 1e-9) {
+			t.Errorf("sensor %d centre shift: %+v vs %+v", i, s, b)
+		}
+		p = base
+		p.Cal[i].Roll = deg(3) // the optical axis itself does not move
+		if s := centre(p, i); !near(s.AX, b.AX, 1e-9) || !near(s.AY, b.AY, 1e-9) {
+			t.Errorf("sensor %d roll moved the axis: %+v vs %+v", i, s, b)
+		}
+		o := off(base, i)
+		if s := off(p, i); near(s.AX, o.AX, 1e-6) && near(s.AY, o.AY, 1e-6) {
+			t.Errorf("sensor %d roll did nothing off axis", i)
+		}
+		p = base
+		p.Cal[i].Scale = 0.05 // longer lens: off-axis points land further out
+		if s := off(p, i); !(s.AX > o.AX) || !(s.AY < o.AY) {
+			t.Errorf("sensor %d scale: %+v vs %+v", i, s, o)
+		}
+
+		// Every knob at once leaves the other sensors' centres untouched.
+		p = base
+		p.Cal[i] = SensorCal{Yaw: deg(1), Pitch: deg(1), Roll: deg(1), CX: 0.01, CY: 0.01, Scale: 0.02}
+		for j := 0; j < base.Sensors; j++ {
+			if j != i && centre(p, j) != centre(base, j) {
+				t.Errorf("sensor %d calibration moved sensor %d", i, j)
+			}
+		}
+	}
+}
+
+// The default window is filled edge to edge: no point without a picture.
+func TestDefaultProfileHasNoEmptyEdge(t *testing.T) {
+	p := mustParams(t, defaultProjection)
+	for iu := 0; iu <= 400; iu++ {
+		for iv := 0; iv <= 200; iv++ {
+			u, v := float64(iu)/400, float64(iv)/200
+			if s := p.Map(u, v); !s.AOK && !s.BOK {
+				t.Fatalf("(%v, %v) is not covered by any sensor", u, v)
+			}
+		}
+	}
+}
+
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
 
 // The ray down each sensor's optical axis lands on that panel's optical
@@ -166,6 +291,7 @@ func TestMapSensorCentres(t *testing.T) {
 		`{"profile":"axis-p3807-pve","sensor_pitch":0}`,
 		`{"profile":"axis-p3807-pve","center_y":0.42,"spacing":40,"hfov":150,"vfov":60}`,
 	} {
+		raw = ideal(raw)
 		p := mustParams(t, raw)
 		n := float64(p.Sensors)
 		for i := 0; i < p.Sensors; i++ {
@@ -191,7 +317,7 @@ func TestMapSensorCentres(t *testing.T) {
 // On a seam both neighbours contribute half; outside the blend band only one
 // sensor is read.
 func TestMapSeamBlend(t *testing.T) {
-	p := mustParams(t, defaultProjection)
+	p := mustParams(t, ideal(defaultProjection))
 	n := float64(p.Sensors)
 	panel := func(x float64) int { return int(math.Floor(x * n)) }
 	for k := 1; k < p.Sensors; k++ {
@@ -255,6 +381,7 @@ func TestMapMirrorSymmetry(t *testing.T) {
 		`{"profile":"axis-p3807-pve","tilt":42,"vshift":22,"vfov":80}`,
 		`{"profile":"axis-p3807-pve","focal":1.2,"k1":0.05,"k2":-0.02,"spacing":44,"blend":6}`,
 	} {
+		raw = ideal(raw)
 		p := mustParams(t, raw)
 		for iu := 0; iu < 23; iu++ {
 			for iv := 0; iv < 11; iv++ {
@@ -564,6 +691,8 @@ var vectorProjections = []struct{ name, raw string }{
 	{"tilt-down-rolled", `{"profile":"axis-p3807-pve","tilt":-45,"roll":3}`},
 	{"lens-overrides", `{"profile":"axis-p3807-pve","focal":1.2,"k1":0.05,"k2":-0.02,"spacing":44,"blend":6}`},
 	{"window-and-mount", `{"profile":"axis-p3807-pve","roll":-4,"hfov":120,"vfov":60,"vshift":-8,"sensor_pitch":-5,"center_y":0.45,"blend":0}`},
+	{"own-sensor-cal", `{"profile":"axis-p3807-pve","tilt":10,"sensor_cal":[{"yaw":1.2,"pitch":-0.8,"roll":0.6},{"cx":0.01,"cy":-0.015,"scale":0.02},{},{"yaw":-0.7,"roll":-1.1,"scale":-0.01}]}`},
+	{"ideal-sensors", `{"profile":"axis-p3807-pve","sensor_cal":[{},{},{},{}]}`},
 }
 
 func buildVectors(t testing.TB) vectorFile {
@@ -690,7 +819,7 @@ func TestVectors(t *testing.T) {
 	const tol = 2e-9
 	for i, w := range want.Cases {
 		g := got.Cases[i]
-		if w.Name != g.Name || string(w.Projection) != string(g.Projection) || w.Resolved != g.Resolved || !near(w.Aspect, g.Aspect, tol) {
+		if w.Name != g.Name || string(w.Projection) != string(g.Projection) || !reflect.DeepEqual(w.Resolved, g.Resolved) || !near(w.Aspect, g.Aspect, tol) {
 			t.Errorf("case %d header: file %s %s %+v %v, code %s %s %+v %v",
 				i, w.Name, w.Projection, w.Resolved, w.Aspect, g.Name, g.Projection, g.Resolved, g.Aspect)
 			continue

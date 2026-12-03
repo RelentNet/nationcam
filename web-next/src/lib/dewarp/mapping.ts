@@ -43,29 +43,33 @@ function sensor(
   dz: number,
 ): [number, number, boolean] {
   const n = p.sensors
-  const psi = (i - (n - 1) / 2) * p.spacing
+  const c = p.cal[i]
+  const psi = (i - (n - 1) / 2) * p.spacing + c.yaw
   const sp = Math.sin(psi)
   const cp = Math.cos(psi)
-  const x1 = cp * dx - sp * dz
+  let x1 = cp * dx - sp * dz
   const z1 = sp * dx + cp * dz
-  const st = Math.sin(p.sensorPitch)
-  const ct = Math.cos(p.sensorPitch)
-  const y1 = ct * dy - st * z1
+  const st = Math.sin(p.sensorPitch + c.pitch)
+  const ct = Math.cos(p.sensorPitch + c.pitch)
+  let y1 = ct * dy - st * z1
   const z2 = st * dy + ct * z1
+  const sr = Math.sin(c.roll)
+  const cr = Math.cos(c.roll)
+  ;[x1, y1] = [cr * x1 + sr * y1, cr * y1 - sr * x1]
 
   const rho = Math.hypot(x1, y1)
   const theta = Math.atan2(rho, z2)
   if (theta > 1.4) return [0, 0, false]
   const t2 = theta * theta
-  const r = p.focal * theta * (1 + t2 * (p.k1 + t2 * p.k2))
+  const r = p.focal * (1 + c.scale) * theta * (1 + t2 * (p.k1 + t2 * p.k2))
   let px = 0
   let py = 0
   if (rho > 1e-9) {
     px = (r * x1) / rho
     py = (r * y1) / rho
   }
-  px = 0.5 + px
-  py = p.centerY * p.panelAspect - py
+  px = 0.5 + c.cx + px
+  py = p.centerY * p.panelAspect + c.cy - py
   if (px < 0 || px > 1 || py < 0 || py > p.panelAspect) return [0, 0, false]
   return [(i + px) / n, py / p.panelAspect, true]
 }

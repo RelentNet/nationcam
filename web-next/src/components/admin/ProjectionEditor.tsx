@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Projection } from '@/lib/dewarp/projection'
+import type { Projection, SensorCal } from '@/lib/dewarp/projection'
 import type { Video } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import {
@@ -28,6 +28,50 @@ const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({
 
 type TuningKey = (typeof TUNING_FIELDS)[number]['key']
 
+const CAL_KEYS = ['yaw', 'pitch', 'roll', 'cx', 'cy', 'scale'] as const
+
+/** The stored per-sensor calibration as editable text ('' = profile's own). */
+function calText(p: Projection | null | undefined): string {
+  return p?.sensor_cal ? JSON.stringify(p.sensor_cal) : ''
+}
+
+/**
+ * Parse the per-sensor calibration box: a JSON list with one object per
+ * sensor. The API checks the ranges; this catches typos before a save.
+ */
+function parseCal(
+  text: string,
+  sensors: number,
+): { cal?: Array<SensorCal>; error?: string } {
+  const raw = text.trim()
+  if (raw === '') return {}
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return { error: 'Per-sensor calibration is not valid JSON.' }
+  }
+  if (!Array.isArray(v) || v.length !== sensors) {
+    return {
+      error: `Per-sensor calibration needs ${sensors} entries, one per sensor.`,
+    }
+  }
+  for (const entry of v) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return { error: 'Each sensor entry must be an object like {"yaw":0.5}.' }
+    }
+    for (const [k, n] of Object.entries(entry)) {
+      if (!(CAL_KEYS as ReadonlyArray<string>).includes(k)) {
+        return { error: `Unknown per-sensor field "${k}".` }
+      }
+      if (typeof n !== 'number' || !Number.isFinite(n)) {
+        return { error: `Per-sensor field "${k}" must be a number.` }
+      }
+    }
+  }
+  return { cal: v as Array<SensorCal> }
+}
+
 function draftFrom(
   p: Projection | null | undefined,
 ): Record<TuningKey, string> {
@@ -54,6 +98,7 @@ export default function ProjectionEditor({
     saved?.profile ?? PROFILE_OPTIONS[0].value,
   )
   const [tuning, setTuning] = useState(() => draftFrom(saved))
+  const [cal, setCal] = useState(() => calText(saved))
   const [preview, setPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
@@ -68,8 +113,15 @@ export default function ProjectionEditor({
   /** The draft as it would be stored, or a message naming the bad field. */
   const build = (): { projection: Projection | null; error?: string } => {
     if (!enabled) return { projection: null }
-    // Calibration overrides are not editable here; keep any already stored.
+    // The lens overrides are not editable here; keep any already stored.
     const next: Projection = { ...(saved ?? {}), profile }
+    const sensors = Object.prototype.hasOwnProperty.call(PROFILES, profile)
+      ? PROFILES[profile].sensors
+      : 0
+    const parsed = parseCal(cal, sensors)
+    if (parsed.error) return { projection: null, error: parsed.error }
+    if (parsed.cal) next.sensor_cal = parsed.cal
+    else delete next.sensor_cal
     for (const f of TUNING_FIELDS) {
       const raw = tuning[f.key].trim()
       if (raw === '') {
@@ -153,6 +205,27 @@ export default function ProjectionEditor({
             camera is aimed below it) but leaves empty corners, so narrow the
             height of view with it.
           </p>
+          <details className="text-xs text-subtext0">
+            <summary className="cursor-pointer text-subtext1">
+              Per-sensor calibration (advanced)
+            </summary>
+            <p className="mt-2 mb-2">
+              Corrects each sensor of this unit on its own, left to right. Leave
+              empty to use the profile's calibration. One entry per sensor;
+              fields: yaw, pitch and roll in degrees, cx and cy (centre shift in
+              panel widths), scale (focal offset). Example for four sensors:{' '}
+              <code>{'[{"yaw":-0.4,"pitch":-0.6},{},{},{"roll":0.2}]'}</code>
+            </p>
+            <textarea
+              value={cal}
+              onChange={(e) => setCal(e.target.value)}
+              rows={3}
+              spellCheck={false}
+              placeholder="Profile default"
+              aria-label="Per-sensor calibration (JSON)"
+              className="w-full rounded-lg border border-overlay0 bg-surface0 px-3 py-2 font-mono text-xs text-text"
+            />
+          </details>
           {preview ? (
             <StreamPlayer
               src={video.src}
