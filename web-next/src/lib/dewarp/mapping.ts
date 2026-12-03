@@ -23,6 +23,11 @@ export interface DewarpSample {
   by: number
   bok: boolean
   wb: number
+  /**
+   * The output point's yaw as a real sensor index (1.5 = the middle of the
+   * second sensor). The colour matching ramps across a sensor by it.
+   */
+  f: number
 }
 
 /** Keeps tan(pitch) finite for a window that reaches the zenith. */
@@ -122,7 +127,7 @@ export function mapPoint(p: DewarpParams, u: number, v: number): DewarpSample {
   }
   if (!aok && bok) wb = 1
   else if (!bok) wb = 0
-  return { ax, ay, aok, bx, by, bok, wb }
+  return { ax, ay, aok, bx, by, bok, wb, f }
 }
 
 /** The player's digital zoom state: CSS px pan, then scale about the centre. */

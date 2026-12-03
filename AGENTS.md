@@ -1184,6 +1184,24 @@ maths and a pure-Go still remap.
   (advanced)". `Params.Cal` is a fixed array of `MaxSensors` (8), matching
   the shader's uniform arrays (`MAX_SENSORS`), so a profile cannot have more
   sensors than that.
+- **Colour matching** (`match_color`): each sensor runs its own exposure and
+  white balance, so the panorama reads as stripes. Where neighbours overlap
+  they see the same thing, so the ratio of their colours there is the
+  correction. It is measured from every frame, never stored (exposure follows
+  the scene): each seam in `GainBands` (4) bands top to bottom, the median
+  log ratio of the usable sample pairs (dark, clipped and mismatched pairs
+  are dropped, tint is held within ±6% of the brightness change, gains stay
+  in 0.6–1.6), each side takes half, and the gain ramps across a sensor from
+  what its left seam needs to what its right seam needs. `colour.go`
+  (`SeamPairs`, `GainMapFromPairs`, `GainMap.At`) does it for stills inside
+  `Remap`; `web-next/src/lib/dewarp/colour.ts` does the same sums for the
+  player every 400 ms on a 480-wide copy of the video frame, eased 30% per
+  step, and hands the shader a 16x4 gain texture. On by default for the
+  P3807 profile; `"match_color": false` in a camera's projection turns it
+  off (admin: "Match colours between sensors"). `testdata/colour.json` pins
+  the two implementations together like `vectors.json` does for the mapping.
+  If the browser cannot read the frame back, the player silently shows the
+  colours as sent.
 - **Read**: every camera row a player or a stills fetch reads carries
   `"projection": null` or the stored object — the public lists
   (`GET /videos`, all filters and sorts), the camera page (`camera`, not

@@ -36,6 +36,16 @@ func mustParse(t testing.TB, raw string) *Projection {
 	return p
 }
 
+// geomParams is mustParams with colour matching off, for tests that check
+// where pixels land using frames whose panels are deliberately different
+// colours.
+func geomParams(t testing.TB, raw string) Params {
+	t.Helper()
+	p := mustParams(t, raw)
+	p.MatchColor = false
+	return p
+}
+
 func mustParams(t testing.TB, raw string) Params {
 	t.Helper()
 	q, err := mustParse(t, raw).Params()
@@ -146,6 +156,7 @@ func TestResolveIsInDegrees(t *testing.T) {
 	}
 	want.SensorPitch, want.VShift = 0.48, 0.48
 	want.SensorCal = r.SensorCal // checked on its own in TestSensorCal
+	want.MatchColor = true
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("Resolve = %+v\nwant      %+v", r, want)
 	}
@@ -483,7 +494,7 @@ func flatPanels(w, h int) *image.RGBA {
 }
 
 func TestOutputSize(t *testing.T) {
-	p := mustParams(t, defaultProjection)
+	p := geomParams(t, defaultProjection)
 	w, h := p.OutputSize(1008)
 	// 180° wide over 90° tall: half as high as it is wide.
 	if w != 1008 || h != 504 {
@@ -499,14 +510,14 @@ func TestOutputSize(t *testing.T) {
 		}
 	}
 	// A narrow, tall window is taller than it is wide.
-	tall := mustParams(t, `{"profile":"axis-p3807-pve","hfov":30,"vfov":120}`)
+	tall := geomParams(t, `{"profile":"axis-p3807-pve","hfov":30,"vfov":120}`)
 	if w, h := tall.OutputSize(400); w != 400 || h != 1600 {
 		t.Errorf("OutputSize(400) tall = %dx%d, want 400x1600", w, h)
 	}
 }
 
 func TestRemapPanelOrderAndSize(t *testing.T) {
-	p := mustParams(t, defaultProjection)
+	p := geomParams(t, defaultProjection)
 	src := flatPanels(1008, 448)
 	out := Remap(src, p)
 	w, h := p.OutputSize(1008)
@@ -540,7 +551,7 @@ func TestRemapPanelOrderAndSize(t *testing.T) {
 }
 
 func TestRemapBlackWhereUnseen(t *testing.T) {
-	p := mustParams(t, `{"profile":"axis-p3807-pve","hfov":200}`)
+	p := geomParams(t, `{"profile":"axis-p3807-pve","hfov":200}`)
 	out := Remap(flatPanels(400, 178), p)
 	_, h := p.OutputSize(400)
 	for _, x := range []int{0, 399} {
@@ -559,7 +570,7 @@ func TestRemapUniformSource(t *testing.T) {
 	grey := color.RGBA{97, 133, 181, 255}
 	src := image.NewRGBA(image.Rect(0, 0, 504, 224))
 	draw.Draw(src, src.Bounds(), image.NewUniform(grey), image.Point{}, draw.Src)
-	out := Remap(src, mustParams(t, `{"profile":"axis-p3807-pve","tilt":20,"roll":4,"blend":10}`))
+	out := Remap(src, geomParams(t, `{"profile":"axis-p3807-pve","tilt":20,"roll":4,"blend":10}`))
 	var covered int
 	for y := 0; y < out.Rect.Dy(); y++ {
 		for x := 0; x < out.Rect.Dx(); x++ {
@@ -579,7 +590,7 @@ func TestRemapUniformSource(t *testing.T) {
 
 // Remap accepts any image type and any origin (a decoded JPEG is YCbCr).
 func TestRemapSourceTypes(t *testing.T) {
-	p := mustParams(t, `{"profile":"axis-p3807-pve","tilt":-10}`)
+	p := geomParams(t, `{"profile":"axis-p3807-pve","tilt":-10}`)
 	rgba := syntheticFrame(504, 224)
 	want := Remap(rgba, p)
 
@@ -607,7 +618,7 @@ func TestRemapGolden(t *testing.T) {
 		"tilt-roll": `{"profile":"axis-p3807-pve","tilt":42,"vshift":22,"roll":5}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := Remap(src, mustParams(t, raw))
+			got := Remap(src, geomParams(t, raw))
 			path := filepath.Join("testdata", "golden-"+name+".png")
 			if *update {
 				var buf bytes.Buffer
@@ -863,7 +874,7 @@ func TestVectors(t *testing.T) {
 // encode are extra): 2016x896 is the camera's substream, 4320x1920 its full
 // client-dewarp frame.
 func BenchmarkRemap(b *testing.B) {
-	p := mustParams(b, `{"profile":"axis-p3807-pve","tilt":-20}`)
+	p := geomParams(b, `{"profile":"axis-p3807-pve","tilt":-20}`)
 	for _, size := range [][2]int{{2016, 896}, {4320, 1920}} {
 		src := syntheticFrame(size[0], size[1])
 		b.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(b *testing.B) {
@@ -872,5 +883,212 @@ func BenchmarkRemap(b *testing.B) {
 				Remap(src, p)
 			}
 		})
+	}
+}
+
+// ── colour matching ───────────────────────────────────────────────
+
+// exposedFrame is a mid-grey frame whose panels are each multiplied
+// by their own gain per channel, as four sensors with their own exposure and
+// white balance would deliver it.
+func exposedFrame(w, h int, gains [4][3]float64) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	pw := w / 4
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			panel := min(x/pw, 3)
+			base := 128.0
+			k := gains[panel]
+			img.SetRGBA(x, y, color.RGBA{uint8(base * k[0]), uint8(base * k[1]), uint8(base * k[2]), 255})
+		}
+	}
+	return img
+}
+
+func TestMatchColorDefaultsAndOverride(t *testing.T) {
+	if !mustParams(t, defaultProjection).MatchColor {
+		t.Error("the P3807 profile should match colours by default")
+	}
+	off := `{"profile":"axis-p3807-pve","match_color":false}`
+	if mustParams(t, off).MatchColor {
+		t.Error("match_color:false was ignored")
+	}
+	if got := string(mustParse(t, off).Canonical()); got != off {
+		t.Errorf("Canonical = %s, want %s", got, off)
+	}
+	if _, err := Parse([]byte(`{"profile":"axis-p3807-pve","match_color":1}`)); err == nil {
+		t.Error("match_color must be a boolean")
+	}
+}
+
+// Every seam pair is one direction seen by the sensor on each side of it.
+func TestSeamPairs(t *testing.T) {
+	p := mustParams(t, defaultProjection)
+	pairs := p.SeamPairs()
+	n := float64(p.Sensors)
+	count := map[int]int{}
+	for _, q := range pairs {
+		count[q.Seam]++
+		if l, r := int(q.LX*n), int(q.RX*n); l != q.Seam-1 || r != q.Seam {
+			t.Fatalf("seam %d pair lands in panels %d and %d: %+v", q.Seam, l, r, q)
+		}
+	}
+	for s := 1; s < p.Sensors; s++ {
+		if count[s] < seamRows*seamCols/2 {
+			t.Errorf("seam %d has only %d pairs", s, count[s])
+		}
+	}
+	// The mount does not move the overlap in the source frame.
+	tilted := mustParams(t, `{"profile":"axis-p3807-pve","tilt":-40,"roll":5,"vshift":10}`)
+	if !reflect.DeepEqual(tilted.SeamPairs(), pairs) {
+		t.Error("tilt/roll/vshift changed the seam pairs")
+	}
+}
+
+// Sensors that differ in exposure and tint come out as one picture.
+func TestRemapMatchesColour(t *testing.T) {
+	src := exposedFrame(1440, 640, [4][3]float64{
+		{0.85, 0.85, 0.85}, {1.0, 1.0, 1.0}, {1.15, 1.12, 1.18}, {0.95, 0.97, 0.93},
+	})
+	on := mustParams(t, defaultProjection)
+	off := geomParams(t, defaultProjection)
+	// step is the largest jump in any channel between pixels either side of
+	// a seam, on the middle rows.
+	step := func(img *image.RGBA) float64 {
+		w, h := img.Rect.Dx(), img.Rect.Dy()
+		worst := 0.0
+		for s := 1; s < 4; s++ {
+			x := s * w / 4
+			for y := h / 4; y < 3*h/4; y += 7 {
+				a, b := img.RGBAAt(x-12, y), img.RGBAAt(x+12, y)
+				for _, d := range []float64{float64(a.R) - float64(b.R), float64(a.G) - float64(b.G), float64(a.B) - float64(b.B)} {
+					worst = math.Max(worst, math.Abs(d))
+				}
+			}
+		}
+		return worst
+	}
+	before, after := step(Remap(src, off)), step(Remap(src, on))
+	if before < 12 {
+		t.Fatalf("test frame has no visible seams (step %.1f)", before)
+	}
+	if after > 4 {
+		t.Errorf("seam step with colour matching = %.1f (was %.1f), want <= 4", after, before)
+	}
+
+	// A frame whose sensors already agree is left exactly alone.
+	even := exposedFrame(1440, 640, [4][3]float64{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}, {1, 1, 1}})
+	if !bytes.Equal(Remap(even, on).Pix, Remap(even, off).Pix) {
+		t.Error("colour matching changed a frame that needed none")
+	}
+}
+
+func TestGainMapIsBounded(t *testing.T) {
+	// Wildly different sensors: nothing usable, nothing extreme.
+	src := exposedFrame(1440, 640, [4][3]float64{{0.3, 0.3, 0.3}, {2, 2, 2}, {0.3, 0.3, 0.3}, {2, 2, 2}})
+	g := SeamGainMap(src, mustParams(t, defaultProjection))
+	for b := range g {
+		for i := range g[b] {
+			for c := 0; c < 3; c++ {
+				if v := g[b][i][c]; v < gainMin || v > gainMax || math.IsNaN(v) {
+					t.Fatalf("gain[%d][%d][%d] = %v", b, i, c, v)
+				}
+			}
+		}
+	}
+	// The outer edges of the end sensors have no neighbour and stay at 1.
+	if g[0][0] != [3]float64{1, 1, 1} || g[0][2*3+1] != [3]float64{1, 1, 1} {
+		t.Errorf("outer edges moved: %v %v", g[0][0], g[0][7])
+	}
+	// At interpolates across a sensor and clamps outside it.
+	var m GainMap = UnitGainMap()
+	for b := range m {
+		m[b][2] = [3]float64{1.2, 1.2, 1.2} // sensor 1, left seam
+		m[b][3] = [3]float64{0.8, 0.8, 0.8} // sensor 1, right seam
+	}
+	for _, c := range []struct{ frac, want float64 }{{-1, 1.2}, {0, 1.2}, {0.5, 1.0}, {1, 0.8}, {2, 0.8}} {
+		if got := m.At(1, c.frac, 0.4)[0]; !near(got, c.want, 1e-12) {
+			t.Errorf("At(frac=%v) = %v, want %v", c.frac, got, c.want)
+		}
+	}
+}
+
+// ── colour.json: the colour-matching contract with the TypeScript mirror ──
+
+type colourFile struct {
+	Projection json.RawMessage `json:"projection"`
+	// PanelGains multiply a formula picture per panel and channel; see
+	// colourSample. The TypeScript test rebuilds the same picture.
+	PanelGains [4][3]float64 `json:"panel_gains"`
+	Pairs      int           `json:"pairs"`
+	FirstPair  SeamPair      `json:"first_pair"`
+	LastPair   SeamPair      `json:"last_pair"`
+	// Gains is the map flattened: band, then 2*sensor+side, then channel.
+	Gains []float64 `json:"gains"`
+}
+
+// colourSample is a picture defined by a formula, so both languages can
+// sample it identically with no image file.
+func colourSample(k [4][3]float64) func(x, y float64) (r, g, b float64) {
+	return func(x, y float64) (float64, float64, float64) {
+		panel := min(max(int(x*4), 0), 3)
+		base := 100 + 60*y + 20*math.Sin(40*x)
+		return base * k[panel][0], base * k[panel][1], base * k[panel][2]
+	}
+}
+
+func buildColour(t testing.TB) colourFile {
+	raw := `{"profile":"axis-p3807-pve","tilt":-20}`
+	p := mustParams(t, raw)
+	k := [4][3]float64{{0.8, 0.82, 0.78}, {1, 1, 1}, {1.2, 1.15, 1.22}, {0.9, 0.9, 0.9}}
+	pairs := p.SeamPairs()
+	g := GainMapFromPairs(pairs, p.Sensors, colourSample(k))
+	f := colourFile{Projection: json.RawMessage(raw), PanelGains: k, Pairs: len(pairs)}
+	rp := func(q SeamPair) SeamPair {
+		return SeamPair{q.Seam, round9(q.LX), round9(q.LY), round9(q.RX), round9(q.RY)}
+	}
+	f.FirstPair, f.LastPair = rp(pairs[0]), rp(pairs[len(pairs)-1])
+	for b := 0; b < GainBands; b++ {
+		for i := 0; i < 2*p.Sensors; i++ {
+			for c := 0; c < 3; c++ {
+				f.Gains = append(f.Gains, round9(g[b][i][c]))
+			}
+		}
+	}
+	return f
+}
+
+func TestColourVectors(t *testing.T) {
+	path := filepath.Join("testdata", "colour.json")
+	got := buildColour(t)
+	if *update {
+		b, err := json.MarshalIndent(got, "", " ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test ./internal/dewarp -update)", err)
+	}
+	var want colourFile
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if want.Pairs != got.Pairs || want.FirstPair != got.FirstPair || want.LastPair != got.LastPair || len(want.Gains) != len(got.Gains) {
+		t.Fatalf("colour.json is stale: run go test ./internal/dewarp -update and update the TypeScript mirror")
+	}
+	moved := false
+	for i := range want.Gains {
+		if !near(want.Gains[i], got.Gains[i], 1e-9) {
+			t.Fatalf("gain %d: file %v, code %v (colour.json is stale)", i, want.Gains[i], got.Gains[i])
+		}
+		moved = moved || math.Abs(got.Gains[i]-1) > 0.03
+	}
+	if !moved {
+		t.Error("the colour vector exercises no correction")
 	}
 }

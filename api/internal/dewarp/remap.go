@@ -39,6 +39,25 @@ func Remap(src image.Image, p Params) *image.RGBA {
 	}
 	w, h := p.OutputSize(b.Dx())
 	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	var gains GainMap
+	if p.MatchColor {
+		gains = SeamGainMap(in, p)
+	}
+	// gain is the colour correction for a sample: which sensor it came from
+	// and how far across that sensor the output point is.
+	gain := func(s Sample, x, y float64) [3]float64 {
+		if !p.MatchColor {
+			return [3]float64{1, 1, 1}
+		}
+		i := min(max(int(x*float64(p.Sensors)), 0), p.Sensors-1)
+		return gains.At(i, s.F-float64(i), y)
+	}
+	clamp := func(c float64) uint8 {
+		if c >= 254.5 {
+			return 255
+		}
+		return uint8(c + 0.5)
+	}
 
 	workers := runtime.GOMAXPROCS(0)
 	if workers > h {
@@ -57,14 +76,16 @@ func Remap(src image.Image, p Params) *image.RGBA {
 					var r, g, bl float64
 					if s.AOK && s.WB < 1 {
 						ar, ag, ab := bilinear(in, s.AX, s.AY)
-						r, g, bl = ar*(1-s.WB), ag*(1-s.WB), ab*(1-s.WB)
+						k := gain(s, s.AX, s.AY)
+						r, g, bl = ar*k[0]*(1-s.WB), ag*k[1]*(1-s.WB), ab*k[2]*(1-s.WB)
 					}
 					if s.BOK && s.WB > 0 {
 						br, bg, bb := bilinear(in, s.BX, s.BY)
-						r, g, bl = r+br*s.WB, g+bg*s.WB, bl+bb*s.WB
+						k := gain(s, s.BX, s.BY)
+						r, g, bl = r+br*k[0]*s.WB, g+bg*k[1]*s.WB, bl+bb*k[2]*s.WB
 					}
 					o := row[x*4 : x*4+4 : x*4+4]
-					o[0], o[1], o[2], o[3] = uint8(r+0.5), uint8(g+0.5), uint8(bl+0.5), 255
+					o[0], o[1], o[2], o[3] = clamp(r), clamp(g), clamp(bl), 255
 				}
 			}
 		}(k)

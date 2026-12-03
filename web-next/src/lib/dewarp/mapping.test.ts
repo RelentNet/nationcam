@@ -77,6 +77,7 @@ describe('dewarp mapping matches the Go implementation', () => {
         expect(deg(p.vfov)).toBeCloseTo(r.vfov as number, 5)
         expect(deg(p.vshift)).toBeCloseTo(r.vshift as number, 5)
         expect(dewarpAspect(p)).toBeCloseTo(c.aspect, 7)
+        expect(p.matchColor).toBe(r.match_color)
         const cal = r.sensor_cal as unknown as Array<
           Record<string, number | undefined>
         >
