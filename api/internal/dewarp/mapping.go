@@ -22,8 +22,11 @@ type Sample struct {
 //
 //	world ray  d = (sin yaw, tan pitch, cos yaw)
 //	head ray   h = Rx(tilt) · Rz(roll) · d          (undo the mount's tilt)
-//	sensor i   picked by h's yaw; s = Rx(pitch) · Ry(-yaw_i) · h
-//	lens       r = f(θ + k1 θ³ + k2 θ⁵), θ = angle of s off the optical axis
+//	sensor i   picked by h's yaw; s = Rz(roll_i) · Rx(pitch_i) · Ry(-yaw_i) · h
+//	lens       r = f_i(θ + k1 θ³ + k2 θ⁵), θ = angle of s off the optical axis
+//
+// yaw_i, pitch_i, roll_i, f_i and the optical centre are the profile's shared
+// values plus sensor i's own calibration (Params.Cal).
 //
 // The GLSL in web-next/src/lib/dewarp/shader.ts is this function line for line.
 func (p Params) Map(u, v float64) Sample {
@@ -72,13 +75,16 @@ func (p Params) Map(u, v float64) Sample {
 // position in the whole frame.
 func (p Params) sensor(i, dx, dy, dz float64) (x, y float64, ok bool) {
 	n := float64(p.Sensors)
-	psi := (i - (n-1)/2) * p.Spacing
+	c := p.Cal[int(i)]
+	psi := (i-(n-1)/2)*p.Spacing + c.Yaw
 	sp, cp := math.Sincos(psi)
 	x1 := cp*dx - sp*dz
 	z1 := sp*dx + cp*dz
-	st, ct := math.Sincos(p.SensorPitch)
+	st, ct := math.Sincos(p.SensorPitch + c.Pitch)
 	y1 := ct*dy - st*z1
 	z2 := st*dy + ct*z1
+	sr, cr := math.Sincos(c.Roll)
+	x1, y1 = cr*x1+sr*y1, cr*y1-sr*x1
 
 	rho := math.Hypot(x1, y1)
 	theta := math.Atan2(rho, z2)
@@ -86,14 +92,14 @@ func (p Params) sensor(i, dx, dy, dz float64) (x, y float64, ok bool) {
 		return 0, 0, false
 	}
 	t2 := theta * theta
-	r := p.Focal * theta * (1 + t2*(p.K1+t2*p.K2))
+	r := p.Focal * (1 + c.Scale) * theta * (1 + t2*(p.K1+t2*p.K2))
 	var px, py float64
 	if rho > 1e-9 {
 		px, py = r*x1/rho, r*y1/rho
 	}
 	// Panel coordinates in panel widths: x 0..1, y 0..PanelAspect.
-	px = 0.5 + px
-	py = p.CenterY*p.PanelAspect - py
+	px = 0.5 + c.CX + px
+	py = p.CenterY*p.PanelAspect + c.CY - py
 	if px < 0 || px > 1 || py < 0 || py > p.PanelAspect {
 		return 0, 0, false
 	}

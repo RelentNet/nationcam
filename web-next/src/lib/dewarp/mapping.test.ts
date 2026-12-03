@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { mapPoint, viewTransform } from './mapping'
-import { PROFILES, dewarpAspect, resolveProjection } from './projection'
+import {
+  MAX_SENSORS,
+  PROFILES,
+  dewarpAspect,
+  resolveProjection,
+} from './projection'
 import { shaderUniforms } from './shader'
 import type { Projection } from './projection'
 
@@ -72,6 +77,19 @@ describe('dewarp mapping matches the Go implementation', () => {
         expect(deg(p.vfov)).toBeCloseTo(r.vfov as number, 5)
         expect(deg(p.vshift)).toBeCloseTo(r.vshift as number, 5)
         expect(dewarpAspect(p)).toBeCloseTo(c.aspect, 7)
+        const cal = r.sensor_cal as unknown as Array<
+          Record<string, number | undefined>
+        >
+        expect(p.cal.length).toBe(cal.length)
+        cal.forEach((want, i) => {
+          const got = p.cal[i]
+          expect(deg(got.yaw)).toBeCloseTo(want.yaw ?? 0, 5)
+          expect(deg(got.pitch)).toBeCloseTo(want.pitch ?? 0, 5)
+          expect(deg(got.roll)).toBeCloseTo(want.roll ?? 0, 5)
+          expect(got.cx).toBeCloseTo(want.cx ?? 0, 9)
+          expect(got.cy).toBeCloseTo(want.cy ?? 0, 9)
+          expect(got.scale).toBeCloseTo(want.scale ?? 0, 9)
+        })
       })
 
       it(`maps ${c.points.length} points to the same source positions`, () => {
@@ -126,7 +144,11 @@ describe('resolveProjection', () => {
 })
 
 describe('mapPoint geometry', () => {
-  const p = resolveProjection({ profile: 'axis-p3807-pve' })!
+  // Ideal sensors: the shared geometry without the unit's own calibration.
+  const p = resolveProjection({
+    profile: 'axis-p3807-pve',
+    sensor_cal: [{}, {}, {}, {}],
+  })!
   const n = PROFILES['axis-p3807-pve'].sensors
 
   it('reads each sensor head-on from the middle of its own panel', () => {
@@ -239,8 +261,40 @@ describe('shaderUniforms', () => {
     expect(u.rot[2]).toBeCloseTo(0.5, 9)
     expect(u.lens[3]).toBeCloseTo(Math.PI / 4, 9)
     expect(u.panel[3]).toBeCloseTo(16 / 9, 9)
-    for (const v of [...u.out, ...u.rot, ...u.lens, ...u.panel, u.blend]) {
+    expect(u.panel[0]).toBeCloseTo(p.sensorPitch, 9)
+    // One vec4 per sensor slot, the profile's four filled in, the rest zero.
+    expect(u.calA.length).toBe(MAX_SENSORS * 4)
+    expect(u.calB.length).toBe(MAX_SENSORS * 4)
+    expect(u.calA.slice(0, 4)).toEqual([
+      p.cal[0].yaw,
+      p.cal[0].pitch,
+      p.cal[0].roll,
+      p.cal[0].scale,
+    ])
+    expect(u.calA.slice(16).every((v) => v === 0)).toBe(true)
+    for (const v of [
+      ...u.out,
+      ...u.rot,
+      ...u.lens,
+      ...u.panel,
+      ...u.calA,
+      ...u.calB,
+      u.blend,
+    ]) {
       expect(Number.isFinite(v)).toBe(true)
     }
+
+    const own = resolveProjection({
+      profile: 'axis-p3807-pve',
+      sensor_cal: [{}, { cx: 0.01, cy: -0.02 }, {}, {}],
+    })!
+    expect(shaderUniforms(own).calB.slice(4, 6)).toEqual([0.01, -0.02])
+    expect(shaderUniforms(own).calA.slice(0, 4)).toEqual([0, 0, 0, 0])
+    // A list of the wrong length is ignored in favour of the profile's.
+    const bad = resolveProjection({
+      profile: 'axis-p3807-pve',
+      sensor_cal: [{ yaw: 5 }],
+    })!
+    expect(bad.cal).toEqual(p.cal)
   })
 })

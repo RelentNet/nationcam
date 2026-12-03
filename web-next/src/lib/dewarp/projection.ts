@@ -34,7 +34,34 @@ export interface Projection {
   sensor_pitch?: number
   center_y?: number
   blend?: number
+  /**
+   * Per-sensor corrections for this unit, left to right, one per sensor.
+   * Replaces the profile's own per-sensor calibration.
+   */
+  sensor_cal?: Array<SensorCal>
 }
+
+/**
+ * One sensor's departure from the profile's shared geometry. Every field is
+ * optional and defaults to 0 ("exactly as the profile says"). Angles in
+ * degrees here, radians in `DewarpParams`.
+ */
+export interface SensorCal {
+  /** Extra yaw, + to the right. */
+  yaw?: number
+  /** Extra pitch, + up. */
+  pitch?: number
+  /** Rotation about the optical axis, + clockwise. */
+  roll?: number
+  /** Optical-centre shift in panel widths: + right / + down. */
+  cx?: number
+  cy?: number
+  /** Focal-length offset: focal × (1 + scale). */
+  scale?: number
+}
+
+/** Size of the shader's per-sensor uniform arrays. Same as Go's MaxSensors. */
+export const MAX_SENSORS = 8
 
 /** A projection resolved against its profile. Angles in radians. */
 export interface DewarpParams {
@@ -53,6 +80,8 @@ export interface DewarpParams {
   hfov: number
   vfov: number
   vshift: number
+  /** One entry per sensor, every field set. */
+  cal: Array<Required<SensorCal>>
 }
 
 interface Profile {
@@ -70,6 +99,8 @@ interface Profile {
   hfov: number
   vfov: number
   vshift: number
+  /** Per-sensor calibration, degrees; omitted = all sensors alike. */
+  cal?: Array<SensorCal>
 }
 
 /** Known camera models. Keep in step with `profiles` in projection.go. */
@@ -82,13 +113,20 @@ export const PROFILES: Record<string, Profile> = {
     focal: 1.08,
     k1: 0.079,
     k2: -0.086,
-    sensor_pitch: 2.2,
+    sensor_pitch: 0.48,
     center_y: 0.5,
     blend: 2,
     hfov: 180,
     // The tallest window every sensor fills at tilt 0: no empty corners.
     vfov: 90,
-    vshift: 2.2,
+    vshift: 0.48,
+    // Fitted to the one unit we have; see projection.go.
+    cal: [
+      { yaw: -0.434, pitch: -0.609, roll: -0.568, scale: -0.0028 },
+      { yaw: 0.891, pitch: 0.573, roll: 0.143, scale: -0.0003 },
+      { yaw: 0.716, roll: -0.098 },
+      { yaw: -0.21 },
+    ],
   },
 }
 
@@ -160,7 +198,25 @@ export function resolveProjection(
   if (!p || typeof p !== 'object' || typeof p.profile !== 'string') return null
   if (!Object.prototype.hasOwnProperty.call(PROFILES, p.profile)) return null
   const pr = PROFILES[p.profile]
+  // A per-camera calibration only counts if it has one entry per sensor;
+  // the API rejects anything else, so this is just a guard.
+  const src =
+    Array.isArray(p.sensor_cal) && p.sensor_cal.length === pr.sensors
+      ? p.sensor_cal
+      : (pr.cal ?? [])
+  const cal = Array.from({ length: pr.sensors }, (_, i) => {
+    const c: SensorCal = src[i] ?? {}
+    return {
+      yaw: rad(num(c.yaw, 0)),
+      pitch: rad(num(c.pitch, 0)),
+      roll: rad(num(c.roll, 0)),
+      cx: num(c.cx, 0),
+      cy: num(c.cy, 0),
+      scale: num(c.scale, 0),
+    }
+  })
   return {
+    cal,
     sensors: pr.sensors,
     panelAspect: pr.panelAspect,
     spacing: rad(num(p.spacing, pr.spacing)),

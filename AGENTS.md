@@ -1165,9 +1165,25 @@ maths and a pure-Go still remap.
   `axis-p3807-pve` today), `tilt`, `roll`, `hfov`, `vfov`, `vshift` (degrees;
   how the head is mounted and which window is shown) and the per-unit lens
   corrections `focal`, `k1`, `k2`, `spacing`, `sensor_pitch`, `center_y`,
-  `blend` (leave unset to use the profile's). Postgres does not check the
+  `blend` (leave unset to use the profile's), and `sensor_cal` (below).
+  Postgres does not check the
   shape; `dewarp.Parse` does (unknown profile, unknown key and out-of-range
   value are errors; empty/`null` means none).
+- **Per-sensor calibration** (`sensor_cal`): the sensors of one head are
+  not mounted quite alike, so a profile that treats them as identical leaves
+  one side of the picture slightly off (seen on our unit: the two left
+  sensors sit about half a degree out, the right two are spot on). A profile
+  carries one correction per sensor, left to right in the source frame:
+  `yaw`, `pitch`, `roll` (degrees, each ±10), `cx`, `cy` (optical-centre
+  shift in panel widths, ±0.2) and `scale` (focal offset, focal × (1 +
+  scale), ±0.2); all default to 0. The P3807 profile's values were fitted to
+  the one unit we have. A camera overrides them for its own unit with
+  `"sensor_cal":[{...},{...},{...},{...}]` in its projection: exactly one
+  entry per sensor, replacing the profile's list entirely (`[{},{},{},{}]` =
+  ideal sensors). The admin dialog has it under "Per-sensor calibration
+  (advanced)". `Params.Cal` is a fixed array of `MaxSensors` (8), matching
+  the shader's uniform arrays (`MAX_SENSORS`), so a profile cannot have more
+  sensors than that.
 - **Read**: every camera row a player or a stills fetch reads carries
   `"projection": null` or the stored object — the public lists
   (`GET /videos`, all filters and sorts), the camera page (`camera`, not
@@ -1214,7 +1230,9 @@ maths and a pure-Go still remap.
   disk, so a profile or a camera's tuning can be checked without a deploy.
   With `-fit` it searches the lens numbers (`focal`, `k1`, `k2`, `spacing`,
   `sensor_pitch`) that make neighbouring sensors agree where they overlap and
-  prints them — use a frame of a distant, detailed scene.
+  prints them — use a frame of a distant, detailed scene. Add `-fit-sensors`
+  to also fit each sensor's `yaw`, `pitch`, `roll` and `scale`; it prints a
+  `sensor_cal` list to paste into the profile or a camera's projection.
 - **Deploy order**: api first, then web-next (see "Home"). The column and the
   field are additive: an old frontend ignores `projection`, and the dewarped
   stills need no frontend change.

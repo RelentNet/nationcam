@@ -43,7 +43,32 @@ type Projection struct {
 	SensorPitch *float64 `json:"sensor_pitch,omitempty"` // each sensor's pitch about its own axis
 	CenterY     *float64 `json:"center_y,omitempty"`     // optical centre, fraction of panel height from the top
 	Blend       *float64 `json:"blend,omitempty"`        // width of the cross-fade at each seam
+
+	// SensorCal corrects each sensor on its own, left to right in the source
+	// frame. Set, it must have one entry per sensor and replaces the
+	// profile's per-sensor calibration for this unit.
+	SensorCal []SensorCal `json:"sensor_cal,omitempty"`
 }
+
+// SensorCal is one sensor's departure from the profile's shared geometry.
+// No two sensors in a multi-sensor head are mounted quite alike, and a model
+// that treats them as identical leaves one side of the picture slightly off.
+// The zero value means "exactly as the profile says". Angles are degrees in
+// JSON and radians in Params.
+type SensorCal struct {
+	Yaw   float64 `json:"yaw,omitempty"`   // extra yaw of the sensor, + to the right
+	Pitch float64 `json:"pitch,omitempty"` // extra pitch, + up (added to sensor_pitch)
+	Roll  float64 `json:"roll,omitempty"`  // rotation about its optical axis, + clockwise
+	CX    float64 `json:"cx,omitempty"`    // optical-centre shift, panel widths, + right
+	CY    float64 `json:"cy,omitempty"`    // optical-centre shift, panel widths, + down
+	// Scale is a focal-length offset: the sensor's focal length is the
+	// profile's times (1 + Scale).
+	Scale float64 `json:"scale,omitempty"`
+}
+
+// MaxSensors bounds the per-sensor calibration (and the shader's uniform
+// arrays, which need a fixed size).
+const MaxSensors = 8
 
 // Params is a Projection resolved against its profile: everything the mapping
 // needs, angles in radians. It is also what the browser receives (in degrees)
@@ -60,6 +85,9 @@ type Params struct {
 	Tilt, Roll  float64
 	HFov, VFov  float64
 	VShift      float64
+	// Cal is the per-sensor calibration; entries past Sensors are unused. A
+	// fixed array keeps Params a plain value (copyable, comparable).
+	Cal [MaxSensors]SensorCal
 }
 
 // profile is a camera model's defaults, in the units of Projection.
@@ -74,6 +102,7 @@ type profile struct {
 	blend       float64
 	hfov, vfov  float64
 	vshift      float64
+	cal         []SensorCal // degrees; nil = all sensors alike
 }
 
 // ProfileAxisP3807 is the AXIS P3807-PVE in "8.3MP client dewarp" capture
@@ -91,13 +120,22 @@ var profiles = map[string]profile{
 		focal:       1.08,
 		k1:          0.079,
 		k2:          -0.086,
-		sensorPitch: 2.2,
+		sensorPitch: 0.48,
 		centerY:     0.5,
 		blend:       2,
 		hfov:        180,
 		// The tallest window every sensor fills at tilt 0: no empty corners.
 		vfov:   90,
-		vshift: 2.2,
+		vshift: 0.48,
+		// Fitted to the one unit we have (cmd/dewarp -fit -fit-sensors): its
+		// two left sensors sit about half a degree off the nominal mount. A
+		// camera whose own unit differs sets sensor_cal in its projection.
+		cal: []SensorCal{
+			{Yaw: -0.434, Pitch: -0.609, Roll: -0.568, Scale: -0.0028},
+			{Yaw: 0.891, Pitch: 0.573, Roll: 0.143, Scale: -0.0003},
+			{Yaw: 0.716, Roll: -0.098},
+			{Yaw: -0.21},
+		},
 	},
 }
 
@@ -177,6 +215,30 @@ func (p *Projection) Params() (Params, error) {
 		CenterY:     pick("center_y", p.CenterY, pr.centerY, 0.2, 0.8),
 		Blend:       deg(pick("blend", p.Blend, pr.blend, 0, 15)),
 	}
+	cal := pr.cal
+	if p.SensorCal != nil {
+		if len(p.SensorCal) != pr.sensors {
+			return Params{}, fmt.Errorf("projection: sensor_cal must have %d entries, one per sensor", pr.sensors)
+		}
+		cal = p.SensorCal
+	}
+	for i, c := range cal {
+		check := func(name string, v, lim float64) {
+			if firstErr == nil && (math.IsNaN(v) || v < -lim || v > lim) {
+				firstErr = fmt.Errorf("projection: sensor_cal[%d].%s must be between %g and %g", i, name, -lim, lim)
+			}
+		}
+		check("yaw", c.Yaw, 10)
+		check("pitch", c.Pitch, 10)
+		check("roll", c.Roll, 10)
+		check("cx", c.CX, 0.2)
+		check("cy", c.CY, 0.2)
+		check("scale", c.Scale, 0.2)
+		out.Cal[i] = SensorCal{
+			Yaw: deg(c.Yaw), Pitch: deg(c.Pitch), Roll: deg(c.Roll),
+			CX: c.CX, CY: c.CY, Scale: c.Scale,
+		}
+	}
 	if firstErr != nil {
 		return Params{}, firstErr
 	}
@@ -207,6 +269,8 @@ type Resolved struct {
 	HFov        float64 `json:"hfov"`
 	VFov        float64 `json:"vfov"`
 	VShift      float64 `json:"vshift"`
+	// SensorCal always has one entry per sensor.
+	SensorCal []SensorCal `json:"sensor_cal"`
 }
 
 // Resolve returns the wire form of a validated projection.
@@ -216,8 +280,14 @@ func (p *Projection) Resolve() (Resolved, error) {
 		return Resolved{}, err
 	}
 	d := func(r float64) float64 { return math.Round(r*180/math.Pi*1e6) / 1e6 }
+	cal := make([]SensorCal, q.Sensors)
+	for i := range cal {
+		c := q.Cal[i]
+		cal[i] = SensorCal{Yaw: d(c.Yaw), Pitch: d(c.Pitch), Roll: d(c.Roll), CX: c.CX, CY: c.CY, Scale: c.Scale}
+	}
 	return Resolved{
-		Profile: p.Profile, Sensors: q.Sensors, PanelAspect: q.PanelAspect,
+		SensorCal: cal,
+		Profile:   p.Profile, Sensors: q.Sensors, PanelAspect: q.PanelAspect,
 		Spacing: d(q.Spacing), Focal: q.Focal, K1: q.K1, K2: q.K2,
 		SensorPitch: d(q.SensorPitch), CenterY: q.CenterY, Blend: d(q.Blend),
 		Tilt: d(q.Tilt), Roll: d(q.Roll), HFov: d(q.HFov), VFov: d(q.VFov),
