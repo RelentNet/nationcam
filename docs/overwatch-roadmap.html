@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NationCam Overwatch — Build Roadmap</title>
+<style>
+  :root{
+    --color-text-primary:#1b1d21;
+    --color-text-secondary:#5a616b;
+    --color-background-primary:#ffffff;
+    --color-border-secondary:#d6d9de;
+    --page-bg:#f6f7f9;
+    --card-bg:#ffffff;
+    --done:#2f9e6b;
+    --now:#e08a2b;
+    --addon:#6b6fe0;
+    --defer:#9aa0a6;
+    --row-alt:#fafbfc;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --color-text-primary:#ececee;
+      --color-text-secondary:#a0a5ad;
+      --color-background-primary:#23262b;
+      --color-border-secondary:#3a3f47;
+      --page-bg:#16181c;
+      --card-bg:#1e2127;
+      --row-alt:#22262c;
+    }
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;padding:40px 20px;background:var(--page-bg);
+    color:var(--color-text-primary);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.55;
+  }
+  .wrap{max-width:880px;margin:0 auto;}
+  header.doc{margin-bottom:8px;}
+  h1{font-size:28px;margin:0 0 4px;letter-spacing:-0.01em;}
+  .sub{color:var(--color-text-secondary);font-size:14px;margin:0 0 12px;}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 26px;}
+  .chip{font-size:12.5px;font-weight:600;padding:3px 11px;border-radius:999px;background:rgba(47,158,107,.15);color:var(--done);}
+  .card{
+    background:var(--card-bg);border:1px solid var(--color-border-secondary);
+    border-radius:14px;padding:22px 24px;margin:0 0 22px;
+  }
+  .card.viz{padding:14px;}
+  h2{font-size:16px;margin:0 0 14px;letter-spacing:.02em;text-transform:uppercase;color:var(--color-text-secondary);font-weight:700;}
+  svg{display:block;width:100%;height:auto;}
+  table{width:100%;border-collapse:collapse;font-size:14px;}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--color-border-secondary);}
+  th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--color-text-secondary);}
+  tbody tr:nth-child(odd){background:var(--row-alt);}
+  td.code{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;}
+  .b-done{background:rgba(47,158,107,.15);color:var(--done);}
+  .b-now{background:rgba(224,138,43,.18);color:var(--now);}
+  .b-addon{background:rgba(107,111,224,.15);color:var(--addon);}
+  .b-todo{border:1px solid var(--color-border-secondary);color:var(--color-text-secondary);}
+  .b-partial{background:rgba(224,138,43,.10);color:var(--now);border:1px solid rgba(224,138,43,.35);}
+  ul{margin:0;padding-left:20px;}
+  li{margin:7px 0;}
+  .path{font-size:15px;line-height:2;}
+  .path b{background:rgba(224,138,43,.14);padding:1px 7px;border-radius:6px;}
+  .path b.addon{background:rgba(107,111,224,.16);}
+  .note{font-size:13px;color:var(--color-text-secondary);margin-top:20px;text-align:center;}
+  code{background:var(--row-alt);padding:1px 5px;border-radius:5px;font-size:.9em;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="doc">
+    <h1>NationCam Overwatch — Build Roadmap</h1>
+    <p class="sub">Snapshot <strong>2026-12-03</strong> — the plan is filed and the API audit is done; no Overwatch phase has started. Next up: the API foundation, so every later feature is built API-first.</p>
+    <div class="chips">
+      <span class="chip">0 / 9 phases shipped</span>
+      <span class="chip">Benchmark: EarthCam Control Center</span>
+      <span class="chip">Rule: every feature ships with its documented API</span>
+    </div>
+  </header>
+
+  <!-- ============ ROADMAP VISUAL ============ -->
+  <div class="card viz">
+    <svg viewBox="0 0 768 410" xmlns="http://www.w3.org/2000/svg" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <title>NationCam Overwatch — Build Roadmap</title>
+    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is up next; then plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
+    <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
+    <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → plans → weather → archive → mail → outputs → sharing → camera → security</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~2%</text>
+    <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
+    <rect x="24" y="84" width="14.4" height="6" rx="3" fill="#2f9e6b"/>
+    <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
+    <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
+    <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
+    <line x1="82" y1="310" x2="700" y2="310" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
+    <g fill="#2f9e6b">
+    <circle cx="64" cy="180" r="13"/>
+    <circle cx="397" cy="180" r="13"/>
+    <circle cx="730" cy="180" r="13"/>
+    </g>
+    <g font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">
+    <text x="64" y="183.5">DW</text>
+    <text x="397" y="183.5">PLAN</text>
+    <text x="730" y="183.5">SEC</text>
+    </g>
+    <g font-size="10" fill="var(--color-text-secondary)" text-anchor="middle">
+    <text x="64" y="205">Dewarp</text>
+    <text x="397" y="205">Plan</text>
+    <text x="730" y="205">Admin gate</text>
+    </g>
+    <g stroke="#2f9e6b" stroke-width="1.5" stroke-dasharray="2 2"><line x1="64" y1="167" x2="64" y2="118"/></g>
+    <g fill="#2f9e6b"><circle cx="64" cy="150" r="7"/><circle cx="64" cy="126" r="7"/></g>
+    <g font-size="9.5" font-weight="700" fill="#2f9e6b"><text x="75" y="153" text-anchor="start">DW.1</text><text x="75" y="129" text-anchor="start">DW.2</text></g>
+    <circle cx="70" cy="310" r="19" fill="none" stroke="#e08a2b" stroke-width="2" opacity="0.4"/>
+    <circle cx="70" cy="310" r="13" fill="#e08a2b"/>
+    <text x="70" y="313.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">P1</text>
+    <rect x="52" y="266" width="36" height="17" rx="8.5" fill="#e08a2b"/>
+    <text x="70" y="278.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">NEXT</text>
+    <circle cx="118" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="167" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="215" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="264" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="312" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="361" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="409" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="458" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="506" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="555" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="603" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="652" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="700" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <text x="118" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P2</text>
+    <text x="167" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P3</text>
+    <text x="215" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P4</text>
+    <text x="264" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P5</text>
+    <text x="312" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P6</text>
+    <text x="361" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P7</text>
+    <text x="409" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P8</text>
+    <text x="458" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P9</text>
+    <text x="506" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">SSO</text>
+    <text x="555" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">ING</text>
+    <text x="603" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">INT</text>
+    <text x="652" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">AI</text>
+    <text x="700" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">REQ</text>
+    <text x="70" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">API</text>
+    <text x="118" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">Plans</text>
+    <text x="167" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Weather</text>
+    <text x="215" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Archive</text>
+    <text x="264" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Mail</text>
+    <text x="312" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Outputs</text>
+    <text x="361" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Sharing</text>
+    <text x="409" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Camera</text>
+    <text x="458" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Security</text>
+    <text x="506" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">SSO</text>
+    <text x="555" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Ingest</text>
+    <text x="603" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Integr.</text>
+    <text x="652" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">AI</text>
+    <text x="700" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">On request</text>
+    <g font-size="11" fill="var(--color-text-secondary)">
+    <circle cx="110" cy="388" r="6" fill="#2f9e6b"/><text x="122" y="392">Shipped &amp; live</text>
+    <circle cx="232" cy="388" r="4" fill="#2f9e6b"/><text x="241" y="392">Revision</text>
+    <circle cx="330" cy="388" r="6" fill="#e08a2b"/><text x="342" y="392">Up next</text>
+    <circle cx="420" cy="388" r="6" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/><text x="432" y="392">Ahead</text>
+    <circle cx="500" cy="388" r="6" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/><text x="512" y="392">Add-on</text>
+    </g>
+    </svg>
+  </div>
+
+  <div class="card">
+    <h2>Phases</h2>
+    <table>
+      <thead><tr><th>#</th><th>Phase</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td class="code">DW</td><td>Multi-sensor dewarp <em>(AXIS P3807-PVE, DAN-567)</em></td><td><span class="badge b-done">Shipped — not yet checked on the live stream</span></td></tr>
+        <tr><td class="code">↳ DW.1</td><td>Per-sensor calibration</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ DW.2</td><td>Colour and exposure matching between sensors</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">PLAN</td><td>Overwatch plan <em>(EarthCam teardown · 32 feature decisions · filed as DAN-575 to DAN-608)</em></td><td><span class="badge b-done">Filed in Linear</span></td></tr>
+        <tr><td class="code">SEC</td><td>Admin-only stream and user-directory endpoints <em>(found by the API audit)</em></td><td><span class="badge b-done">Merged — awaiting API redeploy</span></td></tr>
+        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">Up next — audit done</span></td></tr>
+        <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P4</td><td>Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P5</td><td>Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P6</td><td>Outputs and AI connector <em>(DAN-580 · time-lapse with limits, film request, reports, export, MCP endpoint)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P7</td><td>Sharing and navigation <em>(DAN-581 · share links, branded page, favourites and search, map, web app and push)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P8</td><td>Camera-side <em>(DAN-582 · recorded video from the SD card, PTZ presets, camera health; all through ncstreamer and command)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P9</td><td>Monitored security with DSI <em>(DAN-583 · on-camera analytics to alarm and clip, handed to DSI's monitoring software)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">SSO</td><td>Single sign-on <em>(DAN-568 · parked until the move from Logto to Authentik)</em></td><td><span class="badge b-addon">Parked</span></td></tr>
+        <tr><td class="code">ING</td><td>Direct ingest <em>(DAN-569 · replace Restreamer; command stays control-only)</em></td><td><span class="badge b-addon">Parked</span></td></tr>
+        <tr><td class="code">INT</td><td>Procore and Autodesk integrations <em>(DAN-570)</em></td><td><span class="badge b-addon">Parked</span></td></tr>
+        <tr><td class="code">AI</td><td>AI safety detection and analytics <em>(DAN-571 · much later)</em></td><td><span class="badge b-addon">Parked</span></td></tr>
+        <tr><td class="code">REQ</td><td>On-request solutions <em>(DAN-572 gigapixel · DAN-573 BIM/4D, 360° tours, drone)</em></td><td><span class="badge b-addon">Build when a customer asks</span></td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized.</p>
+  </div>
+
+  <div class="card">
+    <h2>Build log — to 2026-12-03</h2>
+    <table>
+      <thead><tr><th>PR</th><th>Step</th><th>What shipped</th></tr></thead>
+      <tbody>
+        <tr><td class="code">#111</td><td>DW</td><td>Per-camera dewarp for multi-sensor cameras (AXIS P3807-PVE)</td></tr>
+        <tr><td class="code">#112</td><td>DW</td><td>HLS proxy carries Restreamer's viewer session so streams play</td></tr>
+        <tr><td class="code">#114</td><td>DW.1</td><td>Per-sensor calibration</td></tr>
+        <tr><td class="code">#115</td><td>DW.2</td><td>Colour and exposure matching between sensors</td></tr>
+        <tr><td class="code">—</td><td>PLAN</td><td>32 EarthCam features decided one by one; nine phases and their sub-issues filed in Linear, six items parked</td></tr>
+        <tr><td class="code">—</td><td>P1</td><td>API audit: 104 operations, all unversioned; no spec, tokens, scopes, request ids or uniform errors. Report written, not yet committed</td></tr>
+        <tr><td class="code">#120</td><td>SEC</td><td>Stream and user-directory endpoints require the admin permission, not just a sign-in</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">#120 is merged but takes effect only after the API is redeployed.</p>
+  </div>
+
+  <div class="card">
+    <h2>Parked (filed, not scheduled)</h2>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">SSO</strong> — waits for the move from Logto to Authentik. Stored user ids are Logto ids, so that move also needs an id mapping.</p>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">ING · Direct ingest</strong> — cameras straight to NationCam, replacing Restreamer. command.nationcam.com stays the admin-only control tool.</p>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">INT · Procore and Autodesk</strong> — easier once the P1 API and webhooks exist.</p>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">AI · Safety detection and analytics</strong> — wanted in full, deliberately much later.</p>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">REQ · On request</strong> — gigapixel, BIM/4D, 360° tours and drone: built when a customer asks.</p>
+  </div>
+
+  <div class="card">
+    <h2>Critical path from here</h2>
+    <p class="path"><b>P1 API</b> → <b>P2 Plans</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
+    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
+  </div>
+
+  <div class="card">
+    <h2>Open follow-ups</h2>
+    <ul>
+      <li>Redeploy the API so the admin-only fix (#120) takes effect.</li>
+      <li>Four pull requests wait for a merge decision: #116 rename and delete an account, #117 rename to Overwatch, #118 member still viewer, #119 EarthCam comparison.</li>
+      <li>#113 (dewarp profiles as data) conflicts with main and needs the newer calibration and colour-matching settings.</li>
+      <li>Dewarp calibration and colour matching have not been checked on the live production stream.</li>
+      <li>Commit the API audit report and confirm the library for generating the spec before starting P1.</li>
+      <li>Check whether Logto allows open sign-up.</li>
+      <li>Owner to answer: which monitoring software DSI uses; whether any customer was sold video or photo-a-minute plans.</li>
+    </ul>
+  </div>
+
+  <p class="note">Overwatch is the paid product area inside NationCam. Customer-facing branding stays NationCam; command.nationcam.com stays admin-only.</p>
+</div>
+<script type="application/json" id="roadmap-model">
+{
+  "meta": {
+    "title": "NationCam Overwatch — Build Roadmap",
+    "svgTitle": "NationCam Overwatch — Build Roadmap",
+    "svgSubtitle": "API foundation → plans → weather → archive → mail → outputs → sharing → camera → security",
+    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is up next; then plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
+    "snapshot": "2026-12-03",
+    "progress": 2,
+    "subtitle": "Snapshot <strong>2026-12-03<\/strong> — the plan is filed and the API audit is done; no Overwatch phase has started. Next up: the API foundation, so every later feature is built API-first.",
+    "chips": [
+      "0 / 9 phases shipped",
+      "Benchmark: EarthCam Control Center",
+      "Rule: every feature ships with its documented API"
+    ],
+    "footer": "Overwatch is the paid product area inside NationCam. Customer-facing branding stays NationCam; command.nationcam.com stays admin-only."
+  },
+  "phases": [
+    {
+      "code": "DW",
+      "label": "Multi-sensor dewarp <em>(AXIS P3807-PVE, DAN-567)<\/em>",
+      "short": "Dewarp",
+      "status": "shipped",
+      "statusLabel": "Shipped — not yet checked on the live stream",
+      "revisions": [
+        {
+          "code": "DW.1",
+          "label": "Per-sensor calibration"
+        },
+        {
+          "code": "DW.2",
+          "label": "Colour and exposure matching between sensors"
+        }
+      ]
+    },
+    {
+      "code": "PLAN",
+      "label": "Overwatch plan <em>(EarthCam teardown · 32 feature decisions · filed as DAN-575 to DAN-608)<\/em>",
+      "short": "Plan",
+      "status": "shipped",
+      "statusLabel": "Filed in Linear",
+      "revisions": []
+    },
+    {
+      "code": "SEC",
+      "label": "Admin-only stream and user-directory endpoints <em>(found by the API audit)<\/em>",
+      "short": "Admin gate",
+      "status": "shipped",
+      "statusLabel": "Merged — awaiting API redeploy",
+      "revisions": []
+    },
+    {
+      "code": "P1",
+      "label": "<strong>API foundation<\/strong> <em>(DAN-575 · versioned <code>/api/v1<\/code>, generated spec, per-account tokens and scopes, developers page)<\/em>",
+      "short": "API",
+      "status": "next",
+      "statusLabel": "Up next — audit done",
+      "revisions": []
+    },
+    {
+      "code": "P2",
+      "label": "Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)<\/em>",
+      "short": "Plans",
+      "status": "ahead",
+      "emphasis": true,
+      "revisions": []
+    },
+    {
+      "code": "P3",
+      "label": "Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)<\/em>",
+      "short": "Weather",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P4",
+      "label": "Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)<\/em>",
+      "short": "Archive",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P5",
+      "label": "Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)<\/em>",
+      "short": "Mail",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P6",
+      "label": "Outputs and AI connector <em>(DAN-580 · time-lapse with limits, film request, reports, export, MCP endpoint)<\/em>",
+      "short": "Outputs",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P7",
+      "label": "Sharing and navigation <em>(DAN-581 · share links, branded page, favourites and search, map, web app and push)<\/em>",
+      "short": "Sharing",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P8",
+      "label": "Camera-side <em>(DAN-582 · recorded video from the SD card, PTZ presets, camera health; all through ncstreamer and command)<\/em>",
+      "short": "Camera",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "P9",
+      "label": "Monitored security with DSI <em>(DAN-583 · on-camera analytics to alarm and clip, handed to DSI's monitoring software)<\/em>",
+      "short": "Security",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "SSO",
+      "label": "Single sign-on <em>(DAN-568 · parked until the move from Logto to Authentik)<\/em>",
+      "short": "SSO",
+      "status": "addon",
+      "statusLabel": "Parked",
+      "revisions": []
+    },
+    {
+      "code": "ING",
+      "label": "Direct ingest <em>(DAN-569 · replace Restreamer; command stays control-only)<\/em>",
+      "short": "Ingest",
+      "status": "addon",
+      "statusLabel": "Parked",
+      "revisions": []
+    },
+    {
+      "code": "INT",
+      "label": "Procore and Autodesk integrations <em>(DAN-570)<\/em>",
+      "short": "Integr.",
+      "status": "addon",
+      "statusLabel": "Parked",
+      "revisions": []
+    },
+    {
+      "code": "AI",
+      "label": "AI safety detection and analytics <em>(DAN-571 · much later)<\/em>",
+      "short": "AI",
+      "status": "addon",
+      "statusLabel": "Parked",
+      "revisions": []
+    },
+    {
+      "code": "REQ",
+      "label": "On-request solutions <em>(DAN-572 gigapixel · DAN-573 BIM/4D, 360° tours, drone)<\/em>",
+      "short": "On request",
+      "status": "addon",
+      "statusLabel": "Build when a customer asks",
+      "revisions": []
+    }
+  ],
+  "buildPackagesTitle": "Phases",
+  "tableNote": "Order is the filing order agreed on 2026-12-03. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized.",
+  "buildLog": {
+    "title": "Build log — to 2026-12-03",
+    "rows": [
+      {
+        "pr": "#111",
+        "step": "DW",
+        "what": "Per-camera dewarp for multi-sensor cameras (AXIS P3807-PVE)"
+      },
+      {
+        "pr": "#112",
+        "step": "DW",
+        "what": "HLS proxy carries Restreamer's viewer session so streams play"
+      },
+      {
+        "pr": "#114",
+        "step": "DW.1",
+        "what": "Per-sensor calibration"
+      },
+      {
+        "pr": "#115",
+        "step": "DW.2",
+        "what": "Colour and exposure matching between sensors"
+      },
+      {
+        "pr": "—",
+        "step": "PLAN",
+        "what": "32 EarthCam features decided one by one; nine phases and their sub-issues filed in Linear, six items parked"
+      },
+      {
+        "pr": "—",
+        "step": "P1",
+        "what": "API audit: 104 operations, all unversioned; no spec, tokens, scopes, request ids or uniform errors. Report written, not yet committed"
+      },
+      {
+        "pr": "#120",
+        "step": "SEC",
+        "what": "Stream and user-directory endpoints require the admin permission, not just a sign-in"
+      }
+    ],
+    "note": "#120 is merged but takes effect only after the API is redeployed."
+  },
+  "addons": {
+    "title": "Parked (filed, not scheduled)",
+    "items": [
+      {
+        "html": "<strong style=\"color:var(--addon)\">SSO<\/strong> — waits for the move from Logto to Authentik. Stored user ids are Logto ids, so that move also needs an id mapping."
+      },
+      {
+        "html": "<strong style=\"color:var(--addon)\">ING · Direct ingest<\/strong> — cameras straight to NationCam, replacing Restreamer. command.nationcam.com stays the admin-only control tool."
+      },
+      {
+        "html": "<strong style=\"color:var(--addon)\">INT · Procore and Autodesk<\/strong> — easier once the P1 API and webhooks exist."
+      },
+      {
+        "html": "<strong style=\"color:var(--addon)\">AI · Safety detection and analytics<\/strong> — wanted in full, deliberately much later."
+      },
+      {
+        "html": "<strong style=\"color:var(--addon)\">REQ · On request<\/strong> — gigapixel, BIM/4D, 360° tours and drone: built when a customer asks."
+      }
+    ]
+  },
+  "criticalPath": {
+    "title": "Critical path from here",
+    "steps": [
+      {
+        "label": "P1 API"
+      },
+      {
+        "label": "P2 Plans"
+      },
+      {
+        "label": "P3 Weather"
+      },
+      {
+        "label": "P4 Archive"
+      },
+      {
+        "label": "P5 Mail"
+      },
+      {
+        "label": "P6 Outputs"
+      },
+      {
+        "label": "P7 Sharing"
+      },
+      {
+        "label": "P8 Camera"
+      },
+      {
+        "label": "P9 Security"
+      }
+    ],
+    "note": "P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
+  },
+  "followUps": {
+    "title": "Open follow-ups",
+    "items": [
+      "Redeploy the API so the admin-only fix (#120) takes effect.",
+      "Four pull requests wait for a merge decision: #116 rename and delete an account, #117 rename to Overwatch, #118 member still viewer, #119 EarthCam comparison.",
+      "#113 (dewarp profiles as data) conflicts with main and needs the newer calibration and colour-matching settings.",
+      "Dewarp calibration and colour matching have not been checked on the live production stream.",
+      "Commit the API audit report and confirm the library for generating the spec before starting P1.",
+      "Check whether Logto allows open sign-up.",
+      "Owner to answer: which monitoring software DSI uses; whether any customer was sold video or photo-a-minute plans."
+    ]
+  },
+  "palette": {
+    "done": "#2f9e6b",
+    "now": "#e08a2b",
+    "addon": "#6b6fe0",
+    "defer": "#9aa0a6"
+  }
+}
+</script>
+</body>
+</html>
