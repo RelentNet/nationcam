@@ -99,6 +99,10 @@ export default function ProjectionEditor({
   )
   const [tuning, setTuning] = useState(() => draftFrom(saved))
   const [cal, setCal] = useState(() => calText(saved))
+  // Unset in the stored projection means "as the profile says".
+  const [matchColor, setMatchColor] = useState<boolean | null>(
+    typeof saved?.match_color === 'boolean' ? saved.match_color : null,
+  )
   const [preview, setPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
@@ -122,6 +126,8 @@ export default function ProjectionEditor({
     if (parsed.error) return { projection: null, error: parsed.error }
     if (parsed.cal) next.sensor_cal = parsed.cal
     else delete next.sensor_cal
+    if (matchColor === null) delete next.match_color
+    else next.match_color = matchColor
     for (const f of TUNING_FIELDS) {
       const raw = tuning[f.key].trim()
       if (raw === '') {
@@ -139,6 +145,13 @@ export default function ProjectionEditor({
     }
     return { projection: next }
   }
+
+  const profileMatchesColor = Object.prototype.hasOwnProperty.call(
+    PROFILES,
+    profile,
+  )
+    ? PROFILES[profile].match_color
+    : false
 
   const draft = build()
 
@@ -205,6 +218,12 @@ export default function ProjectionEditor({
             camera is aimed below it) but leaves empty corners, so narrow the
             height of view with it.
           </p>
+          <ToggleRow
+            label="Match colours between sensors"
+            description="Evens out brightness and tint where the camera's sensors meet, measured live from the picture. Turn off to show each sensor exactly as the camera sent it."
+            checked={matchColor ?? profileMatchesColor}
+            onChange={setMatchColor}
+          />
           <details className="text-xs text-subtext0">
             <summary className="cursor-pointer text-subtext1">
               Per-sensor calibration (advanced)

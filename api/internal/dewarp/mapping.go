@@ -12,6 +12,9 @@ type Sample struct {
 	BX, BY float64
 	BOK    bool
 	WB     float64
+	// F is the output point's yaw as a real sensor index (1.5 = the middle
+	// of the second sensor). The colour matching ramps across a sensor by it.
+	F float64
 }
 
 // Map returns the source position(s) for output point (u, v), both 0..1 with
@@ -57,6 +60,7 @@ func (p Params) Map(u, v float64) Sample {
 	}
 
 	var s Sample
+	s.F = f
 	s.AX, s.AY, s.AOK = p.sensor(i, dx, dy, dz)
 	if j >= 0 && j < n && p.Blend > 0 && dist < p.Blend/2 {
 		s.BX, s.BY, s.BOK = p.sensor(j, dx, dy, dz)

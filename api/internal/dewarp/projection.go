@@ -48,6 +48,10 @@ type Projection struct {
 	// frame. Set, it must have one entry per sensor and replaces the
 	// profile's per-sensor calibration for this unit.
 	SensorCal []SensorCal `json:"sensor_cal,omitempty"`
+
+	// MatchColor turns the automatic colour matching between sensors on or
+	// off for this camera (nil = the profile's default). See colour.go.
+	MatchColor *bool `json:"match_color,omitempty"`
 }
 
 // SensorCal is one sensor's departure from the profile's shared geometry.
@@ -88,6 +92,9 @@ type Params struct {
 	// Cal is the per-sensor calibration; entries past Sensors are unused. A
 	// fixed array keeps Params a plain value (copyable, comparable).
 	Cal [MaxSensors]SensorCal
+	// MatchColor evens out brightness and tint between the sensors, measured
+	// from each frame where neighbours overlap.
+	MatchColor bool
 }
 
 // profile is a camera model's defaults, in the units of Projection.
@@ -103,6 +110,7 @@ type profile struct {
 	hfov, vfov  float64
 	vshift      float64
 	cal         []SensorCal // degrees; nil = all sensors alike
+	matchColor  bool        // sensors expose and white-balance on their own
 }
 
 // ProfileAxisP3807 is the AXIS P3807-PVE in "8.3MP client dewarp" capture
@@ -125,8 +133,9 @@ var profiles = map[string]profile{
 		blend:       2,
 		hfov:        180,
 		// The tallest window every sensor fills at tilt 0: no empty corners.
-		vfov:   90,
-		vshift: 0.48,
+		vfov:       90,
+		vshift:     0.48,
+		matchColor: true,
 		// Fitted to the one unit we have (cmd/dewarp -fit -fit-sensors): its
 		// two left sensors sit about half a degree off the nominal mount. A
 		// camera whose own unit differs sets sensor_cal in its projection.
@@ -215,6 +224,10 @@ func (p *Projection) Params() (Params, error) {
 		CenterY:     pick("center_y", p.CenterY, pr.centerY, 0.2, 0.8),
 		Blend:       deg(pick("blend", p.Blend, pr.blend, 0, 15)),
 	}
+	out.MatchColor = pr.matchColor
+	if p.MatchColor != nil {
+		out.MatchColor = *p.MatchColor
+	}
 	cal := pr.cal
 	if p.SensorCal != nil {
 		if len(p.SensorCal) != pr.sensors {
@@ -270,7 +283,8 @@ type Resolved struct {
 	VFov        float64 `json:"vfov"`
 	VShift      float64 `json:"vshift"`
 	// SensorCal always has one entry per sensor.
-	SensorCal []SensorCal `json:"sensor_cal"`
+	SensorCal  []SensorCal `json:"sensor_cal"`
+	MatchColor bool        `json:"match_color"`
 }
 
 // Resolve returns the wire form of a validated projection.
@@ -286,8 +300,8 @@ func (p *Projection) Resolve() (Resolved, error) {
 		cal[i] = SensorCal{Yaw: d(c.Yaw), Pitch: d(c.Pitch), Roll: d(c.Roll), CX: c.CX, CY: c.CY, Scale: c.Scale}
 	}
 	return Resolved{
-		SensorCal: cal,
-		Profile:   p.Profile, Sensors: q.Sensors, PanelAspect: q.PanelAspect,
+		SensorCal: cal, MatchColor: q.MatchColor,
+		Profile: p.Profile, Sensors: q.Sensors, PanelAspect: q.PanelAspect,
 		Spacing: d(q.Spacing), Focal: q.Focal, K1: q.K1, K2: q.K2,
 		SensorPitch: d(q.SensorPitch), CenterY: q.CenterY, Blend: d(q.Blend),
 		Tilt: d(q.Tilt), Roll: d(q.Roll), HFov: d(q.HFov), VFov: d(q.VFov),

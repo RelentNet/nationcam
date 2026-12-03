@@ -1,4 +1,13 @@
+import {
+  GAIN_BANDS,
+  GAIN_COLS,
+  blendGainMaps,
+  gainMapFromPairs,
+  gainTexture,
+  seamPairs,
+} from './colour'
 import { FRAGMENT_SHADER, VERTEX_SHADER, shaderUniforms } from './shader'
+import type { GainMap } from './colour'
 import type { DewarpParams } from './projection'
 
 /**
@@ -24,13 +33,28 @@ export interface DewarpRenderer {
   /** The canvas's CSS box changed. */
   resize: (cssW: number, cssH: number) => void
   /** Frames drawn and texture uploads so far (for measurement). */
-  stats: () => { draws: number; uploads: number; drawMs: number }
+  stats: () => {
+    draws: number
+    uploads: number
+    drawMs: number
+    matches: number
+  }
   destroy: () => void
 }
 
 /** Backing-store cap: enough for a 1440p-wide player at full sharpness. */
 const MAX_BACKING_WIDTH = 2560
 const MAX_DPR = 2
+
+/**
+ * Colour matching looks at a small copy of the frame: the overlap between
+ * sensors is wide, and a downscale averages noise away for free.
+ */
+const MATCH_WIDTH = 480
+/** How often the sensors are compared (ms). Exposure drifts slowly. */
+const MATCH_INTERVAL = 400
+/** How far the correction moves toward each new measurement. */
+const MATCH_EASE = 0.3
 
 /** Not every browser has the per-frame callback (Firefox ESR, old Safari). */
 interface FrameCallbacks {
@@ -121,6 +145,78 @@ export function createDewarpRenderer(
   g.uniform4f(uView, 1, 1, 0.5, 0.5)
   g.clearColor(0, 0, 0, 0)
 
+  // Colour matching between the sensors: a tiny gain texture on unit 1,
+  // re-measured from the picture a few times a second. Anything going wrong
+  // here just leaves the colours as the camera sent them.
+  const uMatch = g.getUniformLocation(program, 'u_match')
+  g.uniform1i(g.getUniformLocation(program, 'u_gain'), 1)
+  g.uniform1f(uMatch, 0)
+  const gainTex = g.createTexture()
+  g.activeTexture(g.TEXTURE1)
+  g.bindTexture(g.TEXTURE_2D, gainTex)
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR)
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR)
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE)
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE)
+  g.activeTexture(g.TEXTURE0)
+
+  let matching = params.matchColor && params.sensors > 1
+  const pairs = matching ? seamPairs(params) : []
+  let probe: CanvasRenderingContext2D | null = null
+  let gains: GainMap | null = null
+  let lastMatch = -Infinity
+  let matches = 0
+
+  /** Compare the sensors on the current frame and update the gain texture. */
+  const matchColours = () => {
+    if (!matching) return
+    const now = performance.now()
+    if (now - lastMatch < MATCH_INTERVAL) return
+    lastMatch = now
+    try {
+      const w = MATCH_WIDTH
+      const h = Math.max(
+        2,
+        Math.round((w * video.videoHeight) / video.videoWidth),
+      )
+      if (!probe) {
+        const c = document.createElement('canvas')
+        c.width = w
+        c.height = h
+        probe = c.getContext('2d', { willReadFrequently: true })
+        if (!probe) throw new Error('no 2d context')
+      }
+      probe.drawImage(video, 0, 0, w, h)
+      const px = probe.getImageData(0, 0, w, h).data
+      const measured = gainMapFromPairs(pairs, params.sensors, (x, y) => {
+        const ix = Math.min(Math.max(Math.floor(x * w), 0), w - 1)
+        const iy = Math.min(Math.max(Math.floor(y * h), 0), h - 1)
+        const o = (iy * w + ix) * 4
+        return [px[o], px[o + 1], px[o + 2]]
+      })
+      gains = gains ? blendGainMaps(gains, measured, MATCH_EASE) : measured
+      g.activeTexture(g.TEXTURE1)
+      g.texImage2D(
+        g.TEXTURE_2D,
+        0,
+        g.RGBA,
+        GAIN_COLS,
+        GAIN_BANDS,
+        0,
+        g.RGBA,
+        g.UNSIGNED_BYTE,
+        gainTexture(gains),
+      )
+      g.activeTexture(g.TEXTURE0)
+      g.uniform1f(uMatch, 1)
+      matches++
+    } catch {
+      matching = false
+      g.activeTexture(g.TEXTURE0)
+      g.uniform1f(uMatch, 0)
+    }
+  }
+
   const maxTexture = g.getParameter(g.MAX_TEXTURE_SIZE) as number
   let dead = false
   let hasFrame = false
@@ -162,6 +258,7 @@ export function createDewarpRenderer(
     }
     drawMs += performance.now() - t0
     uploads++
+    matchColours()
     const first = !hasFrame
     hasFrame = true
     draw()
@@ -237,7 +334,7 @@ export function createDewarpRenderer(
         draw()
       }
     },
-    stats: () => ({ draws, uploads, drawMs }),
+    stats: () => ({ draws, uploads, drawMs, matches }),
     destroy() {
       const wasDead = dead
       stop()
@@ -246,6 +343,7 @@ export function createDewarpRenderer(
       // wall page creates and drops players as tiles go live and idle, and
       // browsers cap the number of live contexts per page.
       g.deleteTexture(tex)
+      g.deleteTexture(gainTex)
       g.deleteBuffer(quad)
       g.deleteProgram(program)
       g.deleteShader(vs)

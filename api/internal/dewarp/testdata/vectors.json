@@ -1,7 +1,7 @@
 {"cases":[
 {"name":"defaults",
  "projection":{"profile":"axis-p3807-pve"},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0.052795394,"ay":0.024941487,"aok":true,"bx":0,"by":0,"bok":false,"wb":0},
@@ -205,7 +205,7 @@
  ]},
 {"name":"tilt-up-shifted",
  "projection":{"profile":"axis-p3807-pve","tilt":42,"vfov":80,"vshift":22},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":42,"roll":0,"hfov":180,"vfov":80,"vshift":22,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":42,"roll":0,"hfov":180,"vfov":80,"vshift":22,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}],"match_color":true},
  "aspect":2.25,
  "points":[
   {"u":0.02,"v":0.02,"ax":0.304875497,"ay":0.08727442,"aok":true,"bx":0,"by":0,"bok":false,"wb":0},
@@ -409,7 +409,7 @@
  ]},
 {"name":"tilt-down-rolled",
  "projection":{"profile":"axis-p3807-pve","tilt":-45,"roll":3},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":-45,"roll":3,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":-45,"roll":3,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0,"ay":0,"aok":false,"bx":0,"by":0,"bok":false,"wb":0},
@@ -613,7 +613,7 @@
  ]},
 {"name":"lens-overrides",
  "projection":{"profile":"axis-p3807-pve","focal":1.2,"k1":0.05,"k2":-0.02,"spacing":44,"blend":6},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":44,"focal":1.2,"k1":0.05,"k2":-0.02,"sensor_pitch":0.48,"center_y":0.5,"blend":6,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":44,"focal":1.2,"k1":0.05,"k2":-0.02,"sensor_pitch":0.48,"center_y":0.5,"blend":6,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0,"ay":0,"aok":false,"bx":0,"by":0,"bok":false,"wb":0},
@@ -817,7 +817,7 @@
  ]},
 {"name":"window-and-mount",
  "projection":{"profile":"axis-p3807-pve","roll":-4,"hfov":120,"vfov":60,"vshift":-8,"sensor_pitch":-5,"center_y":0.45,"blend":0},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":-5,"center_y":0.45,"blend":0,"tilt":0,"roll":-4,"hfov":120,"vfov":60,"vshift":-8,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":-5,"center_y":0.45,"blend":0,"tilt":0,"roll":-4,"hfov":120,"vfov":60,"vshift":-8,"sensor_cal":[{"yaw":-0.434,"pitch":-0.609,"roll":-0.568,"scale":-0.0028},{"yaw":0.891,"pitch":0.573,"roll":0.143,"scale":-0.0003},{"yaw":0.716,"roll":-0.098},{"yaw":-0.21}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0.174782648,"ay":0.128148636,"aok":true,"bx":0,"by":0,"bok":false,"wb":0},
@@ -1021,7 +1021,7 @@
  ]},
 {"name":"own-sensor-cal",
  "projection":{"profile":"axis-p3807-pve","tilt":10,"sensor_cal":[{"yaw":1.2,"pitch":-0.8,"roll":0.6},{"cx":0.01,"cy":-0.015,"scale":0.02},{},{"yaw":-0.7,"roll":-1.1,"scale":-0.01}]},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":10,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":1.2,"pitch":-0.8,"roll":0.6},{"cx":0.01,"cy":-0.015,"scale":0.02},{},{"yaw":-0.7,"roll":-1.1,"scale":-0.01}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":10,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{"yaw":1.2,"pitch":-0.8,"roll":0.6},{"cx":0.01,"cy":-0.015,"scale":0.02},{},{"yaw":-0.7,"roll":-1.1,"scale":-0.01}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0.084915461,"ay":0.037873586,"aok":true,"bx":0,"by":0,"bok":false,"wb":0},
@@ -1225,7 +1225,7 @@
  ]},
 {"name":"ideal-sensors",
  "projection":{"profile":"axis-p3807-pve","sensor_cal":[{},{},{},{}]},
- "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{},{},{},{}]},
+ "resolved":{"profile":"axis-p3807-pve","sensors":4,"panel_aspect":1.7777777777777777,"spacing":45,"focal":1.08,"k1":0.079,"k2":-0.086,"sensor_pitch":0.48,"center_y":0.5,"blend":2,"tilt":0,"roll":0,"hfov":180,"vfov":90,"vshift":0.48,"sensor_cal":[{},{},{},{}],"match_color":true},
  "aspect":2,
  "points":[
   {"u":0.02,"v":0.02,"ax":0.053227955,"ay":0.027881867,"aok":true,"bx":0,"by":0,"bok":false,"wb":0},

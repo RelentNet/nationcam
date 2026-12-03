@@ -39,6 +39,11 @@ export interface Projection {
    * Replaces the profile's own per-sensor calibration.
    */
   sensor_cal?: Array<SensorCal>
+  /**
+   * Even out brightness and tint between the sensors, measured live where
+   * neighbours overlap. Unset = the profile's default.
+   */
+  match_color?: boolean
 }
 
 /**
@@ -82,6 +87,7 @@ export interface DewarpParams {
   vshift: number
   /** One entry per sensor, every field set. */
   cal: Array<Required<SensorCal>>
+  matchColor: boolean
 }
 
 interface Profile {
@@ -101,6 +107,8 @@ interface Profile {
   vshift: number
   /** Per-sensor calibration, degrees; omitted = all sensors alike. */
   cal?: Array<SensorCal>
+  /** The sensors expose and white-balance on their own. */
+  match_color: boolean
 }
 
 /** Known camera models. Keep in step with `profiles` in projection.go. */
@@ -120,6 +128,7 @@ export const PROFILES: Record<string, Profile> = {
     // The tallest window every sensor fills at tilt 0: no empty corners.
     vfov: 90,
     vshift: 0.48,
+    match_color: true,
     // Fitted to the one unit we have; see projection.go.
     cal: [
       { yaw: -0.434, pitch: -0.609, roll: -0.568, scale: -0.0028 },
@@ -217,6 +226,8 @@ export function resolveProjection(
   })
   return {
     cal,
+    matchColor:
+      typeof p.match_color === 'boolean' ? p.match_color : pr.match_color,
     sensors: pr.sensors,
     panelAspect: pr.panelAspect,
     spacing: rad(num(p.spacing, pr.spacing)),

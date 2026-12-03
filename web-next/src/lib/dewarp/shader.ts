@@ -37,6 +37,19 @@ uniform float u_blend;
 // counter, hence the loop in sensor().
 uniform vec4 u_calA[${MAX_SENSORS}];  // yaw, pitch, roll, scale
 uniform vec4 u_calB[${MAX_SENSORS}];  // centre shift x, y
+// Colour matching: gain (0..2 stored as 0..1) at each sensor's left and
+// right seam, in bands from top to bottom. See colour.ts.
+uniform sampler2D u_gain;
+uniform float u_match;  // 1 = apply u_gain
+
+// The colour gain for a sample of sensor i at source height y. f is the
+// output point's yaw as a real sensor index.
+vec3 gain(float i, float f, float y) {
+  if (u_match < 0.5) return vec3(1.0);
+  float frac = clamp(f - i, 0.0, 1.0);
+  float x = (i + 0.25 + 0.5 * frac) / ${MAX_SENSORS}.0;
+  return texture2D(u_gain, vec2(x, y)).rgb * 2.0;
+}
 
 // Project a head-frame ray into sensor i's panel: xy in the whole frame,
 // z = 1 when the sensor sees it.
@@ -110,9 +123,11 @@ void main() {
     return;
   }
   vec3 col = vec3(0.0);
-  if (wb < 1.0) col += texture2D(u_tex, a.xy).rgb * (1.0 - wb);
-  if (wb > 0.0) col += texture2D(u_tex, b.xy).rgb * wb;
-  gl_FragColor = vec4(col, 1.0);
+  if (wb < 1.0) {
+    col += texture2D(u_tex, a.xy).rgb * gain(i, f, a.y) * (1.0 - wb);
+  }
+  if (wb > 0.0) col += texture2D(u_tex, b.xy).rgb * gain(j, f, b.y) * wb;
+  gl_FragColor = vec4(min(col, 1.0), 1.0);
 }
 `
 
