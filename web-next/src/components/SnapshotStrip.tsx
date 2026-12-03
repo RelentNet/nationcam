@@ -1,9 +1,18 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Pause, Play, Repeat, Sunrise, Sunset } from 'lucide-react'
+import {
+  ArrowRight,
+  Maximize2,
+  Pause,
+  Play,
+  Repeat,
+  Sunrise,
+  Sunset,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Frame } from '@/lib/types'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 import { archiveStill } from '@/lib/stills'
+import { usePrivateImages } from '@/hooks/usePrivateImages'
 import SectionHead from '@/components/ui/SectionHead'
 
 /** A `Frame` that also knows whether it came from yesterday's archive. */
@@ -70,16 +79,49 @@ const DEFAULT_SPEED: Speed = 4
 const PRELOAD_AHEAD = 6
 const MAX_IN_FLIGHT = 10
 
-interface SnapshotStripProps {
+/** Member mode: around the scrub position, keep this many thumbnails loaded
+ *  on each side, and the frame before it at preview size. */
+const MEMBER_THUMB_RADIUS = 6
+const MEMBER_PREVIEW_BEHIND = 1
+
+/**
+ * Turns the strip into the signed-in member's viewer
+ * (`/dashboard/cameras/$videoId`): frame URLs are the bearer-authenticated
+ * `/api/private/videos/{id}/frames/...` ones, which an `<img>` cannot load by
+ * itself, so every image is fetched with the token and shown from an object
+ * URL (`usePrivateImages`), and only the frames near the scrub position are
+ * fetched. The page supplies its own heading and day picker, so the strip
+ * renders no section head and no public archive link.
+ */
+export interface MemberStrip {
+  getToken: () => Promise<string | null>
+  /** The day the frames are from, for labels ("Sat, Sep 26"). */
+  dayLabel: string
+  /** Open the selected still full size; adds the control when set. */
+  onOpen?: (frame: StripFrame) => void
+}
+
+interface StripBaseProps {
+  /** Names the place in headings and alt text (a member passes the camera title). */
   sublocationName: string
-  stateSlug: string
-  sublocationSlug: string
-  cameraSlug: string
   frames: Array<StripFrame>
   /** From the sublocation's weather, e.g. "6:42 AM" — undefined/null skips the mark. */
   sunrise?: string | null
   sunset?: string | null
 }
+
+interface PublicStripProps extends StripBaseProps {
+  stateSlug: string
+  sublocationSlug: string
+  cameraSlug: string
+  member?: undefined
+}
+
+interface MemberStripProps extends StripBaseProps {
+  member: MemberStrip
+}
+
+type SnapshotStripProps = PublicStripProps | MemberStripProps
 
 /**
  * "Today at <sublocation>" (or "Last 24 hours at <sublocation>" once
@@ -90,16 +132,12 @@ interface SnapshotStripProps {
  * Play/Pause button runs the strip forward as a timelapse. Renders nothing
  * when there are no frames yet (a brand-new camera, or before the first
  * capture).
+ *
+ * With `member` set it is the same viewer over one day of a member's
+ * bearer-authenticated stills — see `MemberStrip`.
  */
-export default function SnapshotStrip({
-  sublocationName,
-  stateSlug,
-  sublocationSlug,
-  cameraSlug,
-  frames,
-  sunrise,
-  sunset,
-}: SnapshotStripProps) {
+export default function SnapshotStrip(props: SnapshotStripProps) {
+  const { sublocationName, frames, sunrise, sunset, member } = props
   const [index, setIndex] = useState(frames.length - 1)
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(false)
@@ -116,6 +154,7 @@ export default function SnapshotStrip({
   const preloadedRef = useRef<Set<string>>(new Set())
   const inFlightRef = useRef(0)
 
+  const isMember = member != null
   const playable = frames.length >= 2
   const hasYesterday = frames.some((f) => f.yesterday)
 
@@ -141,7 +180,8 @@ export default function SnapshotStrip({
   // Preload a few frames ahead so playback doesn't stutter, capped at
   // MAX_IN_FLIGHT concurrent image loads.
   useEffect(() => {
-    if (!playing) return
+    // Member frames need the bearer token: `usePrivateImages` below loads them.
+    if (!playing || isMember) return
     for (
       let i = index + 1;
       i <= Math.min(index + PRELOAD_AHEAD, frames.length - 1);
@@ -158,13 +198,69 @@ export default function SnapshotStrip({
       }
       img.src = archiveStill(frame.url, 640)
     }
-  }, [playing, index, frames])
+  }, [playing, index, frames, isMember])
+
+  // Member mode: the frames to hold as object URLs — the selected one first,
+  // then the next few at preview size (what the public strip preloads while
+  // playing), then the thumbnails either side of it.
+  const memberPaths: Array<string> = []
+  const heldPreviewRef = useRef<string | null>(null)
+  if (isMember && frames.length > 0) {
+    const last = frames.length - 1
+    memberPaths.push(archiveStill(frames[Math.min(index, last)].url, 640))
+    for (
+      let i = Math.max(0, index - MEMBER_PREVIEW_BEHIND);
+      i <= Math.min(index + PRELOAD_AHEAD, last);
+      i++
+    ) {
+      if (i !== index) memberPaths.push(archiveStill(frames[i].url, 640))
+    }
+    for (
+      let i = Math.max(0, index - MEMBER_THUMB_RADIUS);
+      i <= Math.min(index + MEMBER_THUMB_RADIUS, last);
+      i++
+    ) {
+      memberPaths.push(archiveStill(frames[i].url, 320))
+    }
+    // The preview on screen stays wanted until its replacement has loaded.
+    if (heldPreviewRef.current) memberPaths.push(heldPreviewRef.current)
+  }
+  const memberUrls = usePrivateImages(memberPaths, member?.getToken)
+
+  // Member mode: keep the selected thumbnail in view, since only the ones
+  // around it are loaded. Scrolls the strip itself, never the page.
+  const thumbRowRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!isMember) return
+    const row = thumbRowRef.current
+    const thumb = row?.children[index] as HTMLElement | undefined
+    if (!row || !thumb) return
+    const rowBox = row.getBoundingClientRect()
+    const box = thumb.getBoundingClientRect()
+    row.scrollLeft += box.left - rowBox.left - (rowBox.width - box.width) / 2
+  }, [isMember, index, frames.length])
 
   if (frames.length === 0) return null
 
   const sunriseIndex = nearestFrameIndex(frames, clockMinutes(sunrise))
   const sunsetIndex = nearestFrameIndex(frames, clockMinutes(sunset))
   const selected = frames[index]
+
+  // Member mode: show the selected frame once it has loaded; until then the
+  // previous one stays up, so scrubbing and playback never flash empty.
+  const selectedPath = archiveStill(selected.url, 640)
+  if (isMember && memberUrls.has(selectedPath)) {
+    heldPreviewRef.current = selectedPath
+  }
+  const memberPreview = heldPreviewRef.current
+    ? memberUrls.get(heldPreviewRef.current)
+    : undefined
+  const selectedAlt = `${sublocationName} at ${timeLabel(selected.time)}${selected.yesterday ? ' (yesterday)' : ''}`
+
+  function openSelected() {
+    setPlaying(false)
+    member?.onOpen?.(selected)
+  }
 
   function togglePlay() {
     if (!playable) return
@@ -201,24 +297,32 @@ export default function SnapshotStrip({
   return (
     <section
       aria-label={
-        hasYesterday
-          ? `Last 24 hours of stills at ${sublocationName}`
-          : `Today's stills at ${sublocationName}`
+        member
+          ? `Stills at ${sublocationName} on ${member.dayLabel}`
+          : hasYesterday
+            ? `Last 24 hours of stills at ${sublocationName}`
+            : `Today's stills at ${sublocationName}`
       }
     >
-      <SectionHead
-        stacked
-        title={`${hasYesterday ? 'Last 24 hours at' : 'Today at'} ${sublocationName}`}
-        body={
-          <Link
-            to="/locations/$slug/$sublocationSlug/$cameraSlug/archive"
-            params={{ slug: stateSlug, sublocationSlug, cameraSlug }}
-            className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline"
-          >
-            Browse the archive <ArrowRight size={12} />
-          </Link>
-        }
-      />
+      {!props.member && (
+        <SectionHead
+          stacked
+          title={`${hasYesterday ? 'Last 24 hours at' : 'Today at'} ${sublocationName}`}
+          body={
+            <Link
+              to="/locations/$slug/$sublocationSlug/$cameraSlug/archive"
+              params={{
+                slug: props.stateSlug,
+                sublocationSlug: props.sublocationSlug,
+                cameraSlug: props.cameraSlug,
+              }}
+              className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline"
+            >
+              Browse the archive <ArrowRight size={12} />
+            </Link>
+          }
+        />
+      )}
 
       <div
         tabIndex={0}
@@ -226,15 +330,45 @@ export default function SnapshotStrip({
         className="overflow-hidden rounded-xl border border-border bg-surface0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-base"
       >
         <div className="relative aspect-video bg-crust">
-          <img
-            key={selected.url}
-            src={archiveStill(selected.url, 640)}
-            alt={`${sublocationName} at ${timeLabel(selected.time)}${selected.yesterday ? ' (yesterday)' : ''}`}
-            width={PREVIEW_W}
-            height={PREVIEW_H}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
+          {!member ? (
+            <img
+              key={selected.url}
+              src={archiveStill(selected.url, 640)}
+              alt={selectedAlt}
+              width={PREVIEW_W}
+              height={PREVIEW_H}
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <>
+              {memberPreview ? (
+                <img
+                  src={memberPreview}
+                  alt={selectedAlt}
+                  width={PREVIEW_W}
+                  height={PREVIEW_H}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center font-mono text-xs text-subtext0">
+                  Loading…
+                </div>
+              )}
+              {member.onOpen && (
+                <button
+                  type="button"
+                  onClick={openSelected}
+                  aria-label={`Open the ${timeLabel(selected.time)} still full size`}
+                  className="group absolute inset-0 cursor-zoom-in focus:outline-none"
+                >
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 font-mono text-xs text-white transition-colors group-hover:bg-black/80 group-focus-visible:ring-2 group-focus-visible:ring-accent">
+                    <Maximize2 size={12} /> Full size
+                  </span>
+                </button>
+              )}
+            </>
+          )}
         </div>
 
         <div className="px-5 py-4">
@@ -270,7 +404,9 @@ export default function SnapshotStrip({
                 aria-label={
                   playing
                     ? 'Pause timelapse'
-                    : 'Play last 24 hours as a timelapse'
+                    : member
+                      ? `Play ${member.dayLabel} as a timelapse`
+                      : 'Play last 24 hours as a timelapse'
                 }
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-colors hover:bg-accent-hover"
               >
@@ -290,9 +426,11 @@ export default function SnapshotStrip({
               onChange={(e) => setIndex(Number(e.target.value))}
               className="snapshot-scrubber w-full"
               aria-label={
-                hasYesterday
-                  ? 'Scrub through the last 24 hours of stills'
-                  : "Scrub through today's stills"
+                member
+                  ? `Scrub through the stills from ${member.dayLabel}`
+                  : hasYesterday
+                    ? 'Scrub through the last 24 hours of stills'
+                    : "Scrub through today's stills"
               }
             />
           </div>
@@ -336,7 +474,10 @@ export default function SnapshotStrip({
           )}
         </div>
 
-        <div className="flex gap-2 overflow-x-auto border-t border-border px-5 py-3">
+        <div
+          ref={thumbRowRef}
+          className="flex gap-2 overflow-x-auto border-t border-border px-5 py-3"
+        >
           {frames.map((frame, i) => (
             <button
               key={frame.url}
@@ -350,14 +491,28 @@ export default function SnapshotStrip({
                   : 'border-transparent hover:border-overlay0'
               }`}
             >
-              <img
-                src={thumbsReady ? archiveStill(frame.url, 320) : undefined}
-                alt=""
-                width={THUMB_W}
-                height={THUMB_H}
-                loading="lazy"
-                className="block h-[54px] w-24 object-cover"
-              />
+              {!member ? (
+                <img
+                  src={thumbsReady ? archiveStill(frame.url, 320) : undefined}
+                  alt=""
+                  width={THUMB_W}
+                  height={THUMB_H}
+                  loading="lazy"
+                  className="block h-[54px] w-24 object-cover"
+                />
+              ) : memberUrls.has(archiveStill(frame.url, 320)) ? (
+                <img
+                  src={memberUrls.get(archiveStill(frame.url, 320))}
+                  alt=""
+                  width={THUMB_W}
+                  height={THUMB_H}
+                  className="block h-[54px] w-24 object-cover"
+                />
+              ) : (
+                <span className="flex h-[54px] w-24 items-center justify-center bg-crust font-mono text-[10px] text-subtext0 tabular-nums">
+                  {timeLabel(frame.time)}
+                </span>
+              )}
               {(i === sunriseIndex || i === sunsetIndex) && (
                 <span className="absolute right-1 bottom-1 rounded-full bg-black/60 p-0.5">
                   {i === sunriseIndex ? (
