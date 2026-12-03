@@ -1357,6 +1357,27 @@ export function createAccount(
   return meWrite<AdminAccount>('POST', '/accounts', input, token)
 }
 
+/** `PUT /accounts/{id}` — 409 for a personal account. */
+export function renameAccount(
+  accountId: number,
+  name: string,
+  token?: string | null,
+): Promise<AdminAccount> {
+  return meWrite<AdminAccount>('PUT', `/accounts/${accountId}`, { name }, token)
+}
+
+/**
+ * `DELETE /accounts/{id}` — removes the account with its members and invite
+ * links. 409 (with the reason as the error message) while it still owns a
+ * location or camera, and for a personal account.
+ */
+export function deleteAccount(
+  accountId: number,
+  token?: string | null,
+): Promise<void> {
+  return meWrite<void>('DELETE', `/accounts/${accountId}`, undefined, token)
+}
+
 export function moveVideoToAccount(
   videoId: number,
   accountId: number,

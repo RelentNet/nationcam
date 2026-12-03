@@ -1,26 +1,36 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRightLeft, Building2 } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Building2,
+  Loader2,
+  Pencil,
+  Trash2,
+} from 'lucide-react'
 import type { AdminAccount, Sublocation, Video } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
 import {
+  ActionBtn,
   CreatePanel,
   DataList,
   FormField,
   FormFooter,
+  ModalShell,
   PanelHeader,
   SelectField,
   StatusBanner,
   staggerStyle,
   useAutoHide,
 } from '@/components/dashboardUi'
-import Button from '@/components/Button'
+import Button, { buttonClasses } from '@/components/Button'
 import Panel from '@/components/ui/Panel'
 import {
   createAccount,
+  deleteAccount,
   fetchAllAccounts,
   moveSublocationToAccount,
   moveVideoToAccount,
+  renameAccount,
 } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 
@@ -28,9 +38,13 @@ import { useAuth } from '@/hooks/useAuth'
    Accounts Panel (DAN-382) — NationCam staff only.
    Lists every account (GET /accounts), creates a
    customer account with an optional first admin
-   (POST /accounts), and moves an existing camera
+   (POST /accounts), renames (PUT /accounts/{id}) or
+   deletes (DELETE /accounts/{id}) a customer account,
+   and moves an existing camera
    (PUT /videos/{id}/account) or location with its
    cameras (PUT /sublocations/{id}/account) into one.
+   Personal accounts get neither rename nor delete:
+   the API refuses both.
    ════════════════════════════════════════════════ */
 
 export default function AccountsPanel({
@@ -104,6 +118,9 @@ export default function AccountsPanel({
     }
   }
 
+  const [renaming, setRenaming] = useState<AdminAccount | null>(null)
+  const [removing, setRemoving] = useState<AdminAccount | null>(null)
+
   const sorted = useMemo(
     () =>
       [...accounts].sort(
@@ -168,7 +185,7 @@ export default function AccountsPanel({
           {sorted.map((a, i) => (
             <div
               key={a.account_id}
-              className="flex items-center gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5"
+              className="group flex items-center gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5"
               style={staggerStyle(i)}
             >
               <Building2 size={18} className="shrink-0 text-accent" />
@@ -189,10 +206,48 @@ export default function AccountsPanel({
                   {a.video_count} camera{a.video_count === 1 ? '' : 's'}
                 </p>
               </div>
+              {!a.personal && (
+                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                  <ActionBtn
+                    icon={Pencil}
+                    onClick={() => setRenaming(a)}
+                    label={`Rename ${a.name}`}
+                  />
+                  <ActionBtn
+                    icon={Trash2}
+                    onClick={() => setRemoving(a)}
+                    label={`Delete ${a.name}`}
+                    variant="danger"
+                  />
+                </div>
+              )}
             </div>
           ))}
         </DataList>
       </div>
+
+      {renaming && (
+        <RenameAccountModal
+          account={renaming}
+          onClose={() => setRenaming(null)}
+          onDone={async () => {
+            setRenaming(null)
+            setMsg({ text: 'Account renamed.', ok: true })
+            await load()
+          }}
+        />
+      )}
+      {removing && (
+        <DeleteAccountModal
+          account={removing}
+          onClose={() => setRemoving(null)}
+          onDone={async () => {
+            setRemoving(null)
+            setMsg({ text: 'Account deleted.', ok: true })
+            await load()
+          }}
+        />
+      )}
 
       <MovePanel
         accounts={accounts}
@@ -201,6 +256,168 @@ export default function AccountsPanel({
         onMoved={load}
       />
     </div>
+  )
+}
+
+/* ──── Rename an account ──── */
+
+function RenameAccountModal({
+  account,
+  onClose,
+  onDone,
+}: {
+  account: AdminAccount
+  onClose: () => void
+  onDone: () => Promise<void>
+}) {
+  const { getToken } = useAuth()
+  const [name, setName] = useState(account.name)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<FormMsg>(null)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const next = name.trim()
+    if (!next) {
+      setMsg({ text: 'Account name is required.', ok: false })
+      return
+    }
+    if (next === account.name) {
+      onClose()
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      const token = await getToken()
+      await renameAccount(account.account_id, next, token)
+      await onDone()
+    } catch (err) {
+      setMsg({
+        text: err instanceof Error ? err.message : 'Failed to rename account.',
+        ok: false,
+      })
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ModalShell title="Rename account" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <FormField
+          label="Account name"
+          value={name}
+          onChange={setName}
+          placeholder="e.g. Venice Marina"
+        />
+        <p className="mb-0 text-xs text-subtext1">
+          Members see the new name on their dashboard. Nothing else changes.
+        </p>
+        <FormFooter msg={msg} submitting={busy} label="Save name" />
+      </form>
+    </ModalShell>
+  )
+}
+
+/* ──── Delete an account ──── */
+
+function countLabel(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+function DeleteAccountModal({
+  account,
+  onClose,
+  onDone,
+}: {
+  account: AdminAccount
+  onClose: () => void
+  onDone: () => Promise<void>
+}) {
+  const { getToken } = useAuth()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // The list's counts say up front whether the API will refuse; the API
+  // still decides, and its 409 reason is shown if the list was stale.
+  const owns = account.sublocation_count > 0 || account.video_count > 0
+
+  const confirm = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const token = await getToken()
+      await deleteAccount(account.account_id, token)
+      await onDone()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete account.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ModalShell title="Delete account" onClose={onClose}>
+      <div className="space-y-4">
+        {owns ? (
+          <p className="mb-0 text-sm text-subtext1">
+            <span className="font-semibold text-text">{account.name}</span>{' '}
+            still owns {countLabel(account.sublocation_count, 'location')} and{' '}
+            {countLabel(account.video_count, 'camera')}, so it cannot be deleted
+            yet. Move them to another account with the forms below this list, or
+            delete them, then come back.
+          </p>
+        ) : (
+          <>
+            <p className="mb-0 text-sm text-subtext1">
+              Delete{' '}
+              <span className="font-semibold text-text">{account.name}</span>?
+              This cannot be undone.
+            </p>
+            <ul className="mb-0 list-disc space-y-1 pl-5 text-sm text-subtext1">
+              <li>
+                Its {countLabel(account.member_count, 'member')} lose
+                {account.member_count === 1 ? 's' : ''} access to the account.
+              </li>
+              <li>Invite links that have not been used stop working.</li>
+              <li>No camera or location is deleted: the account owns none.</li>
+            </ul>
+          </>
+        )}
+        {error && (
+          <p
+            role="alert"
+            className="mb-0 rounded-lg bg-live/10 px-3.5 py-2.5 text-sm text-live"
+          >
+            {error}
+          </p>
+        )}
+        <div className="flex gap-3">
+          <Button
+            variant="secondary"
+            onClick={onClose}
+            disabled={busy}
+            className="flex-1"
+          >
+            {owns ? 'Close' : 'Cancel'}
+          </Button>
+          {!owns && (
+            <button
+              type="button"
+              onClick={confirm}
+              disabled={busy}
+              className={buttonClasses({
+                variant: 'primary',
+                className:
+                  'flex-1 border-live! bg-live! text-white! hover:bg-live/90!',
+              })}
+            >
+              {busy && <Loader2 size={14} className="animate-spin" />}
+              {busy ? 'Deleting...' : 'Delete account'}
+            </button>
+          )}
+        </div>
+      </div>
+    </ModalShell>
   )
 }
 

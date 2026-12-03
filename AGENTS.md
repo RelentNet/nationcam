@@ -404,6 +404,8 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | POST   | `/invites/accept`                | `{ token }` → the new membership with the invite's role and picks; 404 unknown, 409 used or already a member, 410 expired (30/min limiter) | User (Logto) |
 | GET    | `/accounts`                      | Every account with member/sublocation/video counts | Admin (Logto) |
 | POST   | `/accounts`                      | `{ name, admin_user_id? }` — first admin is `admin_user_id` or the caller | Admin (Logto) |
+| PUT    | `/accounts/{id}`                 | `{ name }` (trimmed, 1–120 chars) → the account in the `GET /accounts` shape; 404 unknown id, 409 for a personal account | Admin (Logto) |
+| DELETE | `/accounts/{id}`                 | 204; removes the account with its members, their camera picks and its invites. 409 `{ error, sublocation_count, video_count }` while it still owns a location or camera (move or delete them first); 409 for a personal account; 404 unknown id | Admin (Logto) |
 | PUT    | `/videos/{id}/account`           | `{ account_id }` — the camera now belongs to that account (`owner_id` untouched); flushes the catalog caches | Admin (Logto) |
 | PUT    | `/sublocations/{id}/account`     | `{ account_id }` — the location and every camera in it move to that account; flushes the catalog caches | Admin (Logto) |
 | POST   | `/submissions`                   | Public form submit (rate-limited, 16 KB cap): `{ name, email, message, kind?, company?, phone?, site_city?, site_state?, details? }`. Caps: company 200, phone 40, city 100, state 60 chars; `details` = flat object, ≤30 keys matching `^[a-z0-9_]{1,40}$`, values string (≤500) / number / boolean / array of ≤20 strings (≤100 each), else 400 | None |
@@ -552,15 +554,35 @@ user, so a customer's team can share them.
   `account_id IS NULL` rows — which also catches rows the previous image
   wrote after a rollback. `owner_id` is never dropped or rewritten, so
   rolling back is redeploying the previous image. Admin-owned rows (`''`)
-  get no account. Deleting an account (no endpoint yet) sets its rows'
-  `account_id` to NULL.
-- **NationCam admins** list and create accounts and move an existing camera
-  (`PUT /videos/{id}/account`) or location with its cameras
+  get no account.
+- **NationCam admins** list, create, rename and delete accounts and move an
+  existing camera (`PUT /videos/{id}/account`) or location with its cameras
   (`PUT /sublocations/{id}/account`); a move drops viewers' now-stale picks.
   They may also manage any account's members and invites.
+- **Rename and delete** (`PUT`/`DELETE /accounts/{id}`, NationCam admins
+  only — an account's own admins cannot):
+  - Delete is refused with 409 while the account owns any location or
+    camera. The foreign keys are `ON DELETE SET NULL`, so deleting anyway
+    would silently turn a customer's rows into admin-owned ones; the admin
+    moves them with the two move endpoints (or deletes them) first. The
+    counts and the delete run in one transaction under `LockAccount`, and a
+    new row pointing at the account needs a key-share lock on that row, so
+    nothing can be added in between.
+  - An empty account is removed with its members, their camera picks and
+    its invites (all `ON DELETE CASCADE`); an unused invite link answers 404
+    afterwards. No camera, location or Restreamer process is touched.
+  - **Personal accounts are neither deleted nor renamed (409).** A personal
+    account belongs to its user, not to an admin: `POST /me/sublocations`
+    creates a missing one, and so does the boot-time backfill for any
+    `owner_id` that still has rows (`owner_id` survives a move to another
+    account), so a delete would be undone on the next boot. Refusing keeps
+    that backfill simple, with no tombstone table. Every screen shows a
+    personal account as "Personal", so its stored name is not editable.
+    A shared account is never recreated by the backfill.
 - **Caches**: nothing under `/me`, `/accounts` or `/invites` is cached. The
   two ownership moves flush `videos:*`, `sublocations:*`, `states:*`;
-  member and invite changes touch no public data.
+  member and invite changes, a rename (the name is in no public response)
+  and a delete (the account owns no rows by then) touch no public data.
 - **Not here**: capture interval per camera (DAN-208); the dashboard screens
   (the sibling UI issue). Private visibility is DAN-205, "Private cameras"
   below.
@@ -640,7 +662,12 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   config) and **Accounts** (`components/admin/AccountsPanel.tsx`, DAN-382 —
   `GET /accounts` list with member/location/camera counts, **Create Account**
   with a name and an optional first-admin Logto user id (`POST /accounts`),
-  and two move forms: camera → account (`PUT /videos/{id}/account`) and
+  per-row **Rename** (`PUT /accounts/{id}`) and **Delete**
+  (`DELETE /accounts/{id}`) on every non-personal account — the delete
+  dialog says what goes (members, unused invite links; no camera or
+  location), explains up front when the listed counts show the account
+  still owns locations or cameras, and shows the API's 409 reason
+  otherwise — and two move forms: camera → account (`PUT /videos/{id}/account`) and
   location with its cameras → account (`PUT /sublocations/{id}/account`); the
   pickers list the console's shared camera/location lists, which since
   DAN-383 are the admin lists, so private and still-pending ones are offered).

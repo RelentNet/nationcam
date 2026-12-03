@@ -125,6 +125,17 @@ func (q *Queries) CountAccountAdmins(ctx context.Context, accountID int32) (int3
 	return column_1, err
 }
 
+const countAccountSublocations = `-- name: CountAccountSublocations :one
+SELECT COUNT(*)::int FROM sublocations WHERE account_id = $1::int
+`
+
+func (q *Queries) CountAccountSublocations(ctx context.Context, accountID int32) (int32, error) {
+	row := q.db.QueryRow(ctx, countAccountSublocations, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countAccountVideosIn = `-- name: CountAccountVideosIn :one
 SELECT COUNT(*)::int FROM videos
 WHERE account_id = $1::int AND video_id = ANY($2::int[])
@@ -204,6 +215,23 @@ func (q *Queries) CreatePersonalAccount(ctx context.Context, userID string) (int
 	var account_id int32
 	err := row.Scan(&account_id)
 	return account_id, err
+}
+
+const deleteAccount = `-- name: DeleteAccount :execrows
+DELETE FROM accounts WHERE account_id = $1
+`
+
+// DeleteAccount removes the account row; its members, their camera picks
+// and its invites go with it (ON DELETE CASCADE). The handler refuses while
+// the account still owns a location or camera, under LockAccount: a new row
+// pointing at the account needs a key-share lock on it, so none can slip in
+// between the count and the delete and be left with account_id NULL.
+func (q *Queries) DeleteAccount(ctx context.Context, accountID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccount, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAccountMember = `-- name: DeleteAccountMember :exec
@@ -521,6 +549,23 @@ type MarkInviteAcceptedParams struct {
 // row count of 1.
 func (q *Queries) MarkInviteAccepted(ctx context.Context, arg MarkInviteAcceptedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markInviteAccepted, arg.AcceptedBy, arg.InviteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameAccount = `-- name: RenameAccount :execrows
+UPDATE accounts SET name = $2 WHERE account_id = $1
+`
+
+type RenameAccountParams struct {
+	AccountID int32  `json:"account_id"`
+	Name      string `json:"name"`
+}
+
+func (q *Queries) RenameAccount(ctx context.Context, arg RenameAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameAccount, arg.AccountID, arg.Name)
 	if err != nil {
 		return 0, err
 	}

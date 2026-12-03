@@ -248,6 +248,8 @@ func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restr
 	// two flush the public catalog caches).
 	r.With(mw.RequireAdmin).Get("/accounts", ListAllAccounts(owners))
 	r.With(mw.RequireAdmin).Post("/accounts", CreateAccount(owners))
+	r.With(mw.RequireAdmin).Put("/accounts/{id}", RenameAccount(owners))
+	r.With(mw.RequireAdmin).Delete("/accounts/{id}", DeleteAccount(owners))
 	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c))
 	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c))
 
