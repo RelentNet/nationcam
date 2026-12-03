@@ -733,6 +733,10 @@ console with a review queue and a users panel. Both routes are `ssr:false`
     tested): it holds at most 64 object URLs, revokes the least recently
     wanted past that and all of them on unmount (a day change remounts the
     strip), and never creates one for a frame dropped while still loading.
+    A frame that fails to load is reported (`failed`) and never silently
+    retried: the strip shows "could not be loaded" with a Try again button
+    in place of the previous still, and retries once each time that frame
+    is selected again. Never show the previous still under a new time.
 - **Shared UI**: `components/dashboardUi.tsx` holds every building block
   used by more than one panel — `PanelHeader`, `CreatePanel`, `AboutField`,
   `FormField`/`FormFooter`, `ConfirmDeleteDialog`/`ModalShell`, `ToggleRow`,

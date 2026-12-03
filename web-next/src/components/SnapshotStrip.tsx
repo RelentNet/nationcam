@@ -225,7 +225,11 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
     // The preview on screen stays wanted until its replacement has loaded.
     if (heldPreviewRef.current) memberPaths.push(heldPreviewRef.current)
   }
-  const memberUrls = usePrivateImages(memberPaths, member?.getToken)
+  const {
+    urls: memberUrls,
+    failed: memberFailed,
+    retry: retryMember,
+  } = usePrivateImages(memberPaths, member?.getToken)
 
   // Member mode: keep the selected thumbnail in view, since only the ones
   // around it are loaded. Scrolls the strip itself, never the page.
@@ -252,6 +256,13 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
   if (isMember && memberUrls.has(selectedPath)) {
     heldPreviewRef.current = selectedPath
   }
+  // A still that failed to load must never show as the previous one under the
+  // new time: the failure is shown instead, and tried once more each time the
+  // frame is selected again (and from its Retry button).
+  const selectedFailed = isMember && memberFailed.has(selectedPath)
+  useEffect(() => {
+    if (isMember) retryMember(selectedPath)
+  }, [isMember, selectedPath, retryMember])
   const memberPreview = heldPreviewRef.current
     ? memberUrls.get(heldPreviewRef.current)
     : undefined
@@ -342,7 +353,23 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
             />
           ) : (
             <>
-              {memberPreview ? (
+              {selectedFailed ? (
+                <div
+                  role="alert"
+                  className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
+                >
+                  <p className="mb-0 font-mono text-xs text-subtext0">
+                    The {timeLabel(selected.time)} still could not be loaded.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => retryMember(selectedPath)}
+                    className="rounded-md border border-border px-3 py-1.5 font-mono text-xs text-text transition-colors hover:bg-surface1/60 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : memberPreview ? (
                 <img
                   src={memberPreview}
                   alt={selectedAlt}
@@ -355,7 +382,7 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
                   Loading…
                 </div>
               )}
-              {member.onOpen && (
+              {member.onOpen && !selectedFailed && (
                 <button
                   type="button"
                   onClick={openSelected}

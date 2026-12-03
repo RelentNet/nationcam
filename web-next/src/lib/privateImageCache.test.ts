@@ -99,6 +99,24 @@ describe('PrivateImageCache', () => {
     expect(h.cache.url('a')).toBeUndefined()
   })
 
+  it('reports a failed image and loads it again on retry', async () => {
+    const h = harness(4)
+    h.cache.want(['a', 'b'])
+    await h.settle('a', false)
+    await h.settle('b')
+    expect([...h.cache.failures()]).toEqual(['a'])
+
+    h.cache.retry('b')
+    expect(h.loads).toEqual(['a', 'b'])
+
+    h.cache.retry('a')
+    expect(h.loads).toEqual(['a', 'b', 'a'])
+    expect(h.cache.failures().size).toBe(0)
+    await h.settle('a')
+    expect(h.cache.url('a')).toBeDefined()
+    expect(h.cache.failures().size).toBe(0)
+  })
+
   it('revokes everything on dispose and ignores late loads', async () => {
     const h = harness(4)
     h.cache.want(['a', 'b'])
