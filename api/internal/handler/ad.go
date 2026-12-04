@@ -89,7 +89,7 @@ func AdsBanner(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 func serveAd(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, c *cache.Cache, params db.ResolveAdsParams) {
 	candidates, hit, err := adCandidates(r.Context(), pool, c, params)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, r, err)
 		return
 	}
 	if hit {
@@ -295,7 +295,7 @@ func ListAds(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.New(pool).ListAds(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -426,7 +426,7 @@ func CreateAd(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			CreatedBy:     middleware.UserID(r.Context()),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -500,7 +500,7 @@ func DeleteAd(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 				})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

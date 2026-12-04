@@ -103,7 +103,7 @@ func listMyVideoStatus(store ownerStore, rc *restreamer.Client, now func() time.
 		// private cameras, and it never leaves this function.
 		rows, err := store.ListOwnerVideos(ctx, middleware.UserID(ctx))
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

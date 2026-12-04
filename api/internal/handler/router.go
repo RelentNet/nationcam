@@ -27,6 +27,9 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r := chi.NewRouter()
 
 	// Global middleware.
+	// RequestID is first so the id is on every response, including ones the
+	// later middleware writes, and in the request log line.
+	r.Use(mw.RequestID)
 	r.Use(mw.Logger)
 	r.Use(mw.CORS(corsOrigins))
 	r.Use(auth.Authenticate)

@@ -126,7 +126,7 @@ func ListEvents(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 					Limit:   eventRelatedLimit,
 				})
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				writeJSON(w, http.StatusOK, rows)
@@ -146,7 +146,7 @@ func ListEvents(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 					Limit:         eventRelatedLimit,
 				})
 				if err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeInternalError(w, r, err)
 					return
 				}
 				writeJSON(w, http.StatusOK, rows)
@@ -157,7 +157,7 @@ func ListEvents(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		cachedHandler(c, "events:upcoming", func(w http.ResponseWriter, r *http.Request) {
 			rows, err := db.New(pool).ListUpcomingEvents(r.Context())
 			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeInternalError(w, r, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, rows)
@@ -176,7 +176,7 @@ func ListAllEvents(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.New(pool).ListAllEvents(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -213,7 +213,7 @@ func CreateEvent(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 			CreatedBy:     middleware.UserID(r.Context()),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -277,7 +277,7 @@ func DeleteEvent(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		}
 
 		if err := db.New(pool).DeleteEvent(r.Context(), int32(id)); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 

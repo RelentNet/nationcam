@@ -87,7 +87,7 @@ func accountRole(ctx context.Context, q ownerQueries, accountID *int32, userID s
 func requireAccountAdmin(w http.ResponseWriter, r *http.Request, store ownerQueries, accountID *int32, kind string) bool {
 	role, err := accountRole(r.Context(), store, accountID, middleware.UserID(r.Context()))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, r, err)
 		return false
 	}
 	switch role {

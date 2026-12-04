@@ -1392,6 +1392,14 @@ maths and a pure-Go still remap.
 
 Rules learned while running Home sessions on this repo; every worker reads them.
 
+- **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
+  response carries `X-Request-Id` and the request log line has the same `request_id`.
+  A handler that fails for a reason the caller did not cause calls
+  `writeInternalError(w, r, err)`, which logs the error with the id and answers
+  `{"error":"internal error","request_id":"…"}`. Never put `err.Error()` in a 500
+  body: it can carry SQL, table names or upstream addresses. Messages for 4xx stay
+  specific. The audit behind this is `docs/api-audit.md`.
+
 - **Trace public API field changes to the frontend before opening a PR.** The local
   preview proxies the *production* API, so a new API behaviour is invisible there. When
   a PR changes a field the browser consumes (`src`, poster URLs, image URLs), grep its

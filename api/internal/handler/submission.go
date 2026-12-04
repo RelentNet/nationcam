@@ -225,7 +225,7 @@ func CreateSubmission(pool db.DBTX) http.HandlerFunc {
 			SiteState: req.SiteState,
 			Details:   req.Details,
 		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
@@ -252,7 +252,7 @@ func ListSubmissions(pool db.DBTX) http.HandlerFunc {
 			rows, err = db.New(pool).ListSubmissionsByKind(r.Context(), kinds)
 		}
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, rows)
@@ -287,7 +287,7 @@ func UpdateSubmission(pool *pgxpool.Pool) http.HandlerFunc {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "submission not found"})
 				return
 			}
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeInternalError(w, r, err)
 			return
 		}
 
