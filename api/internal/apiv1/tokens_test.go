@@ -25,6 +25,11 @@ type fakeStore struct {
 	apiAccess map[int32]bool              // only accounts that exist
 	tokens    []*fakeToken
 	touched   int
+
+	cameras []db.ListCamerasV1Row
+	picks   map[string][]int32 // a viewer listed here is restricted to these cameras
+	streams map[string]string  // stream id -> state the streaming server reports
+	probes  int
 }
 
 type fakeToken struct {
@@ -49,7 +54,8 @@ func (f *fakeStore) GetAccountMember(_ context.Context, arg db.GetAccountMemberP
 	if !ok {
 		return db.AccountMember{}, pgx.ErrNoRows
 	}
-	return db.AccountMember{AccountID: arg.AccountID, UserID: arg.UserID, Role: role}, nil
+	_, restricted := f.picks[arg.UserID]
+	return db.AccountMember{AccountID: arg.AccountID, UserID: arg.UserID, Role: role, AllCameras: !restricted}, nil
 }
 
 func (f *fakeStore) GetAccountAPIAccess(_ context.Context, id int32) (bool, error) {

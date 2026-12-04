@@ -21,6 +21,8 @@ type Store interface {
 	RevokeAPIToken(ctx context.Context, arg db.RevokeAPITokenParams) (int64, error)
 	GetLiveAPITokenByHash(ctx context.Context, tokenHash string) (db.GetLiveAPITokenByHashRow, error)
 	TouchAPIToken(ctx context.Context, tokenID int32) error
+
+	ListCamerasV1(ctx context.Context, arg db.ListCamerasV1Params) ([]db.ListCamerasV1Row, error)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

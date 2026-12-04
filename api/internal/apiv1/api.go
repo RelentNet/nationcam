@@ -7,6 +7,7 @@
 package apiv1
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -22,9 +23,25 @@ const Version = "1.0.0"
 // proxies /api/* to this process, which serves it at /v1.
 const PublicPath = "/api/v1"
 
+// Deps is what the v1 API needs from the rest of the server.
+type Deps struct {
+	Store Store
+
+	// PlaybackURL turns a camera's stored source into the address a player
+	// uses. nil leaves the stored source as it is.
+	PlaybackURL func(cameraID int32, src string) string
+
+	// StreamState asks the streaming server whether a running camera is
+	// sending video: "live", "offline" or "unknown". nil when there is no
+	// streaming server to ask; cameras that should be running are then
+	// "unknown".
+	StreamState func(ctx context.Context, streamID string, cameraID int32) string
+}
+
 // Mount registers the v1 API on r, which must be the router for the /v1
 // prefix, and returns it so tests can inspect the spec.
-func Mount(r chi.Router, store Store) huma.API {
+func Mount(r chi.Router, d Deps) huma.API {
+	store := d.Store
 	installErrors()
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +73,7 @@ func Mount(r chi.Router, store Store) huma.API {
 
 	registerCredential(api)
 	registerTokens(api, store)
+	registerCameras(api, d)
 	return api
 }
 
