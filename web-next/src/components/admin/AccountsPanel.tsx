@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRightLeft,
   Building2,
+  KeyRound,
   Loader2,
   Pencil,
   Trash2,
@@ -19,6 +20,7 @@ import {
   PanelHeader,
   SelectField,
   StatusBanner,
+  ToggleRow,
   staggerStyle,
   useAutoHide,
 } from '@/components/dashboardUi'
@@ -32,6 +34,7 @@ import {
   moveVideoToAccount,
   renameAccount,
 } from '@/lib/api'
+import { fetchApiAccess, setApiAccess as putApiAccess } from '@/lib/apiV1'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -44,7 +47,9 @@ import { useAuth } from '@/hooks/useAuth'
    (PUT /videos/{id}/account) or location with its
    cameras (PUT /sublocations/{id}/account) into one.
    Personal accounts get neither rename nor delete:
-   the API refuses both.
+   the API refuses both. API access (DAN-584), the paid
+   switch that lets an account hold API tokens, is set
+   here through /api/v1 for any account.
    ════════════════════════════════════════════════ */
 
 export default function AccountsPanel({
@@ -119,6 +124,7 @@ export default function AccountsPanel({
   }
 
   const [renaming, setRenaming] = useState<AdminAccount | null>(null)
+  const [apiAccess, setApiAccess] = useState<AdminAccount | null>(null)
   const [removing, setRemoving] = useState<AdminAccount | null>(null)
 
   const sorted = useMemo(
@@ -206,21 +212,28 @@ export default function AccountsPanel({
                   {a.video_count} camera{a.video_count === 1 ? '' : 's'}
                 </p>
               </div>
-              {!a.personal && (
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
-                  <ActionBtn
-                    icon={Pencil}
-                    onClick={() => setRenaming(a)}
-                    label={`Rename ${a.name}`}
-                  />
-                  <ActionBtn
-                    icon={Trash2}
-                    onClick={() => setRemoving(a)}
-                    label={`Delete ${a.name}`}
-                    variant="danger"
-                  />
-                </div>
-              )}
+              <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                <ActionBtn
+                  icon={KeyRound}
+                  onClick={() => setApiAccess(a)}
+                  label={`API access for ${a.personal ? 'this personal account' : a.name}`}
+                />
+                {!a.personal && (
+                  <>
+                    <ActionBtn
+                      icon={Pencil}
+                      onClick={() => setRenaming(a)}
+                      label={`Rename ${a.name}`}
+                    />
+                    <ActionBtn
+                      icon={Trash2}
+                      onClick={() => setRemoving(a)}
+                      label={`Delete ${a.name}`}
+                      variant="danger"
+                    />
+                  </>
+                )}
+              </div>
             </div>
           ))}
         </DataList>
@@ -235,6 +248,12 @@ export default function AccountsPanel({
             setMsg({ text: 'Account renamed.', ok: true })
             await load()
           }}
+        />
+      )}
+      {apiAccess && (
+        <ApiAccessModal
+          account={apiAccess}
+          onClose={() => setApiAccess(null)}
         />
       )}
       {removing && (
@@ -256,6 +275,93 @@ export default function AccountsPanel({
         onMoved={load}
       />
     </div>
+  )
+}
+
+/* ──── API access ──── */
+
+/** The paid switch. Reads the current state when opened (the account list
+ *  does not carry it) and saves each change at once. */
+function ApiAccessModal({
+  account,
+  onClose,
+}: {
+  account: AdminAccount
+  onClose: () => void
+}) {
+  const { getToken } = useAuth()
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<FormMsg>(null)
+
+  useEffect(() => {
+    getToken()
+      .then((session) => fetchApiAccess(account.account_id, session))
+      .then(setEnabled)
+      .catch((err: unknown) =>
+        setMsg({
+          text: err instanceof Error ? err.message : 'Failed to load.',
+          ok: false,
+        }),
+      )
+  }, [account.account_id])
+
+  const change = async (next: boolean) => {
+    if (saving) return
+    setSaving(true)
+    setMsg(null)
+    try {
+      const on = await putApiAccess(account.account_id, next, await getToken())
+      setEnabled(on)
+      setMsg({
+        text: on ? 'API access is on.' : 'API access is off.',
+        ok: true,
+      })
+    } catch (err) {
+      setMsg({
+        text: err instanceof Error ? err.message : 'Failed to save.',
+        ok: false,
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const name = account.personal ? 'this personal account' : account.name
+
+  return (
+    <ModalShell title="API access" onClose={onClose}>
+      <div className="space-y-4">
+        <p className="mb-0 text-sm text-subtext1">
+          API access is part of a paid plan. While it is on, an admin of{' '}
+          <span className="font-semibold text-text">{name}</span> can create API
+          tokens from their dashboard.
+        </p>
+        {enabled === null ? (
+          !msg && (
+            <p className="mb-0 flex items-center gap-2 text-sm text-subtext0">
+              <Loader2 size={15} className="animate-spin" />
+              Loading...
+            </p>
+          )
+        ) : (
+          <ToggleRow
+            label="API access"
+            description={
+              enabled
+                ? 'On. Turning it off stops every token of this account at once.'
+                : 'Off. The account cannot create tokens, and any it has do not work.'
+            }
+            checked={enabled}
+            onChange={change}
+          />
+        )}
+        {msg && <StatusBanner msg={msg} />}
+        <Button variant="secondary" onClick={onClose} className="w-full">
+          Done
+        </Button>
+      </div>
+    </ModalShell>
   )
 }
 

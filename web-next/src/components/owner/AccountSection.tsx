@@ -7,6 +7,7 @@ import Panel from '@/components/ui/Panel'
 import MyLocationsPanel from '@/components/owner/MyLocationsPanel'
 import MyCamerasPanel from '@/components/owner/MyCamerasPanel'
 import MembersPanel from '@/components/owner/MembersPanel'
+import ApiTokensPanel from '@/components/owner/ApiTokensPanel'
 import { RolePill } from '@/components/owner/ownerUi'
 import { removeAccountMember } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
@@ -16,7 +17,7 @@ import { useAuth } from '@/hooks/useAuth'
    owner dashboard: its name and the caller's role, a
    per-account limits line, the locations and cameras
    panels (read-only for a viewer), and, for an account
-   admin, the Members panel. `account` is null for a
+   admin, the Members and API tokens panels. `account` is null for a
    brand-new user with no personal account yet: the
    section then offers the add forms, and the API
    creates the personal account on the first location.
@@ -109,6 +110,9 @@ export default function AccountSection({
           cameras={myVideos}
           currentUserId={currentUserId}
         />
+      )}
+      {account !== null && isAdmin && (
+        <ApiTokensPanel accountId={account.account_id} accountName={name} />
       )}
 
       {confirmLeave && account !== null && currentUserId && (
