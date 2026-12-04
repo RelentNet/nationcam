@@ -1,0 +1,34 @@
+package apiv1
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+)
+
+// CredentialOutput describes the credential a request was made with.
+type CredentialOutput struct {
+	Body struct {
+		Kind   string `json:"kind" enum:"session,token" doc:"What was presented: a signed-in person's session, or an account API token"`
+		UserID string `json:"user_id,omitempty" doc:"The signed-in person, for a session"`
+		Admin  bool   `json:"admin" doc:"Whether this is NationCam staff"`
+	}
+}
+
+func registerCredential(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get-credential",
+		Method:      http.MethodGet,
+		Path:        "/credential",
+		Summary:     "Check a credential",
+		Description: "Says what the credential on this request is. Use it to confirm a token or a session works before calling anything else.",
+		Tags:        []string{"Credential"},
+		Security:    requires(),
+	}, func(ctx context.Context, _ *struct{}) (*CredentialOutput, error) {
+		p := caller(ctx)
+		out := &CredentialOutput{}
+		out.Body.Kind, out.Body.UserID, out.Body.Admin = p.Kind, p.UserID, p.Admin
+		return out, nil
+	})
+}

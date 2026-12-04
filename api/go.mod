@@ -1,10 +1,11 @@
 module github.com/brandon-relentnet/nationcam/api
 
-go 1.24.4
+go 1.26.10
 
 require (
 	github.com/batchatco/go-native-netcdf v0.0.0-20260314195334-c3bf89299976
-	github.com/go-chi/chi/v5 v5.2.5
+	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-jose/go-jose/v4 v4.1.3
 	github.com/jackc/pgx/v5 v5.8.0
 	github.com/redis/go-redis/v9 v9.18.0
@@ -18,6 +19,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
-	golang.org/x/sync v0.17.0 // indirect
-	golang.org/x/text v0.29.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

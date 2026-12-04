@@ -3,6 +3,7 @@ package handler
 import (
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -36,6 +37,11 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 
 	// Health.
 	r.Get("/health", Health(pool, c))
+
+	// The versioned, documented API (DAN-584). Everything below this block is
+	// the unversioned surface the web app still uses; new operations go in
+	// apiv1, not here.
+	r.Route("/v1", func(r chi.Router) { apiv1.Mount(r) })
 
 	// States.
 	r.Get("/states", ListStates(pool, c))
