@@ -18,6 +18,7 @@ type Account struct {
 	CreatedBy       string      `json:"created_by"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
+	ApiAccess       bool        `json:"api_access"`
 }
 
 type AccountInvite struct {
@@ -76,6 +77,21 @@ type AdImpression struct {
 	VideoID      *int32    `json:"video_id"`
 	Kind         string    `json:"kind"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+type ApiToken struct {
+	TokenID    int32              `json:"token_id"`
+	AccountID  int32              `json:"account_id"`
+	Name       string             `json:"name"`
+	TokenHash  string             `json:"token_hash"`
+	Hint       string             `json:"hint"`
+	Scopes     []string           `json:"scopes"`
+	CreatedBy  string             `json:"created_by"`
+	CreatedAt  time.Time          `json:"created_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	LastUsedAt pgtype.Timestamptz `json:"last_used_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	RevokedBy  pgtype.Text        `json:"revoked_by"`
 }
 
 type AudioStation struct {

@@ -79,6 +79,17 @@ One envelope for every error (**proposed** shape):
 - Sent as `Authorization: Bearer <token>`. Never in a URL. A token is a server-side
   secret, not something for a browser.
 - **proposed:** NationCam staff actions stay sign-in only at first; no admin tokens.
+- Creating and revoking tokens needs a signed-in admin of the account. A token
+  cannot create or revoke tokens, so a leaked token cannot mint more. There is
+  therefore no `write:tokens` scope.
+- An account holds at most 25 working tokens.
+- **API access is a per-account switch** (`accounts.api_access`), set by NationCam
+  staff with `PUT /api/v1/accounts/{id}/api-access`. While it is off the account
+  cannot create tokens and its existing tokens do not work; turning it back on
+  restores the ones that were not revoked. Plans will set this switch once they
+  exist (DAN-586).
+- Tokens start with `nc_live_`. They work only on `/api/v1`; the unversioned
+  routes ignore them.
 - Built as the API's own mechanism, independent of the sign-in provider, so the
   move from Logto to Authentik does not touch it.
 
@@ -91,7 +102,7 @@ One envelope for every error (**proposed** shape):
 | `read:locations` / `write:locations` | The account's locations |
 | `read:archive` | Stills and archived frames |
 | `read:members` / `write:members` | Members and invites |
-| `read:tokens` / `write:tokens` | The account's API tokens |
+| `read:tokens` | See the account's API tokens (never the secrets) |
 | `read:webhooks` / `write:webhooks` | Webhook subscriptions |
 | `admin` | NationCam staff; sign-in only |
 

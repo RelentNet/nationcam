@@ -13,6 +13,9 @@ type CredentialOutput struct {
 		Kind   string `json:"kind" enum:"session,token" doc:"What was presented: a signed-in person's session, or an account API token"`
 		UserID string `json:"user_id,omitempty" doc:"The signed-in person, for a session"`
 		Admin  bool   `json:"admin" doc:"Whether this is NationCam staff"`
+
+		AccountID int32    `json:"account_id,omitempty" doc:"The account a token belongs to"`
+		Scopes    []string `json:"scopes,omitempty" doc:"What a token may do"`
 	}
 }
 
@@ -29,6 +32,7 @@ func registerCredential(api huma.API) {
 		p := caller(ctx)
 		out := &CredentialOutput{}
 		out.Body.Kind, out.Body.UserID, out.Body.Admin = p.Kind, p.UserID, p.Admin
+		out.Body.AccountID, out.Body.Scopes = p.AccountID, p.Scopes
 		return out, nil
 	})
 }

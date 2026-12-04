@@ -1400,6 +1400,13 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   one is open without being named in `openOperations`, or if a `/v1` route is not
   in the spec. Do not add routes to the unversioned router. Conventions:
   `docs/api-v1-conventions.md`. The API's Go version is 1.26 (Huma needs it).
+- **Account API tokens (DAN-584).** `api_tokens` holds only the SHA-256 of each
+  token; `accounts.api_access` is the paid switch. `apiv1.authorize` turns a
+  `Bearer nc_live_…` header into a `Principal{Kind: "token"}` and a sign-in into
+  `Kind: "session"`; operations read the principal with `caller(ctx)` and return
+  errors with `fail(ctx, status, msg)`. A token must hold every scope an operation
+  declares and never passes `admin`. Do not embed a struct to share path
+  parameters in a Huma input: Huma does not read them from an embedded struct.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

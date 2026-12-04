@@ -263,7 +263,7 @@ func (q *Queries) DropStaleVideoPicks(ctx context.Context) error {
 
 const getAccount = `-- name: GetAccount :one
 
-SELECT account_id, name, personal_owner_id, created_by, created_at, updated_at
+SELECT account_id, name, personal_owner_id, created_by, created_at, updated_at, api_access
 FROM accounts WHERE account_id = $1
 `
 
@@ -278,6 +278,7 @@ func (q *Queries) GetAccount(ctx context.Context, accountID int32) (Account, err
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ApiAccess,
 	)
 	return i, err
 }

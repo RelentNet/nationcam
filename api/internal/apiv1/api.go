@@ -24,7 +24,7 @@ const PublicPath = "/api/v1"
 
 // Mount registers the v1 API on r, which must be the router for the /v1
 // prefix, and returns it so tests can inspect the spec.
-func Mount(r chi.Router) huma.API {
+func Mount(r chi.Router, store Store) huma.API {
 	installErrors()
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -52,9 +52,10 @@ func Mount(r chi.Router) huma.API {
 	}
 
 	api := humachi.New(r, cfg)
-	api.UseMiddleware(authorize(api))
+	api.UseMiddleware(authorize(api, store))
 
 	registerCredential(api)
+	registerTokens(api, store)
 	return api
 }
 
