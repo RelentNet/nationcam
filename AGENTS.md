@@ -1392,6 +1392,14 @@ maths and a pure-Go still remap.
 
 Rules learned while running Home sessions on this repo; every worker reads them.
 
+- **New API work goes in `api/internal/apiv1` (DAN-584).** `/v1` (public: `/api/v1`) is
+  the versioned, documented API, built on Huma: an operation is one `huma.Register`
+  call with its input and output structs, and the OpenAPI 3.1 document at
+  `/api/v1/openapi.json`, request checking and the error envelope come from that
+  call. Every operation declares `Security: requires(scopes...)`; a test fails if
+  one is open without being named in `openOperations`, or if a `/v1` route is not
+  in the spec. Do not add routes to the unversioned router. Conventions:
+  `docs/api-v1-conventions.md`. The API's Go version is 1.26 (Huma needs it).
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls
