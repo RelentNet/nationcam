@@ -30,6 +30,12 @@ type fakeStore struct {
 	picks   map[string][]int32 // a viewer listed here is restricted to these cameras
 	streams map[string]string  // stream id -> state the streaming server reports
 	probes  int
+
+	locations map[int32]db.GetSublocationForOwnerRow
+	fs        *fakeStreams
+	changes   int      // CatalogChanged calls
+	failNext  error    // returned by the next camera insert
+	createdBy []string // "owner|created_by" of each camera insert
 }
 
 type fakeToken struct {

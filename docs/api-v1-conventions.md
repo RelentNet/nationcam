@@ -58,7 +58,7 @@ One envelope for every error (**proposed** shape):
 
 - `code` is a stable machine name: `bad_request`, `unauthorized`, `forbidden`,
   `not_found`, `conflict`, `unsupported_media_type`, `validation_failed`,
-  `rate_limited`, `internal`.
+  `rate_limited`, `upstream_failed`, `unavailable`, `internal`.
 - `fields` appears only for `validation_failed`.
 - A 500 never carries the internal error text.
 - 401 means no valid credential; 403 means a valid credential without the scope
@@ -93,8 +93,30 @@ capped at 25 and is not paged).
 - `status` is where the camera is in its life (pending, active, paused,
   rejected, inactive). Whether it is sending video right now is the status
   operation's `state` (live, offline, paused, pending, unknown).
-- Not built yet: create, edit, pause, resume, delete (`write:cameras`), the
-  dewarp setting, and filters on the list.
+
+Changing cameras needs `write:cameras`:
+
+| Operation | Path |
+| --- | --- |
+| Add a camera | `POST /accounts/{account_id}/cameras` |
+| Edit name or description | `PATCH /cameras/{camera_id}` |
+| Pause, resume | `POST /cameras/{camera_id}/pause`, `/resume` |
+| Delete | `DELETE /cameras/{camera_id}` |
+
+- Who may: a token of the account, an admin of it, NationCam staff. A viewer
+  gets 403.
+- A new camera is `pending` until NationCam reviews it. One added with a token
+  is recorded against `api-token:<id>`.
+- The `rtsp_url` is write-only: it goes to the streaming server and is never
+  returned.
+- Edits are partial (`PATCH`): a field left out is left alone. The slug does
+  not change when the name does, so links keep working.
+- The streaming server acts first. If it fails the answer is 502
+  (`upstream_failed`) with a fixed message and nothing is changed; with none
+  configured, 503.
+- The per-account limits (10 cameras, 5 added in 24 hours) answer 429.
+- Not built yet: review (approve, reject), visibility, the dewarp setting,
+  moving a camera to another location, and filters on the list.
 
 ## Tokens and scopes
 

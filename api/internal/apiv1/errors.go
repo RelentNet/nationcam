@@ -56,6 +56,8 @@ func errorCode(status int) string {
 		return "validation_failed"
 	case http.StatusTooManyRequests:
 		return "rate_limited"
+	case http.StatusBadGateway:
+		return "upstream_failed"
 	case http.StatusServiceUnavailable:
 		return "unavailable"
 	}
@@ -69,7 +71,9 @@ func errorCode(status int) string {
 // logged with the request id and the caller gets a fixed message.
 func newError(requestID string, status int, msg string, errs ...error) huma.StatusError {
 	e := &ErrorResponse{status: status, Err: ErrorBody{Code: errorCode(status), Message: msg, RequestID: requestID}}
-	if status >= 500 && status != http.StatusServiceUnavailable {
+	// 502 and 503 are the exceptions: their messages are written by this
+	// package for the caller (a dependency is down), never taken from a cause.
+	if status >= 500 && status != http.StatusServiceUnavailable && status != http.StatusBadGateway {
 		slog.Error("internal error", "request_id", requestID, "status", status, "message", msg, "errors", errs)
 		e.Err.Message = "internal error"
 		return e

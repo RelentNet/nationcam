@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
@@ -43,9 +44,12 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// apiv1, not here.
 	r.Route("/v1", func(r chi.Router) {
 		apiv1.Mount(r, apiv1.Deps{
-			Store:       db.New(pool),
-			PlaybackURL: hlsPublicSrc,
-			StreamState: streamStateProber(rc, time.Now),
+			Store:          db.New(pool),
+			PlaybackURL:    hlsPublicSrc,
+			StreamState:    streamStateProber(rc, time.Now),
+			Streams:        v1Streams(rc),
+			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
+			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 		})
 	})
 

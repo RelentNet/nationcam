@@ -36,6 +36,17 @@ type Deps struct {
 	// streaming server to ask; cameras that should be running are then
 	// "unknown".
 	StreamState func(ctx context.Context, streamID string, cameraID int32) string
+
+	// Streams starts, stops and removes camera streams. nil when there is no
+	// streaming server.
+	Streams Streams
+
+	// Limits bounds how many cameras an account may hold and add.
+	Limits Limits
+
+	// CatalogChanged is called after a camera is added, changed or removed,
+	// so cached public listings are dropped. May be nil.
+	CatalogChanged func(ctx context.Context)
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
@@ -74,6 +85,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerCredential(api)
 	registerTokens(api, store)
 	registerCameras(api, d)
+	registerCameraWrites(api, d)
 	return api
 }
 

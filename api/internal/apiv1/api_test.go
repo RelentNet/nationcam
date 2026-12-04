@@ -31,7 +31,12 @@ func testRouterWithStore(t *testing.T) (http.Handler, huma.API, *fakeStore) {
 	t.Helper()
 	store := newFakeStore()
 	var api huma.API
-	h := routerFor(t, Deps{Store: store, PlaybackURL: testPlaybackURL, StreamState: store.streamState}, &api)
+	store.fs = &fakeStreams{}
+	h := routerFor(t, Deps{
+		Store: store, PlaybackURL: testPlaybackURL, StreamState: store.streamState,
+		Streams: store.fs, Limits: Limits{MaxCameras: 7, CamerasPerDay: 2},
+		CatalogChanged: func(context.Context) { store.changes++ },
+	}, &api)
 	return h, api, store
 }
 

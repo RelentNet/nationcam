@@ -23,6 +23,13 @@ type Store interface {
 	TouchAPIToken(ctx context.Context, tokenID int32) error
 
 	ListCamerasV1(ctx context.Context, arg db.ListCamerasV1Params) ([]db.ListCamerasV1Row, error)
+	GetSublocationForOwner(ctx context.Context, sublocationID int32) (db.GetSublocationForOwnerRow, error)
+	CountAccountVideos(ctx context.Context, accountID *int32) (int32, error)
+	CountAccountVideosSince(ctx context.Context, arg db.CountAccountVideosSinceParams) (int32, error)
+	CreateOwnerVideo(ctx context.Context, arg db.CreateOwnerVideoParams) (int32, error)
+	UpdateOwnerVideo(ctx context.Context, arg db.UpdateOwnerVideoParams) error
+	SetVideoStatus(ctx context.Context, arg db.SetVideoStatusParams) error
+	DeleteVideo(ctx context.Context, videoID int32) error
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
