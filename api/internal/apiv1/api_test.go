@@ -23,6 +23,13 @@ var openOperations = map[string]bool{}
 // their token scopes.
 func testRouter(t *testing.T) (http.Handler, huma.API) {
 	t.Helper()
+	h, api, _ := testRouterWithStore(t)
+	return h, api
+}
+
+func testRouterWithStore(t *testing.T) (http.Handler, huma.API, *fakeStore) {
+	t.Helper()
+	store := newFakeStore()
 	r := chi.NewRouter()
 	r.Use(mw.RequestID)
 	r.Use(func(next http.Handler) http.Handler {
@@ -36,8 +43,8 @@ func testRouter(t *testing.T) (http.Handler, huma.API) {
 		})
 	})
 	var api huma.API
-	r.Route("/v1", func(r chi.Router) { api = Mount(r) })
-	return r, api
+	r.Route("/v1", func(r chi.Router) { api = Mount(r, store) })
+	return r, api, store
 }
 
 func do(t *testing.T, h http.Handler, method, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -145,6 +152,16 @@ func TestUnknownPathsUseTheEnvelope(t *testing.T) {
 }
 
 func TestAdminScopeNeedsStaff(t *testing.T) {
+	tok := &Principal{Kind: "token", AccountID: 1, Scopes: []string{"read:cameras"}}
+	if !tok.allows([]string{"read:cameras"}) || !tok.allows(nil) {
+		t.Fatal("a token was refused a scope it holds")
+	}
+	if tok.allows([]string{"read:cameras", "write:cameras"}) {
+		t.Fatal("a token passed a scope it does not hold")
+	}
+	if (&Principal{Kind: "token", Admin: true, Scopes: []string{ScopeAdmin}}).allows([]string{ScopeAdmin}) {
+		t.Fatal("a token passed the admin scope")
+	}
 	p := &Principal{Kind: "session", UserID: "u"}
 	if p.allows([]string{ScopeAdmin}) {
 		t.Fatal("a non-staff session passed the admin scope")
@@ -152,7 +169,7 @@ func TestAdminScopeNeedsStaff(t *testing.T) {
 	if !p.allows([]string{"read:cameras"}) || !p.allows(nil) {
 		t.Fatal("a session was refused a non-admin scope")
 	}
-	if !(&Principal{Admin: true}).allows([]string{ScopeAdmin}) {
+	if !(&Principal{Kind: "session", Admin: true}).allows([]string{ScopeAdmin}) {
 		t.Fatal("staff was refused the admin scope")
 	}
 }
@@ -170,7 +187,7 @@ func TestInternalErrorsHideTheCause(t *testing.T) {
 func TestEveryOperationIsDocumentedAndGuarded(t *testing.T) {
 	r := chi.NewRouter()
 	var api huma.API
-	r.Route("/v1", func(r chi.Router) { api = Mount(r) })
+	r.Route("/v1", func(r chi.Router) { api = Mount(r, newFakeStore()) })
 	spec := api.OpenAPI()
 
 	documented := map[string]bool{}

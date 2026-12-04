@@ -672,3 +672,29 @@ WHERE sub.account_id IS NULL AND sub.owner_id <> '' AND a.personal_owner_id = su
 UPDATE videos v SET account_id = a.account_id
 FROM accounts a
 WHERE v.account_id IS NULL AND v.owner_id <> '' AND a.personal_owner_id = v.owner_id;
+
+-- ── API tokens (DAN-584) ────────────────────────────────────
+-- API access is a paid feature: an account can hold tokens only while
+-- api_access is on. NationCam staff set it.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS api_access BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- One row per token an account admin created. The token itself is shown once
+-- and never stored: token_hash is the hex SHA-256 of it. A token belongs to
+-- the account, not to the person who made it; created_by is a record.
+CREATE TABLE IF NOT EXISTS api_tokens (
+  token_id     SERIAL PRIMARY KEY,
+  account_id   INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  name         TEXT NOT NULL CHECK (name <> ''),
+  token_hash   TEXT NOT NULL UNIQUE,
+  -- The first characters of the token, kept so a person can tell tokens apart.
+  hint         TEXT NOT NULL,
+  scopes       TEXT[] NOT NULL DEFAULT '{}',
+  created_by   TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at   TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ,
+  revoked_at   TIMESTAMPTZ,
+  revoked_by   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_tokens_account_id ON api_tokens(account_id);

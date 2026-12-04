@@ -1,7 +1,7 @@
 -- Accounts, members and invites (DAN-381). Nothing here is Redis-cached.
 
 -- name: GetAccount :one
-SELECT account_id, name, personal_owner_id, created_by, created_at, updated_at
+SELECT account_id, name, personal_owner_id, created_by, created_at, updated_at, api_access
 FROM accounts WHERE account_id = $1;
 
 -- LockAccount serialises membership changes on one account inside a

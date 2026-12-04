@@ -55,7 +55,10 @@ func NewAuth(logtoEndpoint, apiResource string) *Auth {
 func (a *Auth) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := extractBearerToken(r)
-		if token == "" {
+		// An account API token is not a sign-in token: it is checked by the
+		// v1 API against its own table, and means nothing to the unversioned
+		// routes, where the request stays anonymous.
+		if token == "" || strings.HasPrefix(token, APITokenPrefix) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -72,6 +75,10 @@ func (a *Auth) Authenticate(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// APITokenPrefix starts every account API token, so one can be told from a
+// sign-in token without parsing it (and found by secret scanners).
+const APITokenPrefix = "nc_live_"
 
 // RequireAdmin rejects any request whose validated access token does not carry
 // the adminScope permission in its `scope` claim. Unauthenticated requests have

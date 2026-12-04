@@ -2,8 +2,13 @@ package apiv1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -13,35 +18,50 @@ import (
 // securityScheme is the name of the one credential scheme in the spec.
 const securityScheme = "credential"
 
-// ScopeAdmin is NationCam staff. Sign-in only.
+// ScopeAdmin is NationCam staff. Sign-in only: no token can hold it.
 const ScopeAdmin = "admin"
 
-// Principal is who is calling, whatever they presented. Handlers and the
-// scope check read this and nothing else, so adding API tokens (or changing
-// the sign-in provider) changes only how a Principal is made.
-type Principal struct {
-	Kind   string // "session" today; "token" once account tokens exist
-	UserID string // the signed-in person; empty for a token
-	Admin  bool   // NationCam staff
+// TokenScopes are the scopes an account token may hold, in the order the
+// documentation lists them. Some name operations that are not built yet; a
+// token can be issued with them now and gains those operations as they ship.
+var TokenScopes = []string{
+	"read:cameras", "write:cameras",
+	"read:locations", "write:locations",
+	"read:archive",
+	"read:members", "write:members",
+	"read:tokens",
+	"read:webhooks", "write:webhooks",
 }
 
-// principalFrom reads the caller from what the Authenticate middleware put in
-// the context. It returns nil for a request with no valid credential.
-func principalFrom(ctx context.Context) *Principal {
-	id := mw.UserID(ctx)
-	if id == "" {
-		return nil
-	}
-	return &Principal{Kind: "session", UserID: id, Admin: mw.IsAdmin(ctx)}
+// Principal is who is calling, whatever they presented. Operations and the
+// scope check read this and nothing else, so the sign-in provider can change
+// without touching them.
+type Principal struct {
+	Kind      string   // "session" (a signed-in person) or "token" (an account API token)
+	UserID    string   // the signed-in person; empty for a token
+	Admin     bool     // NationCam staff; never true for a token
+	AccountID int32    // the token's account; 0 for a session
+	TokenID   int32    // 0 for a session
+	Scopes    []string // the token's scopes; nil for a session
 }
 
 // allows reports whether the principal may call an operation that needs the
-// given scopes. A session is a person using the interface: what they may do
-// to an account is decided by their membership, inside the operation, exactly
-// as today, so at this layer a session passes every scope but admin.
+// given scopes.
+//
+// A token must hold every scope, and can never pass admin. A session is a
+// person using the interface: what they may do to an account is decided by
+// their membership, inside the operation, exactly as today, so at this layer
+// a session passes every scope but admin.
 func (p *Principal) allows(scopes []string) bool {
 	if slices.Contains(scopes, ScopeAdmin) {
-		return p.Admin
+		return p.Kind == "session" && p.Admin
+	}
+	if p.Kind == "token" {
+		for _, s := range scopes {
+			if !slices.Contains(p.Scopes, s) {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -56,10 +76,18 @@ func requires(scopes ...string) []map[string][]string {
 	return []map[string][]string{{securityScheme: scopes}}
 }
 
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// touchEvery bounds how often a token's last-used time is written.
+const touchEvery = time.Minute
+
 type principalKey struct{}
 
 // authorize enforces what each operation declared with requires.
-func authorize(api huma.API) func(huma.Context, func(huma.Context)) {
+func authorize(api huma.API, store Store) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		var scopes []string
 		needs := false
@@ -72,7 +100,33 @@ func authorize(api huma.API) func(huma.Context, func(huma.Context)) {
 			next(ctx)
 			return
 		}
-		p := principalFrom(ctx.Context())
+
+		var p *Principal
+		bearer, _ := strings.CutPrefix(ctx.Header("Authorization"), "Bearer ")
+		switch {
+		case strings.HasPrefix(bearer, mw.APITokenPrefix):
+			row, err := store.GetLiveAPITokenByHash(ctx.Context(), hashToken(bearer))
+			switch {
+			case isNotFound(err):
+				// Unknown, revoked, expired, or the account lost API access:
+				// one answer for all, so nothing is learned by probing.
+			case err != nil:
+				huma.WriteErr(api, ctx, http.StatusInternalServerError, "token lookup failed", err)
+				return
+			default:
+				p = &Principal{Kind: "token", AccountID: row.AccountID, TokenID: row.TokenID, Scopes: row.Scopes}
+				if !row.LastUsedAt.Valid || time.Since(row.LastUsedAt.Time) > touchEvery {
+					if err := store.TouchAPIToken(ctx.Context(), row.TokenID); err != nil {
+						slog.Warn("api token: could not record use", "token_id", row.TokenID, "error", err)
+					}
+				}
+			}
+		default:
+			if id := mw.UserID(ctx.Context()); id != "" {
+				p = &Principal{Kind: "session", UserID: id, Admin: mw.IsAdmin(ctx.Context())}
+			}
+		}
+
 		if p == nil {
 			ctx.SetHeader("WWW-Authenticate", "Bearer")
 			huma.WriteErr(api, ctx, http.StatusUnauthorized, "a valid credential is required")
@@ -91,4 +145,10 @@ func authorize(api huma.API) func(huma.Context, func(huma.Context)) {
 func caller(ctx context.Context) *Principal {
 	p, _ := ctx.Value(principalKey{}).(*Principal)
 	return p
+}
+
+// fail is how an operation returns an error: the envelope, with the request
+// id of this request.
+func fail(ctx context.Context, status int, msg string, errs ...error) error {
+	return newError(mw.RequestIDFrom(ctx), status, msg, errs...)
 }
