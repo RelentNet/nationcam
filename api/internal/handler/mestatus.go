@@ -160,3 +160,21 @@ func probeStreamState(ctx context.Context, rc *restreamer.Client, streamID strin
 	}
 	return videoStateOffline
 }
+
+// streamStateProber is probeStreamState behind the same short-lived cache the
+// /me status list uses, for /api/v1 (which keeps its own copy of the cache
+// until /me/videos/status is retired). nil when Restreamer is not configured.
+func streamStateProber(rc *restreamer.Client, now func() time.Time) func(ctx context.Context, streamID string, videoID int32) string {
+	if rc == nil {
+		return nil
+	}
+	cache := newStreamStateCache(now)
+	return func(ctx context.Context, streamID string, videoID int32) string {
+		if state, ok := cache.get(streamID); ok {
+			return state
+		}
+		state := probeStreamState(ctx, rc, streamID, videoID)
+		cache.put(streamID, state)
+		return state
+	}
+}

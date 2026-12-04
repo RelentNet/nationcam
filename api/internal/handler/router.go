@@ -41,7 +41,13 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// The versioned, documented API (DAN-584). Everything below this block is
 	// the unversioned surface the web app still uses; new operations go in
 	// apiv1, not here.
-	r.Route("/v1", func(r chi.Router) { apiv1.Mount(r, db.New(pool)) })
+	r.Route("/v1", func(r chi.Router) {
+		apiv1.Mount(r, apiv1.Deps{
+			Store:       db.New(pool),
+			PlaybackURL: hlsPublicSrc,
+			StreamState: streamStateProber(rc, time.Now),
+		})
+	})
 
 	// States.
 	r.Get("/states", ListStates(pool, c))

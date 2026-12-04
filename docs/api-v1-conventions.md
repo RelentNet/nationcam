@@ -66,10 +66,35 @@ One envelope for every error (**proposed** shape):
 
 ## Lists
 
-**proposed:** cursor paging on every list.
+Cursor paging on every list that can grow (built for cameras; the token list is
+capped at 25 and is not paged).
 
 - Request: `?limit=` (default 50, maximum 200) and `?cursor=`.
 - Response: `{ "data": [...], "next_cursor": "…" }`; `next_cursor` is absent on the last page.
+- A cursor is opaque. One this API did not issue answers 400.
+- Order is by id, oldest first, so a page never shifts when a row is renamed.
+
+## Cameras
+
+| Operation | Path |
+| --- | --- |
+| List an account's cameras | `GET /accounts/{account_id}/cameras` |
+| Whether they are live | `GET /accounts/{account_id}/cameras/status` |
+| One camera | `GET /cameras/{camera_id}` |
+| Whether it is live | `GET /cameras/{camera_id}/status` |
+
+- All need `read:cameras`. A token sees its whole account. A signed-in member
+  sees what the membership allows (a restricted viewer only the picked cameras).
+- An account or camera the caller may not see answers 404, never 403, so its
+  existence is not revealed.
+- A camera's `name` is the database's `title`. The streaming server's address
+  and process id are never in a response; `playback.url` is the address a
+  player uses.
+- `status` is where the camera is in its life (pending, active, paused,
+  rejected, inactive). Whether it is sending video right now is the status
+  operation's `state` (live, offline, paused, pending, unknown).
+- Not built yet: create, edit, pause, resume, delete (`write:cameras`), the
+  dewarp setting, and filters on the list.
 
 ## Tokens and scopes
 

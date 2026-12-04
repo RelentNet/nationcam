@@ -30,6 +30,15 @@ func testRouter(t *testing.T) (http.Handler, huma.API) {
 func testRouterWithStore(t *testing.T) (http.Handler, huma.API, *fakeStore) {
 	t.Helper()
 	store := newFakeStore()
+	var api huma.API
+	h := routerFor(t, Deps{Store: store, PlaybackURL: testPlaybackURL, StreamState: store.streamState}, &api)
+	return h, api, store
+}
+
+// routerFor mounts v1 with the given dependencies; apiOut, if given, receives
+// the API so a test can read the spec.
+func routerFor(t *testing.T, d Deps, apiOut ...*huma.API) http.Handler {
+	t.Helper()
 	r := chi.NewRouter()
 	r.Use(mw.RequestID)
 	r.Use(func(next http.Handler) http.Handler {
@@ -42,9 +51,13 @@ func testRouterWithStore(t *testing.T) (http.Handler, huma.API, *fakeStore) {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
-	var api huma.API
-	r.Route("/v1", func(r chi.Router) { api = Mount(r, store) })
-	return r, api, store
+	r.Route("/v1", func(r chi.Router) {
+		api := Mount(r, d)
+		for _, out := range apiOut {
+			*out = api
+		}
+	})
+	return r
 }
 
 func do(t *testing.T, h http.Handler, method, path string, headers map[string]string) *httptest.ResponseRecorder {
@@ -187,7 +200,7 @@ func TestInternalErrorsHideTheCause(t *testing.T) {
 func TestEveryOperationIsDocumentedAndGuarded(t *testing.T) {
 	r := chi.NewRouter()
 	var api huma.API
-	r.Route("/v1", func(r chi.Router) { api = Mount(r, newFakeStore()) })
+	r.Route("/v1", func(r chi.Router) { api = Mount(r, Deps{Store: newFakeStore()}) })
 	spec := api.OpenAPI()
 
 	documented := map[string]bool{}
