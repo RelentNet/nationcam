@@ -52,6 +52,14 @@ type Store interface {
 	CreateInvite(ctx context.Context, arg db.CreateInviteParams) (int32, error)
 	GetInviteByHash(ctx context.Context, tokenHash string) (db.AccountInvite, error)
 	MarkInviteAccepted(ctx context.Context, arg db.MarkInviteAcceptedParams) (int64, error)
+
+	CreateWebhook(ctx context.Context, arg db.CreateWebhookParams) (db.CreateWebhookRow, error)
+	ListWebhooks(ctx context.Context, accountID int32) ([]db.ListWebhooksRow, error)
+	CountWebhooks(ctx context.Context, accountID int32) (int32, error)
+	DeleteWebhook(ctx context.Context, arg db.DeleteWebhookParams) (int64, error)
+	EnqueueWebhookEvent(ctx context.Context, arg db.EnqueueWebhookEventParams) (int64, error)
+	EnqueueWebhookDelivery(ctx context.Context, arg db.EnqueueWebhookDeliveryParams) (int64, error)
+	ListWebhookDeliveries(ctx context.Context, arg db.ListWebhookDeliveriesParams) ([]db.ListWebhookDeliveriesRow, error)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

@@ -408,6 +408,7 @@ func registerLocations(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		d.emit(ctx, &in.AccountID, "location.created", loc)
 		return &createLocationOutput{Location: fmt.Sprintf("%s/locations/%d", PublicPath, id), Body: loc}, nil
 	})
 
@@ -475,6 +476,7 @@ func registerLocations(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		d.emit(ctx, row.AccountID, "location.updated", loc)
 		return &locationOutput{Body: loc}, nil
 	})
 
@@ -504,6 +506,7 @@ func registerLocations(api huma.API, d Deps) {
 			return nil, fail(ctx, http.StatusInternalServerError, "location delete failed", err)
 		}
 		changed(ctx)
+		d.emit(ctx, row.AccountID, "location.deleted", map[string]any{"id": id, "name": row.Name})
 		return nil, nil
 	})
 }

@@ -154,6 +154,13 @@ func registerCameraWrites(api huma.API, d Deps) {
 			d.CatalogChanged(ctx)
 		}
 	}
+	rereadAndEmit := func(ctx context.Context, row db.ListCamerasV1Row, event string) (*cameraOutput, error) {
+		out, err := reread(ctx, row.VideoID)
+		if err == nil {
+			d.emit(ctx, row.AccountID, event, out.Body)
+		}
+		return out, err
+	}
 
 	huma.Register(api, huma.Operation{
 		OperationID:   "create-account-camera",
@@ -244,6 +251,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		d.emit(ctx, account, "camera.created", out.Body)
 		return &createCameraOutput{Location: fmt.Sprintf("%s/cameras/%d", PublicPath, id), Body: out.Body}, nil
 	})
 
@@ -277,7 +285,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 			return nil, fail(ctx, http.StatusInternalServerError, "camera update failed", err)
 		}
 		changed(ctx)
-		return reread(ctx, row.VideoID)
+		return rereadAndEmit(ctx, row, "camera.updated")
 	})
 
 	// Pause and resume: the streaming server must do it before the camera
@@ -304,7 +312,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera status update failed", err)
 			}
 			changed(ctx)
-			return reread(ctx, row.VideoID)
+			return rereadAndEmit(ctx, row, "camera."+name+"d") // camera.paused, camera.resumed
 		}
 	}
 
@@ -354,6 +362,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 			return nil, fail(ctx, http.StatusInternalServerError, "camera delete failed", err)
 		}
 		changed(ctx)
+		d.emit(ctx, row.AccountID, "camera.deleted", map[string]any{"id": row.VideoID, "name": row.Title})
 		return nil, nil
 	})
 }

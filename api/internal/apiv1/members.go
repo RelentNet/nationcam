@@ -107,6 +107,12 @@ func (s MemberSelection) resolve(ctx context.Context, q Store, accountID int32) 
 // of the account, an admin of it, or NationCam staff. A viewer gets 403;
 // anyone else, or an account that does not exist, 404.
 func mayManageMembers(ctx context.Context, store Store, accountID int32) error {
+	return mayManage(ctx, store, accountID, "only an admin of this account can see or change its members")
+}
+
+// mayManage is the rule for the parts of an account only its admins handle
+// (members, invites, webhooks); refusal is what a viewer is told.
+func mayManage(ctx context.Context, store Store, accountID int32, refusal string) error {
 	p := caller(ctx)
 	access, err := accessTo(ctx, store, p, accountID)
 	switch {
@@ -115,7 +121,7 @@ func mayManageMembers(ctx context.Context, store Store, accountID int32) error {
 	case access == accessNone:
 		return fail(ctx, http.StatusNotFound, "account not found")
 	case p.Kind != "token" && access != accessAdmin:
-		return fail(ctx, http.StatusForbidden, "only an admin of this account can see or change its members")
+		return fail(ctx, http.StatusForbidden, refusal)
 	}
 	if p.Admin { // staff pass for any id: make sure there is an account
 		if _, err := store.GetAccountV1(ctx, accountID); isNotFound(err) {
@@ -337,6 +343,7 @@ func registerMembers(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		d.emit(ctx, &in.AccountID, "member.updated", m)
 		return &memberOutput{Body: m}, nil
 	})
 
@@ -357,7 +364,7 @@ func registerMembers(api huma.API, d Deps) {
 				return nil, err
 			}
 		}
-		return nil, d.Tx(ctx, func(q Store) error {
+		err := d.Tx(ctx, func(q Store) error {
 			cur, err := lockedMember(ctx, q, in.AccountID, in.UserID)
 			if err != nil {
 				return err
@@ -372,6 +379,11 @@ func registerMembers(api huma.API, d Deps) {
 			}
 			return nil
 		})
+		if err != nil {
+			return nil, err
+		}
+		d.emit(ctx, &in.AccountID, "member.removed", map[string]any{"user_id": in.UserID})
+		return nil, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -473,6 +485,7 @@ func registerMembers(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		d.emit(ctx, &inv.AccountID, "member.joined", m)
 		out := &acceptInviteOutput{}
 		out.Body.AccountID, out.Body.Member = inv.AccountID, m
 		return out, nil

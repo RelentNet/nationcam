@@ -698,3 +698,41 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_api_tokens_account_id ON api_tokens(account_id);
+
+-- ── Webhooks (DAN-584) ──────────────────────────────────────
+-- An account's subscription: when one of `events` happens in the account, a
+-- signed POST goes to `url`. The secret signs each delivery, so it has to be
+-- stored as it is; it is shown to its creator once and never returned again.
+CREATE TABLE IF NOT EXISTS webhooks (
+  webhook_id  SERIAL PRIMARY KEY,
+  account_id  INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  url         TEXT NOT NULL,
+  events      TEXT[] NOT NULL DEFAULT '{}',
+  secret      TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by  TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_webhooks_account_id ON webhooks(account_id);
+
+-- One row per event per webhook: the delivery queue and its record. A row is
+-- finished when delivered_at or failed_at is set. next_attempt_at is when the
+-- sender may try it (again); attempts counts tries made.
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  delivery_id     BIGSERIAL PRIMARY KEY,
+  webhook_id      INTEGER NOT NULL REFERENCES webhooks(webhook_id) ON DELETE CASCADE,
+  event           TEXT NOT NULL,
+  payload         JSONB NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_status     INTEGER,
+  last_error      TEXT NOT NULL DEFAULT '',
+  delivered_at    TIMESTAMPTZ,
+  failed_at       TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due ON webhook_deliveries(next_attempt_at)
+  WHERE delivered_at IS NULL AND failed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook ON webhook_deliveries(webhook_id, delivery_id DESC);
