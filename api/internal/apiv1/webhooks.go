@@ -171,6 +171,21 @@ func registerWebhooks(api huma.API, d Deps) {
 	tags := []string{"Webhooks"}
 	const what = "only an admin of this account can see or change its webhooks"
 
+	// The events go in the spec's own "webhooks" section, so the developers
+	// page and generated clients list them from the same place as operations.
+	spec := api.OpenAPI()
+	if spec.Webhooks == nil {
+		spec.Webhooks = map[string]*huma.PathItem{}
+	}
+	for _, e := range WebhookEvents {
+		spec.Webhooks[e.Type] = &huma.PathItem{Post: &huma.Operation{
+			OperationID: "on-" + strings.ReplaceAll(e.Type, ".", "-"),
+			Summary:     e.Description,
+			Tags:        tags,
+			Responses:   map[string]*huma.Response{"200": {Description: "Any 2xx accepts the delivery"}},
+		}}
+	}
+
 	huma.Register(api, huma.Operation{
 		OperationID: "list-webhook-events",
 		Method:      http.MethodGet,

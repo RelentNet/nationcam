@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -226,6 +227,9 @@ func TestEveryOperationIsDocumentedAndGuarded(t *testing.T) {
 			}
 			if !guarded && !openOperations[op.OperationID] {
 				t.Errorf("%s %s (%s) needs no credential and is not in openOperations", method, path, op.OperationID)
+			}
+			if len(op.Tags) > 0 && !slices.ContainsFunc(spec.Tags, func(t *huma.Tag) bool { return t.Name == op.Tags[0] }) {
+				t.Errorf("%s %s has tag %q, which is not in the spec's tag list (api.go)", method, path, op.Tags[0])
 			}
 			if op.OperationID == "" || op.Summary == "" || len(op.Tags) == 0 {
 				t.Errorf("%s %s is missing an operation id, a summary or a tag", method, path)

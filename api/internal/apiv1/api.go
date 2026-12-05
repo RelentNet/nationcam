@@ -93,6 +93,17 @@ func Mount(r chi.Router, d Deps) huma.API {
 		"Each credential has a per-minute request limit: every response carries RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (seconds), " +
 		"and a request over the limit answers 429 with Retry-After."
 	cfg.Servers = []*huma.Server{{URL: PublicPath}}
+	// The order here is the order the developers page lists the groups in.
+	cfg.Tags = []*huma.Tag{
+		{Name: "Credential", Description: "Check what a token or session is."},
+		{Name: "Cameras", Description: "An account's cameras: list, read, add, edit, pause, resume, delete, and whether each is sending video."},
+		{Name: "Locations", Description: "The places cameras are grouped under, and the states they are in."},
+		{Name: "Archive", Description: "Stills: the latest frame of a camera and the frames kept from earlier."},
+		{Name: "Accounts", Description: "The accounts a credential can reach."},
+		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
+		{Name: "Tokens", Description: "An account's API tokens. Creating and revoking is done by a signed-in admin."},
+		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
+	}
 	cfg.OpenAPIPath = "/openapi" // serves /openapi.json and /openapi.yaml
 	cfg.DocsPath = ""            // the developers page lives in the web app
 	cfg.SchemasPath = ""
@@ -116,6 +127,18 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerMembers(api, d)
 	registerArchive(api, d)
 	registerWebhooks(api, d)
+	// Say in the document which operations only a signed-in person can call,
+	// so the developers page does not offer them to token holders.
+	for _, item := range api.OpenAPI().Paths {
+		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch, item.Delete} {
+			if op != nil && op.Metadata["session_only"] == true {
+				if op.Extensions == nil {
+					op.Extensions = map[string]any{}
+				}
+				op.Extensions["x-session-only"] = true
+			}
+		}
+	}
 	registerMCP(r, api)
 	return api
 }

@@ -58,7 +58,7 @@ One envelope for every error (**proposed** shape):
 
 - `code` is a stable machine name: `bad_request`, `unauthorized`, `forbidden`,
   `not_found`, `conflict`, `unsupported_media_type`, `validation_failed`,
-  `rate_limited`, `upstream_failed`, `unavailable`, `internal`.
+  `rate_limited`, `gone`, `upstream_failed`, `unavailable`, `internal`.
 - `fields` appears only for `validation_failed`.
 - A 500 never carries the internal error text.
 - 401 means no valid credential; 403 means a valid credential without the scope
@@ -140,6 +140,88 @@ Changing cameras needs `write:cameras`:
 - Not built yet: review, visibility, branding and the weather-station ids,
   moving a location to another account.
 
+## Members and invites
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| The accounts this credential reaches | `GET /accounts` | any credential |
+| List members | `GET /accounts/{account_id}/members` | `read:members` |
+| Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
+| Remove a member | `DELETE /accounts/{account_id}/members/{user_id}` | `write:members` |
+| Make an invitation | `POST /accounts/{account_id}/invites` | `write:members` |
+| Accept an invitation | `POST /invites/accept` | sign-in only |
+
+- Members are for account admins and tokens of the account; a viewer gets 403.
+  Any signed-in member may remove themselves.
+- An account keeps at least one admin: removing or demoting the last answers 409.
+  The check and the change run in one transaction with the account locked.
+- An invitation is single-use, lasts 7 days, and its token is shown once.
+- Not built yet: sending the invitation by mail (phase 5), member names.
+
+## Archive
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| Days that have frames | `GET /cameras/{camera_id}/frames/days` | `read:archive` |
+| Frames of one day | `GET /cameras/{camera_id}/frames?day=` | `read:archive` |
+| One frame (JPEG) | `GET /cameras/{camera_id}/frames/{day}/{file}` | `read:archive` |
+| The latest still (JPEG) | `GET /cameras/{camera_id}/still.jpg` | `read:archive` |
+
+- The two JPEG operations are the only v1 operations that do not answer in JSON.
+  Use the `url` a frame carries; do not build the address.
+
+## Webhooks
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| The event types | `GET /webhook-events` | any credential |
+| List | `GET /accounts/{account_id}/webhooks` | `read:webhooks` |
+| Add | `POST /accounts/{account_id}/webhooks` | `write:webhooks` |
+| Delete | `DELETE /accounts/{account_id}/webhooks/{webhook_id}` | `write:webhooks` |
+| Send a test event | `POST /accounts/{account_id}/webhooks/{webhook_id}/test` | `write:webhooks` |
+| Recent deliveries | `GET /accounts/{account_id}/webhooks/{webhook_id}/deliveries` | `read:webhooks` |
+
+- For account admins and tokens of the account. 10 webhooks per account.
+- The address must be https and public. The signing secret (`whsec_…`) is shown
+  once, at creation.
+- **proposed** first events: `camera.created|updated|paused|resumed|deleted`,
+  `location.created|updated|deleted`, `member.joined|updated|removed`. They are
+  also listed in the spec's `webhooks` section.
+- An event is sent when the change is made through `/api/v1`. Changes made
+  through the older unversioned routes do not send one until the web app has
+  moved to v1.
+- A delivery is a POST of `{id, type, created_at, account_id, data}` with
+  `NationCam-Event`, `NationCam-Delivery` and
+  `NationCam-Signature: t=<unix seconds>,v1=<hex>`, the hex being HMAC-SHA256 of
+  `<t>.<body>` keyed with the secret.
+- 2xx within 10 seconds accepts it. Otherwise it is retried after 1 minute,
+  5 minutes, 30 minutes, 2 hours and 6 hours, then given up on. Finished
+  deliveries are kept a week.
+- Deliveries are a queue in Postgres (`webhook_deliveries`), sent by a loop in the
+  API process. The sender connects only to public addresses and follows no
+  redirects.
+
+## AI connector
+
+- `POST /api/v1/mcp` speaks the Model Context Protocol (streamable HTTP, one JSON
+  answer per request).
+- Its tools are generated from the spec: one per operation that answers in JSON,
+  named after the operation id with underscores (`pause-camera` is `pause_camera`).
+  Path and query values are top-level arguments; a JSON body goes in `body`.
+- A tool call is served by the v1 router in-process with the caller's credential,
+  so scopes, account rules, the rate limit and the error envelope are the same.
+  `tools/list` shows only what the credential could call.
+- Bearer credential only. Clients that require OAuth cannot attach until the
+  sign-in provider can issue it (after the move to Authentik, DAN-609).
+
+## Developers page
+
+`/developers` in the web app. The reference half is drawn from
+`/api/v1/openapi.json` when the page renders: operations, fields, scopes, events
+and the tag order and descriptions (`cfg.Tags` in `api/internal/apiv1/api.go`).
+Only the prose about conventions is written by hand
+(`web-next/src/routes/developers.tsx`); keep it in step with this file.
+
 ## Tokens and scopes
 
 - Created by an account admin in the interface, shown once, stored hashed.
@@ -179,9 +261,14 @@ A token's scopes can never exceed what its creator could do.
 
 ## Rate limits
 
-**proposed:** per token and, for the web server's first-party calls, per visitor
-address. Counted in Redis so they hold across restarts and instances. Limits and
-the response headers are documented on the developers page. Numbers are not set yet.
+- Per credential, in fixed one-minute windows, counted in Redis so the count
+  holds across restarts and instances.
+- **proposed** numbers: 120 requests a minute for a token, 600 for a sign-in
+  session. The owner has not set these.
+- Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and
+  `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
+- If Redis cannot be reached the request is let through and a warning is logged.
+- Not built yet: the per-visitor limit for the web server's own calls.
 
 ## Working rule for new features
 
@@ -190,8 +277,11 @@ the screen. The screen calls only that endpoint.
 
 ## Still open
 
-- Which events webhooks carry first.
+- Whether the first webhook events and the rate-limit numbers above are right.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- The rate-limit numbers.
+- Not in v1 yet: NationCam staff operations (review, visibility, dewarp, creating
+  and assigning accounts), the public catalogue reads the website uses, and
+  moving the web app itself onto v1. The unversioned JSON routes are retired
+  only after that.

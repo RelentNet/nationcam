@@ -16,6 +16,7 @@ import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as ConstructionRouteImport } from './routes/construction'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FreeCameraRouteImport } from './routes/free-camera'
 import { Route as InviteRouteImport } from './routes/invite'
@@ -71,6 +72,11 @@ const ContactRoute = ContactRouteImport.update({
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevelopersRoute = DevelopersRouteImport.update({
+  id: '/developers',
+  path: '/developers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EventsRoute = EventsRouteImport.update({
@@ -192,6 +198,7 @@ export interface FileRoutesByFullPath {
   '/construction': typeof ConstructionRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
+  '/developers': typeof DevelopersRoute
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
@@ -222,6 +229,7 @@ export interface FileRoutesByTo {
   '/construction': typeof ConstructionRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
+  '/developers': typeof DevelopersRoute
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
@@ -253,6 +261,7 @@ export interface FileRoutesById {
   '/construction': typeof ConstructionRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
+  '/developers': typeof DevelopersRoute
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
@@ -285,6 +294,7 @@ export interface FileRouteTypes {
     | '/construction'
     | '/contact'
     | '/dashboard'
+    | '/developers'
     | '/events'
     | '/free-camera'
     | '/invite'
@@ -315,6 +325,7 @@ export interface FileRouteTypes {
     | '/construction'
     | '/contact'
     | '/dashboard'
+    | '/developers'
     | '/events'
     | '/free-camera'
     | '/invite'
@@ -345,6 +356,7 @@ export interface FileRouteTypes {
     | '/construction'
     | '/contact'
     | '/dashboard'
+    | '/developers'
     | '/events'
     | '/free-camera'
     | '/invite'
@@ -376,6 +388,7 @@ export interface RootRouteChildren {
   ConstructionRoute: typeof ConstructionRoute
   ContactRoute: typeof ContactRoute
   DashboardRoute: typeof DashboardRoute
+  DevelopersRoute: typeof DevelopersRoute
   EventsRoute: typeof EventsRoute
   FreeCameraRoute: typeof FreeCameraRoute
   InviteRoute: typeof InviteRoute
@@ -448,6 +461,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/developers': {
+      id: '/developers'
+      path: '/developers'
+      fullPath: '/developers'
+      preLoaderRoute: typeof DevelopersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/events': {
@@ -608,6 +628,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConstructionRoute: ConstructionRoute,
   ContactRoute: ContactRoute,
   DashboardRoute: DashboardRoute,
+  DevelopersRoute: DevelopersRoute,
   EventsRoute: EventsRoute,
   FreeCameraRoute: FreeCameraRoute,
   InviteRoute: InviteRoute,

@@ -18,6 +18,7 @@ const footerSections = [
     links: [
       { label: 'About', to: '/about' },
       { label: 'Contact', to: '/contact' },
+      { label: 'Developers', to: '/developers' },
       { label: 'Add Your Camera', to: '/contact' },
       { label: 'Privacy Policy', to: '/privacy' },
       { label: 'Terms of Service', to: '/terms' },
