@@ -432,6 +432,7 @@ func registerMembers(api huma.API, d Deps) {
 			"404 for an unknown invitation, 409 if it was already used or the person is already a member, 410 if it has expired.",
 		Tags:     tags,
 		Security: requires(),
+		Metadata: map[string]any{"session_only": true},
 	}, func(ctx context.Context, in *acceptInviteInput) (*acceptInviteOutput, error) {
 		p := caller(ctx)
 		if p.Kind != "session" {

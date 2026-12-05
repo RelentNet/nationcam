@@ -116,6 +116,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerMembers(api, d)
 	registerArchive(api, d)
 	registerWebhooks(api, d)
+	registerMCP(r, api)
 	return api
 }
 
