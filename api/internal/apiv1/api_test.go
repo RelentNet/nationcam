@@ -235,7 +235,7 @@ func TestEveryOperationIsDocumentedAndGuarded(t *testing.T) {
 
 	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		route = strings.TrimSuffix(route, "/")
-		if strings.HasPrefix(route, "/v1/openapi") {
+		if strings.HasPrefix(route, "/v1/openapi") || route == "/v1/mcp" { // the connector checks credentials itself: mcp_test.go
 			return nil
 		}
 		if !documented[method+" "+route] {
