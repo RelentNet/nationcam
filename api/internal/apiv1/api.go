@@ -86,6 +86,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerTokens(api, store)
 	registerCameras(api, d)
 	registerCameraWrites(api, d)
+	registerLocations(api, d)
 	return api
 }
 

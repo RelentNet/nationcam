@@ -82,7 +82,8 @@ func actor(p *Principal) string {
 	return p.UserID
 }
 
-// mayWriteAccount is the rule for changing an account's cameras: a token of
+// mayWriteAccount is the rule for changing an account's cameras and
+// locations: a token of
 // that account, an admin of it, or NationCam staff. A viewer gets 403; anyone
 // else 404, so the account is not shown to exist.
 func mayWriteAccount(ctx context.Context, store Store, accountID int32) error {
@@ -96,7 +97,7 @@ func mayWriteAccount(ctx context.Context, store Store, accountID int32) error {
 	case p.Kind == "token", access == accessAdmin:
 		return nil
 	}
-	return fail(ctx, http.StatusForbidden, "viewers of an account cannot change its cameras")
+	return fail(ctx, http.StatusForbidden, "viewers of an account cannot change it")
 }
 
 // writableCamera loads a camera the caller may change.

@@ -30,6 +30,13 @@ type Store interface {
 	UpdateOwnerVideo(ctx context.Context, arg db.UpdateOwnerVideoParams) error
 	SetVideoStatus(ctx context.Context, arg db.SetVideoStatusParams) error
 	DeleteVideo(ctx context.Context, videoID int32) error
+
+	ListLocationsV1(ctx context.Context, arg db.ListLocationsV1Params) ([]db.ListLocationsV1Row, error)
+	ListStatesV1(ctx context.Context) ([]db.ListStatesV1Row, error)
+	CreateOwnerSublocation(ctx context.Context, arg db.CreateOwnerSublocationParams) (int32, error)
+	UpdateOwnerSublocation(ctx context.Context, arg db.UpdateOwnerSublocationParams) error
+	CountVideosInSublocation(ctx context.Context, sublocationID *int32) (int32, error)
+	DeleteSublocation(ctx context.Context, sublocationID int32) error
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

@@ -1,0 +1,34 @@
+-- Locations as /api/v1 serves them (DAN-584); the same pattern as
+-- ListCamerasV1. Filters, each optional:
+--   account_id   only that account's locations;
+--   location_id  only that location;
+--   picked_for   a restricted viewer's user id: only locations holding a
+--                camera picked for them. '' for everyone who sees the whole
+--                account.
+-- Paging is by id: after_id is the last id of the previous page (0 to start).
+-- camera_count counts every camera at the location, any status.
+-- name: ListLocationsV1 :many
+SELECT sub.sublocation_id, sub.name, sub.slug, sub.description, sub.status,
+       sub.account_id, sub.review_note, sub.visibility, sub.address,
+       sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since,
+       sub.created_at, sub.updated_at,
+       sub.state_id, s.name AS state_name, s.slug AS state_slug,
+       (SELECT COUNT(*) FROM videos v WHERE v.sublocation_id = sub.sublocation_id)::int AS camera_count
+FROM sublocations sub
+JOIN states s ON s.state_id = sub.state_id
+WHERE (sqlc.narg(account_id)::int IS NULL OR sub.account_id = sqlc.narg(account_id)::int)
+  AND (sqlc.narg(location_id)::int IS NULL OR sub.sublocation_id = sqlc.narg(location_id)::int)
+  AND sub.sublocation_id > sqlc.arg(after_id)::int
+  AND (sqlc.arg(picked_for)::text = '' OR EXISTS (
+        SELECT 1 FROM account_member_videos mv
+        JOIN videos pv ON pv.video_id = mv.video_id
+        WHERE mv.account_id = sub.account_id
+          AND mv.user_id = sqlc.arg(picked_for)::text
+          AND pv.sublocation_id = sub.sublocation_id))
+ORDER BY sub.sublocation_id
+LIMIT sqlc.arg(row_limit)::int;
+
+-- The states a location can be in, for /api/v1: just what a caller needs to
+-- pick one.
+-- name: ListStatesV1 :many
+SELECT state_id, name, slug FROM states ORDER BY name;
