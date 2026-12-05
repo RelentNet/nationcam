@@ -58,7 +58,7 @@ One envelope for every error (**proposed** shape):
 
 - `code` is a stable machine name: `bad_request`, `unauthorized`, `forbidden`,
   `not_found`, `conflict`, `unsupported_media_type`, `validation_failed`,
-  `rate_limited`, `upstream_failed`, `unavailable`, `internal`.
+  `rate_limited`, `gone`, `upstream_failed`, `unavailable`, `internal`.
 - `fields` appears only for `validation_failed`.
 - A 500 never carries the internal error text.
 - 401 means no valid credential; 403 means a valid credential without the scope
