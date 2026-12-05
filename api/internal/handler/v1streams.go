@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
+	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
@@ -54,4 +56,13 @@ func v1Tx(pool *pgxpool.Pool) func(ctx context.Context, fn func(q apiv1.Store) e
 		}
 		return tx.Commit(ctx)
 	}
+}
+
+// v1RateCounter counts /api/v1 requests in Redis. nil (no limiting) when
+// there is no cache.
+func v1RateCounter(c *cache.Cache) func(ctx context.Context, key string, window time.Duration, now time.Time) (int64, error) {
+	if c == nil {
+		return nil
+	}
+	return c.HitWindow
 }
