@@ -224,3 +224,28 @@ type Video struct {
 	Projection    json.RawMessage `json:"projection"`
 	AccountID     *int32          `json:"account_id"`
 }
+
+type Webhook struct {
+	WebhookID   int32     `json:"webhook_id"`
+	AccountID   int32     `json:"account_id"`
+	Url         string    `json:"url"`
+	Events      []string  `json:"events"`
+	Secret      string    `json:"secret"`
+	Description string    `json:"description"`
+	CreatedBy   string    `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type WebhookDelivery struct {
+	DeliveryID    int64              `json:"delivery_id"`
+	WebhookID     int32              `json:"webhook_id"`
+	Event         string             `json:"event"`
+	Payload       json.RawMessage    `json:"payload"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt time.Time          `json:"next_attempt_at"`
+	LastStatus    *int32             `json:"last_status"`
+	LastError     string             `json:"last_error"`
+	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
+	FailedAt      pgtype.Timestamptz `json:"failed_at"`
+	CreatedAt     time.Time          `json:"created_at"`
+}

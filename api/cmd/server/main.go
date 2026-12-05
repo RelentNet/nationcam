@@ -22,6 +22,8 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 	dbschema "github.com/brandon-relentnet/nationcam/api/sql"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
 )
 
 func main() {
@@ -173,6 +175,11 @@ func run() error {
 		defer close(jobDone)
 		job.Run(ctx)
 	}()
+
+	// ── Webhook sender (DAN-584) ───────────────────────────────────
+	// Delivers events /api/v1 queued in webhook_deliveries. It stops with
+	// ctx; a delivery cut off mid-send is retried after its lease runs out.
+	go (&webhooks.Sender{Q: db.New(pool), Client: webhooks.SafeClient()}).Run(ctx)
 
 	// ── Lightning job (DAN-34) ─────────────────────────────────────
 	// Every minute: list the current GLM hour prefix on NOAA's public S3
