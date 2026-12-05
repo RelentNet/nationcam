@@ -118,6 +118,28 @@ Changing cameras needs `write:cameras`:
 - Not built yet: review (approve, reject), visibility, the dewarp setting,
   moving a camera to another location, and filters on the list.
 
+## Locations
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| List an account's locations | `GET /accounts/{account_id}/locations` | `read:locations` |
+| One location | `GET /locations/{location_id}` | `read:locations` |
+| Add a location | `POST /accounts/{account_id}/locations` | `write:locations` |
+| Edit | `PATCH /locations/{location_id}` | `write:locations` |
+| Delete | `DELETE /locations/{location_id}` | `write:locations` |
+| The US states | `GET /states` | any credential |
+
+- Who sees and who may write follow the camera rules. A restricted viewer sees
+  only locations that hold a camera picked for them.
+- A new location is `pending` until NationCam reviews it.
+- `coordinates` (`lat`, `lng`) and `host` (`name`, `url`, `since`) are objects,
+  absent when not set. In an edit each is replaced whole, and `null` clears it.
+  This is the rule for any optional object in v1: left out means leave alone,
+  `null` means clear.
+- A location with cameras cannot be deleted (409).
+- Not built yet: review, visibility, branding and the weather-station ids,
+  moving a location to another account.
+
 ## Tokens and scopes
 
 - Created by an account admin in the interface, shown once, stored hashed.

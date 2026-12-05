@@ -163,26 +163,15 @@ func decodeCursor(ctx context.Context, cursor string) (int32, error) {
 // may see" into query filters, or an error to return (404 when the account is
 // not theirs, so its existence is not revealed).
 func accountCameraFilter(ctx context.Context, store Store, accountID int32) (db.ListCamerasV1Params, error) {
-	p := caller(ctx)
 	arg := db.ListCamerasV1Params{AccountID: &accountID}
-	switch {
-	case p.Kind == "token":
-		if p.AccountID != accountID {
-			return arg, fail(ctx, http.StatusNotFound, "account not found")
-		}
-	case p.Admin:
-	default:
-		m, err := store.GetAccountMember(ctx, db.GetAccountMemberParams{AccountID: accountID, UserID: p.UserID})
-		if isNotFound(err) {
-			return arg, fail(ctx, http.StatusNotFound, "account not found")
-		}
-		if err != nil {
-			return arg, fail(ctx, http.StatusInternalServerError, "membership lookup failed", err)
-		}
-		if m.Role != "admin" && !m.AllCameras {
-			arg.PickedFor = p.UserID
-		}
+	picked, ok, err := viewOf(ctx, store, &accountID)
+	if err != nil {
+		return arg, fail(ctx, http.StatusInternalServerError, "membership lookup failed", err)
 	}
+	if !ok {
+		return arg, fail(ctx, http.StatusNotFound, "account not found")
+	}
+	arg.PickedFor = picked
 	return arg, nil
 }
 

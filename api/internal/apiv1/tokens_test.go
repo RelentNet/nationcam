@@ -36,6 +36,9 @@ type fakeStore struct {
 	changes   int      // CatalogChanged calls
 	failNext  error    // returned by the next camera insert
 	createdBy []string // "owner|created_by" of each camera insert
+
+	locs     []db.ListLocationsV1Row
+	locOwner map[int32]string // who each location insert was recorded against
 }
 
 type fakeToken struct {
@@ -170,6 +173,20 @@ func call(t *testing.T, h http.Handler, method, path string, headers map[string]
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// callRaw is call with the body given as JSON text, for bodies where null
+// and absent must be told apart.
+func callRaw(t *testing.T, h http.Handler, method, path string, headers map[string]string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
