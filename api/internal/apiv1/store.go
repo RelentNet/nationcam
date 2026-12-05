@@ -37,6 +37,21 @@ type Store interface {
 	UpdateOwnerSublocation(ctx context.Context, arg db.UpdateOwnerSublocationParams) error
 	CountVideosInSublocation(ctx context.Context, sublocationID *int32) (int32, error)
 	DeleteSublocation(ctx context.Context, sublocationID int32) error
+
+	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
+	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)
+	ListAccountMembers(ctx context.Context, accountID int32) ([]db.ListAccountMembersRow, error)
+	LockAccount(ctx context.Context, accountID int32) (int32, error)
+	CountAccountAdmins(ctx context.Context, accountID int32) (int32, error)
+	AddAccountMember(ctx context.Context, arg db.AddAccountMemberParams) error
+	UpdateAccountMember(ctx context.Context, arg db.UpdateAccountMemberParams) error
+	DeleteAccountMember(ctx context.Context, arg db.DeleteAccountMemberParams) error
+	ClearMemberVideos(ctx context.Context, arg db.ClearMemberVideosParams) error
+	AddMemberVideos(ctx context.Context, arg db.AddMemberVideosParams) error
+	CountAccountVideosIn(ctx context.Context, arg db.CountAccountVideosInParams) (int32, error)
+	CreateInvite(ctx context.Context, arg db.CreateInviteParams) (int32, error)
+	GetInviteByHash(ctx context.Context, tokenHash string) (db.AccountInvite, error)
+	MarkInviteAccepted(ctx context.Context, arg db.MarkInviteAcceptedParams) (int64, error)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

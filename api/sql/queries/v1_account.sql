@@ -32,3 +32,12 @@ LIMIT sqlc.arg(row_limit)::int;
 -- pick one.
 -- name: ListStatesV1 :many
 SELECT state_id, name, slug FROM states ORDER BY name;
+
+-- One account with its counts, for /api/v1 (a token's own account, or any
+-- account for staff).
+-- name: GetAccountV1 :one
+SELECT a.account_id, a.name, (a.personal_owner_id IS NOT NULL)::bool AS personal,
+       (SELECT COUNT(*) FROM sublocations s WHERE s.account_id = a.account_id)::int AS sublocation_count,
+       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS video_count
+FROM accounts a
+WHERE a.account_id = $1;
