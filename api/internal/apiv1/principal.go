@@ -87,7 +87,7 @@ const touchEvery = time.Minute
 type principalKey struct{}
 
 // authorize enforces what each operation declared with requires.
-func authorize(api huma.API, store Store) func(huma.Context, func(huma.Context)) {
+func authorize(api huma.API, store Store, limits RateLimits) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		var scopes []string
 		needs := false
@@ -134,6 +134,10 @@ func authorize(api huma.API, store Store) func(huma.Context, func(huma.Context))
 		}
 		if !p.allows(scopes) {
 			huma.WriteErr(api, ctx, http.StatusForbidden, "this credential does not have the scope this operation needs")
+			return
+		}
+		if !limits.allow(ctx, p) {
+			huma.WriteErr(api, ctx, http.StatusTooManyRequests, "too many requests: this credential is over its limit for the minute; see the RateLimit headers")
 			return
 		}
 		next(huma.WithValue(ctx, principalKey{}, p))

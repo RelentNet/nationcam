@@ -50,6 +50,9 @@ type Deps struct {
 	// so cached public listings are dropped. May be nil.
 	CatalogChanged func(ctx context.Context)
 
+	// RateLimits bounds how fast one credential may call the API.
+	RateLimits RateLimits
+
 	// Snapshots is the archive of stills. nil when there is none: the frame
 	// lists are then empty.
 	Snapshots *archive.Store
@@ -86,7 +89,9 @@ func Mount(r chi.Router, d Deps) huma.API {
 	cfg := huma.DefaultConfig("NationCam API", Version)
 	cfg.Info.Description = "Everything the NationCam interface does, as an API. " +
 		"JSON bodies, times in ISO 8601 UTC, an X-Request-Id on every response. " +
-		"Every operation needs a credential; this document itself does not."
+		"Every operation needs a credential; this document itself does not. " +
+		"Each credential has a per-minute request limit: every response carries RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset (seconds), " +
+		"and a request over the limit answers 429 with Retry-After."
 	cfg.Servers = []*huma.Server{{URL: PublicPath}}
 	cfg.OpenAPIPath = "/openapi" // serves /openapi.json and /openapi.yaml
 	cfg.DocsPath = ""            // the developers page lives in the web app
@@ -101,7 +106,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	}
 
 	api := humachi.New(r, cfg)
-	api.UseMiddleware(authorize(api, store))
+	api.UseMiddleware(authorize(api, store, d.RateLimits))
 
 	registerCredential(api)
 	registerTokens(api, store)

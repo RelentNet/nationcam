@@ -55,6 +55,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
+			RateLimits:     apiv1.RateLimits{Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
 			Resize:         resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {

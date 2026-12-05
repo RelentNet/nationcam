@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -87,4 +88,20 @@ func (c *Cache) Ping(ctx context.Context) error {
 // Close shuts down the Redis client.
 func (c *Cache) Close() error {
 	return c.client.Close()
+}
+
+// HitWindow counts one event in the current fixed window for key and returns
+// how many the window now holds. Each window has its own Redis key (the
+// window's number is part of it) that expires on its own, so a counter can
+// never get stuck: there is no separate "set the expiry" step to miss.
+func (c *Cache) HitWindow(ctx context.Context, key string, window time.Duration, now time.Time) (int64, error) {
+	bucket := now.UnixNano() / int64(window)
+	k := key + ":" + strconv.FormatInt(bucket, 10)
+	pipe := c.client.Pipeline()
+	n := pipe.Incr(ctx, k)
+	pipe.Expire(ctx, k, 2*window)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return 0, err
+	}
+	return n.Val(), nil
 }
