@@ -47,12 +47,20 @@ type Deps struct {
 	// CatalogChanged is called after a camera is added, changed or removed,
 	// so cached public listings are dropped. May be nil.
 	CatalogChanged func(ctx context.Context)
+
+	// Tx runs fn against one database transaction and commits when it
+	// returns nil. The server always sets it; left nil (tests), fn runs
+	// against Store directly.
+	Tx func(ctx context.Context, fn func(q Store) error) error
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
 // prefix, and returns it so tests can inspect the spec.
 func Mount(r chi.Router, d Deps) huma.API {
 	store := d.Store
+	if d.Tx == nil {
+		d.Tx = func(_ context.Context, fn func(q Store) error) error { return fn(store) }
+	}
 	installErrors()
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +95,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerCameras(api, d)
 	registerCameraWrites(api, d)
 	registerLocations(api, d)
+	registerMembers(api, d)
 	return api
 }
 

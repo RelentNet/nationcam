@@ -39,6 +39,8 @@ type fakeStore struct {
 
 	locs     []db.ListLocationsV1Row
 	locOwner map[int32]string // who each location insert was recorded against
+
+	invites []*db.AccountInvite
 }
 
 type fakeToken struct {
