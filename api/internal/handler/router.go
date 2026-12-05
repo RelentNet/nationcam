@@ -16,6 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// v1StillClient fetches stills for /api/v1; one client so its connections
+// are reused.
+var v1StillClient = NewSnapshotClient()
+
 // NewRouter builds the Chi router with all routes and middleware.
 // rc may be nil if Restreamer is not configured (stream routes are not mounted).
 // proxyExtraHosts are hosts the stream proxy may fetch from in addition to
@@ -51,6 +55,12 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
+			Snapshots:      snapshots,
+			Resize:         resizeJPEG,
+			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {
+				img, err := privateStill(ctx, pgHLSStore{pool}, c, v1StillClient, id, width)
+				return []byte(img), err
+			},
 		})
 	})
 
