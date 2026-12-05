@@ -1,0 +1,229 @@
+package apiv1
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+)
+
+const scopeReadArchive = "read:archive"
+
+// ErrNoStill is what Deps.Still returns for a camera that has no picture to
+// take a still from (no stream on the streaming server).
+var ErrNoStill = errors.New("no still for this camera")
+
+// Frame is one archived still.
+type Frame struct {
+	TakenAt   time.Time `json:"taken_at" doc:"When it was captured"`
+	LocalTime string    `json:"local_time" doc:"The same moment on the archive's clock, HH:MM" example:"14:30"`
+	URL       string    `json:"url" doc:"Where to get the JPEG: a path on this API, fetched with the same credential. Add ?w=320 or ?w=640 for a smaller copy"`
+}
+
+type cameraFramesInput struct {
+	CameraID int32  `path:"camera_id" minimum:"1" doc:"The camera"`
+	Day      string `query:"day" doc:"A day on the archive's clock, YYYY-MM-DD; leave out for today" example:"2026-12-04"`
+}
+
+type cameraFramesOutput struct {
+	Body struct {
+		Day      string  `json:"day" doc:"The day listed"`
+		Timezone string  `json:"timezone" doc:"The archive's clock: days and local times are in it" example:"America/Chicago"`
+		Data     []Frame `json:"data"`
+	}
+}
+
+type cameraFrameDaysOutput struct {
+	Body struct {
+		Timezone string   `json:"timezone" example:"America/Chicago"`
+		Data     []string `json:"data" doc:"Days that have at least one frame, newest first, YYYY-MM-DD"`
+	}
+}
+
+type frameFileInput struct {
+	CameraID int32  `path:"camera_id" minimum:"1" doc:"The camera"`
+	Day      string `path:"day" doc:"YYYY-MM-DD" example:"2026-12-04"`
+	File     string `path:"file" doc:"The frame, HHMM.jpg" example:"1430.jpg"`
+	Width    int    `query:"w" enum:"320,640" doc:"A smaller copy this many pixels wide; leave out for full size"`
+}
+
+type stillInput struct {
+	CameraID int32 `path:"camera_id" minimum:"1" doc:"The camera"`
+	Width    int   `query:"w" enum:"320,640" doc:"A smaller copy this many pixels wide; leave out for full size"`
+}
+
+type jpegOutput struct {
+	ContentType  string `header:"Content-Type"`
+	CacheControl string `header:"Cache-Control"`
+	Body         []byte
+}
+
+func jpeg(b []byte, cache string) *jpegOutput {
+	return &jpegOutput{ContentType: "image/jpeg", CacheControl: cache, Body: b}
+}
+
+// jpegResponse documents an operation that answers with a picture.
+func jpegResponse(desc string) map[string]*huma.Response {
+	return map[string]*huma.Response{"200": {
+		Description: desc,
+		Content:     map[string]*huma.MediaType{"image/jpeg": {Schema: &huma.Schema{Type: "string", Format: "binary"}}},
+	}}
+}
+
+func registerArchive(api huma.API, d Deps) {
+	store := d.Store
+	tags := []string{"Archive"}
+	tz := archive.Location.String()
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-camera-frame-days",
+		Method:      http.MethodGet,
+		Path:        "/cameras/{camera_id}/frames/days",
+		Summary:     "List the days a camera has archived frames for",
+		Description: "How far back the archive goes depends on the plan; days that have been cleared out are not listed.",
+		Tags:        tags,
+		Security:    requires(scopeReadArchive),
+	}, func(ctx context.Context, in *cameraPath) (*cameraFrameDaysOutput, error) {
+		row, err := oneCamera(ctx, store, in.CameraID)
+		if err != nil {
+			return nil, err
+		}
+		out := &cameraFrameDaysOutput{}
+		out.Body.Timezone, out.Body.Data = tz, []string{}
+		if d.Snapshots != nil {
+			if out.Body.Data, err = d.Snapshots.Days(row.VideoID); err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
+			}
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "list-camera-frames",
+		Method:      http.MethodGet,
+		Path:        "/cameras/{camera_id}/frames",
+		Summary:     "List a camera's archived frames for one day",
+		Description: "Every still the archive holds for that day, oldest first. A day with none answers an empty list.",
+		Tags:        tags,
+		Security:    requires(scopeReadArchive),
+	}, func(ctx context.Context, in *cameraFramesInput) (*cameraFramesOutput, error) {
+		row, err := oneCamera(ctx, store, in.CameraID)
+		if err != nil {
+			return nil, err
+		}
+		day := in.Day
+		if day == "" {
+			day = archive.Today()
+		} else if day, err = archive.ParseDay(day); err != nil {
+			return nil, fail(ctx, http.StatusUnprocessableEntity, "validation failed",
+				&huma.ErrorDetail{Location: "query.day", Message: "must be a day, YYYY-MM-DD"})
+		}
+		out := &cameraFramesOutput{}
+		out.Body.Day, out.Body.Timezone, out.Body.Data = day, tz, []Frame{}
+		if d.Snapshots == nil {
+			return out, nil
+		}
+		frames, err := d.Snapshots.Frames(row.VideoID, day)
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
+		}
+		for _, f := range frames {
+			file := path.Base(f.URL)
+			at, err := time.ParseInLocation("2006-01-02 15:04", day+" "+f.Time, archive.Location)
+			if err != nil {
+				continue
+			}
+			out.Body.Data = append(out.Body.Data, Frame{
+				TakenAt: at.UTC(), LocalTime: f.Time,
+				URL: fmt.Sprintf("%s/cameras/%d/frames/%s/%s", PublicPath, row.VideoID, day, file),
+			})
+		}
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-camera-frame",
+		Method:      http.MethodGet,
+		Path:        "/cameras/{camera_id}/frames/{day}/{file}",
+		Summary:     "Get one archived frame",
+		Description: "The JPEG itself. Use the `url` from the frame list rather than building this address.",
+		Tags:        tags,
+		Security:    requires(scopeReadArchive),
+		Responses:   jpegResponse("The frame, as a JPEG"),
+	}, func(ctx context.Context, in *frameFileInput) (*jpegOutput, error) {
+		row, err := oneCamera(ctx, store, in.CameraID)
+		if err != nil {
+			return nil, err
+		}
+		notFound := fail(ctx, http.StatusNotFound, "frame not found")
+		if d.Snapshots == nil {
+			return nil, notFound
+		}
+		// Resolve checks every part against the exact shape the archive
+		// writes, so nothing else reaches the filesystem.
+		file, err := d.Snapshots.Resolve(fmt.Sprintf("%d/%s/%s", row.VideoID, in.Day, in.File))
+		if err != nil {
+			return nil, notFound
+		}
+		const cache = "private, max-age=3600"
+		if in.Width != 0 && d.Resize != nil {
+			thumb := archive.ThumbPath(file, in.Width)
+			if b, err := os.ReadFile(thumb); err == nil {
+				return jpeg(b, cache), nil
+			}
+			orig, err := os.ReadFile(file)
+			if err != nil {
+				return nil, notFound
+			}
+			b, err := d.Resize(orig, in.Width)
+			if err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "frame resize failed", err)
+			}
+			if err := archive.WriteAtomic(thumb, b); err != nil {
+				slog.Warn("v1 archive: write thumb failed", "path", thumb, "error", err)
+			}
+			return jpeg(b, cache), nil
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, notFound
+		}
+		return jpeg(b, cache), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-camera-still",
+		Method:      http.MethodGet,
+		Path:        "/cameras/{camera_id}/still.jpg",
+		Summary:     "Get a camera's latest still",
+		Description: "A JPEG of what the camera shows now, refreshed about once a minute. 404 if the camera has no picture to take one from; 502 if the streaming server could not supply it.",
+		Tags:        tags,
+		Security:    requires(scopeReadArchive),
+		Responses:   jpegResponse("The still, as a JPEG"),
+	}, func(ctx context.Context, in *stillInput) (*jpegOutput, error) {
+		row, err := oneCamera(ctx, store, in.CameraID)
+		if err != nil {
+			return nil, err
+		}
+		if d.Still == nil {
+			return nil, fail(ctx, http.StatusNotFound, "no still for this camera")
+		}
+		b, err := d.Still(ctx, row.VideoID, in.Width)
+		if errors.Is(err, ErrNoStill) {
+			return nil, fail(ctx, http.StatusNotFound, "no still for this camera")
+		}
+		if err != nil {
+			slog.Warn("v1 archive: still failed", "camera_id", row.VideoID, "error", err)
+			return nil, fail(ctx, http.StatusBadGateway, "the streaming server could not supply a still")
+		}
+		return jpeg(b, "private, max-age=60"), nil
+	})
+}

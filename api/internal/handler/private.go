@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"log/slog"
 	"net/http"
 	"path"
@@ -115,46 +116,58 @@ func privateSnapshot(store privateStore, c *cache.Cache, client *http.Client) ht
 			badWidth(w)
 			return
 		}
-		ctx := r.Context()
-		key := fmt.Sprintf("videos:private-snapshot:%d", id)
-		thumbKey := key + ":w" + strconv.Itoa(tw)
-		if tw != 0 {
-			if img := cacheGet(ctx, c, thumbKey); img != "" {
-				writePrivateStill(w, img)
-				return
-			}
+		img, err := privateStill(r.Context(), store, c, client, id, tw)
+		switch {
+		case errors.Is(err, apiv1.ErrNoStill):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
+		case err != nil:
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
+		default:
+			writePrivateStill(w, img)
 		}
-		img := cacheGet(ctx, c, key)
-		if img == "" {
-			src, err := store.PlayableVideoSource(ctx, id)
-			if err != nil || !memfsHLS.MatchString(src.Src) {
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					slog.Warn("private: source lookup failed", "video_id", id, "err", err)
-				}
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
-				return
-			}
-			b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
-			if err != nil {
-				slog.Warn("private snapshot fetch failed", "video_id", id, "error", err)
-				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
-				return
-			}
-			img = string(b)
-			cacheSet(ctx, c, key, img)
-		}
-		if tw != 0 {
-			b, err := resizeJPEG([]byte(img), tw)
-			if err != nil {
-				slog.Warn("private snapshot resize failed", "video_id", id, "error", err)
-				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
-				return
-			}
-			img = string(b)
-			cacheSet(ctx, c, thumbKey, img)
-		}
-		writePrivateStill(w, img)
 	}
+}
+
+// privateStill is a camera's latest watermarked still, tw pixels wide (0 for
+// full size), through the private Redis keys. apiv1.ErrNoStill when the
+// camera has no Restreamer stream; any other error is a fetch or resize
+// failure (logged here). The caller has already checked access. Shared by
+// the /private route and /api/v1.
+func privateStill(ctx context.Context, store privateStore, c *cache.Cache, client *http.Client, id int32, tw int) (string, error) {
+	key := fmt.Sprintf("videos:private-snapshot:%d", id)
+	thumbKey := key + ":w" + strconv.Itoa(tw)
+	if tw != 0 {
+		if img := cacheGet(ctx, c, thumbKey); img != "" {
+			return img, nil
+		}
+	}
+	img := cacheGet(ctx, c, key)
+	if img == "" {
+		src, err := store.PlayableVideoSource(ctx, id)
+		if err != nil || !memfsHLS.MatchString(src.Src) {
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				slog.Warn("private: source lookup failed", "video_id", id, "err", err)
+			}
+			return "", apiv1.ErrNoStill
+		}
+		b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
+		if err != nil {
+			slog.Warn("private snapshot fetch failed", "video_id", id, "error", err)
+			return "", err
+		}
+		img = string(b)
+		cacheSet(ctx, c, key, img)
+	}
+	if tw != 0 {
+		b, err := resizeJPEG([]byte(img), tw)
+		if err != nil {
+			slog.Warn("private snapshot resize failed", "video_id", id, "error", err)
+			return "", err
+		}
+		img = string(b)
+		cacheSet(ctx, c, thumbKey, img)
+	}
+	return img, nil
 }
 
 func writePrivateStill(w http.ResponseWriter, img string) {

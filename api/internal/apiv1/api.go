@@ -14,6 +14,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 )
 
 // Version is the API's own version, shown in the spec.
@@ -47,6 +49,17 @@ type Deps struct {
 	// CatalogChanged is called after a camera is added, changed or removed,
 	// so cached public listings are dropped. May be nil.
 	CatalogChanged func(ctx context.Context)
+
+	// Snapshots is the archive of stills. nil when there is none: the frame
+	// lists are then empty.
+	Snapshots *archive.Store
+
+	// Still returns a camera's latest still as a JPEG, width pixels wide (0
+	// for full size), or ErrNoStill. nil when stills are not available.
+	Still func(ctx context.Context, cameraID int32, width int) ([]byte, error)
+
+	// Resize scales a JPEG down to width pixels wide.
+	Resize func(jpeg []byte, width int) ([]byte, error)
 
 	// Tx runs fn against one database transaction and commits when it
 	// returns nil. The server always sets it; left nil (tests), fn runs
@@ -96,6 +109,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerCameraWrites(api, d)
 	registerLocations(api, d)
 	registerMembers(api, d)
+	registerArchive(api, d)
 	return api
 }
 
