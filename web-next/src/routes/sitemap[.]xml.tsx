@@ -18,6 +18,7 @@ const STATIC_PATHS = [
   '/free-camera',
   '/privacy',
   '/terms',
+  '/developers',
   '/cameras/popular',
   '/cameras/new',
 ]

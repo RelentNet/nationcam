@@ -1,0 +1,529 @@
+import { Link, createFileRoute } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
+import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
+import { API_BASE } from '@/lib/api'
+import { curlFor, readSpec } from '@/lib/openapi'
+import { SITE_URL, seo } from '@/lib/seo'
+import SectionHead from '@/components/ui/SectionHead'
+
+/* ════════════════════════════════════════════════
+   The developers page (DAN-584). The reference half
+   is drawn from the API's own OpenAPI document, read
+   when the page is rendered, so it cannot describe an
+   operation the server does not have. Only the prose
+   about conventions is written here; it restates
+   docs/api-v1-conventions.md.
+   ════════════════════════════════════════════════ */
+
+export const Route = createFileRoute('/developers')({
+  head: () =>
+    seo({
+      title: 'Developers | NationCam API',
+      description:
+        'The NationCam API: cameras, locations, archive, members and webhooks over HTTPS, with an OpenAPI document and an AI connector.',
+      path: '/developers',
+    }),
+  loader: async () => {
+    const res = await fetch(`${API_BASE}/v1/openapi.json`, {
+      headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) throw new Error(`The API document answered ${res.status}`)
+    return readSpec((await res.json()) as OpenApiSpec)
+  },
+  component: DevelopersPage,
+})
+
+const BASE = `${SITE_URL}/api/v1`
+
+const ERROR_CODES: Array<[string, string, string]> = [
+  [
+    '400',
+    'bad_request',
+    'The request could not be read, such as a bad cursor.',
+  ],
+  ['401', 'unauthorized', 'No valid credential.'],
+  ['403', 'forbidden', 'A valid credential without the scope or the role.'],
+  ['404', 'not_found', 'No such thing, or not one this credential can see.'],
+  ['409', 'conflict', 'The change does not fit the current state.'],
+  ['410', 'gone', 'It existed and has expired.'],
+  ['415', 'unsupported_media_type', 'A body that is not JSON.'],
+  ['422', 'validation_failed', 'A field is wrong; `fields` says which.'],
+  ['429', 'rate_limited', 'Over the limit for the minute.'],
+  ['500', 'internal', 'Our fault. Quote the request id.'],
+  ['502', 'upstream_failed', 'The streaming server did not do what was asked.'],
+  ['503', 'unavailable', 'A part this operation needs is not running.'],
+]
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+}
+
+function Code({ children }: { children: ReactNode }) {
+  return (
+    <code className="rounded bg-surface1 px-1.5 py-0.5 font-mono text-[0.85em] text-text">
+      {children}
+    </code>
+  )
+}
+
+function Pre({ children }: { children: string }) {
+  return (
+    <pre className="my-4 overflow-x-auto rounded-lg border border-border bg-crust p-4 font-mono text-[13px] leading-relaxed text-subtext1">
+      <code>{children}</code>
+    </pre>
+  )
+}
+
+/** Prose with `code` spans, as the API's own descriptions are written. */
+function Prose({ text }: { text: string }) {
+  if (!text) return null
+  return (
+    <>
+      {text
+        .split('`')
+        .map((part, i) =>
+          i % 2 === 1 ? (
+            <Code key={i}>{part}</Code>
+          ) : (
+            <span key={i}>{part}</span>
+          ),
+        )}
+    </>
+  )
+}
+
+function Section({
+  id,
+  eyebrow,
+  title,
+  children,
+}: {
+  id: string
+  eyebrow: string
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <section id={id} className="scroll-mt-24 pt-16 first:pt-0">
+      <SectionHead eyebrow={eyebrow} title={title} stacked className="mb-6" />
+      <div className="max-w-[72ch] [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_ul]:list-disc [&_ul]:pl-6">
+        {children}
+      </div>
+    </section>
+  )
+}
+
+const METHOD_TONE: Record<string, string> = {
+  GET: 'border-teal/40 text-teal',
+  DELETE: 'border-live/40 text-live',
+}
+
+function Method({ method }: { method: string }) {
+  return (
+    <span
+      className={`inline-block w-[4.25rem] shrink-0 rounded border px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tracking-wide ${
+        METHOD_TONE[method] ?? 'border-accent/40 text-accent-ink'
+      }`}
+    >
+      {method}
+    </span>
+  )
+}
+
+function FieldTable({
+  caption,
+  fields,
+  showIn = false,
+}: {
+  caption: string
+  fields: Array<Field & { in?: string }>
+  showIn?: boolean
+}) {
+  if (fields.length === 0) return null
+  return (
+    <div className="mt-5">
+      <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
+        {caption}
+      </p>
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full min-w-[520px] border-collapse text-left text-sm">
+          <tbody>
+            {fields.map((f) => (
+              <tr
+                key={f.name}
+                className="border-b border-border align-top last:border-b-0"
+              >
+                <td className="w-[34%] px-3 py-2 font-mono text-[13px] text-text">
+                  {f.name}
+                  {f.required && (
+                    <span className="ml-1.5 text-[10px] tracking-wide text-accent-ink uppercase">
+                      required
+                    </span>
+                  )}
+                </td>
+                <td className="w-[24%] px-3 py-2 font-mono text-[12px] break-words text-subtext0">
+                  {f.type}
+                  {showIn && f.in ? ` · ${f.in}` : ''}
+                </td>
+                <td className="px-3 py-2 text-subtext1">
+                  <Prose text={f.description} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function OperationCard({ op }: { op: Operation }) {
+  return (
+    <article
+      id={op.id}
+      className="scroll-mt-24 border-t border-border py-8 first:border-t-0"
+    >
+      <h3 className="m-0 text-lg">{op.summary}</h3>
+      <p className="mt-3 mb-0 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Method method={op.method} />
+        <span className="font-mono text-[13px] break-all text-text">
+          /api/v1{op.path}
+        </span>
+      </p>
+      <p className="mt-3 mb-0 flex flex-wrap gap-2 font-mono text-[11px]">
+        {op.sessionOnly ? null : op.scopes.length === 0 ? (
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+            any credential
+          </span>
+        ) : (
+          op.scopes.map((s) => (
+            <span
+              key={s}
+              className="rounded border border-border px-1.5 py-0.5 text-subtext1"
+            >
+              {s}
+            </span>
+          ))
+        )}
+        {op.sessionOnly && (
+          <span className="rounded border border-accent/40 px-1.5 py-0.5 text-accent-ink">
+            signed-in admin only, not for tokens
+          </span>
+        )}
+        {op.tool && (
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+            tool: {op.tool}
+          </span>
+        )}
+      </p>
+      {op.description && (
+        <p className="mt-4 mb-0 max-w-[72ch] text-subtext1">
+          <Prose text={op.description} />
+        </p>
+      )}
+      <FieldTable caption="Parameters" fields={op.params} showIn />
+      <FieldTable caption="Request body" fields={op.body} />
+      <FieldTable caption={`Response · ${op.status}`} fields={op.response} />
+      {op.response.length === 0 && (
+        <p className="mt-5 mb-0 text-sm text-subtext0">
+          {op.returns === 'json'
+            ? `Answers ${op.status} with no body.`
+            : `Answers ${op.status} with the file itself (${op.returns}).`}
+        </p>
+      )}
+      {!op.sessionOnly && <Pre>{curlFor(op, SITE_URL)}</Pre>}
+    </article>
+  )
+}
+
+function DevelopersPage() {
+  const api = Route.useLoaderData()
+  const nav: Array<[string, string]> = [
+    ['start', 'Getting started'],
+    ['auth', 'Tokens and scopes'],
+    ['errors', 'Errors'],
+    ['paging', 'Lists'],
+    ['limits', 'Rate limits'],
+    ['webhooks', 'Webhooks'],
+    ['connector', 'AI connector'],
+  ]
+
+  return (
+    <div className="page-container">
+      <SectionHead
+        as="h1"
+        eyebrow={`API v${api.version}`}
+        title="NationCam for developers"
+        body={`Everything the NationCam interface does, it does through this API. ${api.operationCount} operations, described below from the same document the server runs on.`}
+      />
+
+      <div className="grid grid-cols-1 gap-x-12 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <nav
+          aria-label="On this page"
+          className="mb-10 hidden self-start text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
+        >
+          <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
+            Guide
+          </p>
+          <ul className="m-0 mb-6 list-none p-0">
+            {nav.map(([id, label]) => (
+              <li key={id} className="mb-1.5">
+                <a href={`#${id}`} className="text-subtext1 hover:text-text">
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+          <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
+            Reference
+          </p>
+          <ul className="m-0 list-none p-0">
+            {api.groups.map((g) => (
+              <li key={g.tag} className="mb-1.5">
+                <a
+                  href={`#ref-${slug(g.tag)}`}
+                  className="text-subtext1 hover:text-text"
+                >
+                  {g.tag}{' '}
+                  <span className="text-subtext0">{g.operations.length}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <div className="min-w-0">
+          <Section id="start" eyebrow="Guide" title="Getting started">
+            <p>
+              The API lives at <Code>{BASE}</Code>. Bodies are JSON, times are
+              ISO 8601 in UTC, and every response carries an{' '}
+              <Code>X-Request-Id</Code> to quote if something goes wrong.
+            </p>
+            <p>
+              An account admin creates a token under{' '}
+              <Link to="/dashboard">Dashboard</Link>, in the account&rsquo;s API
+              access panel. API access is part of selected plans;{' '}
+              <Link to="/contact">ask us</Link> if the panel says it is not on
+              for your account. Then check the token works:
+            </p>
+            <Pre>{`curl "${BASE}/credential" \\\n  -H "Authorization: Bearer $NATIONCAM_TOKEN"`}</Pre>
+            <p>
+              The machine-readable description is OpenAPI 3.1 at{' '}
+              <a href="/api/v1/openapi.json">/api/v1/openapi.json</a> (also{' '}
+              <a href="/api/v1/openapi.yaml">.yaml</a>). It needs no credential,
+              and client generators can read it directly.
+            </p>
+          </Section>
+
+          <Section id="auth" eyebrow="Guide" title="Tokens and scopes">
+            <p>
+              Send the token as <Code>Authorization: Bearer …</Code> on every
+              request. A token belongs to one account and never reaches another
+              account&rsquo;s data. It is a server-side secret: do not put one
+              in a browser, an app a customer installs, or a URL. It is shown
+              once when created; revoke it in the same panel.
+            </p>
+            <p>
+              A token holds scopes, chosen when it is made. An operation that
+              needs a scope the token lacks answers 403.
+            </p>
+            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+              <table className="w-full min-w-[480px] border-collapse text-left text-sm">
+                <tbody>
+                  {api.scopes.map((s) => (
+                    <tr
+                      key={s.scope}
+                      className="border-b border-border align-top last:border-b-0"
+                    >
+                      <td className="w-[32%] px-3 py-2 font-mono text-[13px] text-text">
+                        {s.scope}
+                      </td>
+                      <td className="px-3 py-2 text-subtext1">
+                        {s.scope === 'admin'
+                          ? 'NationCam staff, signed in. No token can hold it.'
+                          : s.operations.map((id, i) => (
+                              <span key={id}>
+                                {i > 0 && ', '}
+                                <a href={`#${id}`}>{id}</a>
+                              </span>
+                            ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <Section id="errors" eyebrow="Guide" title="Errors">
+            <p>
+              Every error has the same shape. <Code>code</Code> is stable and
+              meant for programs; <Code>message</Code> is meant for people.{' '}
+              <Code>fields</Code> appears only when a field is wrong.
+            </p>
+            <Pre>{`{
+  "error": {
+    "code": "validation_failed",
+    "message": "the request is not valid",
+    "request_id": "req_5f2c9a…",
+    "fields": [{ "field": "body.name", "message": "is required" }]
+  }
+}`}</Pre>
+            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+              <table className="w-full min-w-[480px] border-collapse text-left text-sm">
+                <tbody>
+                  {ERROR_CODES.map(([status, code, meaning]) => (
+                    <tr
+                      key={code}
+                      className="border-b border-border last:border-b-0"
+                    >
+                      <td className="w-16 px-3 py-2 font-mono text-[13px] text-subtext0">
+                        {status}
+                      </td>
+                      <td className="w-[34%] px-3 py-2 font-mono text-[13px] text-text">
+                        {code}
+                      </td>
+                      <td className="px-3 py-2 text-subtext1">
+                        <Prose text={meaning} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <Section id="paging" eyebrow="Guide" title="Lists">
+            <p>
+              Long lists come a page at a time. Ask with <Code>limit</Code> (50
+              unless you say otherwise, 200 at most). If the answer has a{' '}
+              <Code>next_cursor</Code>, send it back as <Code>cursor</Code> for
+              the next page; when it is absent you have everything.
+            </p>
+            <Pre>{`{ "data": [ … ], "next_cursor": "MTIz" }`}</Pre>
+          </Section>
+
+          <Section id="limits" eyebrow="Guide" title="Rate limits">
+            <p>
+              Each token has a number of requests it may make per minute. Every
+              response says where you stand:
+            </p>
+            <ul>
+              <li>
+                <Code>RateLimit-Limit</Code>: requests allowed per minute
+              </li>
+              <li>
+                <Code>RateLimit-Remaining</Code>: how many are left in this
+                minute
+              </li>
+              <li>
+                <Code>RateLimit-Reset</Code>: seconds until the count starts
+                over
+              </li>
+            </ul>
+            <p>
+              Past the limit the answer is 429 with <Code>Retry-After</Code>.
+              Wait that many seconds and carry on.
+            </p>
+          </Section>
+
+          <Section id="webhooks" eyebrow="Guide" title="Webhooks">
+            <p>
+              Instead of asking repeatedly, give us an https address and we will
+              POST to it when something changes in the account. Add one with{' '}
+              <a href="#create-account-webhook">create-account-webhook</a>; the
+              answer carries a signing secret, shown once.
+            </p>
+            <Pre>{`POST /your/endpoint
+NationCam-Event: camera.paused
+NationCam-Delivery: 1842
+NationCam-Signature: t=1796400000,v1=5d41402abc4b2a76…
+
+{
+  "id": "evt_9f8e7d6c5b4a39281706f5e4",
+  "type": "camera.paused",
+  "created_at": "2026-12-04T15:04:05Z",
+  "account_id": 12,
+  "data": { … }
+}`}</Pre>
+            <p>
+              To check a delivery is ours, compute HMAC-SHA256 of{' '}
+              <Code>{'<t>.<raw body>'}</Code> with your secret and compare it
+              with <Code>v1</Code>. Refuse a <Code>t</Code> more than a few
+              minutes old.
+            </p>
+            <p>
+              Answer 2xx within 10 seconds. Anything else is tried again after 1
+              minute, 5 minutes, 30 minutes, 2 hours and 6 hours, then given up
+              on. The same event can arrive twice; use <Code>id</Code> to ignore
+              repeats.{' '}
+              <a href="#list-webhook-deliveries">list-webhook-deliveries</a>{' '}
+              shows what your endpoint answered, and{' '}
+              <a href="#test-account-webhook">test-account-webhook</a> sends a{' '}
+              <Code>webhook.test</Code> event on demand.
+            </p>
+            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+              <table className="w-full min-w-[480px] border-collapse text-left text-sm">
+                <tbody>
+                  {api.events.map((e) => (
+                    <tr
+                      key={e.type}
+                      className="border-b border-border last:border-b-0"
+                    >
+                      <td className="w-[34%] px-3 py-2 font-mono text-[13px] text-text">
+                        {e.type}
+                      </td>
+                      <td className="px-3 py-2 text-subtext1">
+                        {e.description}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <Section id="connector" eyebrow="Guide" title="AI connector">
+            <p>
+              The same operations are offered to AI assistants as Model Context
+              Protocol tools at <Code>{BASE}/mcp</Code>: {api.toolCount} tools,
+              one per operation that answers in JSON. Each operation below shows
+              its tool name. A tool can do exactly what the token can, no more:
+              the assistant only sees the tools the token&rsquo;s scopes allow.
+            </p>
+            <p>To add it to Claude Code:</p>
+            <Pre>{`claude mcp add --transport http nationcam ${BASE}/mcp \\\n  --header "Authorization: Bearer $NATIONCAM_TOKEN"`}</Pre>
+            <p>
+              Any client that speaks streamable HTTP and can send a header works
+              the same way. Give an assistant a token with only the scopes it
+              needs; a read-only token is a good place to start.
+            </p>
+          </Section>
+
+          {api.groups.map((g) => (
+            <section
+              key={g.tag}
+              id={`ref-${slug(g.tag)}`}
+              className="scroll-mt-24 pt-16"
+            >
+              <SectionHead
+                eyebrow="Reference"
+                title={g.tag}
+                stacked
+                className="mb-2"
+              />
+              {g.description && (
+                <p className="mt-0 mb-2 max-w-[72ch] text-subtext1">
+                  {g.description}
+                </p>
+              )}
+              {g.operations.map((op) => (
+                <OperationCard key={op.id} op={op} />
+              ))}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

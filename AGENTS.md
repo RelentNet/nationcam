@@ -1407,6 +1407,15 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   errors with `fail(ctx, status, msg)`. A token must hold every scope an operation
   declares and never passes `admin`. Do not embed a struct to share path
   parameters in a Huma input: Huma does not read them from an embedded struct.
+- **Webhooks, the AI connector and the developers page come from the spec (DAN-584,
+  DAN-600).** A v1 write that changes a camera, location or member calls
+  `d.emit(ctx, accountID, "thing.verb", data)` after it succeeds; a new event is
+  added to `WebhookEvents` in `apiv1/webhooks.go`. `POST /v1/mcp` (`apiv1/mcp.go`)
+  and `/developers` (`web-next/src/lib/openapi.ts`) are both generated from the
+  OpenAPI document, so a new operation appears in both with no extra work: give it
+  a tag that is in `cfg.Tags`, and `Metadata: {"session_only": true}` if a token
+  must not call it. The webhook sender (`internal/webhooks`) only dials public
+  addresses; do not give it another HTTP client.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls
