@@ -91,6 +91,10 @@ capped at 25 and is not paged).
 - A camera's `name` is the database's `title`. The streaming server's address
   and process id are never in a response; `playback.url` is the address a
   player uses.
+- `location_status` (absent without a location) is where the camera's
+  location is in review: an active camera is public only once its location is
+  approved. `projection` is the camera's dewarp setting for a player, or
+  `null`; only staff set it.
 - `status` is where the camera is in its life (pending, active, paused,
   rejected, inactive). Whether it is sending video right now is the status
   operation's `state` (live, offline, paused, pending, unknown).
@@ -240,7 +244,7 @@ token, answers 403.
 - **Staff shapes.** These operations answer with the camera or location plus what
   only staff see. A camera adds `source` (where the video is read from),
   `stream_id`, `camera_visibility` and `location_visibility` (`visibility` stays
-  the effective one), `location_status`, `owner_id` and `projection`. A location
+  the effective one) and `owner_id`. A location
   adds `about`, `branding`, `noaa_station_id`, `usgs_site_id` and `owner_id`.
   These are the only v1 responses that carry a camera's source.
 - **Review.** `pending → active` on approve; `pending`, `active` or `paused →
@@ -339,6 +343,7 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 | Operation | Path | Scope |
 | --- | --- | --- |
 | The accounts this credential reaches | `GET /accounts` | any credential |
+| Your own account, made if needed | `POST /accounts/personal` | sign-in only |
 | List members | `GET /accounts/{account_id}/members` | `read:members` |
 | Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
 | Remove a member | `DELETE /accounts/{account_id}/members/{user_id}` | `write:members` |
@@ -350,6 +355,14 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 - An account keeps at least one admin: removing or demoting the last answers 409.
   The check and the change run in one transaction with the account locked.
 - An invitation is single-use, lasts 7 days, and its token is shown once.
+- Each account carries `limits` (`max_cameras`, `cameras_per_day`): the bounds
+  that make adding a camera answer 429. They are the same for every account
+  today.
+- A person's own account does not exist until they need it.
+  `POST /accounts/personal` returns it, creating it the first time, with the
+  caller as its admin; repeating the call changes nothing. A token gets 403
+  (a token already belongs to an account). Someone who left their personal
+  account gets 409, not a new one.
 - Not built yet: sending the invitation by mail (phase 5), member names.
 
 ## Archive
@@ -481,5 +494,7 @@ the screen. The screen calls only that endpoint.
   addresses exist but last about an hour).
 - Which plan or plans include API access.
 - Not done yet: moving the web app itself onto v1. Every JSON call it makes
-  now has a v1 operation (`docs/api-v1-web-mapping.md`). The unversioned JSON
-  routes are retired only after that move.
+  now has a v1 operation; `docs/api-v1-web-mapping.md` lists each web function,
+  its old route, its v1 operation and what differs. The web-server route for
+  anonymous browser calls (`/_site/*`) is part of that move. The unversioned
+  JSON routes are retired only after it.

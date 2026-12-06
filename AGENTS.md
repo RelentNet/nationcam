@@ -1466,6 +1466,16 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `events:*`/`audio:*` flush. Streams are the `/streams` handlers run
   in-process (`v1StreamAdmin`, `callLegacyWith`); v1 mounts them whenever
   Restreamer is configured and never reads `STREAMER_API_KEY`.
+- **The web app can run on v1 alone (DAN-584); it has not moved yet.**
+  `docs/api-v1-web-mapping.md` maps every function in `web-next/src/lib/api.ts`
+  and every direct fetch to its v1 operation (or "media, stays") with the
+  shape differences; keep it current when either side changes. The gaps it
+  found are closed in `apiv1`: `POST /v1/accounts/personal`
+  (`ensure-personal-account`, sign-in only; `Deps.PersonalAccount` is
+  `ensurePersonalAccount` from `handler/me.go`, wired in `router.go`),
+  `limits` on each account of `GET /v1/accounts` (from `Deps.Limits`), and
+  `location_status` and `projection` on every v1 `Camera` (they were
+  staff-only). Tests: `apiv1/webgaps_test.go`.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

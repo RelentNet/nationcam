@@ -76,6 +76,9 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Content:        v1ContentRules(),
 			ContentChanged: v1ContentChanged(c),
 			StreamAdmin:    v1StreamAdmin(rc),
+			PersonalAccount: func(ctx context.Context, userID string) (int32, error) {
+				return ensurePersonalAccount(ctx, newOwnerStore(pool), userID)
+			},
 		}, pool, c, azuracastURL, lightningStore, submitRL))
 	})
 

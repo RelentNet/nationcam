@@ -3,6 +3,7 @@ package apiv1
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"sync"
@@ -51,9 +52,14 @@ type Camera struct {
 	Visibility string          `json:"visibility" enum:"public,private" doc:"private if the camera or its location is private: only the account's members can watch it"`
 	State      CameraState     `json:"state" doc:"The US state the camera is in"`
 	Location   *CameraLocation `json:"location,omitempty" doc:"The location the camera is at; absent if it has none"`
-	Playback   CameraPlayback  `json:"playback"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	// LocationStatus is here because a camera is public only once its
+	// location is approved too: an interface needs both to say why a camera
+	// is not showing yet.
+	LocationStatus string          `json:"location_status,omitempty" enum:"pending,approved,rejected" doc:"Where the camera's location is in review; absent without a location. An active camera is shown publicly only once this is approved"`
+	Playback       CameraPlayback  `json:"playback"`
+	Projection     json.RawMessage `json:"projection" doc:"How a multi-sensor camera's frame is dewarped by the player: an object with a profile and tuning, or null for none. Set by NationCam staff"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 // CameraState is the US state a camera is in.
@@ -86,15 +92,20 @@ func (d Deps) camera(r db.ListCamerasV1Row) Camera {
 	c := Camera{
 		ID: r.VideoID, AccountID: r.AccountID, Name: r.Title, Slug: r.Slug, About: r.About,
 		Status: r.Status, ReviewNote: r.ReviewNote, Visibility: "public",
-		State:     CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
-		Playback:  CameraPlayback{URL: r.Src, Type: r.Type},
-		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		State:      CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
+		Playback:   CameraPlayback{URL: r.Src, Type: r.Type},
+		Projection: r.Projection,
+		CreatedAt:  r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+	}
+	if len(c.Projection) == 0 {
+		c.Projection = json.RawMessage("null")
 	}
 	if r.Visibility == "private" || r.SublocationVisibility == "private" {
 		c.Visibility = "private"
 	}
 	if r.SublocationID != nil {
 		c.Location = &CameraLocation{ID: *r.SublocationID, Name: r.SublocationName, Slug: r.SublocationSlug}
+		c.LocationStatus = r.SublocationStatus
 	}
 	if d.PlaybackURL != nil {
 		c.Playback.URL = d.PlaybackURL(r.VideoID, r.Src)

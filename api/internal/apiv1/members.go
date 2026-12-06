@@ -36,7 +36,27 @@ type Account struct {
 	AllCameras    bool   `json:"all_cameras" doc:"Whether the caller sees every camera of the account; false only for a restricted viewer"`
 	LocationCount int32  `json:"location_count"`
 	CameraCount   int32  `json:"camera_count"`
+	// Limits are the same for every account today; they are on the account
+	// so that a plan can change them without changing this shape.
+	Limits *AccountLimits `json:"limits,omitempty" doc:"How many cameras the account may hold and add; absent when it has no bound"`
 }
+
+// AccountLimits bounds an account's cameras. Past either, adding a camera
+// answers 429.
+type AccountLimits struct {
+	MaxCameras    int `json:"max_cameras" doc:"Cameras at once, in any status; 0 for no bound"`
+	CamerasPerDay int `json:"cameras_per_day" doc:"Cameras added in any 24 hours; 0 for no bound"`
+}
+
+// limits is what every account's Limits says, or nil with no bound set.
+func (d Deps) limits() *AccountLimits {
+	if d.Limits.MaxCameras == 0 && d.Limits.CamerasPerDay == 0 {
+		return nil
+	}
+	return &AccountLimits{MaxCameras: d.Limits.MaxCameras, CamerasPerDay: d.Limits.CamerasPerDay}
+}
+
+type accountOutput struct{ Body Account }
 
 // Member is one person in an account.
 type Member struct {
@@ -63,6 +83,11 @@ type Invite struct {
 	AllCameras bool      `json:"all_cameras"`
 	CameraIDs  []int32   `json:"camera_ids"`
 	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+func (d Deps) memberAccount(a db.ListMyAccountsRow) Account {
+	return Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal, Role: a.Role,
+		AllCameras: a.AllCameras, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits()}
 }
 
 func member(r db.ListAccountMembersRow) Member {
@@ -255,7 +280,7 @@ func registerMembers(api huma.API, d Deps) {
 				return nil, fail(ctx, http.StatusInternalServerError, "account lookup failed", err)
 			}
 			out.Body.Data = append(out.Body.Data, Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal,
-				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount})
+				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits()})
 			return out, nil
 		}
 		rows, err := store.ListMyAccounts(ctx, p.UserID)
@@ -263,10 +288,45 @@ func registerMembers(api huma.API, d Deps) {
 			return nil, fail(ctx, http.StatusInternalServerError, "account list failed", err)
 		}
 		for _, a := range rows {
-			out.Body.Data = append(out.Body.Data, Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal, Role: a.Role,
-				AllCameras: a.AllCameras, LocationCount: a.SublocationCount, CameraCount: a.VideoCount})
+			out.Body.Data = append(out.Body.Data, d.memberAccount(a))
 		}
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "ensure-personal-account",
+		Method:      http.MethodPost,
+		Path:        "/accounts/personal",
+		Summary:     "Get your own account, making it if needed",
+		Description: "Every person can have one account of their own, with themselves as its admin. This returns it, creating it the first time; calling it again changes nothing. " +
+			"Use it before adding a first location when the list of accounts has no personal one. Only a signed-in person has a personal account; a token cannot call this.",
+		Tags:     []string{"Accounts"},
+		Security: requires(),
+		Metadata: map[string]any{"session_only": true},
+	}, func(ctx context.Context, _ *struct{}) (*accountOutput, error) {
+		p := caller(ctx)
+		if p.Kind != "session" {
+			return nil, fail(ctx, http.StatusForbidden, "a personal account belongs to a signed-in person, not to a token")
+		}
+		if d.PersonalAccount == nil {
+			return nil, fail(ctx, http.StatusServiceUnavailable, "personal accounts are not set up on this server")
+		}
+		id, err := d.PersonalAccount(ctx, p.UserID)
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "personal account lookup failed", err)
+		}
+		rows, err := store.ListMyAccounts(ctx, p.UserID)
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "account list failed", err)
+		}
+		for _, a := range rows {
+			if a.AccountID == id {
+				return &accountOutput{Body: d.memberAccount(a)}, nil
+			}
+		}
+		// The account exists but the person is no longer a member of it
+		// (they left, or were removed): it is not theirs to use.
+		return nil, fail(ctx, http.StatusConflict, "you are no longer a member of your personal account; ask NationCam to restore it")
 	})
 
 	tags := []string{"Members"}
