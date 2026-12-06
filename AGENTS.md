@@ -1416,6 +1416,19 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   a tag that is in `cfg.Tags`, and `Metadata: {"session_only": true}` if a token
   must not call it. The webhook sender (`internal/webhooks`) only dials public
   addresses; do not give it another HTTP client.
+- **Staff operations live in v1 too (DAN-584).** `apiv1/staff*.go`, tag "Staff":
+  review, visibility, dewarp, moves, accounts, every camera/location/state, and
+  the sign-in provider's users. Register one with `staffOp(...)`, which sets the
+  `admin` scope and `session_only`; `staff_test.go` fails if a Staff operation is
+  missing either. They answer with `StaffCamera`/`StaffLocation`, the only v1
+  shapes that carry a camera's raw source; a webhook payload must stay the plain
+  `Camera`/`Location` (`d.cameraChanged`/`d.locationChanged` do this). Rules both
+  surfaces apply have one home in `apiv1`, which `handler` reads: the status
+  tables (`CameraTransitions`, `LocationTransitions`) and `ValidBrandURL`. The
+  Logto lookups are `loadAdminUsers`/`loadAdminUserStats`/`loadAdminRoles` in
+  `handler/admin_users.go`, shared by `/admin/*` and v1 through
+  `apiv1.Directory` (`v1Directory` in `handler/v1streams.go`), with the same
+  cache entries. v1 `Deps` are wired in `handler/router.go`, not `main.go`.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

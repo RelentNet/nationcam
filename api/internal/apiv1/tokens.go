@@ -337,7 +337,7 @@ func registerTokens(api huma.API, store Store) {
 		Path:        "/accounts/{account_id}/api-access",
 		Summary:     "Turn an account's API access on or off",
 		Description: "NationCam staff only. Turning it off stops every token of the account from working; turning it back on restores the ones that were not revoked.",
-		Tags:        []string{tag},
+		Tags:        []string{"Staff"},
 		Security:    requires(ScopeAdmin),
 		Metadata:    map[string]any{"session_only": true},
 	}, func(ctx context.Context, in *setAPIAccessInput) (*apiAccessOutput, error) {

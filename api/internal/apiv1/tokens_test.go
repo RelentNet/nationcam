@@ -42,6 +42,10 @@ type fakeStore struct {
 
 	invites []*db.AccountInvite
 
+	personal    map[int32]bool   // accounts that are someone's personal account
+	names       map[int32]string // accounts renamed or created by staff
+	staffStates []db.ListStatesStaffV1Row
+
 	hooks      []*fakeHook
 	hookSeq    int32
 	deliveries []fakeDelivery

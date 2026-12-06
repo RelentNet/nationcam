@@ -68,6 +68,10 @@ type Deps struct {
 	// returns nil. The server always sets it; left nil (tests), fn runs
 	// against Store directly.
 	Tx func(ctx context.Context, fn func(q Store) error) error
+
+	// Directory reads the sign-in provider's users and roles for staff. nil
+	// when its management connection is not configured.
+	Directory Directory
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
@@ -103,6 +107,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
 		{Name: "Tokens", Description: "An account's API tokens. Creating and revoking is done by a signed-in admin."},
 		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
+		{Name: "Staff", Description: "What only NationCam staff do: review, visibility, accounts, every camera and location, and who can sign in. Sign-in only; no token can call these."},
 	}
 	cfg.OpenAPIPath = "/openapi" // serves /openapi.json and /openapi.yaml
 	cfg.DocsPath = ""            // the developers page lives in the web app
@@ -127,6 +132,10 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerMembers(api, d)
 	registerArchive(api, d)
 	registerWebhooks(api, d)
+	registerStaff(api, d)
+	registerStaffAccounts(api, d)
+	registerStaffCatalog(api, d)
+	registerStaffUsers(api, d)
 	// Say in the document which operations only a signed-in person can call,
 	// so the developers page does not offer them to token holders.
 	for _, item := range api.OpenAPI().Paths {

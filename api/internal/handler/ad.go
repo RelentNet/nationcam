@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
@@ -383,10 +383,7 @@ func (req *adRequest) validate() string {
 	return ""
 }
 
-func isHTTPURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
+func isHTTPURL(s string) bool { return apiv1.IsHTTPURL(s) }
 
 func timestamptz(t *time.Time) pgtype.Timestamptz {
 	if t == nil {

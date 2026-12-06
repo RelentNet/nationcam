@@ -115,8 +115,8 @@ Changing cameras needs `write:cameras`:
   (`upstream_failed`) with a fixed message and nothing is changed; with none
   configured, 503.
 - The per-account limits (10 cameras, 5 added in 24 hours) answer 429.
-- Not built yet: review (approve, reject), visibility, the dewarp setting,
-  moving a camera to another location, and filters on the list.
+- Review, visibility, the dewarp setting and moving a camera are staff
+  operations (below). Not built yet: filters on the account's list.
 
 ## Locations
 
@@ -137,8 +137,76 @@ Changing cameras needs `write:cameras`:
   This is the rule for any optional object in v1: left out means leave alone,
   `null` means clear.
 - A location with cameras cannot be deleted (409).
-- Not built yet: review, visibility, branding and the weather-station ids,
-  moving a location to another account.
+- Review, visibility, branding, the weather-station ids and moving a location
+  to another account are staff operations (below).
+
+## Staff
+
+What only NationCam staff do. Every operation here needs the `admin` scope, which
+no token can hold, so all of them are sign-in only (marked `x-session-only` in the
+spec). No credential answers 401; a signed-in person who is not staff, and any
+token, answers 403.
+
+| Operation | Path |
+| --- | --- |
+| What is waiting for review | `GET /review-queue` |
+| Approve, turn down a camera | `POST /cameras/{camera_id}/approve`, `/reject` |
+| Approve, turn down a location | `POST /locations/{location_id}/approve`, `/reject` |
+| Make a camera or location public or private | `PUT /cameras/{camera_id}/visibility`, `PUT /locations/{location_id}/visibility` |
+| Set or clear a camera's dewarp | `PUT /cameras/{camera_id}/projection` |
+| Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
+| Every account | `GET /staff/accounts` |
+| Create, rename, delete an account | `POST /staff/accounts`, `PATCH`/`DELETE /staff/accounts/{account_id}` |
+| Turn an account's API access on or off | `PUT /accounts/{account_id}/api-access` |
+| Every camera, every location | `GET /staff/cameras`, `GET /staff/locations` (`?status=`) |
+| Add, edit, delete a camera | `POST /staff/cameras`, `PATCH`/`DELETE /staff/cameras/{camera_id}` |
+| Add, edit, delete a location | `POST /staff/locations`, `PATCH`/`DELETE /staff/locations/{location_id}` |
+| The states with what staff edit | `GET /staff/states` |
+| Add, edit, delete a state | `POST /staff/states`, `PATCH`/`DELETE /staff/states/{state_id}` |
+| Who can sign in | `GET /staff/users`, `GET /staff/users/stats`, `GET /staff/roles` |
+
+- **Staff shapes.** These operations answer with the camera or location plus what
+  only staff see. A camera adds `source` (where the video is read from),
+  `stream_id`, `camera_visibility` and `location_visibility` (`visibility` stays
+  the effective one), `location_status`, `owner_id` and `projection`. A location
+  adds `about`, `branding`, `noaa_station_id`, `usgs_site_id` and `owner_id`.
+  These are the only v1 responses that carry a camera's source.
+- **Review.** `pending → active` on approve; `pending`, `active` or `paused →
+  rejected` on reject; a location goes `pending → approved` or `rejected`.
+  Anything else answers 409. Approving a camera approves its still-pending
+  location in the same step; a camera at a turned-down location cannot be
+  approved. Turning a location down turns down its still-pending cameras with
+  the same note. A reject takes an optional `{ "note" }` and stops the stream
+  without removing it; if the streaming server is down the decision still stands.
+  The review queue returns at most 200 of each; the staff lists with
+  `status=pending` page through all of them.
+- **Visibility.** A camera is private when it or its location is.
+- **Dewarp.** `{ "projection": {…} }` is checked (422 with the reason) and stored
+  in a fixed form; `{ "projection": null }` clears it.
+- **Moves.** The target must be an account (422). Viewers of the old account lose
+  their picks of the moved cameras.
+- **Accounts.** Delete answers 409 while the account still owns a location or a
+  camera, and for a personal account; a personal account cannot be renamed
+  either. A new account's first admin is `admin_user_id`, or the caller.
+- **Staff edits** reach what an account cannot change: a camera's source, media
+  type, state, location and status (set directly; the stream is not started or
+  stopped), and a location's editorial copy, branding and weather stations.
+  `branding` follows the optional-object rule: replaced whole, `null` clears it.
+  A branding address must be http(s) or a local `/api/uploads`, `/videos`,
+  `/logos` or `/buttons` path.
+- **Staff deletes go further than an account's.** A camera is removed even when
+  the streaming server cannot be reached (the stream is then left behind and
+  logged). A location is removed even with cameras in it; they stay, with no
+  location. Deleting a state removes every location and camera in it.
+- **Webhooks.** A staff change to something an account owns sends that account
+  the existing events: `camera.updated` (review, visibility, dewarp, edit, move),
+  `camera.deleted`, `location.updated`, `location.deleted`. After a move the new
+  account is the one told. The event carries the ordinary camera or location,
+  never the source. Deleting a state sends nothing.
+- **Who can sign in** is read from the sign-in provider. 503 `unavailable` when
+  that connection is not set up, 502 `upstream_failed` when the provider cannot
+  be reached. The user list pages with `limit` and `cursor` like every other
+  list (keep `limit` the same from page to page) and adds `total`.
 
 ## Members and invites
 
@@ -235,7 +303,7 @@ Only the prose about conventions is written by hand
   therefore no `write:tokens` scope.
 - An account holds at most 25 working tokens.
 - **API access is a per-account switch** (`accounts.api_access`), set by NationCam
-  staff with `PUT /api/v1/accounts/{id}/api-access`. While it is off the account
+  staff with `PUT /api/v1/accounts/{id}/api-access` (listed under Staff). While it is off the account
   cannot create tokens and its existing tokens do not work; turning it back on
   restores the ones that were not revoked. Plans will set this switch once they
   exist (DAN-586).
@@ -281,7 +349,7 @@ the screen. The screen calls only that endpoint.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- Not in v1 yet: NationCam staff operations (review, visibility, dewarp, creating
-  and assigning accounts), the public catalogue reads the website uses, and
-  moving the web app itself onto v1. The unversioned JSON routes are retired
+- Not in v1 yet: the public catalogue reads the website uses, the content
+  operations (ads, notes, events, audio, submissions, streams), and moving the
+  web app itself onto v1. The unversioned JSON routes are retired
   only after that.

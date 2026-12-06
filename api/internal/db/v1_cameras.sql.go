@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,51 +21,58 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.sublocation_id,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug,
-       COALESCE(sub.visibility, '') AS sublocation_visibility
+       COALESCE(sub.visibility, '') AS sublocation_visibility,
+       COALESCE(sub.status, '') AS sublocation_status,
+       v.owner_id, v.projection
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE ($1::int IS NULL OR v.account_id = $1::int)
   AND ($2::int IS NULL OR v.video_id = $2::int)
-  AND v.video_id > $3::int
-  AND ($4::text = '' OR EXISTS (
+  AND ($3::text IS NULL OR v.status = $3::text)
+  AND v.video_id > $4::int
+  AND ($5::text = '' OR EXISTS (
         SELECT 1 FROM account_member_videos mv
         WHERE mv.account_id = v.account_id
-          AND mv.user_id = $4::text
+          AND mv.user_id = $5::text
           AND mv.video_id = v.video_id))
 ORDER BY v.video_id
-LIMIT $5::int
+LIMIT $6::int
 `
 
 type ListCamerasV1Params struct {
-	AccountID *int32 `json:"account_id"`
-	CameraID  *int32 `json:"camera_id"`
-	AfterID   int32  `json:"after_id"`
-	PickedFor string `json:"picked_for"`
-	RowLimit  int32  `json:"row_limit"`
+	AccountID *int32      `json:"account_id"`
+	CameraID  *int32      `json:"camera_id"`
+	Status    pgtype.Text `json:"status"`
+	AfterID   int32       `json:"after_id"`
+	PickedFor string      `json:"picked_for"`
+	RowLimit  int32       `json:"row_limit"`
 }
 
 type ListCamerasV1Row struct {
-	VideoID               int32       `json:"video_id"`
-	Title                 string      `json:"title"`
-	Slug                  string      `json:"slug"`
-	Src                   string      `json:"src"`
-	Type                  string      `json:"type"`
-	Status                string      `json:"status"`
-	AccountID             *int32      `json:"account_id"`
-	StreamID              pgtype.Text `json:"stream_id"`
-	ReviewNote            string      `json:"review_note"`
-	About                 string      `json:"about"`
-	CreatedAt             time.Time   `json:"created_at"`
-	UpdatedAt             time.Time   `json:"updated_at"`
-	Visibility            string      `json:"visibility"`
-	StateID               int32       `json:"state_id"`
-	StateName             string      `json:"state_name"`
-	StateSlug             string      `json:"state_slug"`
-	SublocationID         *int32      `json:"sublocation_id"`
-	SublocationName       string      `json:"sublocation_name"`
-	SublocationSlug       string      `json:"sublocation_slug"`
-	SublocationVisibility string      `json:"sublocation_visibility"`
+	VideoID               int32           `json:"video_id"`
+	Title                 string          `json:"title"`
+	Slug                  string          `json:"slug"`
+	Src                   string          `json:"src"`
+	Type                  string          `json:"type"`
+	Status                string          `json:"status"`
+	AccountID             *int32          `json:"account_id"`
+	StreamID              pgtype.Text     `json:"stream_id"`
+	ReviewNote            string          `json:"review_note"`
+	About                 string          `json:"about"`
+	CreatedAt             time.Time       `json:"created_at"`
+	UpdatedAt             time.Time       `json:"updated_at"`
+	Visibility            string          `json:"visibility"`
+	StateID               int32           `json:"state_id"`
+	StateName             string          `json:"state_name"`
+	StateSlug             string          `json:"state_slug"`
+	SublocationID         *int32          `json:"sublocation_id"`
+	SublocationName       string          `json:"sublocation_name"`
+	SublocationSlug       string          `json:"sublocation_slug"`
+	SublocationVisibility string          `json:"sublocation_visibility"`
+	SublocationStatus     string          `json:"sublocation_status"`
+	OwnerID               string          `json:"owner_id"`
+	Projection            json.RawMessage `json:"projection"`
 }
 
 // Cameras as /api/v1 serves them (DAN-584). One query backs the list, the
@@ -78,12 +86,16 @@ type ListCamerasV1Row struct {
 //	camera_id   only that camera;
 //	picked_for  a restricted viewer's user id: only the cameras picked for
 //	            them. '' for everyone who sees the whole account.
+//	status      only cameras in that status (the staff lists and the review
+//	            queue).
 //
 // Paging is by id: after_id is the last id of the previous page (0 to start).
+// sublocation_status, owner_id and projection are for the staff operations.
 func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([]ListCamerasV1Row, error) {
 	rows, err := q.db.Query(ctx, listCamerasV1,
 		arg.AccountID,
 		arg.CameraID,
+		arg.Status,
 		arg.AfterID,
 		arg.PickedFor,
 		arg.RowLimit,
@@ -116,6 +128,9 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.SublocationName,
 			&i.SublocationSlug,
 			&i.SublocationVisibility,
+			&i.SublocationStatus,
+			&i.OwnerID,
+			&i.Projection,
 		); err != nil {
 			return nil, err
 		}

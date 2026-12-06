@@ -48,14 +48,6 @@ type Limits struct {
 	CamerasPerDay int // created in any 24 hours
 }
 
-// cameraTransitions is the part of the camera status machine an account
-// drives itself. The whole machine, review included, is videoTransitions in
-// handler/status.go; the two must agree.
-var cameraTransitions = map[[2]string]string{
-	{"active", "pause"}:  "paused",
-	{"paused", "resume"}: "active",
-}
-
 // streamFailed answers for a streaming-server failure: the cause is logged,
 // the caller is told only that the streaming server did not do it.
 func streamFailed(ctx context.Context, what string, cameraID int32, err error) error {
@@ -296,7 +288,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			to, ok := cameraTransitions[[2]string{row.Status, name}]
+			to, ok := CameraTransitions[[2]string{row.Status, name}]
 			if !ok {
 				return nil, fail(ctx, http.StatusConflict, fmt.Sprintf("a %s camera cannot be %sd", row.Status, name))
 			}

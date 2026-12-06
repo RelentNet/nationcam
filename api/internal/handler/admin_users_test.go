@@ -398,4 +398,3 @@ func TestAdminListRolesWithOpsKey(t *testing.T) {
 		t.Errorf("member role = %+v", member)
 	}
 }
-

@@ -60,6 +60,29 @@ type Store interface {
 	EnqueueWebhookEvent(ctx context.Context, arg db.EnqueueWebhookEventParams) (int64, error)
 	EnqueueWebhookDelivery(ctx context.Context, arg db.EnqueueWebhookDeliveryParams) (int64, error)
 	ListWebhookDeliveries(ctx context.Context, arg db.ListWebhookDeliveriesParams) ([]db.ListWebhookDeliveriesRow, error)
+
+	// Staff operations.
+	SetSublocationStatus(ctx context.Context, arg db.SetSublocationStatusParams) error
+	RejectPendingVideosInSublocation(ctx context.Context, arg db.RejectPendingVideosInSublocationParams) ([]db.RejectPendingVideosInSublocationRow, error)
+	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
+	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
+	SetVideoProjection(ctx context.Context, arg db.SetVideoProjectionParams) (int64, error)
+	AssignVideoAccount(ctx context.Context, arg db.AssignVideoAccountParams) error
+	AssignSublocationAccount(ctx context.Context, arg db.AssignSublocationAccountParams) error
+	AssignSublocationVideosAccount(ctx context.Context, arg db.AssignSublocationVideosAccountParams) error
+	DropStaleVideoPicks(ctx context.Context) error
+	ListAccountsStaffV1(ctx context.Context, arg db.ListAccountsStaffV1Params) ([]db.ListAccountsStaffV1Row, error)
+	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)
+	RenameAccount(ctx context.Context, arg db.RenameAccountParams) (int64, error)
+	DeleteAccount(ctx context.Context, accountID int32) (int64, error)
+	CreateVideo(ctx context.Context, arg db.CreateVideoParams) (db.CreateVideoRow, error)
+	UpdateVideo(ctx context.Context, arg db.UpdateVideoParams) error
+	CreateSublocation(ctx context.Context, arg db.CreateSublocationParams) (db.CreateSublocationRow, error)
+	UpdateSublocation(ctx context.Context, arg db.UpdateSublocationParams) error
+	ListStatesStaffV1(ctx context.Context, stateID *int32) ([]db.ListStatesStaffV1Row, error)
+	CreateState(ctx context.Context, arg db.CreateStateParams) (db.CreateStateRow, error)
+	UpdateState(ctx context.Context, arg db.UpdateStateParams) error
+	DeleteStateByID(ctx context.Context, stateID int32) (int64, error)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
