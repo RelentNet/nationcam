@@ -205,6 +205,72 @@ describe('public reads', () => {
     expect(last.has_more).toBe(false)
   })
 
+  const post = (id: number, slug: string) => ({
+    id,
+    title: slug,
+    slug,
+    body_md: '',
+    excerpt: '',
+    cover_url: '',
+    created_at: T,
+    updated_at: T,
+  })
+
+  it('reads every published post in one walk, for the sitemap', async () => {
+    // 250 posts: three pages of 100.
+    const all = Array.from({ length: 250 }, (_, i) => post(i + 1, `p${i + 1}`))
+    routes['GET /v1/catalogue/posts'] = ({ query }) => {
+      const from = Number(query.get('cursor') ?? 0)
+      const next = from + 100
+      return next < all.length
+        ? { data: all.slice(from, next), next_cursor: String(next) }
+        : { data: all.slice(from) }
+    }
+    const posts = await api.fetchAllPublishedPosts()
+    expect(posts).toHaveLength(250)
+    expect(posts[249].slug).toBe('p250')
+    // One request a page, never back to the start.
+    expect(calls.map((c) => c.search)).toEqual([
+      '?limit=100',
+      '?limit=100&cursor=100',
+      '?limit=100&cursor=200',
+    ])
+  })
+
+  it('bounds how far a numbered page of posts walks', async () => {
+    // An endless list: every page is full and names a next one.
+    routes['GET /v1/catalogue/posts'] = ({ query }) => {
+      const from = Number(query.get('cursor') ?? 0)
+      return {
+        data: Array.from({ length: 100 }, (_, i) =>
+          post(from + i + 1, `p${from + i + 1}`),
+        ),
+        next_cursor: String(from + 100),
+      }
+    }
+    // Page 3 of 12 a page needs rows 25-36: one request, not three.
+    const third = await api.fetchPosts({ limit: 12, offset: 24 })
+    expect(third.data[0].slug).toBe('p25')
+    expect(third.has_more).toBe(true)
+    expect(calls).toHaveLength(1)
+
+    // The last reachable page stops at the bound and offers no next page.
+    calls = []
+    const edge = await api.fetchPosts({
+      limit: 12,
+      offset: api.POSTS_REACHABLE - 4,
+    })
+    expect(edge.data).toHaveLength(4)
+    expect(edge.has_more).toBe(false)
+    expect(calls.length).toBeLessThanOrEqual(11)
+
+    // Past the bound nothing is read at all.
+    calls = []
+    const far = await api.fetchPosts({ limit: 12, offset: 12_000_000 })
+    expect(far).toEqual({ data: [], has_more: false })
+    expect(calls).toHaveLength(0)
+  })
+
   it("keep lightning's three outcomes apart", async () => {
     const path = 'GET /v1/catalogue/locations/yard/lightning'
     routes[path] = () => ({

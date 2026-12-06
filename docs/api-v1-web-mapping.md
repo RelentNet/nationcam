@@ -84,6 +84,7 @@ Any credential; the website uses the site credential. All under
 | `fetchFrames` | `GET /videos/{state}/{sub}/{slug}/frames?day=` | `GET /catalogue/cameras/{…}/frames?day=` | `{day, timezone, data:[{taken_at, local_time, url}]}`; `url` is still the public `/api/snapshots/...` address | done |
 | `fetchFrameDays` | `GET /videos/{state}/{sub}/{slug}/frames/days` | `GET /catalogue/cameras/{…}/frames/days` | `{timezone, data}` | done |
 | `fetchPosts` | `GET /posts?limit=&offset=` | `GET /catalogue/posts?limit=&cursor=` | `{data, next_cursor}` instead of `{posts, has_more}` and an offset; "has more" is `next_cursor` present | done |
+| `fetchAllPublishedPosts` | (looped `GET /posts?limit=&offset=`) | `GET /catalogue/posts?limit=100&cursor=` | The sitemap's posts: one cursor walk to the end (at most 50 requests), not one walk per page | done |
 | `fetchPostBySlug` | `GET /posts/{slug}` | `GET /catalogue/posts/{slug}` | Attachment ids are `state_id`/`location_id`/`camera_id`, with `state`/`location`/`camera` `{name,slug}` objects | done |
 | `fetchRelatedPosts` | `GET /posts?video_id=\|sublocation_id=\|state_id=` | `GET /catalogue/posts?camera_id=\|location_id=\|state_id=` | `{data}`, newest 3 | done |
 | `fetchUpcomingEvents` | `GET /events?upcoming=1` | `GET /catalogue/events` | `{data}`; no `upcoming` flag (the list is always the upcoming ones); `location`, `state`, `camera` objects | done |

@@ -752,27 +752,61 @@ export async function markSubmissionHandled(
 const POSTS_PAGE = 100
 
 /**
+ * How far into the published posts a numbered page may reach. A numbered
+ * page is read by walking the cursor from the newest post, so without a
+ * bound `/notes?page=100000` would cost a request per hundred posts; with
+ * it, at most 11 requests, and usually one.
+ */
+export const POSTS_REACHABLE = 1000
+
+/** The most requests one numbered page costs: the bound, plus the one row
+ *  past it that says whether another page follows. */
+const POSTS_WALK_MAX_PAGES = POSTS_REACHABLE / POSTS_PAGE + 1
+
+/** The most requests `fetchAllPublishedPosts` makes (5000 posts). */
+const ALL_POSTS_MAX_PAGES = 50
+
+function postsPage(cursor: string | undefined): Promise<V1Page<V1Post>> {
+  return catalogue<V1Page<V1Post>>(
+    pagePath('/catalogue/posts', POSTS_PAGE, cursor),
+  )
+}
+
+/**
  * A page of published posts, newest first (default limit 20). v1 pages by
  * cursor, and the notes index is addressed by page number, so this reads
  * from the start as far as the page asked for (100 posts a request) and
- * returns that slice. `has_more` says whether another page follows.
+ * returns that slice. `has_more` says whether another page follows. Nothing
+ * past `POSTS_REACHABLE` is read: such a page is empty, with no API call.
  */
 export async function fetchPosts(
   params: { limit?: number; offset?: number } = {},
 ): Promise<PostsListResponse> {
   const limit = params.limit ?? 20
-  const offset = params.offset ?? 0
-  const { rows, more } = await followCursor<V1Post>(
-    (cursor) =>
-      catalogue<V1Page<V1Post>>(
-        pagePath('/catalogue/posts', POSTS_PAGE, cursor),
-      ),
-    { stop: (all) => all.length > offset + limit },
-  )
+  const offset = Math.max(0, params.offset ?? 0)
+  if (offset >= POSTS_REACHABLE) return { data: [], has_more: false }
+  const end = Math.min(offset + limit, POSTS_REACHABLE)
+  const { rows, more } = await followCursor<V1Post>(postsPage, {
+    stop: (all) => all.length > end,
+    maxPages: POSTS_WALK_MAX_PAGES,
+  })
   return {
-    data: rows.slice(offset, offset + limit).map(toPost),
-    has_more: more || rows.length > offset + limit,
+    data: rows.slice(offset, end).map(toPost),
+    has_more: end < POSTS_REACHABLE && (more || rows.length > end),
   }
+}
+
+/**
+ * Every published post, newest first, read once by following the cursor
+ * (100 a request, at most 50 requests). For callers that need the whole
+ * list, like the sitemap: calling `fetchPosts` page by page would start
+ * from the first post again for every page.
+ */
+export async function fetchAllPublishedPosts(): Promise<Array<Post>> {
+  const { rows } = await followCursor<V1Post>(postsPage, {
+    maxPages: ALL_POSTS_MAX_PAGES,
+  })
+  return rows.map(toPost)
 }
 
 /** A single published post by slug. Throws on 404 — callers that render a

@@ -902,7 +902,11 @@ lists every function in `lib/api.ts` with its v1 operation.
 - **Lists** are followed by cursor to the end where a screen needs all rows
   (`v1All`, `catalogueAll`: 200 a page; catalogue posts give at most 100).
   `/notes?page=N` keeps its page numbers: `fetchPosts` reads from the start
-  to the page asked for and slices.
+  to the page asked for and slices, never past `POSTS_REACHABLE` (1000 posts,
+  11 requests at most); a page beyond that is a 404 with no API call. Anything
+  that needs every post (the sitemap) calls `fetchAllPublishedPosts`, one
+  cursor walk; do not loop `fetchPosts` over offsets, which restarts from the
+  first post each time.
 - **Media stays unversioned**: `/api/hls/*`, `/api/videos/{id}/stream-token`,
   `/api/stream-proxy`, `snapshot.jpg`, `stream.m3u8`, `/api/snapshots/*`,
   `/api/private/videos/{id}/snapshot.jpg`, `/api/uploads`, `/api/ads/{id}/click`.

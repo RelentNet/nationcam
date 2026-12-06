@@ -1,7 +1,7 @@
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, notFound } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react'
 import type { Post } from '@/lib/types'
-import { fetchPosts } from '@/lib/api'
+import { POSTS_REACHABLE, fetchPosts } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
@@ -82,6 +82,9 @@ export const Route = createFileRoute('/notes/')({
   loaderDeps: ({ search }) => ({ page: search.page ?? 1 }),
   loader: async ({ deps }) => {
     const offset = (deps.page - 1) * NOTES_PER_PAGE
+    // A numbered page is read by walking the list from the newest post, so
+    // the walk is bounded: a page past the bound does not exist.
+    if (offset >= POSTS_REACHABLE) throw notFound()
     const { data, has_more } = await pageData(
       fetchPosts({ limit: NOTES_PER_PAGE, offset }),
     )

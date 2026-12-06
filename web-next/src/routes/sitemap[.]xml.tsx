@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
-  fetchPosts,
+  fetchAllPublishedPosts,
   fetchStates,
   fetchSublocationsByState,
   fetchVideos,
@@ -23,21 +23,6 @@ const STATIC_PATHS = [
   '/cameras/popular',
   '/cameras/new',
 ]
-
-// The public listing is paged (100 a request), so every published slug is
-// collected with a bounded page loop rather than one huge request. The loop
-// cap is generous headroom over any realistic post count so a pagination bug
-// cannot hang the sitemap request.
-async function fetchAllPublishedPostSlugs(): Promise<Array<string>> {
-  const limit = 100
-  const slugs: Array<string> = []
-  for (let offset = 0, page = 0; page < 50; page++, offset += limit) {
-    const { data, has_more } = await fetchPosts({ limit, offset })
-    slugs.push(...data.map((p) => p.slug))
-    if (!has_more) break
-  }
-  return slugs
-}
 
 export const Route = createFileRoute('/sitemap.xml')({
   server: {
@@ -62,8 +47,9 @@ async function buildSitemap(): Promise<Response> {
   const [allStates, videos, notePaths] = await Promise.all([
     fetchStates(),
     fetchVideos(),
-    fetchAllPublishedPostSlugs().then((slugs) =>
-      slugs.map((slug) => `/notes/${slug}`),
+    // One walk of the posts list (100 a request), not one per page.
+    fetchAllPublishedPosts().then((posts) =>
+      posts.map((post) => `/notes/${post.slug}`),
     ),
   ])
   // Only states and sublocations that actually have cameras are listed:
