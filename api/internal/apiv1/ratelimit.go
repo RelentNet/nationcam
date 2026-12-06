@@ -11,8 +11,8 @@ import (
 )
 
 // Rate limits (docs/api-v1-conventions.md). One fixed window per credential:
-// a token is counted on its own, a signed-in person on their own. The spec
-// itself is not counted.
+// a token is counted on its own, a signed-in person on their own, and the
+// website per visitor. The spec itself is not counted.
 const (
 	rateWindow = time.Minute
 
@@ -21,6 +21,10 @@ const (
 	// DefaultSessionRate is the same for a signed-in person. It is higher
 	// because one screen of the web app makes many calls.
 	DefaultSessionRate = 600
+	// DefaultSiteRate is how many requests the website may make a minute for
+	// one visitor. The website's credential is one key shared by every page
+	// view, so it is counted per visitor, not per credential.
+	DefaultSiteRate = 300
 )
 
 // RateLimits configures the per-credential limits. A zero rate uses the
@@ -28,6 +32,7 @@ const (
 type RateLimits struct {
 	TokenPerMinute   int
 	SessionPerMinute int
+	SitePerMinute    int // per visitor
 
 	// Hit counts one request in the current window for key and returns the
 	// window's count so far. Backed by Redis so the count holds across
@@ -39,6 +44,13 @@ type RateLimits struct {
 }
 
 func (r RateLimits) limitFor(p *Principal) (key string, limit int) {
+	if p.Kind == kindSite {
+		limit = r.SitePerMinute
+		if limit == 0 {
+			limit = DefaultSiteRate
+		}
+		return "v1:rate:s:" + p.Visitor, limit
+	}
 	if p.Kind == "token" {
 		limit = r.TokenPerMinute
 		if limit == 0 {

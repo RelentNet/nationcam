@@ -83,6 +83,26 @@ type Store interface {
 	CreateState(ctx context.Context, arg db.CreateStateParams) (db.CreateStateRow, error)
 	UpdateState(ctx context.Context, arg db.UpdateStateParams) error
 	DeleteStateByID(ctx context.Context, stateID int32) (int64, error)
+
+	// The public catalogue. Apart from the two V1 queries these are the
+	// unversioned public routes' own queries; each carries the rule for what
+	// is public.
+	ListStates(ctx context.Context) ([]db.ListStatesRow, error)
+	GetStateBySlug(ctx context.Context, slug string) (db.GetStateBySlugRow, error)
+	ListPublicLocationsV1(ctx context.Context, arg db.ListPublicLocationsV1Params) ([]db.ListPublicLocationsV1Row, error)
+	ListPublicCamerasV1(ctx context.Context, arg db.ListPublicCamerasV1Params) ([]db.ListPublicCamerasV1Row, error)
+	GetVideoBySlug(ctx context.Context, arg db.GetVideoBySlugParams) (db.GetVideoBySlugRow, error)
+	ListRelatedVideos(ctx context.Context, arg db.ListRelatedVideosParams) ([]db.ListRelatedVideosRow, error)
+	ListPublishedPosts(ctx context.Context, arg db.ListPublishedPostsParams) ([]db.ListPublishedPostsRow, error)
+	GetPublishedPostBySlug(ctx context.Context, slug string) (db.GetPublishedPostBySlugRow, error)
+	ListPublishedPostsByState(ctx context.Context, arg db.ListPublishedPostsByStateParams) ([]db.Post, error)
+	ListPublishedPostsBySublocation(ctx context.Context, arg db.ListPublishedPostsBySublocationParams) ([]db.Post, error)
+	ListPublishedPostsByVideo(ctx context.Context, arg db.ListPublishedPostsByVideoParams) ([]db.Post, error)
+	ListUpcomingEvents(ctx context.Context) ([]db.ListUpcomingEventsRow, error)
+	ListUpcomingEventsBySublocation(ctx context.Context, arg db.ListUpcomingEventsBySublocationParams) ([]db.ListUpcomingEventsBySublocationRow, error)
+	ListUpcomingEventsByVideo(ctx context.Context, arg db.ListUpcomingEventsByVideoParams) ([]db.ListUpcomingEventsByVideoRow, error)
+	RecordAdEvent(ctx context.Context, arg db.RecordAdEventParams) error
+	CreateSubmission(ctx context.Context, arg db.CreateSubmissionParams) error
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

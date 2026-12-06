@@ -29,7 +29,9 @@ var v1StillClient = NewSnapshotClient()
 // for those routes (empty disables the key, leaving only Logto sign-in).
 // lightningStore may be nil (LIGHTNING_ENABLED=false) — the route still
 // mounts and answers 503.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store) *chi.Mux {
+// siteAPIKey is the website's own /api/v1 credential (SITE_API_KEY, without
+// its nc_site_ prefix); empty means that credential does not exist.
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -46,8 +48,15 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// The versioned, documented API (DAN-584). Everything below this block is
 	// the unversioned surface the web app still uses; new operations go in
 	// apiv1, not here.
+	// The public form's limiter is made here because /v1's catalogue shares
+	// it with POST /submissions below: one budget, whichever route is used.
+	// ponytail: NewRateLimiter is a global (not per-IP) window, matching the
+	// streams limiter. Ceiling: one abuser can exhaust the shared budget for
+	// everyone. Add a per-IP limiter if public spam becomes a problem.
+	submitRL := mw.NewRateLimiter(30, time.Minute)
+
 	r.Route("/v1", func(r chi.Router) {
-		apiv1.Mount(r, apiv1.Deps{
+		apiv1.Mount(r, v1Catalogue(apiv1.Deps{
 			Store:          db.New(pool),
 			PlaybackURL:    hlsPublicSrc,
 			StreamState:    streamStateProber(rc, time.Now),
@@ -63,7 +72,8 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 				img, err := privateStill(ctx, pgHLSStore{pool}, c, v1StillClient, id, width)
 				return []byte(img), err
 			},
-		})
+			SiteKey: siteAPIKey,
+		}, pool, c, azuracastURL, lightningStore, submitRL))
 	})
 
 	// States.
@@ -148,11 +158,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 
 	// Submissions. POST is the public contact / "Add Your Camera" form — rate
 	// limited and body-capped (it is unauthenticated). Reading and marking
-	// handled are admin-only.
-	// ponytail: NewRateLimiter is a global (not per-IP) window, matching the
-	// streams limiter. Ceiling: one abuser can exhaust the shared budget for
-	// everyone. Add a per-IP limiter if public spam becomes a problem.
-	submitRL := mw.NewRateLimiter(30, time.Minute)
+	// handled are admin-only. submitRL is made above, with /v1.
 	r.With(mw.RateLimit(submitRL)).Post("/submissions", CreateSubmission(pool))
 	r.With(mw.RequireAdmin).Get("/submissions", ListSubmissions(pool))
 	r.With(mw.RequireAdmin).Patch("/submissions/{id}", UpdateSubmission(pool))

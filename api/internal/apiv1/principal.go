@@ -3,6 +3,7 @@ package apiv1
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"log/slog"
 	"net/http"
@@ -37,12 +38,59 @@ var TokenScopes = []string{
 // scope check read this and nothing else, so the sign-in provider can change
 // without touching them.
 type Principal struct {
-	Kind      string   // "session" (a signed-in person) or "token" (an account API token)
-	UserID    string   // the signed-in person; empty for a token
-	Admin     bool     // NationCam staff; never true for a token
-	AccountID int32    // the token's account; 0 for a session
-	TokenID   int32    // 0 for a session
-	Scopes    []string // the token's scopes; nil for a session
+	Kind      string   // "session" (a signed-in person), "token" (an account API token) or "site" (the website itself)
+	UserID    string   // the signed-in person; empty for a token and for the website
+	Admin     bool     // NationCam staff; only ever true for a session
+	AccountID int32    // the token's account; 0 otherwise
+	TokenID   int32    // 0 unless a token
+	Scopes    []string // the token's scopes; nil otherwise
+	Visitor   string   // for the website: whose page view this request is for, as the web server reported it
+}
+
+// The website's own credential (docs/api-v1-conventions.md, "Catalogue").
+const (
+	kindSite = "site"
+
+	// siteVisitorHeader is where the web server says which visitor a request
+	// is for. It is read only together with the website's credential.
+	siteVisitorHeader = "X-Site-Visitor"
+
+	// sharedVisitor is the bucket for website requests that name no visitor.
+	sharedVisitor = "shared"
+
+	// maxVisitorLen bounds what is kept of the visitor value: it becomes part
+	// of a counter's key.
+	maxVisitorLen = 64
+)
+
+// Tags the credential check knows by name.
+const (
+	tagCredential = "Credential"
+	tagCatalogue  = "Catalogue"
+)
+
+// siteVisitor tidies the visitor value the web server sent.
+func siteVisitor(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return sharedVisitor
+	}
+	if len(v) > maxVisitorLen {
+		// Keep the key short without merging different long values.
+		return hashToken(v)[:maxVisitorLen]
+	}
+	return v
+}
+
+// mayCall reports whether the principal may call an operation with these tags
+// and scopes. The website's credential reaches the catalogue and the
+// credential check and nothing else, whatever the operation needs; everyone
+// else is decided by scope.
+func (p *Principal) mayCall(tags, scopes []string) bool {
+	if p.Kind == kindSite {
+		return slices.Contains(tags, tagCatalogue) || slices.Contains(tags, tagCredential)
+	}
+	return p.allows(scopes)
 }
 
 // allows reports whether the principal may call an operation that needs the
@@ -55,6 +103,9 @@ type Principal struct {
 func (p *Principal) allows(scopes []string) bool {
 	if slices.Contains(scopes, ScopeAdmin) {
 		return p.Kind == "session" && p.Admin
+	}
+	if p.Kind == kindSite {
+		return len(scopes) == 0
 	}
 	if p.Kind == "token" {
 		for _, s := range scopes {
@@ -86,8 +137,9 @@ const touchEvery = time.Minute
 
 type principalKey struct{}
 
-// authorize enforces what each operation declared with requires.
-func authorize(api huma.API, store Store, limits RateLimits) func(huma.Context, func(huma.Context)) {
+// authorize enforces what each operation declared with requires. siteKey is
+// the website's credential without its prefix; "" means there is none.
+func authorize(api huma.API, store Store, limits RateLimits, siteKey string) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		var scopes []string
 		needs := false
@@ -104,6 +156,14 @@ func authorize(api huma.API, store Store, limits RateLimits) func(huma.Context, 
 		var p *Principal
 		bearer, _ := strings.CutPrefix(ctx.Header("Authorization"), "Bearer ")
 		switch {
+		case strings.HasPrefix(bearer, mw.SiteKeyPrefix):
+			// Compared in constant time, so a wrong key does not say how
+			// much of it was right. With no key configured the credential
+			// does not exist.
+			given := strings.TrimPrefix(bearer, mw.SiteKeyPrefix)
+			if siteKey != "" && subtle.ConstantTimeCompare([]byte(given), []byte(siteKey)) == 1 {
+				p = &Principal{Kind: kindSite, Visitor: siteVisitor(ctx.Header(siteVisitorHeader))}
+			}
 		case strings.HasPrefix(bearer, mw.APITokenPrefix):
 			row, err := store.GetLiveAPITokenByHash(ctx.Context(), hashToken(bearer))
 			switch {
@@ -132,8 +192,12 @@ func authorize(api huma.API, store Store, limits RateLimits) func(huma.Context, 
 			huma.WriteErr(api, ctx, http.StatusUnauthorized, "a valid credential is required")
 			return
 		}
-		if !p.allows(scopes) {
-			huma.WriteErr(api, ctx, http.StatusForbidden, "this credential does not have the scope this operation needs")
+		if !p.mayCall(ctx.Operation().Tags, scopes) {
+			msg := "this credential does not have the scope this operation needs"
+			if p.Kind == kindSite {
+				msg = "the website's credential can call only the catalogue operations"
+			}
+			huma.WriteErr(api, ctx, http.StatusForbidden, msg)
 			return
 		}
 		if !limits.allow(ctx, p) {

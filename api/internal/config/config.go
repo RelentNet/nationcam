@@ -50,6 +50,12 @@ type Config struct {
 	// tokens (DAN-242). Empty means a random per-process key: URLs work
 	// until the next restart and never across replicas.
 	HLSSigningKey string
+
+	// SiteAPIKey is the website's own credential for /api/v1 (SITE_API_KEY):
+	// the web server sends "Bearer nc_site_<key>" and may then call the
+	// public catalogue. Held without the prefix. Empty means the credential
+	// does not exist.
+	SiteAPIKey string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -93,6 +99,10 @@ func Load() (*Config, error) {
 		LightningBucket:  envOr("LIGHTNING_BUCKET", "noaa-goes19"),
 
 		HLSSigningKey: os.Getenv("HLS_SIGNING_KEY"),
+
+		// Either form is taken: the bare key, or the key as the web server
+		// sends it.
+		SiteAPIKey: strings.TrimPrefix(strings.TrimSpace(os.Getenv("SITE_API_KEY")), "nc_site_"),
 	}, nil
 }
 

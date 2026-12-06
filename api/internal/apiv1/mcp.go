@@ -47,6 +47,7 @@ type mcpTool struct {
 	queryParams []string
 	hasBody     bool
 	scopes      []string
+	tags        []string
 	sessionOnly bool
 }
 
@@ -82,6 +83,7 @@ func mcpTools(api huma.API) ([]*mcpTool, error) {
 			OperationID string                `json:"operationId"`
 			Summary     string                `json:"summary"`
 			Description string                `json:"description"`
+			Tags        []string              `json:"tags"`
 			Security    []map[string][]string `json:"security"`
 			Parameters  []struct {
 				Name        string         `json:"name"`
@@ -138,6 +140,7 @@ func mcpTools(api huma.API) ([]*mcpTool, error) {
 				Description: strings.TrimSpace(op.Summary + ". " + op.Description),
 				method:      strings.ToUpper(method),
 				path:        path,
+				tags:        op.Tags,
 				sessionOnly: sessionOnly[op.OperationID],
 			}
 			for _, alt := range op.Security {
@@ -248,8 +251,12 @@ func registerMCP(r chi.Router, api huma.API) {
 		// Start routing afresh: without this chi would continue from /mcp.
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, (*chi.Context)(nil))
 		sub, _ := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
-		if a := req.Header.Get("Authorization"); a != "" {
-			sub.Header.Set("Authorization", a)
+		// The visitor header travels with the credential: it is only read
+		// for the website's own.
+		for _, h := range []string{"Authorization", siteVisitorHeader} {
+			if a := req.Header.Get(h); a != "" {
+				sub.Header.Set(h, a)
+			}
 		}
 		if body != nil {
 			sub.Header.Set("Content-Type", "application/json")
@@ -314,7 +321,7 @@ func registerMCP(r chi.Router, api huma.API) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]any{"name": "nationcam", "title": "NationCam", "version": Version},
-				"instructions": "NationCam cameras, locations, archive, members and webhooks for one account. " +
+				"instructions": "NationCam cameras, locations, archive, members and webhooks for one account, and the public catalogue (the tools with catalogue in their name: what nationcam.com shows everyone). " +
 					"Each tool is one operation of the NationCam API (" + PublicPath + "); path and query values are top-level arguments and a JSON body goes in `body`. " +
 					"Lists are paged: pass `next_cursor` back as `cursor`. Errors come back as the API's error envelope.",
 			}, nil)
@@ -325,7 +332,7 @@ func registerMCP(r chi.Router, api huma.API) {
 			list := make([]*mcpTool, 0, len(tools))
 			for _, t := range tools {
 				// Only what this credential could call.
-				if p.allows(t.scopes) && !(t.sessionOnly && p.Kind != "session") {
+				if p.mayCall(t.tags, t.scopes) && !(t.sessionOnly && p.Kind != "session") {
 					list = append(list, t)
 				}
 			}

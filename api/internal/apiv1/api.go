@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/db"
 )
 
 // Version is the API's own version, shown in the spec.
@@ -72,6 +73,44 @@ type Deps struct {
 	// Directory reads the sign-in provider's users and roles for staff. nil
 	// when its management connection is not configured.
 	Directory Directory
+
+	// SiteKey is the website's own credential (SITE_API_KEY), without its
+	// nc_site_ prefix. "" means the credential does not exist.
+	SiteKey string
+
+	// What the public catalogue needs from the rest of the server. Each is
+	// the logic the unversioned public routes already run, so the two cannot
+	// disagree; all may be nil (tests), which leaves that part out.
+
+	// Cache keeps catalogue answers between requests. nil: nothing is kept.
+	Cache Cache
+
+	// PosterURL is the public address of a camera's latest still, or "" for
+	// a camera that has none (one that is not on the streaming server).
+	PosterURL func(cameraID int32, src string) string
+
+	// RecordView counts one view of a public camera's page.
+	RecordView func(ctx context.Context, stateSlug, locationSlug, cameraSlug string)
+
+	// LocationFeed answers one of a public location's readings (FeedWeather,
+	// FeedConditions, FeedLightning, FeedAlerts) as the unversioned route
+	// does: its status and its JSON.
+	LocationFeed func(ctx context.Context, feed, locationSlug string) (status int, body []byte)
+
+	// AudioStations lists the stations for a camera's player; cameraID 0
+	// means no camera.
+	AudioStations func(ctx context.Context, cameraID int32) []AudioStation
+
+	// Ad picks the ad to show for a page, or nil when nothing is sold.
+	Ad func(ctx context.Context, q AdQuery) (*db.ResolveAdsRow, error)
+
+	// CheckSubmission applies the public form's rules and returns the row to
+	// store, or what is wrong with it.
+	CheckSubmission func(s Submission) (row db.CreateSubmissionParams, problem string)
+
+	// SubmissionAllowed is the form's own site-wide limit; false means over
+	// it. nil: no limit beyond the credential's.
+	SubmissionAllowed func() bool
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
@@ -107,6 +146,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
 		{Name: "Tokens", Description: "An account's API tokens. Creating and revoking is done by a signed-in admin."},
 		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
+		{Name: "Catalogue", Description: "The public catalogue: what nationcam.com shows everyone. Public cameras, locations and states by slug, with weather, field notes, events, ads and the contact form. Any credential may call these; no scope is needed."},
 		{Name: "Staff", Description: "What only NationCam staff do: review, visibility, accounts, every camera and location, and who can sign in. Sign-in only; no token can call these."},
 	}
 	cfg.OpenAPIPath = "/openapi" // serves /openapi.json and /openapi.yaml
@@ -117,12 +157,12 @@ func Mount(r chi.Router, d Deps) huma.API {
 		securityScheme: {
 			Type:        "http",
 			Scheme:      "bearer",
-			Description: "An account API token, or the session of a signed-in person. Sent as `Authorization: Bearer …`. A token is a server-side secret: never put one in a browser or a URL.",
+			Description: "An account API token, or the session of a signed-in person. (The NationCam website has a credential of its own, which reaches only the Catalogue operations.) Sent as `Authorization: Bearer …`. A token is a server-side secret: never put one in a browser or a URL.",
 		},
 	}
 
 	api := humachi.New(r, cfg)
-	api.UseMiddleware(authorize(api, store, d.RateLimits))
+	api.UseMiddleware(authorize(api, store, d.RateLimits, d.SiteKey))
 
 	registerCredential(api)
 	registerTokens(api, store)
@@ -136,6 +176,8 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerStaffAccounts(api, d)
 	registerStaffCatalog(api, d)
 	registerStaffUsers(api, d)
+	registerCatalogue(api, d)
+	registerCatalogueContent(api, d)
 	// Say in the document which operations only a signed-in person can call,
 	// so the developers page does not offer them to token holders.
 	for _, item := range api.OpenAPI().Paths {
