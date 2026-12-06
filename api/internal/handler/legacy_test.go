@@ -251,7 +251,7 @@ func TestLegacyRoutesOffAnswers410(t *testing.T) {
 func TestLegacyRouteClasses(t *testing.T) {
 	// Nothing is called, so the router can be built on no database. A
 	// Restreamer client and key so /streams is mounted too.
-	r := NewRouter(nil, nil, &mw.Auth{}, nil, &restreamer.Client{}, "key", nil, "", t.TempDir(), nil, nil, "", nil, "", true)
+	r := NewRouter(nil, nil, &mw.Auth{}, nil, &restreamer.Client{}, "key", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, true)
 	media := map[string]bool{}
 	deprecated := map[string]bool{}
 	err := chi.Walk(r, func(_ string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -295,7 +295,7 @@ func TestLegacyRouteClasses(t *testing.T) {
 // The real router with the switch off: the versioned API and a media route
 // answer as themselves, an unversioned JSON route is gone.
 func TestLegacyRoutesOffOnTheRealRouter(t *testing.T) {
-	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", false)
+	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, false)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))

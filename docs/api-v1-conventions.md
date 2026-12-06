@@ -220,10 +220,23 @@ same queries, caches and visibility rule, with v1 names.
 - It may call **only** Catalogue operations (and `GET /credential`). Anything
   else is 403, including operations that need no scope.
 - It is rate-limited **per visitor**: the web server names the visitor in
-  `X-Site-Visitor` (an opaque string up to 64 characters, for example a hash
-  of the address) and each value has its own allowance. Requests without the
+  `X-Site-Visitor` (an opaque string up to 64 characters; today the visitor's
+  address) and each value has its own allowance, 1800 requests a minute
+  unless `SITE_RATE_LIMIT` on the API says otherwise. Requests without the
   header share one allowance. The header is read only with this credential;
   with a token or a sign-in it is ignored.
+- **Why 1800.** One server-rendered page makes 6 to 15 catalogue calls and a
+  search crawler reads about 30 pages a minute from one address. The first
+  number, 300, would have served crawlers error pages.
+- **Which address is the visitor.** The API reads no forwarded header itself;
+  it believes `X-Site-Visitor` because only the web server holds the
+  credential. So the web server must not pass on anything a visitor can make
+  up, or each made-up value would get a fresh allowance. It uses `X-Real-IP`
+  when the proxy in front of it set one, else the **last** hop of
+  `X-Forwarded-For` (the one that proxy added), never the first
+  (`visitorFromHeaders` in `web-next/src/lib/v1/siteServer.ts`). If a CDN is
+  put in front of that proxy, this must read the CDN's client-address header
+  instead, or everyone behind one CDN edge shares an allowance.
 - It never reaches a browser.
 
 ## Staff
@@ -483,8 +496,8 @@ A token's scopes can never exceed what its creator could do.
 - Per credential, in fixed one-minute windows, counted in Redis so the count
   holds across restarts and instances.
 - **proposed** numbers: 120 requests a minute for a token, 600 for a sign-in
-  session, 300 for each visitor behind the website credential. The owner has
-  not set these.
+  session, 1800 for each visitor behind the website credential (env
+  `SITE_RATE_LIMIT`). The owner has not confirmed these.
 - Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and
   `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
 - If Redis cannot be reached the request is let through and a warning is logged.

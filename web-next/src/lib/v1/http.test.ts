@@ -180,8 +180,9 @@ describe('signed-in calls', () => {
 
 describe('catalogue calls from the server', () => {
   it('go to the API as the website, for the visitor of the page', async () => {
+    // The proxy appended 203.0.113.9; the hop before it came from the client.
     requestHeaders.value = new Headers({
-      'x-forwarded-for': '203.0.113.9, 10.0.0.2',
+      'x-forwarded-for': '10.66.66.66, 203.0.113.9',
     })
     fetchMock.mockResolvedValue(json({ data: [] }))
     await catalogue('/catalogue/states')
@@ -264,15 +265,37 @@ describe('the website credential', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('reads the first hop of the forwarded chain', () => {
+  it('names the visitor the proxy in front saw, not one the client claims', () => {
+    // The last hop is the one the proxy added; earlier ones can be forged.
     expect(
       visitorFromHeaders(
-        new Headers({ 'x-forwarded-for': ' 2001:db8::1 , 10.0.0.1' }),
+        new Headers({ 'x-forwarded-for': ' 10.0.0.1 , 2001:db8::1 ' }),
       ),
     ).toBe('2001:db8::1')
     expect(
+      visitorFromHeaders(new Headers({ 'x-forwarded-for': '198.51.100.4' })),
+    ).toBe('198.51.100.4')
+    // X-Real-IP is the proxy's own and wins over the chain.
+    expect(
       visitorFromHeaders(new Headers({ 'x-real-ip': '203.0.113.5' })),
     ).toBe('203.0.113.5')
+    expect(
+      visitorFromHeaders(
+        new Headers({
+          'x-real-ip': ' 203.0.113.5 ',
+          'x-forwarded-for': '1.2.3.4, 198.51.100.4',
+        }),
+      ),
+    ).toBe('203.0.113.5')
+    // A forged chain cannot mint a new allowance per request.
+    const forged = (claimed: string) =>
+      visitorFromHeaders(
+        new Headers({ 'x-forwarded-for': `${claimed}, 198.51.100.4` }),
+      )
+    expect(forged('1.1.1.1')).toBe(forged('2.2.2.2'))
+    expect(
+      visitorFromHeaders(new Headers({ 'x-forwarded-for': ' , ' })),
+    ).toBeNull()
     expect(visitorFromHeaders(new Headers())).toBeNull()
     expect(
       visitorFromHeaders(new Headers({ 'x-forwarded-for': 'x'.repeat(200) })),

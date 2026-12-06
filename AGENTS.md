@@ -124,6 +124,9 @@ SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /ap
                                 # unset on api: the credential does not exist (401)
                                 # unset on web-next: every page answers 500 in production
 
+# Optional — the website's allowance per visitor on /api/v1/catalogue, api only
+SITE_RATE_LIMIT=1800            # requests a minute for one visitor; unset or 0 = 1800
+
 # Optional — the deprecated unversioned JSON routes (DAN-584), api only
 LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, one log line a call
                                 # off: they answer 410; media and /api/v1 are not affected
@@ -846,8 +849,10 @@ lists every function in `lib/api.ts` with its v1 operation.
 - **Public reads** (`catalogue(...)`) are Catalogue operations made as the
   website. A server render calls `${API_URL}/v1/catalogue/...` with
   `Authorization: Bearer nc_site_${SITE_API_KEY}` and `X-Site-Visitor` set to
-  the first hop of the page request's `X-Forwarded-For` (the API limits per
-  visitor; with no forwarded address the call lands in the shared allowance).
+  the address the proxy in front of `web-next` saw: the page request's
+  `X-Real-IP`, else the last hop of its `X-Forwarded-For`, never the first,
+  which a client can forge (`visitorFromHeaders`; the API limits per visitor,
+  and with no forwarded address the call lands in the shared allowance).
   The same loader running in the browser (a client-side navigation), and the
   browser-only calls (weather/lightning/alerts re-polls, ads, the audio
   picker, the public forms, the ad impression), go to **`/_site/...`**
@@ -1531,7 +1536,7 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   in `handler/v1catalogue.go`, which runs the unversioned handler in-process,
   so both surfaces answer from one piece of logic. `SITE_API_KEY` makes
   `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
-  only (`mayCall`), limited per `X-Site-Visitor` value (300/min proposed),
+  only (`mayCall`), limited per `X-Site-Visitor` value (1800/min, `SITE_RATE_LIMIT`),
   never an account. web-next reads every public page with it (see "How the web
   app calls the API").
 - **Content admin lives in v1 too (DAN-584).** `apiv1/content.go` and

@@ -31,9 +31,11 @@ var v1StillClient = NewSnapshotClient()
 // mounts and answers 503.
 // siteAPIKey is the website's own /api/v1 credential (SITE_API_KEY, without
 // its nc_site_ prefix); empty means that credential does not exist.
+// siteRatePerMinute is that credential's allowance per visitor
+// (SITE_RATE_LIMIT; 0 uses apiv1.DefaultSiteRate).
 // legacyRoutes false (LEGACY_ROUTES=off) makes every deprecated unversioned
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, legacyRoutes bool) *chi.Mux {
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -69,7 +71,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
-			RateLimits:     apiv1.RateLimits{Hit: v1RateCounter(c)},
+			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
 			Directory:      v1Directory(la, c),
 			Resize:         resizeJPEG,
