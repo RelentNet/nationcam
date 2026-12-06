@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -110,6 +111,17 @@ func (f *fakeStore) CountVideosInSublocation(_ context.Context, id *int32) (int3
 		}
 	}
 	return n, nil
+}
+
+func (f *fakeStore) LockSublocation(_ context.Context, id int32) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.locs {
+		if l.SublocationID == id {
+			return id, nil
+		}
+	}
+	return 0, pgx.ErrNoRows
 }
 
 func (f *fakeStore) DeleteSublocation(_ context.Context, id int32) error {

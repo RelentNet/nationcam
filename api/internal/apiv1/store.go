@@ -37,6 +37,7 @@ type Store interface {
 	UpdateOwnerSublocation(ctx context.Context, arg db.UpdateOwnerSublocationParams) error
 	CountVideosInSublocation(ctx context.Context, sublocationID *int32) (int32, error)
 	DeleteSublocation(ctx context.Context, sublocationID int32) error
+	LockSublocation(ctx context.Context, sublocationID int32) (int32, error)
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)

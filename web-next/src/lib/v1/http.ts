@@ -97,6 +97,14 @@ export async function v1Error(res: Response): Promise<ApiV1Error> {
   return new ApiV1Error(res.status, code, message, requestId, retryAfter)
 }
 
+/**
+ * What to show a person when a call failed: the API's own reason (an
+ * `ApiV1Error`'s message is written to be shown), else `fallback`.
+ */
+export function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 async function parse<T>(res: Response): Promise<T> {

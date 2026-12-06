@@ -459,6 +459,19 @@ func (q *Queries) ListOwnerVideos(ctx context.Context, userID string) ([]ListOwn
 	return items, nil
 }
 
+const lockSublocation = `-- name: LockSublocation :one
+SELECT sublocation_id FROM sublocations WHERE sublocation_id = $1 FOR UPDATE
+`
+
+// Taken before "count its cameras, then delete": a camera being added to the
+// location needs a key-share lock on this row, so none can appear in between.
+func (q *Queries) LockSublocation(ctx context.Context, sublocationID int32) (int32, error) {
+	row := q.db.QueryRow(ctx, lockSublocation, sublocationID)
+	var sublocation_id int32
+	err := row.Scan(&sublocation_id)
+	return sublocation_id, err
+}
+
 const setSublocationStatus = `-- name: SetSublocationStatus :exec
 UPDATE sublocations SET status = $2, review_note = $3 WHERE sublocation_id = $1
 `

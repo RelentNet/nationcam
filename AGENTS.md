@@ -1551,6 +1551,12 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `handler/admin_users.go`, shared by `/admin/*` and v1 through
   `apiv1.Directory` (`v1Directory` in `handler/v1streams.go`), with the same
   cache entries. v1 `Deps` are wired in `handler/router.go`, not `main.go`.
+  A location that still holds a camera is never deleted in v1, by staff
+  either (`deleteEmptyLocation` in `apiv1/locations.go`: lock the row, count,
+  delete, one transaction; 409 otherwise). `videos.sublocation_id` is
+  `ON DELETE SET NULL` and a camera with no location is public on its own, so
+  deleting a hidden location from under an active camera would publish it.
+  The admin console's Locations panel shows the API's 409 message.
 - **The public catalogue and the website credential live in v1 (DAN-584).**
   `apiv1/catalogue.go` and `catalogue_content.go`, tag "Catalogue", paths
   `/v1/catalogue/...`: the public reads (states, places, cameras, frames,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
-import { ApiV1Error } from '@/lib/v1/http'
+import { ApiV1Error, errorText } from '@/lib/v1/http'
 
 // The client layer against a stubbed fetch: which v1 operation each function
 // calls, with which credential, and what it makes of the answer. Signed-in
@@ -403,6 +403,19 @@ describe('the dashboard', () => {
       coordinates: { lat: 30, lng: -93 },
       host: { name: 'H' },
     })
+  })
+
+  it("gives the API's reason when a location cannot be deleted", async () => {
+    const reason =
+      'this location still has 2 camera(s); delete them or move them to another location first'
+    routes['DELETE /v1/staff/locations/7'] = () =>
+      v1err(409, 'conflict', reason)
+    const err = await api.deleteSublocation(7, 'tok').catch((e: unknown) => e)
+    expect(err).toMatchObject({ status: 409, code: 'conflict' })
+    expect(errorText(err, 'Failed to delete sublocation.')).toBe(reason)
+    expect(errorText(null, 'Failed to delete sublocation.')).toBe(
+      'Failed to delete sublocation.',
+    )
   })
 
   it('adds, edits, pauses and deletes a camera', async () => {

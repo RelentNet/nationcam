@@ -331,8 +331,18 @@ token, answers 403.
   `/logos` or `/buttons` path.
 - **Staff deletes go further than an account's.** A camera is removed even when
   the streaming server cannot be reached (the stream is then left behind and
-  logged). A location is removed even with cameras in it; they stay, with no
-  location. Deleting a state removes every location and camera in it.
+  logged). Deleting a state removes every location and camera in it.
+- **A location with cameras is never deleted, by staff either.**
+  `DELETE /staff/locations/{location_id}` answers 409 `conflict` ("this
+  location still has N camera(s); delete them or move them to another location
+  first") while the location holds any camera, in any status: the same rule as
+  the account's `DELETE /locations/{location_id}`. A camera whose location is
+  deleted is left with none, and a camera with no location is public on its
+  own status and visibility, so deleting a private, pending or turned-down
+  location from under an active camera would publish it. Both deletes lock
+  the location, count and delete in one transaction, so no camera can be
+  added in between. The older unversioned `DELETE /sublocations/{id}` is
+  unchanged.
 - **Webhooks.** A staff change to something an account owns sends that account
   the existing events: `camera.updated` (review, visibility, dewarp, edit, move),
   `camera.deleted`, `location.updated`, `location.deleted`. After a move the new

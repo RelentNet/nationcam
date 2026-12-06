@@ -995,9 +995,28 @@ func TestStaffLocations(t *testing.T) {
 		}
 	}
 
-	// A staff delete is not stopped by cameras: location 7 holds camera 11.
+	// A staff delete is stopped by cameras like the account's own: location 7
+	// holds camera 11, and a camera left with no location would be public on
+	// its own even when only the location hid it.
+	rec = call(t, h, http.MethodDelete, "/v1/staff/locations/7", staff(), nil)
+	if e := decodeError(t, rec); rec.Code != 409 || e.Code != "conflict" || !strings.Contains(e.Message, "still has 1 camera(s)") {
+		t.Fatalf("delete with a camera: %d %+v", rec.Code, e)
+	}
+	if store.loc(7) == nil || len(store.events()) != 0 {
+		t.Fatal("a refused delete removed the location or sent an event")
+	}
+	store.mu.Lock()
+	for i := range store.cameras {
+		if store.cameras[i].VideoID == 11 {
+			if got := store.cameras[i].SublocationID; got == nil || *got != 7 {
+				t.Errorf("camera 11's location after the refused delete = %v, want 7", got)
+			}
+			store.cameras[i].SublocationID = nil // moved out by staff
+		}
+	}
+	store.mu.Unlock()
 	if rec := call(t, h, http.MethodDelete, "/v1/staff/locations/7", staff(), nil); rec.Code != 204 || store.loc(7) != nil {
-		t.Fatalf("delete: %d", rec.Code)
+		t.Fatalf("delete once empty: %d", rec.Code)
 	}
 	if ev := store.events(); !slices.Equal(ev, []string{"location.deleted"}) {
 		t.Fatalf("events = %v", ev)

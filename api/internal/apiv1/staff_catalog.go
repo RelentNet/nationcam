@@ -507,8 +507,10 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			return d.locationChanged(ctx, row.SublocationID)
 		})
 
-	delLoc := staffOp("delete-location-as-staff", http.MethodDelete, "/staff/locations/{location_id}", "Delete a location, even one with cameras",
-		"Removes the location. Unlike the account's own delete, cameras do not stop it: they stay, with no location. "+
+	delLoc := staffOp("delete-location-as-staff", http.MethodDelete, "/staff/locations/{location_id}", "Delete a location that has no cameras",
+		"Removes the location. Same rule as the account's own delete: one that still has cameras, in any status, answers 409 `conflict`. "+
+			"Delete them, or move them to another location, first. (A camera left with no location would be public on its own, "+
+			"even one hidden only by a private or unapproved location.) "+
 			"Its events go with it. The account's webhooks get `location.deleted`. This cannot be undone.")
 	delLoc.DefaultStatus = http.StatusNoContent
 	huma.Register(api, delLoc, func(ctx context.Context, in *locationPath) (*struct{}, error) {
@@ -516,8 +518,8 @@ func registerStaffCatalog(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
-		if err := store.DeleteSublocation(ctx, row.SublocationID); err != nil {
-			return nil, fail(ctx, http.StatusInternalServerError, "location delete failed", err)
+		if err := d.deleteEmptyLocation(ctx, row.SublocationID, "delete them or move them to another location first"); err != nil {
+			return nil, err
 		}
 		d.catalogChanged(ctx)
 		d.emit(ctx, row.AccountID, "location.deleted", map[string]any{"id": row.SublocationID, "name": row.Name})
