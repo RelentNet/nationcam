@@ -19,7 +19,11 @@ import { createDewarpRenderer } from '@/lib/dewarp/renderer'
 import { dewarpAspect, resolveProjection } from '@/lib/dewarp/projection'
 import { viewFor } from '@/lib/dewarp/mapping'
 import LiveBadge from '@/components/LiveBadge'
-import { fetchStreamToken, hlsProxyVideoId } from '@/lib/api'
+import {
+  fetchPlayerAudioStations,
+  fetchStreamToken,
+  hlsProxyVideoId,
+} from '@/lib/api'
 
 interface StreamPlayerProps {
   /** Video source URL — supports HLS (.m3u8), MP4, WebM, etc. */
@@ -699,14 +703,10 @@ export default function StreamPlayer({
   useEffect(() => {
     if (!audioChannels) return
     let cancelled = false
-    fetch(`/api/audio/stations${videoId ? `?video_id=${videoId}` : ''}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data) => {
-        if (!cancelled && Array.isArray(data)) setStations(data)
-      })
-      .catch(() => {
-        /* optional feature — silently show no picker */
-      })
+    // Optional feature: any failure resolves to [] and no picker shows.
+    fetchPlayerAudioStations(videoId).then((data) => {
+      if (!cancelled) setStations(data)
+    })
     return () => {
       cancelled = true
     }

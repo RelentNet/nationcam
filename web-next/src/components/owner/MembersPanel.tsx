@@ -164,7 +164,7 @@ export default function MembersPanel({
 }: {
   accountId: number
   accountName: string
-  /** This account's cameras (from GET /me/videos) for the picker. */
+  /** This account's cameras (from GET /accounts/{id}/cameras) for the picker. */
   cameras: Array<OwnerVideo>
   currentUserId: string | null
 }) {

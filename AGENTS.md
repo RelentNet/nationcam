@@ -10,13 +10,21 @@ NationCam — a live camera aggregation platform. React 19 + TanStack Start (SSR
 Browser ──▶ web-next (TanStack Start SSR on Nitro)
                │
                ├── /api/*  ──▶  Go API (Chi) ──▶ PostgreSQL + Redis
+               │     (signed-in /api/v1 calls with the session's bearer
+               │      token, and media: streams, stills, uploads)
                │                  └─ /api/streams/* ──▶ Restreamer Core API
+               │
+               ├── /_site/* ─▶  Go API /v1/catalogue/* with the website's own
+               │                credential (public reads for browsers that are
+               │                not signed in; the key stays on the web server)
                │
                └── /*      ──▶  server-rendered React
                                 (/dashboard, /admin, /callback are ssr:false —
                                  shell renders, page mounts client-side)
 
-Server loaders ──▶ http://api:8080 (internal, never the public URL)
+Server loaders ──▶ http://api:8080/v1/catalogue/* (internal, never the public
+                   URL), as the website: Bearer nc_site_<SITE_API_KEY> plus
+                   X-Site-Visitor
 
 Browser ──▶ auth.nationcam.com ──▶ Logto (separate Coolify service, not in this compose)
 ```
@@ -111,9 +119,10 @@ HLS_SIGNING_KEY=<32+ random chars — HMAC key for /api/hls tokens and signed UR
                                 # unset: random per-process key + one WARN line; streams play,
                                 # but issued URLs die on restart and differ across replicas
 
-# The website's credential for /api/v1 (DAN-584) — same value on api and web-next
+# The website's credential for /api/v1 (DAN-584) — REQUIRED, same value on api and web-next
 SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /api/v1/catalogue>
-                                # unset: the credential does not exist (401)
+                                # unset on api: the credential does not exist (401)
+                                # unset on web-next: every page answers 500 in production
 ```
 
 **First deploy steps:**
@@ -131,6 +140,7 @@ SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /ap
 - **Go API DATABASE_URL**: Uses pgx key-value DSN format (`host=... password=...`) instead of URL format to avoid issues with special characters in passwords.
 - **Web Dockerfile build args**: `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` are passed as build args and baked into the client bundle at build time — for both `web` and `web-next`.
 - **web-next API_URL**: read at *runtime*, not baked in, so one image works anywhere. It has no production fallback on purpose: a deploy that forgot it would otherwise silently round-trip every server render out to the public internet, so `web-next` returns 500 with `API_URL is not set...` instead.
+- **web-next SITE_API_KEY**: the same, and for the same reason: read at runtime on the server only (`web-next/src/lib/v1/siteServer.ts`), never baked in and never in the client bundle (after a build, `grep -r SITE_API_KEY web-next/.output/public` must find nothing). Every public page reads the catalogue with it, so in production a server without it answers 500 with `SITE_API_KEY is not set...` rather than rendering pages of errors. It must be set on `web-next` before this version is deployed.
 
 ## Commands
 
@@ -602,23 +612,33 @@ they belong to, and an admin gets the full
 console with a review queue and a users panel. Both routes are `ssr:false`
 (see Architecture) and live in `web-next/src/routes/`.
 
+**Every JSON call the web app makes is an `/api/v1` operation (DAN-584)**; see
+"How the web app calls the API" below. The paths named in this section are v1
+paths under `/api/v1` unless they start with `/api/` (media). The screens keep
+their own words (`video`, `sublocation`) in code; `lib/v1/mappers.ts` is where
+v1's `camera`/`location` shapes become them.
+
 - **`/dashboard`** (`routes/dashboard.tsx`) — owner dashboard. Behind the
   same sign-in gate as before; any signed-in user lands here (Sign In
   redirects to `/dashboard`, see `routes/callback.tsx`, except while an
-  invite token is parked, see `/invite`). It fetches `GET /me`,
-  `/me/accounts`, `/me/videos` and `/me/sublocations` once and groups the
+  invite token is parked, see `/invite`). It reads who the caller is
+  (`GET /credential`) and their accounts (`GET /accounts`, each with its
+  `limits`), then one list of cameras and one of locations **per account**
+  (`GET /accounts/{id}/cameras`, `/accounts/{id}/locations`), and groups the
   panels **by account** (DAN-382): one `components/owner/AccountSection.tsx`
   per account, personal account first, picking its own rows out of the shared
   lists by `account_id`. A brand-new user with no account yet gets an empty
   "Personal" section whose first location creates the personal account. Each
   section has a header (name — "Personal" for the personal account — the
   caller's role pill, "View only" for viewers, a limits line "3 of 10 cameras
-  · 2 locations" using `limits.max_cameras` from `/me`, and "Leave account"
+  · 2 locations" using the account's `limits.max_cameras`, and "Leave account"
   for non-personal accounts), then **Locations**
-  (`components/owner/MyLocationsPanel.tsx` — `POST/PUT/DELETE
-  /me/sublocations`, creates under the section's `account_id`, status pill +
+  (`components/owner/MyLocationsPanel.tsx` — `POST /accounts/{id}/locations`,
+  `PATCH`/`DELETE /locations/{id}`, creates under the section's `account_id`
+  (a user with no account yet gets one from `POST /accounts/personal` first), status pill +
   review note, delete only while it has no cameras), **Cameras**
-  (`components/owner/MyCamerasPanel.tsx` — `POST/PUT /me/videos` +
+  (`components/owner/MyCamerasPanel.tsx` — `POST /accounts/{id}/cameras`
+  (the account of the picked location), `PATCH /cameras/{id}` +
   pause/resume, a location picker scoped to the account's locations, an "Embed
   code" box once a camera is not pending/rejected) and, for account admins,
   **Members** (`components/owner/MembersPanel.tsx`). A **viewer** gets the
@@ -632,8 +652,7 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   member by Logto `sub` only (names would need the Logto management
   connection) with role and "All cameras" / "N picked cameras"; the edit
   dialog sets role, "can watch every camera" and, for a restricted viewer, a
-  checkbox picker of **that account's** cameras (from the dashboard's
-  `/me/videos`) via `PUT /accounts/{id}/members/{user_id}`; remove is
+  checkbox picker of **that account's** cameras (from the dashboard's camera lists) via `PUT /accounts/{id}/members/{user_id}`; remove is
   `DELETE` on another member (the caller's own row has no remove — "Leave
   account" in the section header is the same `DELETE`). A last-admin 409 and
   every other API error shows the API's own message. **Invite someone**
@@ -658,47 +677,50 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   original Cameras/States/Sublocations/Streams/Ads/Notes/Events/Audio panels
   (moved, unchanged, into `components/admin/*Panel.tsx`), the existing
   `SubmissionsInbox`, **Review queue** (`components/admin/
-  ReviewQueuePanel.tsx` — `GET /review`, an HLS preview of a pending camera
-  via `StreamPlayer`, Approve / Reject-with-note calling the four
-  approve/reject endpoints), **Users** (`components/admin/UsersPanel.tsx` —
-  `GET /admin/users(/stats)` + `/admin/roles`; renders "Not configured" when
-  those 404, since the Logto management connection is optional server-side
+  ReviewQueuePanel.tsx` — `GET /review-queue`, an HLS preview of a pending camera
+  via `StreamPlayer`, Approve / Reject-with-note calling `POST /cameras/{id}/approve|reject` and
+  `POST /locations/{id}/approve|reject`), **Users** (`components/admin/UsersPanel.tsx` —
+  `GET /staff/users(/stats)` + `/staff/roles`, the users paged by cursor;
+  renders "Not configured" when those answer 503 `unavailable`, since the Logto management connection is optional server-side
   config) and **Accounts** (`components/admin/AccountsPanel.tsx`, DAN-382 —
-  `GET /accounts` list with member/location/camera counts, **Create Account**
-  with a name and an optional first-admin Logto user id (`POST /accounts`),
-  per-row **Rename** (`PUT /accounts/{id}`) and **Delete**
-  (`DELETE /accounts/{id}`) on every non-personal account — the delete
+  `GET /staff/accounts` list with member/location/camera counts, **Create Account**
+  with a name and an optional first-admin Logto user id (`POST /staff/accounts`),
+  per-row **Rename** (`PATCH /staff/accounts/{id}`) and **Delete**
+  (`DELETE /staff/accounts/{id}`) on every non-personal account — the delete
   dialog says what goes (members, unused invite links; no camera or
   location), explains up front when the listed counts show the account
   still owns locations or cameras, and shows the API's 409 reason
-  otherwise — and two move forms: camera → account (`PUT /videos/{id}/account`) and
-  location with its cameras → account (`PUT /sublocations/{id}/account`); the
+  otherwise — and two move forms: camera → account (`PUT /cameras/{id}/account`) and
+  location with its cameras → account (`PUT /locations/{id}/account`); the
   pickers list the console's shared camera/location lists, which since
   DAN-383 are the admin lists, so private and still-pending ones are offered).
 - **Private cameras UI** (DAN-383, API in "Private cameras"):
   - **Admin lists**: `routes/admin.tsx` loads cameras with `GET
-    /videos/paginated` and locations with `GET /sublocations/paginated`
-    (`fetchAllVideosAdmin`/`fetchAllSublocationsAdmin` walk the pages at 500 a
-    page) instead of the public lists, so every status and visibility reaches
+    /staff/cameras`, locations with `GET /staff/locations` and states with
+    `GET /staff/states` (`fetchAllVideosAdmin`/`fetchAllSublocationsAdmin`
+    follow the cursor, 200 a page) instead of the public lists, so every status and visibility reaches
     the Cameras, Locations, Ads/Notes/Events and Accounts panels. Admin rows
-    carry the raw `src`. Each Cameras and Locations row has an always-visible
+    carry the stored source as `src`. Each Cameras and Locations row has an always-visible
     Public/Private switch (`VisibilitySwitch` in `dashboardUi.tsx`, `PUT
-    /videos/{id}/visibility`, `PUT /sublocations/{id}/visibility`; the API's
+    /cameras/{id}/visibility`, `PUT /locations/{id}/visibility`; the API's
     message shows in a banner on failure); a camera that is private only
     through its location reads "Private via location". Private cameras get no
     Embed button or directory links (their public page, still and stream
     404).
   - **Customers see visibility read-only**: `VisibilityPill` (`ownerUi.tsx`)
-    on each dashboard camera row, from `visibility`/`sublocation_visibility`
-    (`isPrivateCamera` in `lib/types.ts`: either one private). Only NationCam
+    on each dashboard camera row (`isPrivateCamera` in `lib/types.ts`). A
+    member's camera carries v1's effective `visibility` (private when the
+    camera or its location is); a staff row carries the two switches apart
+    (`camera_visibility`, `location_visibility`), mapped to
+    `visibility`/`sublocation_visibility`. Only NationCam
     admins change it. A live camera also gets a **Watch** link: its public
     page, or `/dashboard/cameras/$videoId` when private; a private camera has
     no Embed code.
   - **`/dashboard/cameras/$videoId`** (`routes/dashboard_.cameras.$videoId.tsx`,
     `ssr:false`; the trailing underscore keeps it out of `/dashboard`'s
-    layout, DAN-207's Overwatch links to it): finds the camera in `GET
-    /me/videos` (a NationCam admin who is not a member falls back to the admin
-    list), else "Camera not found" (a restricted viewer opening an unpicked
+    layout, DAN-207's Overwatch links to it): asks for the camera with `GET
+    /cameras/{id}` (one call: a member's camera, or any camera for NationCam
+    staff; 404 otherwise), else "Camera not found" (a restricted viewer opening an unpicked
     camera lands there too). It shows the live `StreamPlayer`, the latest
     still with Refresh, and the archive: a day picker over the public camera
     page's still viewer (`SnapshotStrip` in member mode, below), one day at
@@ -726,9 +748,12 @@ console with a review queue and a users panel. Both routes are `ssr:false`
     queue passes it too (its raw `src` still plays through
     `/api/stream-proxy`; the bearer only matters for an `/api/hls` src).
     `MyCamerasPanel` has no player; its **Watch** link is the preview
-    path for private cameras, since `/me` returns their `src` in the
+    path for private cameras, since a member's camera carries its `src` in the
     `/api/hls` form that `/api/stream-proxy` cannot play.
-  - **Private stills and frames** come from `/api/private/videos/{id}/…`
+  - **Private stills and frames**: the latest still is
+    `/api/private/videos/{id}/snapshot.jpg` (media); the archive lists are
+    `GET /cameras/{id}/frames/days` and `/frames?day=`, whose frame `url`s
+    are `/api/v1/cameras/{id}/frames/{day}/{HHMM}.jpg`. All are fetched
     with the bearer (`fetchPrivateImage`, `fetchPrivateFrames`,
     `fetchPrivateFrameDays`) and are shown from object URLs
     (`hooks/usePrivateImage.ts`), revoked when the image unmounts, its path
@@ -755,10 +780,10 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   `fetchAdminUsers`/`fetchAdminUserStats`/`fetchAdminRoles`,
   `fetchMyAccounts`, `fetch/update/removeAccountMember`,
   `createAccountInvite`, `acceptInvite`, `fetchAllAccounts`, `createAccount`,
-  `moveVideoToAccount`/`moveSublocationToAccount`) throw the API's
-  own `detail`/`error` message (via `apiErrorMessage`) rather than a generic
-  "request failed" string, so a 401/403/409/429 shows inline as the exact
-  reason — a missing permission, a camera limit, an invalid status
+  `moveVideoToAccount`/`moveSublocationToAccount`) throw `ApiV1Error` (`lib/v1/http.ts`) carrying the API's own
+  `error.message` (for a 422 the first field problem, for a 5xx with the
+  request id to quote) rather than a generic "request failed" string, so a
+  401/403/409/422/429 shows inline as the exact reason — a missing permission, a camera limit, an invalid status
   transition, a sublocation that still has cameras.
 - **Navbar/UserMenu**: `components/UserMenu.tsx`'s dropdown shows "My
   cameras" → `/dashboard` for every signed-in user, and "Admin" → `/admin`
@@ -768,7 +793,7 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   `/dashboard/command-center` still redirects): `/dashboard/overwatch`
   (`routes/dashboard_.overwatch.tsx`, `ssr:false`, underscore pattern as
   above; linked from a card on `/dashboard` and "Overwatch" in
-  `UserMenu`). Every camera the caller can view (`GET /me/videos`) in one
+  `UserMenu`). Every camera the caller can view (`GET /accounts/{id}/cameras` per account) in one
   account on one wall. The account picker appears with more than one account;
   with no saved choice the first account that has cameras is shown. Tiles are
   grouped under location headings (sorted by location, then title) and paged
@@ -789,16 +814,69 @@ console with a review queue and a users panel. Both routes are `ssr:false`
   (`startLive` in `lib/wall.ts`: the oldest is dropped when a fifth starts;
   tiles that leave the page release their slot). Only `active` cameras not
   reported offline can go live. The badge (`StateBadge` in `ownerUi.tsx`) comes
-  from `GET /me/videos/status`, polled every 30 s while the tab is visible and
-  again when it becomes visible. The whole tile is a link to
+  from `GET /accounts/{id}/cameras/status` for the shown account, polled every
+  30 s while the tab is visible, again when it becomes visible and when the
+  shown account changes. The whole tile is a link to
   `/dashboard/cameras/$videoId`. A user with no cameras sees an empty state
   pointing at `/dashboard`.
-- **Camera page for public cameras**: `/me/videos` returns a public camera's
-  raw Restreamer `src` (only private ones are redacted). `watchSrc` in
-  `lib/api.ts` rewrites a raw `memfs/*.m3u8` src to `/api/hls/{id}/index.m3u8`
-  so the camera page and the wall play every Restreamer camera through the
-  signed proxy with a bearer-authenticated stream token, public or private;
-  non-Restreamer srcs are left as stored.
+- **Camera page for public cameras**: v1 gives every camera on our streaming
+  server, public or private, its `playback.url` in the `/api/hls/{id}/index.m3u8`
+  form (mapped to `src`), so the camera page and the wall play them all
+  through the signed proxy with a bearer-authenticated stream token, with no
+  rewriting in the browser (the old `watchSrc` is gone); other sources are
+  left as stored.
+
+### How the web app calls the API
+
+DAN-584: `web-next` makes no unversioned JSON call. `docs/api-v1-web-mapping.md`
+lists every function in `lib/api.ts` with its v1 operation.
+
+- **`lib/api.ts`** keeps the function names and types the screens were written
+  with. `lib/v1/shapes.ts` declares what v1 answers, `lib/v1/mappers.ts` (pure,
+  unit-tested) turns that into `lib/types.ts` and form inputs into v1 bodies,
+  `lib/v1/http.ts` is the transport. A create leaves optional values out; an
+  edit is a `PATCH` that sends the whole form, `null` clearing an optional
+  object or id.
+- **Signed-in calls** (`v1(...)`): browser → `/api/v1/...` through the `/api`
+  proxy (`routes/api.$.ts`) with the session's bearer token.
+- **Public reads** (`catalogue(...)`) are Catalogue operations made as the
+  website. A server render calls `${API_URL}/v1/catalogue/...` with
+  `Authorization: Bearer nc_site_${SITE_API_KEY}` and `X-Site-Visitor` set to
+  the first hop of the page request's `X-Forwarded-For` (the API limits per
+  visitor; with no forwarded address the call lands in the shared allowance).
+  The same loader running in the browser (a client-side navigation), and the
+  browser-only calls (weather/lightning/alerts re-polls, ads, the audio
+  picker, the public forms, the ad impression), go to **`/_site/...`**
+  (`routes/[_]site.$.ts`), which forwards only the paths in
+  `lib/v1/siteRoutes.ts` (the Catalogue GETs plus `POST
+  /catalogue/ads/{id}/impression` and `POST /catalogue/submissions`; anything
+  else, and any other method, is 404) with the credential and the visitor's
+  address. It passes on nothing else the browser sent (no cookies, no
+  `Authorization`) and returns the API's status, body, `RateLimit-*`,
+  `Retry-After` and `X-Request-Id`. Adding a public call means adding its
+  path to `siteRoutes.ts` (and its test).
+- **The key never reaches the browser.** `siteServer.ts` is only reached
+  behind `import.meta.env.SSR`, so the client build drops it. Check after a
+  build: `grep -rE "SITE_API_KEY|nc_site_" web-next/.output/public` finds
+  nothing.
+- **Lists** are followed by cursor to the end where a screen needs all rows
+  (`v1All`, `catalogueAll`: 200 a page; catalogue posts give at most 100).
+  `/notes?page=N` keeps its page numbers: `fetchPosts` reads from the start
+  to the page asked for and slices.
+- **Media stays unversioned**: `/api/hls/*`, `/api/videos/{id}/stream-token`,
+  `/api/stream-proxy`, `snapshot.jpg`, `stream.m3u8`, `/api/snapshots/*`,
+  `/api/private/videos/{id}/snapshot.jpg`, `/api/uploads`, `/api/ads/{id}/click`.
+- **Dev.** With `API_URL` and `SITE_API_KEY` set, dev talks to that API. With
+  no `API_URL` (the usual case: no local API), public data comes from
+  production's own `https://nationcam.com/_site` (read-only: the two public
+  writes answer 503 locally and are never sent), and `/api/*` media from
+  production as before (`devApiProxy` in `vite.config.ts`, GET only, no
+  headers passed, so signed-in screens do not work in dev). That fallback
+  only works once this version is deployed.
+- **Tests**: `lib/v1/mappers.test.ts`, `http.test.ts` (errors, credential,
+  visitor, cursor following), `siteRoutes.test.ts` (the allow-list) and
+  `lib/api.test.ts` (signed-in and public functions against a stubbed
+  fetch: path, credential, body, and what each makes of the answer).
 
 
 ### Ads
@@ -1450,7 +1528,8 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   so both surfaces answer from one piece of logic. `SITE_API_KEY` makes
   `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
   only (`mayCall`), limited per `X-Site-Visitor` value (300/min proposed),
-  never an account. web-next does not use it yet.
+  never an account. web-next reads every public page with it (see "How the web
+  app calls the API").
 - **Content admin lives in v1 too (DAN-584).** `apiv1/content.go` and
   `content_streams.go`, tag "Content", paths `/v1/staff/{ads,posts,events,
   audio-stations,submissions,streams}`. Register one with `contentOp(...)`
@@ -1466,7 +1545,10 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `events:*`/`audio:*` flush. Streams are the `/streams` handlers run
   in-process (`v1StreamAdmin`, `callLegacyWith`); v1 mounts them whenever
   Restreamer is configured and never reads `STREAMER_API_KEY`.
-- **The web app can run on v1 alone (DAN-584); it has not moved yet.**
+- **The web app runs on v1 alone (DAN-584).** Do not add a call to an
+  unversioned JSON route in `web-next`; add the v1 operation first. The
+  unversioned JSON routes still exist (the legacy `web/` SPA and a rollback
+  use them) until they are retired.
   `docs/api-v1-web-mapping.md` maps every function in `web-next/src/lib/api.ts`
   and every direct fetch to its v1 operation (or "media, stays") with the
   shape differences; keep it current when either side changes. The gaps it
@@ -1485,15 +1567,22 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   specific. The audit behind this is `docs/api-audit.md`.
 
 - **Trace public API field changes to the frontend before opening a PR.** The local
-  preview proxies the *production* API, so a new API behaviour is invisible there. When
+  preview reads *production* (its `/_site` and `/api`) unless `API_URL` and
+  `SITE_API_KEY` point it at a local API, so a new API behaviour is invisible there. When
   a PR changes a field the browser consumes (`src`, poster URLs, image URLs), grep its
   consumers (`StreamPlayer.tsx`, `lib/seo.ts`, `PosterTile.tsx`, `CameraPlayer.tsx`,
   the embed route) and update them in the same PR. DAN-241 shipped a relative
   `/api/hls/...` `src` that `StreamPlayer` wrapped in `/api/stream-proxy?url=`, which
   400s on a relative URL; DAN-242 had to fix it.
-- **No Docker on the dev machine.** The Go API cannot run locally (no Postgres/Redis);
-  API changes are verified with `go test` and then in production after deploy. Say so
-  in the PR body instead of skipping the acceptance line silently.
+- **Docker on the dev machine is Colima, without Compose.** `colima start`
+  (binaries in `~/.local/bin`), then plain `docker run` for throwaway
+  `postgres:17-alpine` and `redis:7-alpine`, the API binary run natively
+  (`DATABASE_URL`, `REDIS_URL`, `PORT`, `SITE_API_KEY`; set `UPLOADS_DIR` and
+  `SNAPSHOTS_DIR` outside the repo; the schema applies itself on boot) and
+  `API_URL=… SITE_API_KEY=… npx vite dev` in `web-next/`. Public pages can be
+  checked end to end that way; signed-in screens cannot (no Logto), so they
+  are covered by `lib/api.test.ts`. Stop it all afterwards (`docker rm -f`,
+  `colima stop`). Say in the PR body what was run and what was not.
 - **Deploy order for API-plus-frontend changes is api first, then web-next.** A
   frontend that asks for an endpoint the API does not have yet 404s every tile.
 - **New env vars** go in `api/internal/config`, `docker-compose.yml`, `.env.example`

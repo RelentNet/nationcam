@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ImageOff, Lock, Play, Square } from 'lucide-react'
 import type { OwnerVideo, VideoState } from '@/lib/types'
 import { isPrivateCamera } from '@/lib/types'
-import { fetchPrivateImage, privateVideoPath, watchSrc } from '@/lib/api'
+import { fetchPrivateImage, privateVideoPath } from '@/lib/api'
 import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StateBadge } from '@/components/owner/ownerUi'
@@ -218,7 +218,7 @@ export default function WallTile({
       )}
       {isLive && (
         <StreamPlayer
-          src={watchSrc(camera)}
+          src={camera.src}
           type={camera.type}
           autoplay
           muted

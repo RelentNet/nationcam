@@ -34,11 +34,11 @@ export default function AccountSection({
   onChanged,
 }: {
   account: MyAccount | null
-  /** Every camera the caller can see (GET /me/videos). */
+  /** Every camera the caller can see (GET /accounts/{id}/cameras). */
   videos: Array<OwnerVideo>
-  /** Every location the caller can see (GET /me/sublocations). */
+  /** Every location the caller can see (GET /accounts/{id}/locations). */
   locations: Array<OwnerSublocation>
-  /** The per-account camera cap, from GET /me. */
+  /** The per-account camera cap, from GET /accounts. */
   maxCameras: number | null
   currentUserId: string | null
   loading: boolean

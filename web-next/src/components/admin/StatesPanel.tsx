@@ -57,7 +57,7 @@ export default function StatesPanel({
   useAutoHide(msg, setMsg)
 
   const [confirmDelete, setConfirmDelete] = useState<{
-    slug: string
+    id: number
     name: string
   } | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -120,7 +120,7 @@ export default function StatesPanel({
     setDeleting(true)
     try {
       const token = await getToken()
-      await deleteState(confirmDelete.slug, token)
+      await deleteState(confirmDelete.id, token)
       setConfirmDelete(null)
       onSuccess()
     } catch {
@@ -247,7 +247,7 @@ export default function StatesPanel({
                   index={i}
                   onEdit={() => setEditing(s)}
                   onDelete={() =>
-                    setConfirmDelete({ slug: s.slug, name: s.name })
+                    setConfirmDelete({ id: s.state_id, name: s.name })
                   }
                 />
               ))}

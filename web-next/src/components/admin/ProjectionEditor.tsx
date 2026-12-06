@@ -18,7 +18,7 @@ import StreamPlayer from '@/components/StreamPlayer'
  * Off means the camera plays untouched. On picks the camera model's profile
  * and, optionally, tunes it for this installation; the preview plays the
  * live stream through the draft so tilt can be set by eye before saving.
- * Saved on its own (`PUT /videos/{id}/projection`), apart from the form above.
+ * Saved on its own (`PUT /cameras/{id}/projection`), apart from the form above.
  */
 
 const PROFILE_OPTIONS = Object.entries(PROFILES).map(([value, p]) => ({

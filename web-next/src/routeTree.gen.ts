@@ -23,6 +23,7 @@ import { Route as InviteRouteImport } from './routes/invite'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
+import { Route as SiteSplatRouteImport } from './routes/[_]site.$'
 import { Route as ApiSplatRouteImport } from './routes/api.$'
 import { Route as CamerasNewRouteImport } from './routes/cameras.new'
 import { Route as CamerasPopularRouteImport } from './routes/cameras.popular'
@@ -107,6 +108,11 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
 const TermsRoute = TermsRouteImport.update({
   id: '/terms',
   path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SiteSplatRoute = SiteSplatRouteImport.update({
+  id: '/_site/$',
+  path: '/_site/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSplatRoute = ApiSplatRouteImport.update({
@@ -205,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
+  '/_site/$': typeof SiteSplatRoute
   '/api/$': typeof ApiSplatRoute
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
@@ -236,6 +243,7 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
+  '/_site/$': typeof SiteSplatRoute
   '/api/$': typeof ApiSplatRoute
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
@@ -268,6 +276,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
+  '/_site/$': typeof SiteSplatRoute
   '/api/$': typeof ApiSplatRoute
   '/cameras/new': typeof CamerasNewRoute
   '/cameras/popular': typeof CamerasPopularRoute
@@ -301,6 +310,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
+    | '/_site/$'
     | '/api/$'
     | '/cameras/new'
     | '/cameras/popular'
@@ -332,6 +342,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
+    | '/_site/$'
     | '/api/$'
     | '/cameras/new'
     | '/cameras/popular'
@@ -363,6 +374,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
+    | '/_site/$'
     | '/api/$'
     | '/cameras/new'
     | '/cameras/popular'
@@ -395,6 +407,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TermsRoute: typeof TermsRoute
+  SiteSplatRoute: typeof SiteSplatRoute
   ApiSplatRoute: typeof ApiSplatRoute
   CamerasNewRoute: typeof CamerasNewRoute
   CamerasPopularRoute: typeof CamerasPopularRoute
@@ -510,6 +523,13 @@ declare module '@tanstack/react-router' {
       path: '/terms'
       fullPath: '/terms'
       preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_site/$': {
+      id: '/_site/$'
+      path: '/_site/$'
+      fullPath: '/_site/$'
+      preLoaderRoute: typeof SiteSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/$': {
@@ -635,6 +655,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TermsRoute: TermsRoute,
+  SiteSplatRoute: SiteSplatRoute,
   ApiSplatRoute: ApiSplatRoute,
   CamerasNewRoute: CamerasNewRoute,
   CamerasPopularRoute: CamerasPopularRoute,

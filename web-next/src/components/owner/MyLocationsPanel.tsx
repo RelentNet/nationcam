@@ -437,6 +437,9 @@ function EditLocationModal({
           lng: form.lng.trim() === '' ? null : Number(form.lng),
           host_name: form.hostName || undefined,
           host_url: form.hostUrl || undefined,
+          // Not on this form; sent back so saving does not clear it (the
+          // host is replaced whole).
+          host_since: location.host_since,
         },
         token,
       )

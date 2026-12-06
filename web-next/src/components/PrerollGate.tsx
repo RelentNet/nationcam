@@ -8,7 +8,7 @@ const CAP_MS = 30 * 60 * 1000
 /** Skip control unlocks after this many seconds of actual ad playback. */
 const SKIP_AFTER_S = 5
 /**
- * If the ad decision (the /ads/next call) or the ad's own startup takes longer
+ * If the ad decision (the /catalogue/ads/next call) or the ad's own startup takes longer
  * than this, give up and go straight to live. The live view always wins.
  */
 const AD_TIMEOUT_MS = 3000
@@ -28,7 +28,7 @@ export function prerollCapped(stored: string | null, now: number): boolean {
 type Phase = 'checking' | 'ad' | 'live'
 
 /**
- * Gates a live player behind an optional skippable MP4 pre-roll from `/ads/next`.
+ * Gates a live player behind an optional skippable MP4 pre-roll from `/catalogue/ads/next`.
  * `children` is the live player (plus any overlays such as a LIVE badge) and
  * renders only once the pre-roll is done, so nothing is drawn over the ad. Every
  * failure path (no ad, capped, fetch error, broken/slow ad) falls open to live —

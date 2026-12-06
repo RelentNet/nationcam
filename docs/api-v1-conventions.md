@@ -202,6 +202,16 @@ same queries, caches and visibility rule, with v1 names.
 
 ### The website credential
 
+- How the web app uses it: a server render calls
+  `${API_URL}/v1/catalogue/...` directly; a browser that is not signed in
+  calls the web server's `/_site/catalogue/...`, which forwards an explicit
+  list of Catalogue operations (the GETs, `POST
+  /catalogue/ads/{id}/impression` and `POST /catalogue/submissions`; anything
+  else is 404) with the credential and the visitor's address, and passes back
+  the status, body, `RateLimit-*`, `Retry-After` and `X-Request-Id`. The key
+  is read at runtime on the web server and is never in the browser bundle.
+  A new Catalogue operation the browser needs must be added to that list
+  (`web-next/src/lib/v1/siteRoutes.ts`).
 - One secret, `SITE_API_KEY`, set on the API and on the web server. The web
   server sends `Authorization: Bearer nc_site_<key>`. Unset, the credential
   does not exist and such a request is 401.
@@ -493,8 +503,7 @@ the screen. The screen calls only that endpoint.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- Not done yet: moving the web app itself onto v1. Every JSON call it makes
-  now has a v1 operation; `docs/api-v1-web-mapping.md` lists each web function,
-  its old route, its v1 operation and what differs. The web-server route for
-  anonymous browser calls (`/_site/*`) is part of that move. The unversioned
-  JSON routes are retired only after it.
+- Retiring the unversioned JSON routes. The web app (`web-next`) is on v1
+  (DAN-584) and makes no unversioned JSON call; the legacy `web/` SPA kept as
+  a rollback target still does, so the routes stay until that is dropped.
+  `docs/api-v1-web-mapping.md` lists each web function and its v1 operation.

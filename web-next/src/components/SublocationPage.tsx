@@ -361,7 +361,7 @@ export default function SublocationPage({
                   key={s.sublocation_id}
                   title={s.name}
                   meta={sublocationMeta(s)}
-                  poster={streamPoster(s.first_src, true)}
+                  poster={s.poster_url || undefined}
                   live={s.video_count > 0}
                   tick={tick}
                   link={{
