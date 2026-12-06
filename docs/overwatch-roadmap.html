@@ -73,10 +73,10 @@
 <div class="wrap">
   <header class="doc">
     <h1>NationCam Overwatch — Build Roadmap</h1>
-    <p class="sub">Snapshot <strong>2026-12-04</strong> — phase 1, the API foundation, is in progress: the versioned <code>/api/v1</code> is live with account tokens, cameras and locations. Next inside phase 1: members and invites. The progress bar is a rough judgement, not a measurement.</p>
+    <p class="sub">Snapshot <strong>2026-12-06</strong> — phase 1, the API foundation, is in progress and most of it is live: account tokens, cameras, locations, members and invites, the photo archive, rate limits, webhooks, an AI connector and a developers page at nationcam.com/developers. Left inside phase 1: staff operations, public catalogue reads, moving the web app onto v1 and retiring the old routes. The progress bar is a rough judgement, not a measurement.</p>
     <div class="chips">
       <span class="chip">0 / 9 phases shipped · P1 in progress</span>
-      <span class="chip">21 operations live on /api/v1</span>
+      <span class="chip">37 operations live on /api/v1</span>
       <span class="chip">Benchmark: EarthCam Control Center</span>
       <span class="chip">Rule: every feature ships with its documented API</span>
     </div>
@@ -86,12 +86,12 @@
   <div class="card viz">
     <svg viewBox="0 0 768 410" xmlns="http://www.w3.org/2000/svg" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     <title>NationCam Overwatch — Build Roadmap</title>
-    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with request ids, account tokens, cameras and locations live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
+    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with account tokens, cameras, locations, members, the archive, rate limits, webhooks, an AI connector and a developers page live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
     <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security</text>
-    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~8%</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~13%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
-    <rect x="24" y="84" width="57.6" height="6" rx="3" fill="#2f9e6b"/>
+    <rect x="24" y="84" width="93.6" height="6" rx="3" fill="#2f9e6b"/>
     <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
     <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
     <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
@@ -182,13 +182,19 @@
         <tr><td class="code">↳ DW.2</td><td>Colour and exposure matching between sensors</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">PLAN</td><td>Overwatch plan <em>(EarthCam teardown · 32 feature decisions · filed as DAN-575 to DAN-608 · shared at command.nationcam.com/roadmap)</em></td><td><span class="badge b-done">Filed in Linear</span></td></tr>
         <tr><td class="code">SEC</td><td>Admin-only stream and user-directory endpoints <em>(found by the API audit)</em></td><td><span class="badge b-done">Shipped and deployed</span></td></tr>
-        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">In progress — 6 of about 13 steps live</span></td></tr>
+        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">In progress — 12 of about 16 steps live</span></td></tr>
         <tr><td class="code">↳ P1.1</td><td>Request ids on every response; no internal error text in failures</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.2</td><td><code>/api/v1</code> skeleton: generated spec, one error shape, credential check</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.3</td><td>Per-account API tokens with scopes; API access as a paid switch</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.4</td><td>Settings: tokens panel for account admins, API-access switch for staff</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.5</td><td>Cameras: list, read, live status, add, edit, pause, resume, delete</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
-        <tr><td class="code">↳ P1.6</td><td>Locations: list, read, add, edit, delete; states list</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.6</td><td>Locations: list, read, add, edit, delete; states list</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.7</td><td>Accounts list, members and invites</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.8</td><td>Archive: days with photos, a day's photos, one photo, the latest still</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.9</td><td>Rate limits per credential, with the standard headers</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.10</td><td>Webhooks: signed deliveries with retries, a test send and a delivery log</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.11</td><td>AI connector at <code>/api/v1/mcp</code>: every operation as a tool, limited to the token's scopes</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.12</td><td>Developers page at nationcam.com/developers, drawn from the API's own spec</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -205,11 +211,11 @@
         <tr><td class="code">REQ</td><td>On-request solutions <em>(DAN-572 gigapixel · DAN-573 BIM/4D, 360° tours, drone)</em></td><td><span class="badge b-addon">Build when a customer asks</span></td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: members and invites, archive, review and visibility, rate limits, moving the web app onto v1, the developers page, webhooks, the AI (MCP) endpoint, and retiring the old unversioned routes.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: staff operations (review, visibility, dewarp settings, creating and assigning accounts), public catalogue reads, moving the web app onto v1, and retiring the old unversioned routes.</p>
   </div>
 
   <div class="card">
-    <h2>Build log — to 2026-12-04</h2>
+    <h2>Build log — to 2026-12-06</h2>
     <table>
       <thead><tr><th>PR</th><th>Step</th><th>What shipped</th></tr></thead>
       <tbody>
@@ -231,16 +237,22 @@
         <tr><td class="code">#125</td><td>P1.5</td><td>Cameras: list, read one, whether they are live; cursor paging</td></tr>
         <tr><td class="code">#126</td><td>P1.5</td><td>Cameras: add, edit, pause, resume, delete</td></tr>
         <tr><td class="code">#127</td><td>P1.6</td><td>Locations: list, read, add, edit, delete; the states list</td></tr>
+        <tr><td class="code">#129</td><td>P1.7</td><td>Accounts list, members and invites</td></tr>
+        <tr><td class="code">#130</td><td>P1.8</td><td>Archived photos and the latest still</td></tr>
+        <tr><td class="code">#131</td><td>P1.9</td><td>Rate limits per credential: 120 requests a minute for a token, 600 for a signed-in session</td></tr>
+        <tr><td class="code">#132</td><td>P1.10</td><td>Webhooks: up to 10 per account, 11 events, signed deliveries retried five times over about nine hours</td></tr>
+        <tr><td class="code">#133</td><td>P1.11</td><td>AI connector at <code>/api/v1/mcp</code>, tools generated from the spec</td></tr>
+        <tr><td class="code">#134</td><td>P1.12</td><td>Developers page generated from the spec; linked from the site footer</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything up to #126 is deployed. #127 is merged and takes effect after the next API redeploy. The camera write operations have been tested against a stand-in streaming server, not yet against the real one.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything up to #134 is deployed (checked 2026-12-06: 37 operations in the live spec, the developers page and the connector answer). Not yet tried for real: a webhook delivered to a customer's receiver, the connector used from an AI client, and the camera write operations against the real streaming server, which so far ran against a stand-in.</p>
   </div>
 
   <div class="card">
     <h2>Parked (filed, not scheduled)</h2>
     <p style="margin:0 0 6px;"><strong style="color:var(--addon)">SSO</strong> — waits for the move from Logto to Authentik (now scheduled after P1). Stored user ids are Logto ids, so that move also needs an id mapping.</p>
     <p style="margin:0 0 6px;"><strong style="color:var(--addon)">ING · Direct ingest</strong> — cameras straight to NationCam, replacing Restreamer. command.nationcam.com stays the admin-only control tool.</p>
-    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">INT · Procore and Autodesk</strong> — easier once the P1 API and webhooks exist.</p>
+    <p style="margin:0 0 6px;"><strong style="color:var(--addon)">INT · Procore and Autodesk</strong> — easier now that the P1 API and webhooks exist.</p>
     <p style="margin:0 0 6px;"><strong style="color:var(--addon)">AI · Safety detection and analytics</strong> — wanted in full, deliberately much later.</p>
     <p style="margin:0 0 6px;"><strong style="color:var(--addon)">REQ · On request</strong> — gigapixel, BIM/4D, 360° tours and drone: built when a customer asks.</p>
   </div>
@@ -254,9 +266,10 @@
   <div class="card">
     <h2>Open follow-ups</h2>
     <ul>
-      <li>Redeploy the API so the location operations (#127) take effect.</li>
-      <li>Next inside P1: members and invites, then archive, review and visibility, rate limits, the web app on v1, the developers page, webhooks and the AI endpoint.</li>
-      <li>Owner to decide: which plans include API access; the rate-limit numbers; which events webhooks carry first; how a token holder watches a private camera outside a browser.</li>
+      <li>Next inside P1: staff operations, public catalogue reads, the web app on v1, then retiring the old routes.</li>
+      <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
+      <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
+      <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
       <li>The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.</li>
       <li>First camera added by token after deploy is the first run of the write operations against the real streaming server.</li>
       <li>#113 (dewarp profiles as data) conflicts with main and needs the newer calibration and colour-matching settings.</li>
@@ -274,13 +287,13 @@
     "title": "NationCam Overwatch — Build Roadmap",
     "svgTitle": "NationCam Overwatch — Build Roadmap",
     "svgSubtitle": "API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security",
-    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with request ids, account tokens, cameras and locations live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
-    "snapshot": "2026-12-04",
-    "progress": 8,
-    "subtitle": "Snapshot <strong>2026-12-04<\/strong> — phase 1, the API foundation, is in progress: the versioned <code>/api/v1<\/code> is live with account tokens, cameras and locations. Next inside phase 1: members and invites. The progress bar is a rough judgement, not a measurement.",
+    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with account tokens, cameras, locations, members, the archive, rate limits, webhooks, an AI connector and a developers page live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
+    "snapshot": "2026-12-06",
+    "progress": 13,
+    "subtitle": "Snapshot <strong>2026-12-06<\/strong> — phase 1, the API foundation, is in progress and most of it is live: account tokens, cameras, locations, members and invites, the photo archive, rate limits, webhooks, an AI connector and a developers page at nationcam.com/developers. Left inside phase 1: staff operations, public catalogue reads, moving the web app onto v1 and retiring the old routes. The progress bar is a rough judgement, not a measurement.",
     "chips": [
       "0 / 9 phases shipped · P1 in progress",
-      "21 operations live on /api/v1",
+      "37 operations live on /api/v1",
       "Benchmark: EarthCam Control Center",
       "Rule: every feature ships with its documented API"
     ],
@@ -325,7 +338,7 @@
       "label": "<strong>API foundation<\/strong> <em>(DAN-575 · versioned <code>/api/v1<\/code>, generated spec, per-account tokens and scopes, developers page)<\/em>",
       "short": "API",
       "status": "next",
-      "statusLabel": "In progress — 6 of about 13 steps live",
+      "statusLabel": "In progress — 12 of about 16 steps live",
       "revisions": [
         {
           "code": "P1.1",
@@ -349,8 +362,31 @@
         },
         {
           "code": "P1.6",
-          "label": "Locations: list, read, add, edit, delete; states list",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "label": "Locations: list, read, add, edit, delete; states list"
+        },
+        {
+          "code": "P1.7",
+          "label": "Accounts list, members and invites"
+        },
+        {
+          "code": "P1.8",
+          "label": "Archive: days with photos, a day's photos, one photo, the latest still"
+        },
+        {
+          "code": "P1.9",
+          "label": "Rate limits per credential, with the standard headers"
+        },
+        {
+          "code": "P1.10",
+          "label": "Webhooks: signed deliveries with retries, a test send and a delivery log"
+        },
+        {
+          "code": "P1.11",
+          "label": "AI connector at <code>/api/v1/mcp<\/code>: every operation as a tool, limited to the token's scopes"
+        },
+        {
+          "code": "P1.12",
+          "label": "Developers page at nationcam.com/developers, drawn from the API's own spec"
         }
       ]
     },
@@ -460,9 +496,9 @@
     }
   ],
   "buildPackagesTitle": "Phases",
-  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: members and invites, archive, review and visibility, rate limits, moving the web app onto v1, the developers page, webhooks, the AI (MCP) endpoint, and retiring the old unversioned routes.",
+  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: staff operations (review, visibility, dewarp settings, creating and assigning accounts), public catalogue reads, moving the web app onto v1, and retiring the old unversioned routes.",
   "buildLog": {
-    "title": "Build log — to 2026-12-04",
+    "title": "Build log — to 2026-12-06",
     "rows": [
       {
         "pr": "#111",
@@ -553,9 +589,39 @@
         "pr": "#127",
         "step": "P1.6",
         "what": "Locations: list, read, add, edit, delete; the states list"
+      },
+      {
+        "pr": "#129",
+        "step": "P1.7",
+        "what": "Accounts list, members and invites"
+      },
+      {
+        "pr": "#130",
+        "step": "P1.8",
+        "what": "Archived photos and the latest still"
+      },
+      {
+        "pr": "#131",
+        "step": "P1.9",
+        "what": "Rate limits per credential: 120 requests a minute for a token, 600 for a signed-in session"
+      },
+      {
+        "pr": "#132",
+        "step": "P1.10",
+        "what": "Webhooks: up to 10 per account, 11 events, signed deliveries retried five times over about nine hours"
+      },
+      {
+        "pr": "#133",
+        "step": "P1.11",
+        "what": "AI connector at <code>/api/v1/mcp<\/code>, tools generated from the spec"
+      },
+      {
+        "pr": "#134",
+        "step": "P1.12",
+        "what": "Developers page generated from the spec; linked from the site footer"
       }
     ],
-    "note": "Everything up to #126 is deployed. #127 is merged and takes effect after the next API redeploy. The camera write operations have been tested against a stand-in streaming server, not yet against the real one."
+    "note": "Everything up to #134 is deployed (checked 2026-12-06: 37 operations in the live spec, the developers page and the connector answer). Not yet tried for real: a webhook delivered to a customer's receiver, the connector used from an AI client, and the camera write operations against the real streaming server, which so far ran against a stand-in."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
@@ -567,7 +633,7 @@
         "html": "<strong style=\"color:var(--addon)\">ING · Direct ingest<\/strong> — cameras straight to NationCam, replacing Restreamer. command.nationcam.com stays the admin-only control tool."
       },
       {
-        "html": "<strong style=\"color:var(--addon)\">INT · Procore and Autodesk<\/strong> — easier once the P1 API and webhooks exist."
+        "html": "<strong style=\"color:var(--addon)\">INT · Procore and Autodesk<\/strong> — easier now that the P1 API and webhooks exist."
       },
       {
         "html": "<strong style=\"color:var(--addon)\">AI · Safety detection and analytics<\/strong> — wanted in full, deliberately much later."
@@ -616,9 +682,10 @@
   "followUps": {
     "title": "Open follow-ups",
     "items": [
-      "Redeploy the API so the location operations (#127) take effect.",
-      "Next inside P1: members and invites, then archive, review and visibility, rate limits, the web app on v1, the developers page, webhooks and the AI endpoint.",
-      "Owner to decide: which plans include API access; the rate-limit numbers; which events webhooks carry first; how a token holder watches a private camera outside a browser.",
+      "Next inside P1: staff operations, public catalogue reads, the web app on v1, then retiring the old routes.",
+      "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
+      "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
+      "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
       "The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.",
       "First camera added by token after deploy is the first run of the write operations against the real streaming server.",
       "#113 (dewarp profiles as data) conflicts with main and needs the newer calibration and colour-matching settings.",
