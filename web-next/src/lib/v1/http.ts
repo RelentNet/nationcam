@@ -32,18 +32,22 @@ export class ApiV1Error extends Error {
   status: number
   code: string
   requestId: string | null
+  /** Seconds to wait, from `Retry-After` (a 429 carries one); else null. */
+  retryAfter: number | null
 
   constructor(
     status: number,
     code: string,
     message: string,
     requestId: string | null,
+    retryAfter: number | null = null,
   ) {
     super(message)
     this.name = 'ApiV1Error'
     this.status = status
     this.code = code
     this.requestId = requestId
+    this.retryAfter = retryAfter
   }
 }
 
@@ -88,7 +92,9 @@ export async function v1Error(res: Response): Promise<ApiV1Error> {
   if (res.status >= 500 && requestId) {
     message = `${message} (reference ${requestId})`
   }
-  return new ApiV1Error(res.status, code, message, requestId)
+  const wait = Number(res.headers.get('Retry-After'))
+  const retryAfter = Number.isFinite(wait) && wait > 0 ? wait : null
+  return new ApiV1Error(res.status, code, message, requestId, retryAfter)
 }
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'

@@ -247,7 +247,9 @@ same queries, caches and visibility rule, with v1 names.
   `X-Site-Visitor` (an opaque string up to 64 characters; today the visitor's
   address) and each value has its own allowance, 1800 requests a minute
   unless `SITE_RATE_LIMIT` on the API says otherwise. Requests without the
-  header share one allowance. The header is read only with this credential;
+  header share one allowance of **ten times** that (18000 a minute by
+  default): they are every such render at once, so a proxy that passes no
+  address header cannot throttle the whole site at one visitor's number. The header is read only with this credential;
   with a token or a sign-in it is ignored.
 - **Why 1800.** One server-rendered page makes 6 to 15 catalogue calls and a
   search crawler reads about 30 pages a minute from one address. The first
@@ -262,6 +264,16 @@ same queries, caches and visibility rule, with v1 names.
   put in front of that proxy, this must read the CDN's client-address header
   instead, or everyone behind one CDN edge shares an allowance.
 - It never reaches a browser.
+- **When a catalogue call fails, the page says so.** A page's primary data
+  (the camera, the location, the list the page shows) is read through
+  `pageData` (`web-next/src/lib/v1/pageData.ts`): a 404 from the API is the
+  not-found page; a 429 makes the page answer 429 with the API's
+  `Retry-After`; a 5xx, a refused credential or an unreachable API makes it
+  answer 503. Never a 404 for a page that exists, never an empty 200. The
+  status is set in `web-next/src/server.ts`; the sitemap answers the same
+  way. Optional data on a page (weather, conditions, lightning, alerts, ads,
+  related notes and events, the popular row, the camera page's stills strip)
+  is simply left out when it cannot be read.
 
 ## Staff
 
@@ -537,7 +549,8 @@ A token's scopes can never exceed what its creator could do.
   `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
 - If Redis cannot be reached the request is let through and a warning is logged.
 - The website credential is counted per visitor, not per credential (see
-  Catalogue). Public form submissions also share the unversioned route's
+  Catalogue); its requests that name no visitor share one allowance of ten
+  times the per-visitor number. Public form submissions also share the unversioned route's
   limit of 30 a minute across the whole site.
 
 ## The older unversioned routes

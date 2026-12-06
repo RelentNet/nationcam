@@ -2,6 +2,7 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { CalendarDays, ExternalLink } from 'lucide-react'
 import type { EventItem } from '@/lib/types'
 import { fetchUpcomingEvents } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
 import SectionHead from '@/components/ui/SectionHead'
@@ -74,7 +75,7 @@ function groupByMonth(
 
 export const Route = createFileRoute('/events')({
   loader: async () => {
-    const events = await fetchUpcomingEvents()
+    const events = await pageData(fetchUpcomingEvents())
     return { groups: groupByMonth(events) }
   },
   head: () =>

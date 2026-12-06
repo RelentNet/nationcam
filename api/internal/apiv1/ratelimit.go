@@ -28,6 +28,13 @@ const (
 	// pages a minute from one address: room for a search crawler, which reads
 	// around 30. SITE_RATE_LIMIT changes it.
 	DefaultSiteRate = 1800
+
+	// sharedSiteFactor is how many visitors' worth of requests the website
+	// may make a minute when it names no visitor. Those requests all land in
+	// one bucket (a proxy that sends no address header puts every render
+	// there), so at one visitor's allowance a single busy minute would
+	// throttle the whole site.
+	sharedSiteFactor = 10
 )
 
 // RateLimits configures the per-credential limits. A zero rate uses the
@@ -51,6 +58,9 @@ func (r RateLimits) limitFor(p *Principal) (key string, limit int) {
 		limit = r.SitePerMinute
 		if limit == 0 {
 			limit = DefaultSiteRate
+		}
+		if p.Visitor == sharedVisitor {
+			limit *= sharedSiteFactor
 		}
 		return "v1:rate:s:" + p.Visitor, limit
 	}

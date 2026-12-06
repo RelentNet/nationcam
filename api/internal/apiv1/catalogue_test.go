@@ -515,15 +515,20 @@ func TestSiteRateLimitIsPerVisitor(t *testing.T) {
 	if s, hd := get(site(long + "b")); s != 200 || hd.Get("RateLimit-Remaining") != "1" {
 		t.Errorf("a different long visitor value shared a bucket: %d remaining=%s", s, hd.Get("RateLimit-Remaining"))
 	}
-	// Requests that name no visitor share one.
-	if s, _ := get(site()); s != 200 {
-		t.Errorf("no visitor, first: %d", s)
+	// Requests that name no visitor share one bucket, ten visitors wide.
+	if s, hd := get(site()); s != 200 || hd.Get("RateLimit-Limit") != "20" {
+		t.Errorf("no visitor, first: %d limit=%s", s, hd.Get("RateLimit-Limit"))
 	}
-	if s, hd := get(site("  ")); s != 200 || hd.Get("RateLimit-Remaining") != "0" {
+	if s, hd := get(site("  ")); s != 200 || hd.Get("RateLimit-Remaining") != "18" {
 		t.Errorf("no visitor, second: %d remaining=%s", s, hd.Get("RateLimit-Remaining"))
 	}
+	for i := 3; i <= 20; i++ {
+		if s, _ := get(site()); s != 200 {
+			t.Errorf("no visitor, request %d: %d", i, s)
+		}
+	}
 	if s, _ := get(site()); s != 429 {
-		t.Errorf("no visitor, third: %d, want 429", s)
+		t.Errorf("no visitor, request 21: %d, want 429", s)
 	}
 	// A rejected site key is not counted, whatever visitor it names.
 	before := len(counter.n)

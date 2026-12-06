@@ -1,4 +1,4 @@
-import { createFileRoute, notFound } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequestHeader } from '@tanstack/react-start/server'
 import { useEffect, useState } from 'react'
@@ -9,6 +9,7 @@ import {
   fetchSublocationBySlug,
   fetchWeather,
 } from '@/lib/api'
+import { pageData, pageDataOrNull } from '@/lib/v1/pageData'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { LightningCard } from '@/components/NowPanel'
 import LiveBadge from '@/components/LiveBadge'
@@ -110,19 +111,18 @@ export const Route = createFileRoute(
     return out
   },
   loader: async ({ params }) => {
-    const detail = await fetchCamera(
-      params.slug,
-      params.sublocationSlug,
-      params.cameraSlug,
-    ).catch(() => null)
-    if (!detail) throw notFound()
+    const detail = await pageData(
+      fetchCamera(params.slug, params.sublocationSlug, params.cameraSlug),
+    )
 
     // Who is framing us? SSR reads the request; a client-side navigation
     // reads the document. Only the licensed host (or nationcam.com) may show
     // the camera when the sublocation has a host_url.
-    const sublocation = await fetchSublocationBySlug(
-      params.sublocationSlug,
-    ).catch(() => null)
+    // A failed read must not look like "no host_url" (which licenses the
+    // embed anywhere), so only a real 404 is null here.
+    const sublocation = await pageDataOrNull(
+      fetchSublocationBySlug(params.sublocationSlug),
+    )
     const ctx: FrameContext =
       typeof document === 'undefined'
         ? await getFrameContext()

@@ -2,6 +2,7 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react'
 import type { Post } from '@/lib/types'
 import { fetchPosts } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
 import SectionHead from '@/components/ui/SectionHead'
@@ -81,10 +82,9 @@ export const Route = createFileRoute('/notes/')({
   loaderDeps: ({ search }) => ({ page: search.page ?? 1 }),
   loader: async ({ deps }) => {
     const offset = (deps.page - 1) * NOTES_PER_PAGE
-    const { data, has_more } = await fetchPosts({
-      limit: NOTES_PER_PAGE,
-      offset,
-    })
+    const { data, has_more } = await pageData(
+      fetchPosts({ limit: NOTES_PER_PAGE, offset }),
+    )
     return { posts: data, hasMore: has_more, page: deps.page }
   },
   head: () =>

@@ -871,7 +871,8 @@ lists every function in `lib/api.ts` with its v1 operation.
   the address the proxy in front of `web-next` saw: the page request's
   `X-Real-IP`, else the last hop of its `X-Forwarded-For`, never the first,
   which a client can forge (`visitorFromHeaders`; the API limits per visitor,
-  and with no forwarded address the call lands in the shared allowance).
+  and with no forwarded address the call lands in the shared allowance,
+  which is ten times one visitor's).
   The same loader running in the browser (a client-side navigation), and the
   browser-only calls (weather/lightning/alerts re-polls, ads, the audio
   picker, the public forms, the ad impression), go to **`/_site/...`**
@@ -883,6 +884,17 @@ lists every function in `lib/api.ts` with its v1 operation.
   `Authorization`) and returns the API's status, body, `RateLimit-*`,
   `Retry-After` and `X-Request-Id`. Adding a public call means adding its
   path to `siteRoutes.ts` (and its test).
+- **A failed catalogue read is not a 404 and not an empty page.** Every route
+  loader reads its primary data through `pageData(...)` /
+  `pageDataOrNull(...)` (`lib/v1/pageData.ts`): an API 404 (also 400/422)
+  throws `notFound()`; a 429 throws `PageDataError(429)` with the API's
+  `Retry-After`; anything else throws `PageDataError(503)`. `src/server.ts`
+  (the server entry) gives the server-rendered error page that status and
+  header, `Cache-Control: no-store`; the router alone would say 500.
+  `sitemap.xml` answers the same way. Optional data (weather, conditions,
+  lightning, alerts, ads, related notes/events, the home page's popular row,
+  the camera page's stills strip) keeps resolving to null/`[]`. Do not write
+  `.catch(() => null)` + `notFound()` or `.catch(() => [])` on primary data.
 - **The key never reaches the browser.** `siteServer.ts` is only reached
   behind `import.meta.env.SSR`, so the client build drops it. Check after a
   build: `grep -rE "SITE_API_KEY|nc_site_" web-next/.output/public` finds
@@ -1555,7 +1567,8 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   in `handler/v1catalogue.go`, which runs the unversioned handler in-process,
   so both surfaces answer from one piece of logic. `SITE_API_KEY` makes
   `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
-  only (`mayCall`), limited per `X-Site-Visitor` value (1800/min, `SITE_RATE_LIMIT`),
+  only (`mayCall`), limited per `X-Site-Visitor` value (1800/min, `SITE_RATE_LIMIT`; requests
+  with no value share ten times that),
   never an account. web-next reads every public page with it (see "How the web
   app calls the API").
 - **Content admin lives in v1 too (DAN-584).** `apiv1/content.go` and

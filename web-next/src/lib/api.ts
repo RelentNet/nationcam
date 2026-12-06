@@ -850,12 +850,11 @@ export async function deletePost(
 /* ──── Events ──── */
 
 /** Every upcoming event sitewide, soonest first (limit 50) — backs /events.
- *  Failures resolve to `[]` so the page renders an empty state instead of
- *  breaking. */
+ *  It is that page's primary data, so a failure throws (`pageData` in the
+ *  loader turns it into the right status) instead of reading as "no events". */
 export async function fetchUpcomingEvents(): Promise<Array<EventItem>> {
-  return catalogue<V1List<V1Event>>('/catalogue/events')
-    .then((r) => (r.data ?? []).map(toEvent))
-    .catch(() => [])
+  const res = await catalogue<V1List<V1Event>>('/catalogue/events')
+  return (res.data ?? []).map(toEvent)
 }
 
 /**
@@ -985,10 +984,28 @@ export async function deleteAudioStation(
 /* ──── Snapshot archive ──── */
 
 /**
- * One local day's archived stills for a camera — today's by default. Failures
- * (camera with no archive) resolve to an empty list rather than throwing, so
- * callers can render nothing instead of erroring. Each frame's `url` is the
- * public `/api/snapshots/...` address.
+ * One local day's archived stills for a camera — today's by default. Throws
+ * on failure: for the archive page, where the stills are what the page is.
+ * Each frame's `url` is the public `/api/snapshots/...` address.
+ */
+export async function loadFrames(
+  stateSlug: string,
+  sublocationSlug: string,
+  cameraSlug: string,
+  day?: string,
+): Promise<FramesResponse> {
+  const q = day ? `?day=${encodeURIComponent(day)}` : ''
+  return toFrames(
+    await catalogue<V1FrameList>(
+      `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames${q}`,
+    ),
+  )
+}
+
+/**
+ * `loadFrames` for callers that show stills beside something else (the
+ * camera page's strip, a day change in the browser): a failure resolves to
+ * an empty list, so they render nothing instead of erroring.
  */
 export async function fetchFrames(
   stateSlug: string,
@@ -996,25 +1013,23 @@ export async function fetchFrames(
   cameraSlug: string,
   day?: string,
 ): Promise<FramesResponse> {
-  const q = day ? `?day=${encodeURIComponent(day)}` : ''
-  return catalogue<V1FrameList>(
-    `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames${q}`,
-  )
-    .then(toFrames)
-    .catch(() => ({ day: day ?? '', frames: [] }))
+  return loadFrames(stateSlug, sublocationSlug, cameraSlug, day).catch(() => ({
+    day: day ?? '',
+    frames: [],
+  }))
 }
 
-/** Local days with at least one archived still, newest first. */
-export async function fetchFrameDays(
+/** Local days with at least one archived still, newest first. Throws on
+ *  failure (the archive page's primary data). */
+export async function loadFrameDays(
   stateSlug: string,
   sublocationSlug: string,
   cameraSlug: string,
 ): Promise<Array<string>> {
-  return catalogue<V1FrameDayList>(
+  const res = await catalogue<V1FrameDayList>(
     `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames/days`,
   )
-    .then((r) => r.data ?? [])
-    .catch(() => [])
+  return res.data ?? []
 }
 
 /* ──── Private cameras (DAN-205/DAN-383) ──── */

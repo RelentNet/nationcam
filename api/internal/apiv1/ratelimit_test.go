@@ -105,3 +105,22 @@ func TestSiteRateDefaultAndOverride(t *testing.T) {
 		t.Errorf("configured site limit = %d, want 4000", limit)
 	}
 }
+
+// Website requests that name no visitor are every such render at once, so
+// their one bucket gets ten visitors' worth: a proxy that passes no address
+// header must not throttle the whole site at one visitor's number.
+func TestSiteSharedBucketGetsTenTimesTheVisitorAllowance(t *testing.T) {
+	shared := &Principal{Kind: kindSite, Visitor: siteVisitor("  ")}
+	named := &Principal{Kind: kindSite, Visitor: siteVisitor("203.0.113.7")}
+
+	key, limit := (RateLimits{}).limitFor(shared)
+	if key != "v1:rate:s:"+sharedVisitor || limit != 10*DefaultSiteRate {
+		t.Errorf("shared bucket = %q limit %d, want the shared key and %d", key, limit, 10*DefaultSiteRate)
+	}
+	if _, limit := (RateLimits{}).limitFor(named); limit != DefaultSiteRate {
+		t.Errorf("a named visitor's limit = %d, want %d", limit, DefaultSiteRate)
+	}
+	if _, limit := (RateLimits{SitePerMinute: 50}).limitFor(shared); limit != 500 {
+		t.Errorf("configured shared limit = %d, want 500", limit)
+	}
+}

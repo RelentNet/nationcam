@@ -7,6 +7,7 @@ import {
   fetchLightning,
   fetchSublocationBySlug,
 } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo } from '@/lib/seo'
 import { AlertsBanner, LightningCard } from '@/components/NowPanel'
 import { buttonClasses } from '@/components/Button'
@@ -19,10 +20,9 @@ export const Route = createFileRoute(
   '/locations/$slug/$sublocationSlug/conditions',
 )({
   loader: async ({ params }) => {
-    const sublocation = await fetchSublocationBySlug(
-      params.sublocationSlug,
-    ).catch(() => null)
-    if (!sublocation) throw notFound()
+    const sublocation = await pageData(
+      fetchSublocationBySlug(params.sublocationSlug),
+    )
     // Same coordinate gate as the API: no lat/lng, no page.
     if (sublocation.lat == null || sublocation.lng == null) throw notFound()
 
