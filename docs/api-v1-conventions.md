@@ -492,6 +492,56 @@ A token's scopes can never exceed what its creator could do.
   Catalogue). Public form submissions also share the unversioned route's
   limit of 30 a minute across the whole site.
 
+## The older unversioned routes
+
+Everything under `/api` that is not `/api/v1`. Two kinds:
+
+- **Media stays for good**, at the addresses third parties have stored:
+  `/hls/...`, `/videos/{id}/stream-token`, `stream.m3u8`, `snapshot.jpg`,
+  `/snapshots/...`, a member's images under `/private/videos/{id}/...`
+  (`snapshot.jpg` and one frame), `/uploads`, the ad click redirect
+  (`/ads/{id}/click`), `/stream-proxy` and `/health`.
+- **The JSON routes are deprecated.** Each has a v1 operation
+  (`docs/api-v1-web-mapping.md`) and the web app no longer calls any of them.
+  They still answer exactly what they always did. The two JSON frame lists
+  under `/private/videos/{id}/frames` count as JSON, not media.
+
+What a deprecated route does now (`api/internal/handler/legacy.go`):
+
+- The response carries `Deprecation: true` and
+  `Link: </api/v1/openapi.json>; rel="successor-version"`.
+- The API logs one INFO line, `deprecated route called`, with `method`,
+  `route` (the pattern, such as `/videos/{id}/approve`, never the ids),
+  `request_id`, `user_agent`, and two yes/no fields: `api_key` (an `X-API-Key`
+  was sent) and `bearer` (a sign-in token was sent). The values of keys and
+  tokens are never logged.
+- A request that matches no route, a media route and anything under `/v1` get
+  neither the headers nor the log line.
+
+`LEGACY_ROUTES` on the API is the switch. `on` (the default) is the above.
+`off` makes every deprecated route answer 410 with
+`{ "error": "gone", "detail": "…", "successor": "/api/v1/openapi.json" }`
+instead of running; the log line is still written, with `served: false`. Media
+and `/api/v1` work either way.
+
+How the owner retires them:
+
+1. Deploy this version with `LEGACY_ROUTES` unset. Nothing changes for callers.
+2. Watch the API log for `deprecated route called` over a period that covers
+   every tool's schedule (a few weeks). The lines show who is left: the
+   `route` and `user_agent`, and `api_key: true` marks outside tools such as
+   the stream provisioning scripts that call `/streams` with `X-API-Key`.
+   The legacy `web/` SPA, if it is ever switched back in, shows up here too.
+3. Move each caller that shows up. `/streams` with a key has no v1
+   replacement yet (v1's stream operations take a staff sign-in only), so
+   that needs deciding before the switch.
+4. When the log is quiet, set `LEGACY_ROUTES=off` and redeploy the API. A
+   missed caller now gets a 410 that says where to go, and still shows in the
+   log. Setting it back to `on` undoes this at once.
+5. Only later, delete the handlers and routes from the code. The legacy
+   `web/` rollback target stops working at step 4, so drop it first or accept
+   that.
+
 ## Working rule for new features
 
 Endpoint first, then its documentation (which is the registration itself), then

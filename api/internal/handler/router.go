@@ -31,7 +31,9 @@ var v1StillClient = NewSnapshotClient()
 // mounts and answers 503.
 // siteAPIKey is the website's own /api/v1 credential (SITE_API_KEY, without
 // its nc_site_ prefix); empty means that credential does not exist.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string) *chi.Mux {
+// legacyRoutes false (LEGACY_ROUTES=off) makes every deprecated unversioned
+// JSON route answer 410; media and /v1 are not affected (legacy.go).
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, legacyRoutes bool) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -41,13 +43,16 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r.Use(mw.Logger)
 	r.Use(mw.CORS(corsOrigins))
 	r.Use(auth.Authenticate)
+	// Marks the unversioned JSON routes deprecated (and, switched off, answers
+	// 410 for them). Last, so everything above behaves as it always has.
+	r.Use(deprecatedRoutes(legacyRoutes))
 
 	// Health.
 	r.Get("/health", Health(pool, c))
 
 	// The versioned, documented API (DAN-584). Everything below this block is
-	// the unversioned surface the web app still uses; new operations go in
-	// apiv1, not here.
+	// the unversioned surface: media, which stays, and the JSON routes, which
+	// are deprecated (legacy.go). New operations go in apiv1, not here.
 	// The public form's limiter is made here because /v1's catalogue shares
 	// it with POST /submissions below: one budget, whichever route is used.
 	// ponytail: NewRateLimiter is a global (not per-IP) window, matching the

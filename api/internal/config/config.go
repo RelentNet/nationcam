@@ -56,6 +56,11 @@ type Config struct {
 	// public catalogue. Held without the prefix. Empty means the credential
 	// does not exist.
 	SiteAPIKey string
+
+	// LegacyRoutes keeps the deprecated unversioned JSON routes answering
+	// (LEGACY_ROUTES, default on). Off makes them answer 410; media and
+	// /api/v1 are not affected.
+	LegacyRoutes bool
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -103,6 +108,8 @@ func Load() (*Config, error) {
 		// Either form is taken: the bare key, or the key as the web server
 		// sends it.
 		SiteAPIKey: strings.TrimPrefix(strings.TrimSpace(os.Getenv("SITE_API_KEY")), "nc_site_"),
+
+		LegacyRoutes: envBool("LEGACY_ROUTES", true),
 	}, nil
 }
 

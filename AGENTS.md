@@ -123,6 +123,10 @@ HLS_SIGNING_KEY=<32+ random chars — HMAC key for /api/hls tokens and signed UR
 SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /api/v1/catalogue>
                                 # unset on api: the credential does not exist (401)
                                 # unset on web-next: every page answers 500 in production
+
+# Optional — the deprecated unversioned JSON routes (DAN-584), api only
+LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, one log line a call
+                                # off: they answer 410; media and /api/v1 are not affected
 ```
 
 **First deploy steps:**

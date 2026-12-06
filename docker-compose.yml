@@ -75,6 +75,10 @@ services:
       # web_next sends it as "Bearer nc_site_<key>" and may then read the
       # public catalogue. Unset: that credential does not exist.
       SITE_API_KEY: ${SITE_API_KEY:-}
+      # The deprecated unversioned JSON routes (DAN-584). on: they answer as
+      # before, marked deprecated, one "deprecated route called" log line a
+      # call. off: they answer 410. Media and /api/v1 are not affected.
+      LEGACY_ROUTES: ${LEGACY_ROUTES:-on}
     volumes:
       - uploads:/app/data/uploads
       - snapshots:/app/data/snapshots
