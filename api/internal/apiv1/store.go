@@ -103,6 +103,27 @@ type Store interface {
 	ListUpcomingEventsByVideo(ctx context.Context, arg db.ListUpcomingEventsByVideoParams) ([]db.ListUpcomingEventsByVideoRow, error)
 	RecordAdEvent(ctx context.Context, arg db.RecordAdEventParams) error
 	CreateSubmission(ctx context.Context, arg db.CreateSubmissionParams) error
+
+	// Content admin: the unversioned admin routes' own queries.
+	ListAds(ctx context.Context) ([]db.ListAdsRow, error)
+	CreateAd(ctx context.Context, arg db.CreateAdParams) (db.Ad, error)
+	UpdateAd(ctx context.Context, arg db.UpdateAdParams) (db.Ad, error)
+	DeleteAd(ctx context.Context, adID int32) error
+	ListAllPosts(ctx context.Context) ([]db.ListAllPostsRow, error)
+	CreatePost(ctx context.Context, arg db.CreatePostParams) (db.Post, error)
+	UpdatePost(ctx context.Context, arg db.UpdatePostParams) (db.Post, error)
+	DeletePost(ctx context.Context, postID int32) error
+	ListAllEvents(ctx context.Context) ([]db.ListAllEventsRow, error)
+	CreateEvent(ctx context.Context, arg db.CreateEventParams) (db.Event, error)
+	UpdateEvent(ctx context.Context, arg db.UpdateEventParams) (db.Event, error)
+	DeleteEvent(ctx context.Context, eventID int32) error
+	ListAudioStations(ctx context.Context) ([]db.ListAudioStationsRow, error)
+	CreateAudioStation(ctx context.Context, arg db.CreateAudioStationParams) (db.AudioStation, error)
+	UpdateAudioStation(ctx context.Context, arg db.UpdateAudioStationParams) (db.AudioStation, error)
+	DeleteAudioStation(ctx context.Context, audioStationID int32) error
+	ListSubmissions(ctx context.Context) ([]db.Submission, error)
+	ListSubmissionsByKind(ctx context.Context, kinds []string) ([]db.Submission, error)
+	SetSubmissionHandled(ctx context.Context, arg db.SetSubmissionHandledParams) (db.Submission, error)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

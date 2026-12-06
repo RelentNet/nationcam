@@ -47,6 +47,7 @@ type fakeStore struct {
 	staffStates []db.ListStatesStaffV1Row
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
+	con fakeContent   // content admin: content_test.go
 
 	hooks      []*fakeHook
 	hookSeq    int32
