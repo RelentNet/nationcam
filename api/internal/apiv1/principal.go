@@ -203,7 +203,7 @@ func authorize(api huma.API, store Store, limits RateLimits, siteKey string) fun
 			huma.WriteErr(api, ctx, http.StatusForbidden, msg)
 			return
 		}
-		if !limits.allow(ctx, p) {
+		if counted(ctx.Operation(), p) && !limits.allow(ctx, p) {
 			huma.WriteErr(api, ctx, http.StatusTooManyRequests, "too many requests: this credential is over its limit for the minute; see the RateLimit headers")
 			return
 		}

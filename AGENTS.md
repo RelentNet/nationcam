@@ -1555,6 +1555,10 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `handler/admin_users.go`, shared by `/admin/*` and v1 through
   `apiv1.Directory` (`v1Directory` in `handler/v1streams.go`), with the same
   cache entries. v1 `Deps` are wired in `handler/router.go`, not `main.go`.
+  A v1 operation that answers one image for the web app's thumbnails sets
+  `Metadata: {metaSessionUncounted: true}` (`apiv1/ratelimit.go`): a sign-in
+  session's calls to it are not counted against its 600 a minute, a token's
+  are. Today: `get-camera-still` and `get-camera-frame`.
   A location that still holds a camera is never deleted in v1, by staff
   either (`deleteEmptyLocation` in `apiv1/locations.go`: lock the row, count,
   delete, one transaction; 409 otherwise). `videos.sublocation_id` is

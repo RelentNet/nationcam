@@ -2,12 +2,16 @@ package apiv1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 )
 
 // memCounter is the Redis counter in memory: one count per key per window.
@@ -122,5 +126,96 @@ func TestSiteSharedBucketGetsTenTimesTheVisitorAllowance(t *testing.T) {
 	}
 	if _, limit := (RateLimits{SitePerMinute: 50}).limitFor(shared); limit != 500 {
 		t.Errorf("configured shared limit = %d, want 500", limit)
+	}
+}
+
+// The two image operations are fetched once per thumbnail by the web app, so
+// a sign-in session's calls to them are not counted. A token's are.
+func TestImageOperationsAreNotCountedForSessions(t *testing.T) {
+	store := newFakeStore()
+	seedCameras(store)
+	snaps := &archive.Store{Dir: t.TempDir()}
+	day, _ := time.ParseInLocation("2006-01-02", "2026-07-01", archive.Location)
+	if _, err := snaps.Write(10, day.Add(14*time.Hour+30*time.Minute), []byte("jpeg")); err != nil {
+		t.Fatal(err)
+	}
+	counter := &memCounter{n: map[string]int64{}}
+	now := time.Date(2026, 12, 4, 12, 0, 20, 0, time.UTC)
+	h := routerFor(t, Deps{
+		Store: store, Snapshots: snaps,
+		Still: func(context.Context, int32, int) ([]byte, error) { return []byte("still"), nil },
+		RateLimits: RateLimits{
+			TokenPerMinute: 3, SessionPerMinute: 3, Hit: counter.hit, Now: func() time.Time { return now },
+		},
+	})
+	tok := mustCreate(t, h, "read:archive").Token // alice's first counted request
+	images := []string{"/v1/cameras/10/still.jpg", "/v1/cameras/10/frames/2026-07-01/1430.jpg"}
+
+	// A session: far more images than its allowance, none counted.
+	for i := 0; i < 10; i++ {
+		for _, path := range images {
+			rec := call(t, h, http.MethodGet, path, as("alice"), nil)
+			if rec.Code != 200 || rec.Header().Get("RateLimit-Limit") != "" {
+				t.Fatalf("session image %s #%d: %d RateLimit-Limit=%q", path, i, rec.Code, rec.Header().Get("RateLimit-Limit"))
+			}
+		}
+	}
+	// Its other calls still are, and the images took nothing from them.
+	rec := call(t, h, http.MethodGet, "/v1/credential", as("alice"), nil)
+	if rec.Code != 200 || rec.Header().Get("RateLimit-Remaining") != "1" {
+		t.Errorf("session JSON call after the images: %d remaining=%s, want 200 and 1", rec.Code, rec.Header().Get("RateLimit-Remaining"))
+	}
+	// The frame list is JSON, not an image: counted.
+	rec = call(t, h, http.MethodGet, "/v1/cameras/10/frames?day=2026-07-01", as("alice"), nil)
+	if rec.Code != 200 || rec.Header().Get("RateLimit-Remaining") != "0" {
+		t.Errorf("session frame list: %d remaining=%s, want 200 and 0", rec.Code, rec.Header().Get("RateLimit-Remaining"))
+	}
+	if rec := call(t, h, http.MethodGet, "/v1/credential", as("alice"), nil); rec.Code != 429 {
+		t.Errorf("session over its limit: %d, want 429", rec.Code)
+	}
+	// Uncounted is not unchecked: the credential and the camera check hold,
+	// over the limit or not.
+	if rec := call(t, h, http.MethodGet, images[0], as("alice"), nil); rec.Code != 200 {
+		t.Errorf("session image while over the limit: %d", rec.Code)
+	}
+	if rec := call(t, h, http.MethodGet, "/v1/cameras/20/still.jpg", as("alice"), nil); rec.Code != 404 {
+		t.Errorf("another account's camera: %d, want 404", rec.Code)
+	}
+	if rec := call(t, h, http.MethodGet, images[0], nil, nil); rec.Code != 401 {
+		t.Errorf("no credential: %d, want 401", rec.Code)
+	}
+
+	// A token: every image counts.
+	for i, path := range []string{images[0], images[1], images[0]} {
+		rec := call(t, h, http.MethodGet, path, bearer(tok), nil)
+		if rec.Code != 200 || rec.Header().Get("RateLimit-Remaining") != strconv.Itoa(2-i) {
+			t.Errorf("token image %d: %d remaining=%s", i, rec.Code, rec.Header().Get("RateLimit-Remaining"))
+		}
+	}
+	if rec := call(t, h, http.MethodGet, images[1], bearer(tok), nil); rec.Code != 429 {
+		t.Errorf("token's fourth image: %d, want 429", rec.Code)
+	}
+
+	// The marking is on exactly these two operations.
+	var spec struct {
+		Paths map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+			Uncounted   bool   `json:"x-session-uncounted"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(do(t, h, http.MethodGet, "/v1/openapi.json", nil).Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	var marked []string
+	for _, item := range spec.Paths {
+		for _, op := range item {
+			if op.Uncounted {
+				marked = append(marked, op.OperationID)
+			}
+		}
+	}
+	slices.Sort(marked)
+	if !slices.Equal(marked, []string{"get-camera-frame", "get-camera-still"}) {
+		t.Errorf("operations a session is not counted for = %v", marked)
 	}
 }

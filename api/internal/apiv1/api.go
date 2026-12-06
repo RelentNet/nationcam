@@ -208,6 +208,13 @@ func Mount(r chi.Router, d Deps) huma.API {
 				}
 				op.Extensions["x-session-only"] = true
 			}
+			// And which ones a sign-in session is not rate-limited on.
+			if op != nil && op.Metadata[metaSessionUncounted] == true {
+				if op.Extensions == nil {
+					op.Extensions = map[string]any{}
+				}
+				op.Extensions["x-session-uncounted"] = true
+			}
 		}
 	}
 	registerMCP(r, api)

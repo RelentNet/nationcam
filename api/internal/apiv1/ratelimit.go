@@ -37,6 +37,20 @@ const (
 	sharedSiteFactor = 10
 )
 
+// metaSessionUncounted marks an operation that a sign-in session may call
+// without it counting against the session's requests a minute. It is for the
+// two operations that answer one image: a screen of the web app (the member
+// still viewer, the Overwatch wall) asks for one per thumbnail, which would
+// spend the allowance on pictures. The credential and the camera check still
+// apply, and an account token is counted as for any other operation.
+const metaSessionUncounted = "session_uncounted"
+
+// counted reports whether this call by this principal counts against its
+// limit. It reads the operation's metadata, never its path.
+func counted(op *huma.Operation, p *Principal) bool {
+	return !(p.Kind == "session" && op != nil && op.Metadata[metaSessionUncounted] == true)
+}
+
 // RateLimits configures the per-credential limits. A zero rate uses the
 // default; Hit nil turns limiting off (tests, or no Redis).
 type RateLimits struct {

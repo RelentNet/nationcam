@@ -558,6 +558,16 @@ A token's scopes can never exceed what its creator could do.
 - Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and
   `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
 - If Redis cannot be reached the request is let through and a warning is logged.
+- **Two image operations are not counted for a sign-in session:**
+  `GET /cameras/{camera_id}/still.jpg` and
+  `GET /cameras/{camera_id}/frames/{day}/{file}`. The web app asks for one per
+  thumbnail (the member still viewer, the Overwatch wall), which would spend
+  the 600 on pictures. They still need the credential and the camera check,
+  and such a response carries no `RateLimit-*` headers. An account token is
+  counted on them like on any other operation. The spec marks them
+  `x-session-uncounted: true`. In the code this is the operation's
+  `Metadata` (`session_uncounted`, read by the rate-limit step), not a path
+  match; a new image operation opts in the same way.
 - The website credential is counted per visitor, not per credential (see
   Catalogue); its requests that name no visitor share one allowance of ten
   times the per-visitor number. Public form submissions also share the unversioned route's

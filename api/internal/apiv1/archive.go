@@ -154,9 +154,10 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/frames/{day}/{file}",
 		Summary:     "Get one archived frame",
-		Description: "The JPEG itself. Use the `url` from the frame list rather than building this address.",
+		Description: "The JPEG itself. Use the `url` from the frame list rather than building this address. " + imageRateNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
+		Metadata:    map[string]any{metaSessionUncounted: true},
 		Responses:   jpegResponse("The frame, as a JPEG"),
 	}, func(ctx context.Context, in *frameFileInput) (*jpegOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
@@ -204,9 +205,10 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/still.jpg",
 		Summary:     "Get a camera's latest still",
-		Description: "A JPEG of what the camera shows now, refreshed about once a minute. 404 if the camera has no picture to take one from; 502 if the streaming server could not supply it.",
+		Description: "A JPEG of what the camera shows now, refreshed about once a minute. 404 if the camera has no picture to take one from; 502 if the streaming server could not supply it. " + imageRateNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
+		Metadata:    map[string]any{metaSessionUncounted: true},
 		Responses:   jpegResponse("The still, as a JPEG"),
 	}, func(ctx context.Context, in *stillInput) (*jpegOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
@@ -227,3 +229,7 @@ func registerArchive(api huma.API, d Deps) {
 		return jpeg(b, "private, max-age=60"), nil
 	})
 }
+
+// imageRateNote ends the description of the operations marked
+// metaSessionUncounted.
+const imageRateNote = "For a sign-in session this request does not count against the requests-a-minute limit, and carries no RateLimit headers; for an account token it counts like any other."
