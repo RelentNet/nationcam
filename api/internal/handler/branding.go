@@ -1,6 +1,6 @@
 package handler
 
-import "strings"
+import "github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 
 // brandingInput is the per-location branding an admin can set on a state or a
 // sublocation. It is embedded (inline) in both create/update request bodies so
@@ -46,21 +46,6 @@ func (b *brandingInput) normalize() string {
 
 // validBrandURL accepts an empty value, a safe http(s) URL (reusing the ad
 // click-through validator), or a local asset path served by this app. Path
-// traversal is rejected outright.
-func validBrandURL(s string) bool {
-	if s == "" {
-		return true
-	}
-	if isHTTPURL(s) {
-		return true
-	}
-	if strings.Contains(s, "..") {
-		return false
-	}
-	for _, p := range []string{"/api/uploads/", "/videos/", "/logos/", "/buttons/"} {
-		if strings.HasPrefix(s, p) {
-			return true
-		}
-	}
-	return false
-}
+// traversal is rejected outright. The rule lives in apiv1, which the versioned
+// API applies too.
+func validBrandURL(s string) bool { return apiv1.ValidBrandURL(s) }

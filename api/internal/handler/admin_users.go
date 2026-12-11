@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -119,12 +120,12 @@ func adminCacheGet(w http.ResponseWriter, r *http.Request, c *cache.Cache, key s
 }
 
 // adminCacheSet best-effort caches a JSON-encodable value for adminCacheTTL.
-func adminCacheSet(r *http.Request, c *cache.Cache, key string, v any) {
+func adminCacheSet(ctx context.Context, c *cache.Cache, key string, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return
 	}
-	if err := c.Set(r.Context(), key, string(b), adminCacheTTL); err != nil {
+	if err := c.Set(ctx, key, string(b), adminCacheTTL); err != nil {
 		slog.Warn("admin cache set failed", "key", key, "error", err)
 	}
 }
@@ -132,7 +133,7 @@ func adminCacheSet(r *http.Request, c *cache.Cache, key string, v any) {
 // resolveUserRoles fetches each user's role names with bounded concurrency
 // and fills out[i].Roles in place. A failed per-user lookup is logged and
 // left as an empty slice rather than failing the whole page.
-func resolveUserRoles(r *http.Request, la *logtoadmin.Client, users []logtoadmin.User, out []adminUserOut) {
+func resolveUserRoles(ctx context.Context, la *logtoadmin.Client, users []logtoadmin.User, out []adminUserOut) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, adminUserRolesConcurrency)
 	for i, u := range users {
@@ -141,7 +142,7 @@ func resolveUserRoles(r *http.Request, la *logtoadmin.Client, users []logtoadmin
 		go func(i int, userID string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			roles, err := la.GetUserRoles(r.Context(), userID)
+			roles, err := la.GetUserRoles(ctx, userID)
 			if err != nil {
 				slog.Warn("admin users: role lookup failed", "user_id", userID, "error", err)
 				return
@@ -156,6 +157,33 @@ func resolveUserRoles(r *http.Request, la *logtoadmin.Client, users []logtoadmin
 	wg.Wait()
 }
 
+// adminUsersKey is the cache key of one page of users.
+func adminUsersKey(page, pageSize int) string {
+	return "admin:users:" + strconv.Itoa(page) + ":" + strconv.Itoa(pageSize)
+}
+
+// loadAdminUsers asks Logto for one page of users with each one's role names
+// resolved. Shared by GET /admin/users and /api/v1's staff users list.
+func loadAdminUsers(ctx context.Context, la *logtoadmin.Client, page, pageSize int) (adminUsersResponse, error) {
+	users, total, err := la.ListUsers(ctx, page, pageSize)
+	if err != nil {
+		return adminUsersResponse{}, err
+	}
+	out := make([]adminUserOut, len(users))
+	for i, u := range users {
+		out[i] = adminUserOut{
+			ID:           u.ID,
+			Name:         u.Name,
+			PrimaryEmail: u.PrimaryEmail,
+			CreatedAt:    msToRFC3339(u.CreatedAt),
+			LastSignInAt: msPtrToRFC3339Ptr(u.LastSignInAt),
+			Roles:        []string{},
+		}
+	}
+	resolveUserRoles(ctx, la, users, out)
+	return adminUsersResponse{Total: total, Page: page, PageSize: pageSize, Users: out}, nil
+}
+
 // AdminListUsers handles GET /admin/users?page=&page_size= — a page of Logto
 // users with each one's role names resolved.
 func AdminListUsers(la *logtoadmin.Client, c *cache.Cache) http.HandlerFunc {
@@ -166,89 +194,83 @@ func AdminListUsers(la *logtoadmin.Client, c *cache.Cache) http.HandlerFunc {
 			pageSize = 200
 		}
 
-		key := "admin:users:" + strconv.Itoa(page) + ":" + strconv.Itoa(pageSize)
+		key := adminUsersKey(page, pageSize)
 		if adminCacheGet(w, r, c, key) {
 			return
 		}
 
-		users, total, err := la.ListUsers(r.Context(), page, pageSize)
+		resp, err := loadAdminUsers(r.Context(), la, page, pageSize)
 		if err != nil {
 			slog.Error("admin users: list failed", "error", err)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "logto management API unavailable"})
 			return
 		}
-
-		out := make([]adminUserOut, len(users))
-		for i, u := range users {
-			out[i] = adminUserOut{
-				ID:           u.ID,
-				Name:         u.Name,
-				PrimaryEmail: u.PrimaryEmail,
-				CreatedAt:    msToRFC3339(u.CreatedAt),
-				LastSignInAt: msPtrToRFC3339Ptr(u.LastSignInAt),
-				Roles:        []string{},
-			}
-		}
-		resolveUserRoles(r, la, users, out)
-
-		resp := adminUsersResponse{Total: total, Page: page, PageSize: pageSize, Users: out}
-		adminCacheSet(r, c, key, resp)
+		adminCacheSet(r.Context(), c, key, resp)
 		writeJSON(w, http.StatusOK, resp)
 	}
 }
 
+// Cache keys of the two unpaged /admin answers.
+const (
+	adminStatsKey = "admin:users:stats"
+	adminRolesKey = "admin:roles"
+)
+
+// loadAdminUserStats computes { total, new_7d, new_30d, admins }: new_7d and
+// new_30d by walking users (capped at adminStatsUserLimit); admins is the
+// distinct count of users holding any role whose scopes include the `admin`
+// permission. Shared with /api/v1.
+func loadAdminUserStats(ctx context.Context, la *logtoadmin.Client) (adminUserStatsResponse, error) {
+	now := time.Now()
+	cutoff7 := now.AddDate(0, 0, -7)
+	cutoff30 := now.AddDate(0, 0, -30)
+
+	var total, new7d, new30d int
+	for page := 1; ; page++ {
+		users, grandTotal, err := la.ListUsers(ctx, page, adminStatsPageSize)
+		if err != nil {
+			return adminUserStatsResponse{}, fmt.Errorf("list users: %w", err)
+		}
+		if page == 1 {
+			total = grandTotal
+		}
+		for _, u := range users {
+			created := time.UnixMilli(u.CreatedAt)
+			if created.After(cutoff7) {
+				new7d++
+			}
+			if created.After(cutoff30) {
+				new30d++
+			}
+		}
+
+		walked := page * adminStatsPageSize
+		if len(users) < adminStatsPageSize || walked >= adminStatsUserLimit || walked >= total {
+			break
+		}
+	}
+
+	admins, err := countAdmins(ctx, la)
+	if err != nil {
+		return adminUserStatsResponse{}, fmt.Errorf("admin count: %w", err)
+	}
+	return adminUserStatsResponse{Total: total, New7d: new7d, New30d: new30d, Admins: admins}, nil
+}
+
 // AdminUserStats handles GET /admin/users/stats →
-// { total, new_7d, new_30d, admins }. new_7d/new_30d are computed by walking
-// users (capped at adminStatsUserLimit); admins is the distinct count of
-// users holding any role whose scopes include the `admin` permission.
+// { total, new_7d, new_30d, admins }.
 func AdminUserStats(la *logtoadmin.Client, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		const key = "admin:users:stats"
-		if adminCacheGet(w, r, c, key) {
+		if adminCacheGet(w, r, c, adminStatsKey) {
 			return
 		}
-
-		ctx := r.Context()
-		now := time.Now()
-		cutoff7 := now.AddDate(0, 0, -7)
-		cutoff30 := now.AddDate(0, 0, -30)
-
-		var total, new7d, new30d int
-		for page := 1; ; page++ {
-			users, grandTotal, err := la.ListUsers(ctx, page, adminStatsPageSize)
-			if err != nil {
-				slog.Error("admin user stats: list users failed", "error", err)
-				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "logto management API unavailable"})
-				return
-			}
-			if page == 1 {
-				total = grandTotal
-			}
-			for _, u := range users {
-				created := time.UnixMilli(u.CreatedAt)
-				if created.After(cutoff7) {
-					new7d++
-				}
-				if created.After(cutoff30) {
-					new30d++
-				}
-			}
-
-			walked := page * adminStatsPageSize
-			if len(users) < adminStatsPageSize || walked >= adminStatsUserLimit || walked >= total {
-				break
-			}
-		}
-
-		admins, err := countAdmins(ctx, la)
+		resp, err := loadAdminUserStats(r.Context(), la)
 		if err != nil {
-			slog.Error("admin user stats: admin count failed", "error", err)
+			slog.Error("admin user stats failed", "error", err)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "logto management API unavailable"})
 			return
 		}
-
-		resp := adminUserStatsResponse{Total: total, New7d: new7d, New30d: new30d, Admins: admins}
-		adminCacheSet(r, c, key, resp)
+		adminCacheSet(r.Context(), c, adminStatsKey, resp)
 		writeJSON(w, http.StatusOK, resp)
 	}
 }
@@ -313,63 +335,68 @@ func countAdmins(ctx context.Context, la *logtoadmin.Client) (int, error) {
 	return len(adminIDs), nil
 }
 
+// loadAdminRoles returns every role with its user count and scope names
+// resolved. Shared with /api/v1.
+func loadAdminRoles(ctx context.Context, la *logtoadmin.Client) (adminRolesResponse, error) {
+	roles, err := la.ListRoles(ctx)
+	if err != nil {
+		return adminRolesResponse{}, err
+	}
+
+	out := make([]adminRoleOut, len(roles))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, adminUserRolesConcurrency)
+	for i, role := range roles {
+		out[i] = adminRoleOut{
+			ID:          role.ID,
+			Name:        role.Name,
+			Description: role.Description,
+			IsDefault:   role.IsDefault,
+			Scopes:      []string{},
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, roleID string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			scopes, err := la.ListRoleScopes(ctx, roleID)
+			if err != nil {
+				slog.Warn("admin roles: scope lookup failed", "role_id", roleID, "error", err)
+			} else {
+				names := make([]string, len(scopes))
+				for j, s := range scopes {
+					names[j] = s.Name
+				}
+				out[i].Scopes = names
+			}
+
+			users, err := la.ListRoleUsers(ctx, roleID)
+			if err != nil {
+				slog.Warn("admin roles: user count lookup failed", "role_id", roleID, "error", err)
+				return
+			}
+			out[i].UserCount = len(users)
+		}(i, role.ID)
+	}
+	wg.Wait()
+	return adminRolesResponse{Roles: out}, nil
+}
+
 // AdminListRoles handles GET /admin/roles → every role with its user count
 // and scope names resolved.
 func AdminListRoles(la *logtoadmin.Client, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		const key = "admin:roles"
-		if adminCacheGet(w, r, c, key) {
+		if adminCacheGet(w, r, c, adminRolesKey) {
 			return
 		}
-
-		ctx := r.Context()
-		roles, err := la.ListRoles(ctx)
+		resp, err := loadAdminRoles(r.Context(), la)
 		if err != nil {
 			slog.Error("admin roles: list failed", "error", err)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "logto management API unavailable"})
 			return
 		}
-
-		out := make([]adminRoleOut, len(roles))
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, adminUserRolesConcurrency)
-		for i, role := range roles {
-			out[i] = adminRoleOut{
-				ID:          role.ID,
-				Name:        role.Name,
-				Description: role.Description,
-				IsDefault:   role.IsDefault,
-				Scopes:      []string{},
-			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(i int, roleID string) {
-				defer wg.Done()
-				defer func() { <-sem }()
-
-				scopes, err := la.ListRoleScopes(ctx, roleID)
-				if err != nil {
-					slog.Warn("admin roles: scope lookup failed", "role_id", roleID, "error", err)
-				} else {
-					names := make([]string, len(scopes))
-					for j, s := range scopes {
-						names[j] = s.Name
-					}
-					out[i].Scopes = names
-				}
-
-				users, err := la.ListRoleUsers(ctx, roleID)
-				if err != nil {
-					slog.Warn("admin roles: user count lookup failed", "role_id", roleID, "error", err)
-					return
-				}
-				out[i].UserCount = len(users)
-			}(i, role.ID)
-		}
-		wg.Wait()
-
-		resp := adminRolesResponse{Roles: out}
-		adminCacheSet(r, c, key, resp)
+		adminCacheSet(r.Context(), c, adminRolesKey, resp)
 		writeJSON(w, http.StatusOK, resp)
 	}
 }

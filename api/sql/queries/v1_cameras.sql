@@ -8,7 +8,10 @@
 --   camera_id   only that camera;
 --   picked_for  a restricted viewer's user id: only the cameras picked for
 --               them. '' for everyone who sees the whole account.
+--   status      only cameras in that status (the staff lists and the review
+--               queue).
 -- Paging is by id: after_id is the last id of the previous page (0 to start).
+-- sublocation_status, owner_id and projection are for the staff operations.
 -- name: ListCamerasV1 :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.stream_id, v.review_note, v.about, v.created_at, v.updated_at,
@@ -17,12 +20,15 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.sublocation_id,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug,
-       COALESCE(sub.visibility, '') AS sublocation_visibility
+       COALESCE(sub.visibility, '') AS sublocation_visibility,
+       COALESCE(sub.status, '') AS sublocation_status,
+       v.owner_id, v.projection
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE (sqlc.narg(account_id)::int IS NULL OR v.account_id = sqlc.narg(account_id)::int)
   AND (sqlc.narg(camera_id)::int IS NULL OR v.video_id = sqlc.narg(camera_id)::int)
+  AND (sqlc.narg(status)::text IS NULL OR v.status = sqlc.narg(status)::text)
   AND v.video_id > sqlc.arg(after_id)::int
   AND (sqlc.arg(picked_for)::text = '' OR EXISTS (
         SELECT 1 FROM account_member_videos mv

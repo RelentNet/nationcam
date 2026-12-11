@@ -49,28 +49,35 @@ SELECT sub.sublocation_id, sub.name, sub.slug, sub.description, sub.status,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since,
        sub.created_at, sub.updated_at,
        sub.state_id, s.name AS state_name, s.slug AS state_slug,
-       (SELECT COUNT(*) FROM videos v WHERE v.sublocation_id = sub.sublocation_id)::int AS camera_count
+       (SELECT COUNT(*) FROM videos v WHERE v.sublocation_id = sub.sublocation_id)::int AS camera_count,
+       sub.owner_id, sub.about,
+       sub.hero_url, sub.hero_kind, sub.logo_url, sub.sponsor_url, sub.sponsor_link,
+       sub.title_url, sub.tourism_name, sub.tourism_url,
+       COALESCE(sub.noaa_station_id, '') AS noaa_station_id,
+       COALESCE(sub.usgs_site_id, '') AS usgs_site_id
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 WHERE ($1::int IS NULL OR sub.account_id = $1::int)
   AND ($2::int IS NULL OR sub.sublocation_id = $2::int)
-  AND sub.sublocation_id > $3::int
-  AND ($4::text = '' OR EXISTS (
+  AND ($3::text IS NULL OR sub.status = $3::text)
+  AND sub.sublocation_id > $4::int
+  AND ($5::text = '' OR EXISTS (
         SELECT 1 FROM account_member_videos mv
         JOIN videos pv ON pv.video_id = mv.video_id
         WHERE mv.account_id = sub.account_id
-          AND mv.user_id = $4::text
+          AND mv.user_id = $5::text
           AND pv.sublocation_id = sub.sublocation_id))
 ORDER BY sub.sublocation_id
-LIMIT $5::int
+LIMIT $6::int
 `
 
 type ListLocationsV1Params struct {
-	AccountID  *int32 `json:"account_id"`
-	LocationID *int32 `json:"location_id"`
-	AfterID    int32  `json:"after_id"`
-	PickedFor  string `json:"picked_for"`
-	RowLimit   int32  `json:"row_limit"`
+	AccountID  *int32      `json:"account_id"`
+	LocationID *int32      `json:"location_id"`
+	Status     pgtype.Text `json:"status"`
+	AfterID    int32       `json:"after_id"`
+	PickedFor  string      `json:"picked_for"`
+	RowLimit   int32       `json:"row_limit"`
 }
 
 type ListLocationsV1Row struct {
@@ -94,6 +101,18 @@ type ListLocationsV1Row struct {
 	StateName     string        `json:"state_name"`
 	StateSlug     string        `json:"state_slug"`
 	CameraCount   int32         `json:"camera_count"`
+	OwnerID       string        `json:"owner_id"`
+	About         string        `json:"about"`
+	HeroUrl       string        `json:"hero_url"`
+	HeroKind      string        `json:"hero_kind"`
+	LogoUrl       string        `json:"logo_url"`
+	SponsorUrl    string        `json:"sponsor_url"`
+	SponsorLink   string        `json:"sponsor_link"`
+	TitleUrl      string        `json:"title_url"`
+	TourismName   string        `json:"tourism_name"`
+	TourismUrl    string        `json:"tourism_url"`
+	NoaaStationID string        `json:"noaa_station_id"`
+	UsgsSiteID    string        `json:"usgs_site_id"`
 }
 
 // Locations as /api/v1 serves them (DAN-584); the same pattern as
@@ -104,13 +123,17 @@ type ListLocationsV1Row struct {
 //	picked_for   a restricted viewer's user id: only locations holding a
 //	             camera picked for them. '' for everyone who sees the whole
 //	             account.
+//	status       only locations in that status (the staff lists and the
+//	             review queue).
 //
 // Paging is by id: after_id is the last id of the previous page (0 to start).
+// The branding, about and weather-station columns are for the staff operations.
 // camera_count counts every camera at the location, any status.
 func (q *Queries) ListLocationsV1(ctx context.Context, arg ListLocationsV1Params) ([]ListLocationsV1Row, error) {
 	rows, err := q.db.Query(ctx, listLocationsV1,
 		arg.AccountID,
 		arg.LocationID,
+		arg.Status,
 		arg.AfterID,
 		arg.PickedFor,
 		arg.RowLimit,
@@ -143,6 +166,18 @@ func (q *Queries) ListLocationsV1(ctx context.Context, arg ListLocationsV1Params
 			&i.StateName,
 			&i.StateSlug,
 			&i.CameraCount,
+			&i.OwnerID,
+			&i.About,
+			&i.HeroUrl,
+			&i.HeroKind,
+			&i.LogoUrl,
+			&i.SponsorUrl,
+			&i.SponsorLink,
+			&i.TitleUrl,
+			&i.TourismName,
+			&i.TourismUrl,
+			&i.NoaaStationID,
+			&i.UsgsSiteID,
 		); err != nil {
 			return nil, err
 		}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -198,8 +197,7 @@ func hostColumns(ctx context.Context, h *Host) (name, link string, since pgtype.
 	}
 	name, link = strings.TrimSpace(h.Name), strings.TrimSpace(h.URL)
 	if link != "" {
-		u, perr := url.Parse(link)
-		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if !IsHTTPURL(link) {
 			return "", "", since, invalid(ctx, "body.host.url", "must be an http or https address")
 		}
 	}

@@ -43,6 +43,7 @@ func (f *fakeStore) ListLocationsV1(_ context.Context, arg db.ListLocationsV1Par
 		switch {
 		case arg.AccountID != nil && (l.AccountID == nil || *l.AccountID != *arg.AccountID):
 		case arg.LocationID != nil && l.SublocationID != *arg.LocationID:
+		case arg.Status.Valid && l.Status != arg.Status.String:
 		case l.SublocationID <= arg.AfterID:
 		case arg.PickedFor != "" && !holdsPick(l):
 		default:

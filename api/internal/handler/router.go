@@ -57,6 +57,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Tx:             v1Tx(pool),
 			RateLimits:     apiv1.RateLimits{Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
+			Directory:      v1Directory(la, c),
 			Resize:         resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {
 				img, err := privateStill(ctx, pgHLSStore{pool}, c, v1StillClient, id, width)

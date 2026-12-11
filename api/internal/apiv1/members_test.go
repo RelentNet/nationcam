@@ -23,7 +23,15 @@ func (f *fakeStore) GetAccountV1(_ context.Context, id int32) (db.GetAccountV1Ro
 	if _, ok := f.apiAccess[id]; !ok {
 		return db.GetAccountV1Row{}, pgx.ErrNoRows
 	}
-	row := db.GetAccountV1Row{AccountID: id, Name: fmt.Sprintf("Account %d", id)}
+	row := db.GetAccountV1Row{AccountID: id, Name: fmt.Sprintf("Account %d", id), Personal: f.personal[id]}
+	if n, ok := f.names[id]; ok {
+		row.Name = n
+	}
+	for _, l := range f.locs {
+		if l.AccountID != nil && *l.AccountID == id {
+			row.SublocationCount++
+		}
+	}
 	for _, c := range f.cameras {
 		if c.AccountID != nil && *c.AccountID == id {
 			row.VideoCount++

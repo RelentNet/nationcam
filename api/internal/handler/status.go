@@ -3,6 +3,8 @@ package handler
 import (
 	"errors"
 	"fmt"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 )
 
 // Owner limits (DAN-39), counted per account since DAN-381. The one place
@@ -52,23 +54,16 @@ var errInvalidTransition = errors.New("invalid status transition")
 //
 // 'inactive' (admin switch-off via PUT /videos/{id}) and 'rejected' are
 // terminal for these actions; an admin can still edit the row directly.
-var videoTransitions = map[[2]string]string{
-	{statusPending, actionApprove}: statusActive,
-	{statusPending, actionReject}:  statusRejected,
-	{statusActive, actionPause}:    statusPaused,
-	{statusActive, actionReject}:   statusRejected,
-	{statusPaused, actionResume}:   statusActive,
-	{statusPaused, actionReject}:   statusRejected,
-}
+//
+// The table itself lives in apiv1 (CameraTransitions), which the versioned
+// API reads too, so the two surfaces cannot disagree.
+var videoTransitions = apiv1.CameraTransitions
 
 // sublocationTransition's table: a sublocation only ever leaves review once.
 //
 //	pending ──approve──▶ approved
 //	   └──────reject───▶ rejected
-var sublocationTransitions = map[[2]string]string{
-	{statusPending, actionApprove}: statusApproved,
-	{statusPending, actionReject}:  statusRejected,
-}
+var sublocationTransitions = apiv1.LocationTransitions
 
 // videoTransition returns the status a video in `from` moves to on `action`,
 // or errInvalidTransition (wrapped with the specifics) when it may not.
