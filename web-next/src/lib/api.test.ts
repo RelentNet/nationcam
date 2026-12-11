@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
-import { ApiV1Error } from '@/lib/v1/http'
+import { ApiV1Error, errorText } from '@/lib/v1/http'
 
 // The client layer against a stubbed fetch: which v1 operation each function
 // calls, with which credential, and what it makes of the answer. Signed-in
@@ -205,6 +205,72 @@ describe('public reads', () => {
     expect(last.has_more).toBe(false)
   })
 
+  const post = (id: number, slug: string) => ({
+    id,
+    title: slug,
+    slug,
+    body_md: '',
+    excerpt: '',
+    cover_url: '',
+    created_at: T,
+    updated_at: T,
+  })
+
+  it('reads every published post in one walk, for the sitemap', async () => {
+    // 250 posts: three pages of 100.
+    const all = Array.from({ length: 250 }, (_, i) => post(i + 1, `p${i + 1}`))
+    routes['GET /v1/catalogue/posts'] = ({ query }) => {
+      const from = Number(query.get('cursor') ?? 0)
+      const next = from + 100
+      return next < all.length
+        ? { data: all.slice(from, next), next_cursor: String(next) }
+        : { data: all.slice(from) }
+    }
+    const posts = await api.fetchAllPublishedPosts()
+    expect(posts).toHaveLength(250)
+    expect(posts[249].slug).toBe('p250')
+    // One request a page, never back to the start.
+    expect(calls.map((c) => c.search)).toEqual([
+      '?limit=100',
+      '?limit=100&cursor=100',
+      '?limit=100&cursor=200',
+    ])
+  })
+
+  it('bounds how far a numbered page of posts walks', async () => {
+    // An endless list: every page is full and names a next one.
+    routes['GET /v1/catalogue/posts'] = ({ query }) => {
+      const from = Number(query.get('cursor') ?? 0)
+      return {
+        data: Array.from({ length: 100 }, (_, i) =>
+          post(from + i + 1, `p${from + i + 1}`),
+        ),
+        next_cursor: String(from + 100),
+      }
+    }
+    // Page 3 of 12 a page needs rows 25-36: one request, not three.
+    const third = await api.fetchPosts({ limit: 12, offset: 24 })
+    expect(third.data[0].slug).toBe('p25')
+    expect(third.has_more).toBe(true)
+    expect(calls).toHaveLength(1)
+
+    // The last reachable page stops at the bound and offers no next page.
+    calls = []
+    const edge = await api.fetchPosts({
+      limit: 12,
+      offset: api.POSTS_REACHABLE - 4,
+    })
+    expect(edge.data).toHaveLength(4)
+    expect(edge.has_more).toBe(false)
+    expect(calls.length).toBeLessThanOrEqual(11)
+
+    // Past the bound nothing is read at all.
+    calls = []
+    const far = await api.fetchPosts({ limit: 12, offset: 12_000_000 })
+    expect(far).toEqual({ data: [], has_more: false })
+    expect(calls).toHaveLength(0)
+  })
+
   it("keep lightning's three outcomes apart", async () => {
     const path = 'GET /v1/catalogue/locations/yard/lightning'
     routes[path] = () => ({
@@ -403,6 +469,19 @@ describe('the dashboard', () => {
       coordinates: { lat: 30, lng: -93 },
       host: { name: 'H' },
     })
+  })
+
+  it("gives the API's reason when a location cannot be deleted", async () => {
+    const reason =
+      'this location still has 2 camera(s); delete them or move them to another location first'
+    routes['DELETE /v1/staff/locations/7'] = () =>
+      v1err(409, 'conflict', reason)
+    const err = await api.deleteSublocation(7, 'tok').catch((e: unknown) => e)
+    expect(err).toMatchObject({ status: 409, code: 'conflict' })
+    expect(errorText(err, 'Failed to delete sublocation.')).toBe(reason)
+    expect(errorText(null, 'Failed to delete sublocation.')).toBe(
+      'Failed to delete sublocation.',
+    )
   })
 
   it('adds, edits, pauses and deletes a camera', async () => {

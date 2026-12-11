@@ -28,7 +28,28 @@ const (
 	// pages a minute from one address: room for a search crawler, which reads
 	// around 30. SITE_RATE_LIMIT changes it.
 	DefaultSiteRate = 1800
+
+	// sharedSiteFactor is how many visitors' worth of requests the website
+	// may make a minute when it names no visitor. Those requests all land in
+	// one bucket (a proxy that sends no address header puts every render
+	// there), so at one visitor's allowance a single busy minute would
+	// throttle the whole site.
+	sharedSiteFactor = 10
 )
+
+// metaSessionUncounted marks an operation that a sign-in session may call
+// without it counting against the session's requests a minute. It is for the
+// two operations that answer one image: a screen of the web app (the member
+// still viewer, the Overwatch wall) asks for one per thumbnail, which would
+// spend the allowance on pictures. The credential and the camera check still
+// apply, and an account token is counted as for any other operation.
+const metaSessionUncounted = "session_uncounted"
+
+// counted reports whether this call by this principal counts against its
+// limit. It reads the operation's metadata, never its path.
+func counted(op *huma.Operation, p *Principal) bool {
+	return !(p.Kind == "session" && op != nil && op.Metadata[metaSessionUncounted] == true)
+}
 
 // RateLimits configures the per-credential limits. A zero rate uses the
 // default; Hit nil turns limiting off (tests, or no Redis).
@@ -51,6 +72,9 @@ func (r RateLimits) limitFor(p *Principal) (key string, limit int) {
 		limit = r.SitePerMinute
 		if limit == 0 {
 			limit = DefaultSiteRate
+		}
+		if p.Visitor == sharedVisitor {
+			limit *= sharedSiteFactor
 		}
 		return "v1:rate:s:" + p.Visitor, limit
 	}

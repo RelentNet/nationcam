@@ -2,6 +2,8 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
 import { API_BASE } from '@/lib/api'
+import { v1Error } from '@/lib/v1/http'
+import { pageData } from '@/lib/v1/pageData'
 import { curlFor, readSpec } from '@/lib/openapi'
 import { SITE_URL, seo } from '@/lib/seo'
 import SectionHead from '@/components/ui/SectionHead'
@@ -24,11 +26,16 @@ export const Route = createFileRoute('/developers')({
       path: '/developers',
     }),
   loader: async () => {
-    const res = await fetch(`${API_BASE}/v1/openapi.json`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (!res.ok) throw new Error(`The API document answered ${res.status}`)
-    return readSpec((await res.json()) as OpenApiSpec)
+    // The spec is this page's primary data: a failed read answers 429/503.
+    const spec = await pageData(
+      fetch(`${API_BASE}/v1/openapi.json`, {
+        headers: { Accept: 'application/json' },
+      }).then(async (res) => {
+        if (!res.ok) throw await v1Error(res)
+        return (await res.json()) as OpenApiSpec
+      }),
+    )
+    return readSpec(spec)
   },
   component: DevelopersPage,
 })

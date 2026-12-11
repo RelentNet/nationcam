@@ -36,6 +36,7 @@ import {
   setSublocationVisibility,
   updateSublocation,
 } from '@/lib/api'
+import { errorText } from '@/lib/v1/http'
 
 /* ════════════════════════════════════════════════
    Sublocations Panel — moved from routes/dashboard.tsx
@@ -381,8 +382,12 @@ export default function SublocationsPanel({
       await deleteSublocation(confirmDelete.id, token)
       setConfirmDelete(null)
       onSuccess()
-    } catch {
-      setMsg({ text: 'Failed to delete sublocation.', ok: false })
+    } catch (err) {
+      // The API says why: a location that still has cameras answers 409.
+      setMsg({
+        text: errorText(err, 'Failed to delete sublocation.'),
+        ok: false,
+      })
       setConfirmDelete(null)
     } finally {
       setDeleting(false)

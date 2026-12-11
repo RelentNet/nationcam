@@ -752,27 +752,61 @@ export async function markSubmissionHandled(
 const POSTS_PAGE = 100
 
 /**
+ * How far into the published posts a numbered page may reach. A numbered
+ * page is read by walking the cursor from the newest post, so without a
+ * bound `/notes?page=100000` would cost a request per hundred posts; with
+ * it, at most 11 requests, and usually one.
+ */
+export const POSTS_REACHABLE = 1000
+
+/** The most requests one numbered page costs: the bound, plus the one row
+ *  past it that says whether another page follows. */
+const POSTS_WALK_MAX_PAGES = POSTS_REACHABLE / POSTS_PAGE + 1
+
+/** The most requests `fetchAllPublishedPosts` makes (5000 posts). */
+const ALL_POSTS_MAX_PAGES = 50
+
+function postsPage(cursor: string | undefined): Promise<V1Page<V1Post>> {
+  return catalogue<V1Page<V1Post>>(
+    pagePath('/catalogue/posts', POSTS_PAGE, cursor),
+  )
+}
+
+/**
  * A page of published posts, newest first (default limit 20). v1 pages by
  * cursor, and the notes index is addressed by page number, so this reads
  * from the start as far as the page asked for (100 posts a request) and
- * returns that slice. `has_more` says whether another page follows.
+ * returns that slice. `has_more` says whether another page follows. Nothing
+ * past `POSTS_REACHABLE` is read: such a page is empty, with no API call.
  */
 export async function fetchPosts(
   params: { limit?: number; offset?: number } = {},
 ): Promise<PostsListResponse> {
   const limit = params.limit ?? 20
-  const offset = params.offset ?? 0
-  const { rows, more } = await followCursor<V1Post>(
-    (cursor) =>
-      catalogue<V1Page<V1Post>>(
-        pagePath('/catalogue/posts', POSTS_PAGE, cursor),
-      ),
-    { stop: (all) => all.length > offset + limit },
-  )
+  const offset = Math.max(0, params.offset ?? 0)
+  if (offset >= POSTS_REACHABLE) return { data: [], has_more: false }
+  const end = Math.min(offset + limit, POSTS_REACHABLE)
+  const { rows, more } = await followCursor<V1Post>(postsPage, {
+    stop: (all) => all.length > end,
+    maxPages: POSTS_WALK_MAX_PAGES,
+  })
   return {
-    data: rows.slice(offset, offset + limit).map(toPost),
-    has_more: more || rows.length > offset + limit,
+    data: rows.slice(offset, end).map(toPost),
+    has_more: end < POSTS_REACHABLE && (more || rows.length > end),
   }
+}
+
+/**
+ * Every published post, newest first, read once by following the cursor
+ * (100 a request, at most 50 requests). For callers that need the whole
+ * list, like the sitemap: calling `fetchPosts` page by page would start
+ * from the first post again for every page.
+ */
+export async function fetchAllPublishedPosts(): Promise<Array<Post>> {
+  const { rows } = await followCursor<V1Post>(postsPage, {
+    maxPages: ALL_POSTS_MAX_PAGES,
+  })
+  return rows.map(toPost)
 }
 
 /** A single published post by slug. Throws on 404 — callers that render a
@@ -850,12 +884,11 @@ export async function deletePost(
 /* ──── Events ──── */
 
 /** Every upcoming event sitewide, soonest first (limit 50) — backs /events.
- *  Failures resolve to `[]` so the page renders an empty state instead of
- *  breaking. */
+ *  It is that page's primary data, so a failure throws (`pageData` in the
+ *  loader turns it into the right status) instead of reading as "no events". */
 export async function fetchUpcomingEvents(): Promise<Array<EventItem>> {
-  return catalogue<V1List<V1Event>>('/catalogue/events')
-    .then((r) => (r.data ?? []).map(toEvent))
-    .catch(() => [])
+  const res = await catalogue<V1List<V1Event>>('/catalogue/events')
+  return (res.data ?? []).map(toEvent)
 }
 
 /**
@@ -985,10 +1018,28 @@ export async function deleteAudioStation(
 /* ──── Snapshot archive ──── */
 
 /**
- * One local day's archived stills for a camera — today's by default. Failures
- * (camera with no archive) resolve to an empty list rather than throwing, so
- * callers can render nothing instead of erroring. Each frame's `url` is the
- * public `/api/snapshots/...` address.
+ * One local day's archived stills for a camera — today's by default. Throws
+ * on failure: for the archive page, where the stills are what the page is.
+ * Each frame's `url` is the public `/api/snapshots/...` address.
+ */
+export async function loadFrames(
+  stateSlug: string,
+  sublocationSlug: string,
+  cameraSlug: string,
+  day?: string,
+): Promise<FramesResponse> {
+  const q = day ? `?day=${encodeURIComponent(day)}` : ''
+  return toFrames(
+    await catalogue<V1FrameList>(
+      `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames${q}`,
+    ),
+  )
+}
+
+/**
+ * `loadFrames` for callers that show stills beside something else (the
+ * camera page's strip, a day change in the browser): a failure resolves to
+ * an empty list, so they render nothing instead of erroring.
  */
 export async function fetchFrames(
   stateSlug: string,
@@ -996,25 +1047,23 @@ export async function fetchFrames(
   cameraSlug: string,
   day?: string,
 ): Promise<FramesResponse> {
-  const q = day ? `?day=${encodeURIComponent(day)}` : ''
-  return catalogue<V1FrameList>(
-    `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames${q}`,
-  )
-    .then(toFrames)
-    .catch(() => ({ day: day ?? '', frames: [] }))
+  return loadFrames(stateSlug, sublocationSlug, cameraSlug, day).catch(() => ({
+    day: day ?? '',
+    frames: [],
+  }))
 }
 
-/** Local days with at least one archived still, newest first. */
-export async function fetchFrameDays(
+/** Local days with at least one archived still, newest first. Throws on
+ *  failure (the archive page's primary data). */
+export async function loadFrameDays(
   stateSlug: string,
   sublocationSlug: string,
   cameraSlug: string,
 ): Promise<Array<string>> {
-  return catalogue<V1FrameDayList>(
+  const res = await catalogue<V1FrameDayList>(
     `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames/days`,
   )
-    .then((r) => r.data ?? [])
-    .catch(() => [])
+  return res.data ?? []
 }
 
 /* ──── Private cameras (DAN-205/DAN-383) ──── */

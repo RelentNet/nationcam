@@ -1,4 +1,4 @@
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import type { StripFrame } from '@/components/SnapshotStrip'
 import type { Camera } from '@/lib/types'
 import { buttonClasses } from '@/components/Button'
@@ -14,6 +14,7 @@ import {
   fetchVideosBySublocation,
   fetchWeather,
 } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo, streamPoster } from '@/lib/seo'
 import SublocationPage from '@/components/SublocationPage'
 
@@ -74,13 +75,11 @@ export const Route = createFileRoute(
 )({
   loader: async ({ params }) => {
     // Fetching this endpoint is also what records the view, so it must run on
-    // every request — same catch-to-404 shape as the state/sublocation routes.
-    const detail = await fetchCamera(
-      params.slug,
-      params.sublocationSlug,
-      params.cameraSlug,
-    ).catch(() => null)
-    if (!detail) throw notFound()
+    // every request. An unknown camera is a 404; a rate-limited or failing
+    // API is a 429/503 (pageData), never a 404 for a camera that exists.
+    const detail = await pageData(
+      fetchCamera(params.slug, params.sublocationSlug, params.cameraSlug),
+    )
 
     const now = new Date()
     const yesterday = chicagoDateString(new Date(now.getTime() - 86400000))
@@ -99,9 +98,9 @@ export const Route = createFileRoute(
       yesterdayFrames,
       events,
     ] = await Promise.all([
-      fetchSublocationBySlug(params.sublocationSlug),
-      fetchVideosBySublocation(detail.camera.sublocation_id ?? 0),
-      fetchSublocationsByState(params.slug),
+      pageData(fetchSublocationBySlug(params.sublocationSlug)),
+      pageData(fetchVideosBySublocation(detail.camera.sublocation_id ?? 0)),
+      pageData(fetchSublocationsByState(params.slug)),
       fetchWeather(params.sublocationSlug),
       fetchLightning(params.sublocationSlug),
       fetchAlerts(params.sublocationSlug),

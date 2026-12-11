@@ -10,6 +10,7 @@ import {
   fetchVideos,
   fetchWeather,
 } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import StreamPlayer from '@/components/StreamPlayer'
 import PrerollGate from '@/components/PrerollGate'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
@@ -29,11 +30,13 @@ const HOME_ROW_SIZE = 6
 export const Route = createFileRoute('/')({
   loader: async () => {
     // Feature a real camera so the hero can run a targeted pre-roll, picked
-    // server-side so the client hydrates the same one. Tolerant: if the API is
-    // unreachable the homepage still renders.
+    // server-side so the client hydrates the same one. The cameras and states
+    // are what the homepage is: if they cannot be read the page fails with
+    // that status (429/503) rather than rendering an empty 200. The popular
+    // row is optional and is simply left out.
     const [videos, states, popularVideos] = await Promise.all([
-      fetchVideos().catch(() => []),
-      fetchStates().catch(() => []),
+      pageData(fetchVideos()),
+      pageData(fetchStates()),
       fetchVideos({ sort: 'views' }).catch(() => []),
     ])
     // Sublocation slugs aren't on the video rows themselves, so fetch them for
@@ -46,7 +49,7 @@ export const Route = createFileRoute('/')({
       await Promise.all(
         states
           .filter((s) => liveStateIds.has(s.state_id))
-          .map((s) => fetchSublocationsByState(s.slug).catch(() => [])),
+          .map((s) => pageData(fetchSublocationsByState(s.slug))),
       )
     ).flat()
     const featured = pickFeatured(videos)

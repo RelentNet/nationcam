@@ -56,6 +56,8 @@ const (
 	siteVisitorHeader = "X-Site-Visitor"
 
 	// sharedVisitor is the bucket for website requests that name no visitor.
+	// It is every such request at once, so it gets sharedSiteFactor times
+	// one visitor's allowance (ratelimit.go).
 	sharedVisitor = "shared"
 
 	// maxVisitorLen bounds what is kept of the visitor value: it becomes part
@@ -69,7 +71,8 @@ const (
 	tagCatalogue  = "Catalogue"
 )
 
-// siteVisitor tidies the visitor value the web server sent.
+// siteVisitor tidies the visitor value the web server sent. No value means
+// the shared bucket, which has ten times the per-visitor allowance.
 func siteVisitor(v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -200,7 +203,7 @@ func authorize(api huma.API, store Store, limits RateLimits, siteKey string) fun
 			huma.WriteErr(api, ctx, http.StatusForbidden, msg)
 			return
 		}
-		if !limits.allow(ctx, p) {
+		if counted(ctx.Operation(), p) && !limits.allow(ctx, p) {
 			huma.WriteErr(api, ctx, http.StatusTooManyRequests, "too many requests: this credential is over its limit for the minute; see the RateLimit headers")
 			return
 		}

@@ -1,4 +1,4 @@
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { buttonClasses } from '@/components/Button'
 import {
   fetchAlerts,
@@ -10,21 +10,21 @@ import {
   fetchVideosBySublocation,
   fetchWeather,
 } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { pickFeatured } from '@/lib/featured'
 import { seo, streamPoster } from '@/lib/seo'
 import SublocationPage from '@/components/SublocationPage'
 
 export const Route = createFileRoute('/locations/$slug/$sublocationSlug/')({
   loader: async ({ params }) => {
-    const sublocation = await fetchSublocationBySlug(
-      params.sublocationSlug,
-    ).catch(() => null)
-    if (!sublocation) throw notFound()
+    const sublocation = await pageData(
+      fetchSublocationBySlug(params.sublocationSlug),
+    )
 
     const [videos, siblings, weather, lightning, alerts, relatedPosts, events] =
       await Promise.all([
-        fetchVideosBySublocation(sublocation.sublocation_id),
-        fetchSublocationsByState(params.slug),
+        pageData(fetchVideosBySublocation(sublocation.sublocation_id)),
+        pageData(fetchSublocationsByState(params.slug)),
         fetchWeather(params.sublocationSlug),
         fetchLightning(params.sublocationSlug),
         fetchAlerts(params.sublocationSlug),

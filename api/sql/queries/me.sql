@@ -121,3 +121,8 @@ UPDATE sublocations SET status = $2, review_note = $3 WHERE sublocation_id = $1;
 
 -- name: CountVideosInSublocation :one
 SELECT COUNT(*)::int FROM videos WHERE sublocation_id = $1;
+
+-- name: LockSublocation :one
+-- Taken before "count its cameras, then delete": a camera being added to the
+-- location needs a key-share lock on this row, so none can appear in between.
+SELECT sublocation_id FROM sublocations WHERE sublocation_id = $1 FOR UPDATE;

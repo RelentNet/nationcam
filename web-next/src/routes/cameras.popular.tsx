@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { fetchStates, fetchSublocationsByState, fetchVideos } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { seo, streamPoster } from '@/lib/seo'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import Reveal from '@/components/Reveal'
@@ -7,18 +8,18 @@ import SectionHead from '@/components/ui/SectionHead'
 
 export const Route = createFileRoute('/cameras/popular')({
   loader: async () => {
-    const videos = await fetchVideos({ sort: 'views' }).catch(() => [])
+    const videos = await pageData(fetchVideos({ sort: 'views' }))
     // Videos are already active-only (the API's view-sorted query filters that
     // way), so the state/sublocation universe here matches the home loader's
     // approach in routes/index.tsx: only fetch sublocations for states that
     // actually have a video, to build the same camera links LiveNowSection does.
     const stateIds = new Set(videos.map((v) => v.state_id))
-    const states = (await fetchStates().catch(() => [])).filter((s) =>
+    const states = (await pageData(fetchStates())).filter((s) =>
       stateIds.has(s.state_id),
     )
     const sublocations = (
       await Promise.all(
-        states.map((s) => fetchSublocationsByState(s.slug).catch(() => [])),
+        states.map((s) => pageData(fetchSublocationsByState(s.slug))),
       )
     ).flat()
     return { videos, states, sublocations }

@@ -1,4 +1,4 @@
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { ChevronRight, Radio, Video } from 'lucide-react'
 import type { Sublocation } from '@/lib/types'
 import {
@@ -6,6 +6,7 @@ import {
   fetchSublocationsByState,
   fetchVideosByState,
 } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { pickFeatured } from '@/lib/featured'
 import { seo, streamPoster } from '@/lib/seo'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
@@ -29,14 +30,13 @@ const TOOLBAR_MIN = 12
 
 export const Route = createFileRoute('/locations/$slug/')({
   loader: async ({ params }) => {
-    // The old client page swallowed every failure into "state not found";
-    // keep that behaviour, but as a real 404 rather than a 200 with no content.
-    const state = await fetchStateBySlug(params.slug).catch(() => null)
-    if (!state) throw notFound()
+    // An unknown state is a real 404; a rate-limited or failing API is not
+    // (pageData answers 429/503 for those).
+    const state = await pageData(fetchStateBySlug(params.slug))
 
     const [videos, sublocations] = await Promise.all([
-      fetchVideosByState(state.state_id),
-      fetchSublocationsByState(params.slug),
+      pageData(fetchVideosByState(state.state_id)),
+      pageData(fetchSublocationsByState(params.slug)),
     ])
     // Pick the featured camera server-side so the client hydrates the same one.
     return { state, videos, sublocations, featured: pickFeatured(videos) }

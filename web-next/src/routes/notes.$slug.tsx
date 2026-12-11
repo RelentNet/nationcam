@@ -1,7 +1,8 @@
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { Newspaper } from 'lucide-react'
 import type { Post } from '@/lib/types'
 import { fetchPostBySlug } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import EditorialText from '@/components/EditorialText'
 import Reveal from '@/components/Reveal'
@@ -71,8 +72,7 @@ function formatDate(iso: string | null): string {
 
 export const Route = createFileRoute('/notes/$slug')({
   loader: async ({ params }) => {
-    const post = await fetchPostBySlug(params.slug).catch(() => null)
-    if (!post) throw notFound()
+    const post = await pageData(fetchPostBySlug(params.slug))
     return { post }
   },
   head: ({ loaderData }) => {

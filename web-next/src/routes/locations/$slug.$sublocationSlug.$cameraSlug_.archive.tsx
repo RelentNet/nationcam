@@ -1,10 +1,11 @@
-import { Link, createFileRoute, notFound } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { ChevronRight, Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Frame } from '@/lib/types'
 import { buttonClasses } from '@/components/Button'
 import SectionHead from '@/components/ui/SectionHead'
-import { fetchCamera, fetchFrameDays, fetchFrames } from '@/lib/api'
+import { fetchCamera, fetchFrames, loadFrameDays, loadFrames } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo } from '@/lib/seo'
 import Dropdown from '@/components/Dropdown'
 
@@ -30,28 +31,27 @@ export const Route = createFileRoute(
   '/locations/$slug/$sublocationSlug/$cameraSlug_/archive',
 )({
   loader: async ({ params }) => {
-    const detail = await fetchCamera(
-      params.slug,
-      params.sublocationSlug,
-      params.cameraSlug,
-    ).catch(() => null)
-    if (!detail) throw notFound()
+    const detail = await pageData(
+      fetchCamera(params.slug, params.sublocationSlug, params.cameraSlug),
+    )
 
-    const days = await fetchFrameDays(
-      params.slug,
-      params.sublocationSlug,
-      params.cameraSlug,
+    // The stills are what this page is, so a failed read fails the page
+    // rather than rendering "no stills yet".
+    const days = await pageData(
+      loadFrameDays(params.slug, params.sublocationSlug, params.cameraSlug),
     )
     // The days endpoint only lists days that actually have stills, so the
     // newest entry — not necessarily "today" — is what gets server-rendered.
     const day = days[0] ?? null
     const frames = day
       ? (
-          await fetchFrames(
-            params.slug,
-            params.sublocationSlug,
-            params.cameraSlug,
-            day,
+          await pageData(
+            loadFrames(
+              params.slug,
+              params.sublocationSlug,
+              params.cameraSlug,
+              day,
+            ),
           )
         ).frames
       : []

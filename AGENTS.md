@@ -871,7 +871,8 @@ lists every function in `lib/api.ts` with its v1 operation.
   the address the proxy in front of `web-next` saw: the page request's
   `X-Real-IP`, else the last hop of its `X-Forwarded-For`, never the first,
   which a client can forge (`visitorFromHeaders`; the API limits per visitor,
-  and with no forwarded address the call lands in the shared allowance).
+  and with no forwarded address the call lands in the shared allowance,
+  which is ten times one visitor's).
   The same loader running in the browser (a client-side navigation), and the
   browser-only calls (weather/lightning/alerts re-polls, ads, the audio
   picker, the public forms, the ad impression), go to **`/_site/...`**
@@ -883,6 +884,17 @@ lists every function in `lib/api.ts` with its v1 operation.
   `Authorization`) and returns the API's status, body, `RateLimit-*`,
   `Retry-After` and `X-Request-Id`. Adding a public call means adding its
   path to `siteRoutes.ts` (and its test).
+- **A failed catalogue read is not a 404 and not an empty page.** Every route
+  loader reads its primary data through `pageData(...)` /
+  `pageDataOrNull(...)` (`lib/v1/pageData.ts`): an API 404 (also 400/422)
+  throws `notFound()`; a 429 throws `PageDataError(429)` with the API's
+  `Retry-After`; anything else throws `PageDataError(503)`. `src/server.ts`
+  (the server entry) gives the server-rendered error page that status and
+  header, `Cache-Control: no-store`; the router alone would say 500.
+  `sitemap.xml` answers the same way. Optional data (weather, conditions,
+  lightning, alerts, ads, related notes/events, the home page's popular row,
+  the camera page's stills strip) keeps resolving to null/`[]`. Do not write
+  `.catch(() => null)` + `notFound()` or `.catch(() => [])` on primary data.
 - **The key never reaches the browser.** `siteServer.ts` is only reached
   behind `import.meta.env.SSR`, so the client build drops it. Check after a
   build: `grep -rE "SITE_API_KEY|nc_site_" web-next/.output/public` finds
@@ -890,7 +902,11 @@ lists every function in `lib/api.ts` with its v1 operation.
 - **Lists** are followed by cursor to the end where a screen needs all rows
   (`v1All`, `catalogueAll`: 200 a page; catalogue posts give at most 100).
   `/notes?page=N` keeps its page numbers: `fetchPosts` reads from the start
-  to the page asked for and slices.
+  to the page asked for and slices, never past `POSTS_REACHABLE` (1000 posts,
+  11 requests at most); a page beyond that is a 404 with no API call. Anything
+  that needs every post (the sitemap) calls `fetchAllPublishedPosts`, one
+  cursor walk; do not loop `fetchPosts` over offsets, which restarts from the
+  first post each time.
 - **Media stays unversioned**: `/api/hls/*`, `/api/videos/{id}/stream-token`,
   `/api/stream-proxy`, `snapshot.jpg`, `stream.m3u8`, `/api/snapshots/*`,
   `/api/private/videos/{id}/snapshot.jpg`, `/api/uploads`, `/api/ads/{id}/click`.
@@ -1539,6 +1555,16 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `handler/admin_users.go`, shared by `/admin/*` and v1 through
   `apiv1.Directory` (`v1Directory` in `handler/v1streams.go`), with the same
   cache entries. v1 `Deps` are wired in `handler/router.go`, not `main.go`.
+  A v1 operation that answers one image for the web app's thumbnails sets
+  `Metadata: {metaSessionUncounted: true}` (`apiv1/ratelimit.go`): a sign-in
+  session's calls to it are not counted against its 600 a minute, a token's
+  are. Today: `get-camera-still` and `get-camera-frame`.
+  A location that still holds a camera is never deleted in v1, by staff
+  either (`deleteEmptyLocation` in `apiv1/locations.go`: lock the row, count,
+  delete, one transaction; 409 otherwise). `videos.sublocation_id` is
+  `ON DELETE SET NULL` and a camera with no location is public on its own, so
+  deleting a hidden location from under an active camera would publish it.
+  The admin console's Locations panel shows the API's 409 message.
 - **The public catalogue and the website credential live in v1 (DAN-584).**
   `apiv1/catalogue.go` and `catalogue_content.go`, tag "Catalogue", paths
   `/v1/catalogue/...`: the public reads (states, places, cameras, frames,
@@ -1555,7 +1581,8 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   in `handler/v1catalogue.go`, which runs the unversioned handler in-process,
   so both surfaces answer from one piece of logic. `SITE_API_KEY` makes
   `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
-  only (`mayCall`), limited per `X-Site-Visitor` value (1800/min, `SITE_RATE_LIMIT`),
+  only (`mayCall`), limited per `X-Site-Visitor` value (1800/min, `SITE_RATE_LIMIT`; requests
+  with no value share ten times that),
   never an account. web-next reads every public page with it (see "How the web
   app calls the API").
 - **Content admin lives in v1 too (DAN-584).** `apiv1/content.go` and

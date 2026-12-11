@@ -3,6 +3,7 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { Radio } from 'lucide-react'
 import type { State, Video } from '@/lib/types'
 import { fetchStates, fetchSublocationsByState, fetchVideos } from '@/lib/api'
+import { pageData } from '@/lib/v1/pageData'
 import { seo, streamPoster } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
@@ -13,7 +14,10 @@ import Panel from '@/components/ui/Panel'
 
 export const Route = createFileRoute('/locations/')({
   loader: async () => {
-    const [states, videos] = await Promise.all([fetchStates(), fetchVideos()])
+    const [states, videos] = await Promise.all([
+      pageData(fetchStates()),
+      pageData(fetchVideos()),
+    ])
 
     // The bulk /videos payload has no sublocation slug (only the single-camera
     // endpoint resolves it), and a camera page URL requires one. Active states
@@ -24,7 +28,7 @@ export const Route = createFileRoute('/locations/')({
       videos.some((v) => v.state_id === s.state_id),
     )
     const sublocationLists = await Promise.all(
-      statesWithVideos.map((s) => fetchSublocationsByState(s.slug)),
+      statesWithVideos.map((s) => pageData(fetchSublocationsByState(s.slug))),
     )
     const sublocationSlugs: Record<number, string> = {}
     for (const list of sublocationLists) {

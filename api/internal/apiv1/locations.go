@@ -493,18 +493,43 @@ func registerLocations(api huma.API, d Deps) {
 			return nil, err
 		}
 		id := row.SublocationID
-		n, err := store.CountVideosInSublocation(ctx, &id)
-		if err != nil {
-			return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
-		}
-		if n > 0 {
-			return nil, fail(ctx, http.StatusConflict, fmt.Sprintf("this location still has %d camera(s); delete them first", n))
-		}
-		if err := store.DeleteSublocation(ctx, id); err != nil {
-			return nil, fail(ctx, http.StatusInternalServerError, "location delete failed", err)
+		if err := d.deleteEmptyLocation(ctx, id, "delete them first"); err != nil {
+			return nil, err
 		}
 		changed(ctx)
 		d.emit(ctx, row.AccountID, "location.deleted", map[string]any{"id": id, "name": row.Name})
 		return nil, nil
+	})
+}
+
+// deleteEmptyLocation removes a location that holds no camera, and answers
+// 409 while it holds any, in any status. hint ends the 409's message with
+// what the caller can do about it.
+//
+// The rule is not a courtesy. A camera's location is ON DELETE SET NULL and a
+// camera with no location is public on its own status and visibility, so
+// deleting a private, pending or rejected location from under its cameras
+// would publish every active one. The count and the delete therefore run in
+// one transaction with the location row locked: adding a camera to it needs a
+// key-share lock on that row, so none can appear in between.
+func (d Deps) deleteEmptyLocation(ctx context.Context, id int32, hint string) error {
+	return d.Tx(ctx, func(q Store) error {
+		if _, err := q.LockSublocation(ctx, id); err != nil {
+			if isNotFound(err) {
+				return fail(ctx, http.StatusNotFound, "location not found")
+			}
+			return fail(ctx, http.StatusInternalServerError, "location lock failed", err)
+		}
+		n, err := q.CountVideosInSublocation(ctx, &id)
+		if err != nil {
+			return fail(ctx, http.StatusInternalServerError, "camera count failed", err)
+		}
+		if n > 0 {
+			return fail(ctx, http.StatusConflict, fmt.Sprintf("this location still has %d camera(s); %s", n, hint))
+		}
+		if err := q.DeleteSublocation(ctx, id); err != nil {
+			return fail(ctx, http.StatusInternalServerError, "location delete failed", err)
+		}
+		return nil
 	})
 }
