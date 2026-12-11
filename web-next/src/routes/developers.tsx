@@ -207,7 +207,9 @@ function OperationCard({ op }: { op: Operation }) {
         )}
         {op.sessionOnly && (
           <span className="rounded border border-accent/40 px-1.5 py-0.5 text-accent-ink">
-            signed-in admin only, not for tokens
+            {op.scopes.includes('admin')
+              ? 'NationCam staff, signed in; not for tokens'
+              : 'signed in only, not for tokens'}
           </span>
         )}
         {op.tool && (
@@ -312,6 +314,20 @@ function DevelopersPage() {
               <a href="/api/v1/openapi.json">/api/v1/openapi.json</a> (also{' '}
               <a href="/api/v1/openapi.yaml">.yaml</a>). It needs no credential,
               and client generators can read it directly.
+            </p>
+            <p>
+              Some operations are marked as signed in only. The NationCam
+              interface uses them with a person&rsquo;s session: making and
+              revoking tokens, accepting an invitation, and everything in the
+              Staff and Content groups, which only NationCam staff may call. No
+              token can call them. The Catalogue group is what nationcam.com
+              shows everyone; any token may read it.
+            </p>
+            <p>
+              Older JSON addresses under <Code>/api</Code> without{' '}
+              <Code>/v1</Code> are deprecated and answer with a{' '}
+              <Code>Deprecation</Code> header; use the operations below. Stream,
+              still and embed addresses are not affected.
             </p>
           </Section>
 

@@ -89,3 +89,19 @@ func TestRateLimits(t *testing.T) {
 		}
 	}
 }
+
+// The website's allowance per visitor: roomy by default (a crawler reading
+// 30 server-rendered pages a minute makes several hundred catalogue calls),
+// and SITE_RATE_LIMIT overrides it.
+func TestSiteRateDefaultAndOverride(t *testing.T) {
+	site := &Principal{Kind: kindSite, Visitor: "203.0.113.7"}
+	if _, limit := (RateLimits{}).limitFor(site); limit != 1800 {
+		t.Errorf("default site limit = %d, want 1800", limit)
+	}
+	if DefaultSiteRate < 30*15 {
+		t.Errorf("DefaultSiteRate %d does not cover 30 pages of 15 calls a minute", DefaultSiteRate)
+	}
+	if _, limit := (RateLimits{SitePerMinute: 4000}).limitFor(site); limit != 4000 {
+		t.Errorf("configured site limit = %d, want 4000", limit)
+	}
+}

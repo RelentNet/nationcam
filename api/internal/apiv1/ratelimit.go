@@ -23,8 +23,11 @@ const (
 	DefaultSessionRate = 600
 	// DefaultSiteRate is how many requests the website may make a minute for
 	// one visitor. The website's credential is one key shared by every page
-	// view, so it is counted per visitor, not per credential.
-	DefaultSiteRate = 300
+	// view, so it is counted per visitor, not per credential. One server-
+	// rendered page makes 6 to 15 catalogue calls, so this is 120 or more
+	// pages a minute from one address: room for a search crawler, which reads
+	// around 30. SITE_RATE_LIMIT changes it.
+	DefaultSiteRate = 1800
 )
 
 // RateLimits configures the per-credential limits. A zero rate uses the

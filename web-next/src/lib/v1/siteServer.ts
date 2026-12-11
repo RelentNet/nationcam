@@ -86,15 +86,36 @@ export function siteUpstream(): { base: string; authorization: string | null } {
 }
 
 /**
- * The visitor a request is for: the first hop of its forwarded-for chain,
- * which is what the reverse proxy in front of the web server recorded as the
- * client. Null when there is none (a direct request in dev): such calls
- * share one allowance.
+ * The visitor a request is for, as the reverse proxy directly in front of
+ * the web server saw them. Null when there is none (a direct request in
+ * dev): such calls share one allowance.
+ *
+ * Only what that proxy wrote can be believed, because the API gives every
+ * visitor value its own allowance: a value the client can choose is a way
+ * around the limit. So:
+ *
+ *   1. `X-Real-IP` when present. The proxy sets it to the address that
+ *      connected to it and replaces whatever the client sent (Traefik, which
+ *      Coolify puts in front of this service, does).
+ *   2. Otherwise the LAST hop of `X-Forwarded-For`. A proxy appends the
+ *      address it saw to the end of that list; everything before it came in
+ *      with the request and may be made up. The first hop, which this used
+ *      to read, is exactly the part a client controls when the proxy appends.
+ *
+ * The Go API has no rule of its own to match: it reads no forwarded header
+ * and takes the visitor only from `X-Site-Visitor`, which is this value.
+ *
+ * If a CDN is ever put in front of the proxy, both headers name the CDN's
+ * edge and visitors behind one edge share an allowance. Read the CDN's own
+ * client-address header here then, and only then.
  */
 export function visitorFromHeaders(headers: Headers): string | null {
-  const forwarded = headers.get('x-forwarded-for')
-  const first = forwarded?.split(',')[0]?.trim()
-  const visitor = first || headers.get('x-real-ip')?.trim() || ''
+  const real = headers.get('x-real-ip')?.trim()
+  const hops = (headers.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((hop) => hop.trim())
+    .filter(Boolean)
+  const visitor = real || hops[hops.length - 1] || ''
   // The API keeps at most 64 characters; an address is never longer.
   return visitor ? visitor.slice(0, 64) : null
 }

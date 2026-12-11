@@ -226,12 +226,12 @@ Only what the mapping showed missing:
   the member list and then the staff list.
 - A member editing a location sends `host.since` back unchanged (the form has
   no field for it; the old route cleared it silently).
-- The website's allowance is 300 requests a minute for each visitor, and one
-  server-rendered page makes about 6 to 15 catalogue calls. A crawler fetching
-  more than 20 to 50 pages a minute from one address will be answered 429 and
-  see error pages. Raise the number or exempt known crawlers if that shows up.
-- The visitor is the first hop of `X-Forwarded-For` as the web server receives
-  it, so the proxy in front of `web-next` must overwrite that header rather
-  than append to what the client sent (Traefik does by default).
+- The website's allowance is 1800 requests a minute for each visitor
+  (`SITE_RATE_LIMIT` on the API; it was 300 at first). One server-rendered
+  page makes about 6 to 15 catalogue calls, so that is 120 pages a minute or
+  more from one address, above what a search crawler reads.
+- The visitor is the address the proxy in front of `web-next` saw:
+  `X-Real-IP`, else the last hop of `X-Forwarded-For`. The first hop was read
+  at first, which a client can forge when the proxy appends.
 - No further API change was needed in the move.
 - Deploy order stays api first, then web-next.

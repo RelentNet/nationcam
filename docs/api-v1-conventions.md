@@ -26,8 +26,28 @@ Background: `docs/api-audit.md`. Tracking: DAN-575, DAN-584.
   visitor. Visitors' browsers never hold a token.
 - This stops anonymous use of the documented API. It does not stop someone reading
   what the public website shows; rate limits are what bound that.
-- The existing unversioned routes stay as they are until the web app has moved to
-  v1, then the JSON ones are retired (audit, section 10.1 step 10).
+- The web app has moved to v1. The older unversioned JSON routes still answer
+  but are deprecated and can be switched off; media keeps its unversioned
+  addresses (see "The older unversioned routes").
+
+## The groups of operations
+
+Each is a tag in the spec and a section below.
+
+| Group | What it is | Who calls it |
+| --- | --- | --- |
+| Credential | What the presented credential is | Anyone with a credential |
+| Cameras, Locations, Archive | An account's own cameras, places and stills | Tokens of the account by scope; signed-in members by membership |
+| Accounts, Members | The accounts a credential reaches, their members and invitations | The same; a few are sign-in only |
+| Tokens | An account's API tokens | Signed-in account admins (a token can only list) |
+| Webhooks | Addresses told when something changes | Tokens by scope; account admins |
+| Catalogue | What the public website shows everyone | Any credential; the website uses its own |
+| Staff | Review, visibility, accounts, every camera and place, who can sign in | NationCam staff, signed in |
+| Content | Ads, field notes, events, audio stations, the forms inbox, streams | NationCam staff, signed in |
+
+Around them: the AI connector (the same operations as tools), the developers
+page (the same spec, rendered), and the older unversioned routes (media, which
+stays, and JSON, which is deprecated).
 
 ## Shape of the API
 
@@ -67,13 +87,16 @@ One envelope for every error (**proposed** shape):
 
 ## Lists
 
-Cursor paging on every list that can grow (built for cameras; the token list is
-capped at 25 and is not paged).
+Cursor paging on every list that can grow. Short fixed lists (states, members,
+an account's tokens, capped at 25, events, alerts) answer `{ "data" }` with no
+cursor.
 
 - Request: `?limit=` (default 50, maximum 200) and `?cursor=`.
 - Response: `{ "data": [...], "next_cursor": "…" }`; `next_cursor` is absent on the last page.
 - A cursor is opaque. One this API did not issue answers 400.
 - Order is by id, oldest first, so a page never shifts when a row is renamed.
+  Catalogue and Content lists have their own orders (popular, newest first);
+  there the cursor is a position in that order.
 
 ## Cameras
 
@@ -121,7 +144,8 @@ Changing cameras needs `write:cameras`:
   configured, 503.
 - The per-account limits (10 cameras, 5 added in 24 hours) answer 429.
 - Review, visibility, the dewarp setting and moving a camera are staff
-  operations (below). Not built yet: filters on the account's list.
+  operations (below).
+- An account's list has no filters: it is at most 10 cameras today.
 
 ## Locations
 
@@ -220,10 +244,23 @@ same queries, caches and visibility rule, with v1 names.
 - It may call **only** Catalogue operations (and `GET /credential`). Anything
   else is 403, including operations that need no scope.
 - It is rate-limited **per visitor**: the web server names the visitor in
-  `X-Site-Visitor` (an opaque string up to 64 characters, for example a hash
-  of the address) and each value has its own allowance. Requests without the
+  `X-Site-Visitor` (an opaque string up to 64 characters; today the visitor's
+  address) and each value has its own allowance, 1800 requests a minute
+  unless `SITE_RATE_LIMIT` on the API says otherwise. Requests without the
   header share one allowance. The header is read only with this credential;
   with a token or a sign-in it is ignored.
+- **Why 1800.** One server-rendered page makes 6 to 15 catalogue calls and a
+  search crawler reads about 30 pages a minute from one address. The first
+  number, 300, would have served crawlers error pages.
+- **Which address is the visitor.** The API reads no forwarded header itself;
+  it believes `X-Site-Visitor` because only the web server holds the
+  credential. So the web server must not pass on anything a visitor can make
+  up, or each made-up value would get a fresh allowance. It uses `X-Real-IP`
+  when the proxy in front of it set one, else the **last** hop of
+  `X-Forwarded-For` (the one that proxy added), never the first
+  (`visitorFromHeaders` in `web-next/src/lib/v1/siteServer.ts`). If a CDN is
+  put in front of that proxy, this must read the CDN's client-address header
+  instead, or everyone behind one CDN edge shares an allowance.
 - It never reaches a browser.
 
 ## Staff
@@ -344,9 +381,10 @@ is not staff and for any token. The public side of the same rows is the Catalogu
   404 for an unknown stream. Starting one is limited to 10 a minute. These
   responses carry the streaming server's address (`hls_url`), which is what a
   staff-made camera's `source` is set to.
-- The unversioned `/streams` is untouched and still takes its `X-API-Key`
-  (outside provisioning tools use it). The v1 stream operations take a staff
-  sign-in only.
+- The unversioned `/streams` still answers and still takes its `X-API-Key`
+  (outside provisioning tools use it); like every unversioned JSON route it
+  is now marked deprecated. The v1 stream operations take a staff sign-in
+  only, so a tool with a key has no v1 replacement yet (see "Still open").
 
 ## Members and invites
 
@@ -373,7 +411,8 @@ is not staff and for any token. The public side of the same rows is the Catalogu
   caller as its admin; repeating the call changes nothing. A token gets 403
   (a token already belongs to an account). Someone who left their personal
   account gets 409, not a new one.
-- Not built yet: sending the invitation by mail (phase 5), member names.
+- Not in v1: sending the invitation by mail (planned, phase 5), and member
+  names (a member is shown by user id; names live with the sign-in provider).
 
 ## Archive
 
@@ -404,9 +443,9 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 - **proposed** first events: `camera.created|updated|paused|resumed|deleted`,
   `location.created|updated|deleted`, `member.joined|updated|removed`. They are
   also listed in the spec's `webhooks` section.
-- An event is sent when the change is made through `/api/v1`. Changes made
-  through the older unversioned routes do not send one until the web app has
-  moved to v1.
+- An event is sent when the change is made through `/api/v1`, which is how
+  the web app makes every change. The deprecated unversioned routes never
+  send one.
 - A delivery is a POST of `{id, type, created_at, account_id, data}` with
   `NationCam-Event`, `NationCam-Delivery` and
   `NationCam-Signature: t=<unix seconds>,v1=<hex>`, the hex being HMAC-SHA256 of
@@ -442,6 +481,15 @@ Only the prose about conventions is written by hand
 (`web-next/src/routes/developers.tsx`); keep it in step with this file.
 
 ## Tokens and scopes
+
+| Operation | Path | Who |
+| --- | --- | --- |
+| What this credential is | `GET /credential` | any credential |
+| List an account's tokens | `GET /accounts/{account_id}/tokens` | `read:tokens`, account admins |
+| Create a token | `POST /accounts/{account_id}/tokens` | signed-in account admin |
+| Revoke a token | `DELETE /accounts/{account_id}/tokens/{token_id}` | signed-in account admin |
+| Whether the account has API access | `GET /accounts/{account_id}/api-access` | `read:tokens`, account admins |
+| Turn it on or off | `PUT /accounts/{account_id}/api-access` | staff (see Staff) |
 
 - Created by an account admin in the interface, shown once, stored hashed.
   Listed and revoked there too. Each records who made it and when it was last used.
@@ -483,14 +531,64 @@ A token's scopes can never exceed what its creator could do.
 - Per credential, in fixed one-minute windows, counted in Redis so the count
   holds across restarts and instances.
 - **proposed** numbers: 120 requests a minute for a token, 600 for a sign-in
-  session, 300 for each visitor behind the website credential. The owner has
-  not set these.
+  session, 1800 for each visitor behind the website credential (env
+  `SITE_RATE_LIMIT`). The owner has not confirmed these.
 - Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and
   `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
 - If Redis cannot be reached the request is let through and a warning is logged.
 - The website credential is counted per visitor, not per credential (see
   Catalogue). Public form submissions also share the unversioned route's
   limit of 30 a minute across the whole site.
+
+## The older unversioned routes
+
+Everything under `/api` that is not `/api/v1`. Two kinds:
+
+- **Media stays for good**, at the addresses third parties have stored:
+  `/hls/...`, `/videos/{id}/stream-token`, `stream.m3u8`, `snapshot.jpg`,
+  `/snapshots/...`, a member's images under `/private/videos/{id}/...`
+  (`snapshot.jpg` and one frame), `/uploads`, the ad click redirect
+  (`/ads/{id}/click`), `/stream-proxy` and `/health`.
+- **The JSON routes are deprecated.** Each has a v1 operation
+  (`docs/api-v1-web-mapping.md`) and the web app no longer calls any of them.
+  They still answer exactly what they always did. The two JSON frame lists
+  under `/private/videos/{id}/frames` count as JSON, not media.
+
+What a deprecated route does now (`api/internal/handler/legacy.go`):
+
+- The response carries `Deprecation: true` and
+  `Link: </api/v1/openapi.json>; rel="successor-version"`.
+- The API logs one INFO line, `deprecated route called`, with `method`,
+  `route` (the pattern, such as `/videos/{id}/approve`, never the ids),
+  `request_id`, `user_agent`, and two yes/no fields: `api_key` (an `X-API-Key`
+  was sent) and `bearer` (a sign-in token was sent). The values of keys and
+  tokens are never logged.
+- A request that matches no route, a media route and anything under `/v1` get
+  neither the headers nor the log line.
+
+`LEGACY_ROUTES` on the API is the switch. `on` (the default) is the above.
+`off` makes every deprecated route answer 410 with
+`{ "error": "gone", "detail": "…", "successor": "/api/v1/openapi.json" }`
+instead of running; the log line is still written, with `served: false`. Media
+and `/api/v1` work either way.
+
+How the owner retires them:
+
+1. Deploy this version with `LEGACY_ROUTES` unset. Nothing changes for callers.
+2. Watch the API log for `deprecated route called` over a period that covers
+   every tool's schedule (a few weeks). The lines show who is left: the
+   `route` and `user_agent`, and `api_key: true` marks outside tools such as
+   the stream provisioning scripts that call `/streams` with `X-API-Key`.
+   The legacy `web/` SPA, if it is ever switched back in, shows up here too.
+3. Move each caller that shows up. `/streams` with a key has no v1
+   replacement yet (v1's stream operations take a staff sign-in only), so
+   that needs deciding before the switch.
+4. When the log is quiet, set `LEGACY_ROUTES=off` and redeploy the API. A
+   missed caller now gets a 410 that says where to go, and still shows in the
+   log. Setting it back to `on` undoes this at once.
+5. Only later, delete the handlers and routes from the code. The legacy
+   `web/` rollback target stops working at step 4, so drop it first or accept
+   that.
 
 ## Working rule for new features
 
@@ -499,11 +597,19 @@ the screen. The screen calls only that endpoint.
 
 ## Still open
 
-- Whether the first webhook events and the rate-limit numbers above are right.
+Questions for the owner. Everything else in this file is built.
+
+- Whether the first webhook events and the rate-limit numbers (120 a minute
+  for a token, 600 for a sign-in, 1800 for each website visitor) are right.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- Retiring the unversioned JSON routes. The web app (`web-next`) is on v1
-  (DAN-584) and makes no unversioned JSON call; the legacy `web/` SPA kept as
-  a rollback target still does, so the routes stay until that is dropped.
-  `docs/api-v1-web-mapping.md` lists each web function and its v1 operation.
+- When to set `LEGACY_ROUTES=off`, and what outside tools that call `/streams`
+  with `X-API-Key` move to: v1's stream operations are sign-in only and no
+  token can hold `admin`. Either those tools keep a small keyed route, or
+  staff tokens are allowed after all.
+- When the legacy `web/` SPA rollback target is dropped: it calls the
+  deprecated routes, so it stops working when they are switched off.
+- Whether a CDN will sit in front of the site. The per-visitor allowance
+  reads the address the proxy saw; behind a CDN that needs the CDN's own
+  client-address header.

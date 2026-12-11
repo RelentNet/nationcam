@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -56,6 +57,17 @@ type Config struct {
 	// public catalogue. Held without the prefix. Empty means the credential
 	// does not exist.
 	SiteAPIKey string
+
+	// SiteRateLimit is how many requests a minute the website's credential
+	// may make for one visitor (SITE_RATE_LIMIT). 0, the value when it is
+	// unset or not a positive number, uses the API's default
+	// (apiv1.DefaultSiteRate).
+	SiteRateLimit int
+
+	// LegacyRoutes keeps the deprecated unversioned JSON routes answering
+	// (LEGACY_ROUTES, default on). Off makes them answer 410; media and
+	// /api/v1 are not affected.
+	LegacyRoutes bool
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -103,6 +115,9 @@ func Load() (*Config, error) {
 		// Either form is taken: the bare key, or the key as the web server
 		// sends it.
 		SiteAPIKey: strings.TrimPrefix(strings.TrimSpace(os.Getenv("SITE_API_KEY")), "nc_site_"),
+
+		SiteRateLimit: envPositiveInt("SITE_RATE_LIMIT"),
+		LegacyRoutes:  envBool("LEGACY_ROUTES", true),
 	}, nil
 }
 
@@ -111,6 +126,16 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envPositiveInt reads a whole number above zero; anything else is 0, which
+// callers treat as "use the default".
+func envPositiveInt(key string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // envBool reads a boolean flag: "false", "0", "no" and "off" (any case) are

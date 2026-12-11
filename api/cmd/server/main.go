@@ -155,7 +155,13 @@ func run() error {
 		slog.Info("the website's credential for /api/v1 is on")
 	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey)
+	if cfg.LegacyRoutes {
+		slog.Info("LEGACY_ROUTES on: the unversioned JSON routes answer, marked deprecated; each call logs \"deprecated route called\"")
+	} else {
+		slog.Info("LEGACY_ROUTES off: the unversioned JSON routes answer 410; media and /v1 are not affected")
+	}
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes)
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes, plus hourly
