@@ -1,0 +1,410 @@
+import type { Projection } from '@/lib/dewarp/projection'
+import type {
+  AccountRole,
+  AdPlacement,
+  AdType,
+  OwnerVideoStatus,
+  PostStatus,
+  SublocationStatus,
+  SubmissionDetails,
+  VideoState,
+  Visibility,
+} from '@/lib/types'
+
+/* ════════════════════════════════════════════════
+   What `/api/v1` answers (DAN-584), as far as the web
+   app reads it. The exact contract is the API's own
+   spec at /api/v1/openapi.json; these are the fields
+   the mappers in ./mappers.ts turn into the app's
+   internal types (lib/types.ts). Nothing outside
+   lib/v1 and lib/api.ts should import from here.
+   ════════════════════════════════════════════════ */
+
+/** A list answer. `next_cursor` is absent on the last page. */
+export interface V1Page<T> {
+  data: Array<T> | null
+  next_cursor?: string
+}
+
+export interface V1Ref {
+  id: number
+  name: string
+  slug: string
+}
+
+export interface V1NameSlug {
+  name: string
+  slug: string
+}
+
+export interface V1Branding {
+  hero_url?: string
+  hero_kind?: 'image' | 'video'
+  logo_url?: string
+  sponsor_url?: string
+  sponsor_link?: string
+  title_url?: string
+  tourism_name?: string
+  tourism_url?: string
+}
+
+export interface V1Coordinates {
+  lat: number
+  lng: number
+}
+
+export interface V1Host {
+  name?: string
+  url?: string
+  since?: string
+}
+
+/* ──── Catalogue ──── */
+
+export interface V1PublicState {
+  id: number
+  name: string
+  slug: string
+  description: string
+  about: string
+  upcoming: boolean
+  camera_count: number
+  branding: V1Branding
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffState extends V1PublicState {
+  location_count: number
+}
+
+export interface V1PublicLocation {
+  id: number
+  name: string
+  slug: string
+  description: string
+  about: string
+  address: string
+  state: V1Ref
+  coordinates?: V1Coordinates
+  host?: V1Host
+  branding: V1Branding
+  state_tourism?: { name?: string; url?: string }
+  camera_count: number
+  poster_url?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1Playback {
+  url: string
+  type: string
+}
+
+export interface V1PublicCamera {
+  id: number
+  name: string
+  slug: string
+  about: string
+  status: 'active' | 'paused'
+  state: V1Ref
+  location?: V1Ref
+  playback: V1Playback
+  poster_url?: string
+  still_url?: string
+  view_count: number
+  projection: Projection | null
+  created_at: string
+  updated_at: string
+}
+
+export interface V1PublicCameraWithRelated {
+  camera: V1PublicCamera
+  related: Array<V1PublicCamera> | null
+}
+
+export interface V1Frame {
+  taken_at: string
+  /** `HH:MM` on the archive's clock. */
+  local_time: string
+  url: string
+}
+
+export interface V1FrameList {
+  day: string
+  timezone: string
+  data: Array<V1Frame> | null
+}
+
+export interface V1FrameDayList {
+  timezone: string
+  data: Array<string> | null
+}
+
+export interface V1Post {
+  id: number
+  title: string
+  slug: string
+  body_md: string
+  excerpt: string
+  cover_url: string
+  state_id?: number
+  location_id?: number
+  camera_id?: number
+  state?: V1NameSlug
+  location?: V1NameSlug
+  camera?: V1NameSlug
+  published_at?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffPost {
+  id: number
+  title: string
+  slug: string
+  body_md: string
+  excerpt: string
+  cover_url: string
+  status: PostStatus
+  state_id?: number
+  location_id?: number
+  camera_id?: number
+  state_name?: string
+  location_name?: string
+  camera_name?: string
+  published_at?: string
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1Event {
+  id: number
+  title: string
+  description_md: string
+  starts_at: string
+  ends_at?: string
+  url?: string
+  location: V1Ref
+  state: V1NameSlug
+  camera?: V1Ref
+  /** Staff list only. */
+  created_by?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1ServedAd {
+  id: number
+  name: string
+  type: AdType
+  video_url?: string
+  html_code?: string
+  placement?: string
+  click_url?: string
+  tracked_click_url?: string
+}
+
+export interface V1StaffAd {
+  id: number
+  name: string
+  type: AdType
+  video_url: string
+  html_code: string
+  click_url: string
+  placement: string
+  weight: number
+  starts_at?: string
+  ends_at?: string
+  enabled: boolean
+  is_override: boolean
+  state_id?: number
+  location_id?: number
+  camera_id?: number
+  state_name?: string
+  location_name?: string
+  camera_name?: string
+  impressions: number
+  clicks: number
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffAudioStation {
+  id: number
+  name: string
+  stream_url: string
+  enabled: boolean
+  sort_order: number
+  state_id?: number
+  location_id?: number
+  state_name?: string
+  location_name?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffSubmission {
+  id: number
+  name: string
+  email: string
+  message: string
+  kind: string
+  handled: boolean
+  company?: string
+  phone?: string
+  site_city?: string
+  site_state?: string
+  details?: SubmissionDetails | null
+  created_at: string
+}
+
+export interface V1Stream {
+  id: string
+  name: string
+  hls_url: string
+  status: string
+  runtime_seconds: number
+  fps?: number
+  bitrate_kbit?: number
+  memory_mb?: number
+  cpu_usage?: number
+}
+
+/* ──── Members ──── */
+
+export interface V1Credential {
+  kind: 'session' | 'token' | 'site'
+  admin: boolean
+  user_id?: string
+  account_id?: number
+  scopes?: Array<string> | null
+}
+
+export interface V1Account {
+  id: number
+  name: string
+  personal: boolean
+  role?: AccountRole
+  all_cameras: boolean
+  location_count: number
+  camera_count: number
+  limits?: { max_cameras: number; cameras_per_day: number }
+}
+
+export interface V1Camera {
+  id: number
+  name: string
+  slug: string
+  about: string
+  status: OwnerVideoStatus
+  visibility: Visibility
+  state: V1Ref
+  location?: V1Ref
+  location_status?: SublocationStatus
+  playback: V1Playback
+  projection: Projection | null
+  review_note?: string
+  account_id?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffCamera extends V1Camera {
+  source: string
+  stream_id?: string
+  camera_visibility: Visibility
+  location_visibility?: Visibility
+  owner_id?: string
+}
+
+export interface V1Location {
+  id: number
+  name: string
+  slug: string
+  description: string
+  address: string
+  status: SublocationStatus
+  visibility: Visibility
+  state: V1Ref
+  coordinates?: V1Coordinates
+  host?: V1Host
+  camera_count: number
+  review_note?: string
+  account_id?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface V1StaffLocation extends V1Location {
+  about: string
+  branding: V1Branding
+  noaa_station_id: string
+  usgs_site_id: string
+  owner_id?: string
+}
+
+export interface V1CameraStatus {
+  camera_id: number
+  state: VideoState
+}
+
+export interface V1Member {
+  user_id: string
+  role: AccountRole
+  all_cameras: boolean
+  camera_ids: Array<number> | null
+  created_at: string
+  updated_at: string
+}
+
+export interface V1CreatedInvite {
+  id: number
+  token: string
+  role: AccountRole
+  all_cameras: boolean
+  camera_ids: Array<number> | null
+  expires_at: string
+}
+
+export interface V1StaffAccount {
+  id: number
+  name: string
+  personal: boolean
+  personal_owner_id?: string
+  api_access: boolean
+  member_count: number
+  location_count: number
+  camera_count: number
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface V1ReviewQueue {
+  locations: Array<V1StaffLocation> | null
+  cameras: Array<V1StaffCamera> | null
+}
+
+export interface V1StaffUser {
+  id: string
+  name: string
+  email: string
+  created_at?: string
+  last_sign_in_at?: string
+  roles: Array<string> | null
+}
+
+export interface V1StaffRole {
+  id: string
+  name: string
+  description: string
+  is_default: boolean
+  user_count: number
+  scopes: Array<string> | null
+}
+
+/** The `placement` an ad may be written with (never ''). */
+export type V1AdPlacement = AdPlacement

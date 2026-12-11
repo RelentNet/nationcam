@@ -291,7 +291,7 @@ function VideoReviewRow({
       {showPreview && (
         <div className="px-4 pb-4 sm:px-5">
           <div className="overflow-hidden rounded-lg border border-border">
-            {/* /review hands out the raw src (played through the stream
+            {/* The review queue hands out the stored source (played through the stream
                 proxy); getToken covers a src in the /api/hls form, which a
                 private camera's token needs a bearer for. */}
             <StreamPlayer

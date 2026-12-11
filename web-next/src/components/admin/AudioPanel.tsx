@@ -36,7 +36,7 @@ import {
 /* ════════════════════════════════════════════════
    Audio Panel — DAN-47. Admin CRUD for DB-backed
    radio stations, merged with AzuraCast at
-   GET /audio/stations. Scope is optional and
+   GET /staff/audio-stations. Scope is optional and
    single-level (state or sublocation) — no
    per-camera scope, unlike ads/posts.
    ════════════════════════════════════════════════ */

@@ -6,12 +6,7 @@ import { useAuth } from '@/hooks/useAuth'
 import Button from '@/components/Button'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
-import {
-  fetchMe,
-  fetchMyAccounts,
-  fetchMySublocations,
-  fetchMyVideos,
-} from '@/lib/api'
+import { fetchMe, fetchMySublocations, fetchMyVideos } from '@/lib/api'
 import AccountSection from '@/components/owner/AccountSection'
 
 // Behind Logto sign-in, so no crawler ever sees it and there is nothing to
@@ -106,17 +101,18 @@ function DashboardContent({ userName }: { userName: string | null }) {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  // One fetch of everything the caller can see; each account section picks
-  // out its own rows by account_id (DAN-382), so N accounts cost the same
-  // four requests as one.
+  // One load of everything the caller can see; each account section picks
+  // out its own rows by account_id (DAN-382).
   const loadAll = async () => {
     try {
       const token = await getToken()
-      const [meData, accountData, vids, locs] = await Promise.all([
-        fetchMe(token),
-        fetchMyAccounts(token),
-        fetchMyVideos(token),
-        fetchMySublocations(token),
+      // Who the caller is and their accounts first; cameras and locations
+      // are then one list per account.
+      const meData = await fetchMe(token)
+      const accountData = meData.accounts
+      const [vids, locs] = await Promise.all([
+        fetchMyVideos(token, accountData),
+        fetchMySublocations(token, accountData),
       ])
       setMe(meData)
       setAccounts(accountData)
@@ -219,7 +215,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
           account={null}
           videos={videos}
           locations={locations}
-          maxCameras={me?.limits.max_cameras ?? null}
+          maxCameras={me?.limits?.max_cameras ?? null}
           currentUserId={me?.user_id ?? null}
           loading={loading}
           loadError={loadError}
@@ -232,7 +228,9 @@ function DashboardContent({ userName }: { userName: string | null }) {
             account={a}
             videos={videos}
             locations={locations}
-            maxCameras={me?.limits.max_cameras ?? null}
+            maxCameras={
+              a.limits?.max_cameras ?? me?.limits?.max_cameras ?? null
+            }
             currentUserId={me?.user_id ?? null}
             loading={loading}
             loadError={loadError}

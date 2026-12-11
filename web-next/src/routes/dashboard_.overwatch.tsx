@@ -138,10 +138,8 @@ function Overwatch() {
     ;(async () => {
       try {
         const t = await tokenFn()
-        const [accts, vids] = await Promise.all([
-          fetchMyAccounts(t),
-          fetchMyVideos(t),
-        ])
+        const accts = await fetchMyAccounts(t)
+        const vids = await fetchMyVideos(t, accts)
         if (run.cancelled) return
         setAccounts(accts)
         setVideos(vids)
@@ -166,8 +164,11 @@ function Overwatch() {
     let cancelled = false
     const pollStatus = async () => {
       try {
-        const rows = await fetchMyVideoStatuses(await tokenFn())
-        if (!cancelled)
+        // Overwatch shows one account at a time; ask for that one.
+        const shown = shownAccountRef.current
+        if (shown === null) return
+        const rows = await fetchMyVideoStatuses(shown, await tokenFn())
+        if (!cancelled && shownAccountRef.current === shown)
           setStates(new Map(rows.map((r) => [r.video_id, r.state])))
       } catch {
         /* keep the last known states; the next poll retries */
@@ -213,6 +214,25 @@ function Overwatch() {
       videos.some((v) => v.account_id === a.account_id),
     ) ??
     (sortedAccounts.length > 0 ? sortedAccounts[0] : null)
+
+  // The status poll below runs on a timer set up once; it reads the shown
+  // account from here.
+  const shownAccountRef = useRef<number | null>(null)
+  const shownAccountId = activeAccount?.account_id ?? null
+  useEffect(() => {
+    const changed = shownAccountRef.current !== shownAccountId
+    shownAccountRef.current = shownAccountId
+    if (changed && shownAccountId !== null) {
+      // Do not wait for the next tick to badge a newly shown account.
+      tokenFn()
+        .then((t) => fetchMyVideoStatuses(shownAccountId, t))
+        .then((rows) => {
+          if (shownAccountRef.current === shownAccountId)
+            setStates(new Map(rows.map((r) => [r.video_id, r.state])))
+        })
+        .catch(() => undefined)
+    }
+  }, [shownAccountId])
 
   const cameras = useMemo(
     () =>

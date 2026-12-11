@@ -80,9 +80,10 @@ export interface Sublocation
   state_tourism_name: string
   state_tourism_url: string
   video_count: number
-  /** `src` of the active camera with the lowest id, or '' — for poster tiles. */
-  first_src: string
-  /** Only on the admin list (`GET /sublocations/paginated`, DAN-205): a
+  /** A recent still from the first live camera here, or '' — for poster
+   *  tiles. Public pages only. */
+  poster_url: string
+  /** Only on the staff list (`GET /staff/locations`, DAN-205): a
    *  private location hides itself and every camera in it. */
   visibility?: Visibility
   /** Only on the admin list: review status. */
@@ -101,7 +102,7 @@ export type HeatStressLevel = 'low' | 'moderate' | 'high' | 'extreme'
 export type StormPotentialLevel = 'low' | 'moderate' | 'high'
 
 /**
- * Current conditions from `GET /sublocations/{slug}/weather` (Open-Meteo).
+ * Current conditions from `GET /catalogue/locations/{slug}/weather` (Open-Meteo).
  * The outdoor-activity fields below (DAN-32) are all best-effort estimates
  * from forecast models, never on-site sensors or live lightning detection —
  * each is omitted from the response when Open-Meteo didn't offer it or its
@@ -174,7 +175,7 @@ export interface HourlyPoint {
   uv_index: number
 }
 
-/** `GET /sublocations/{slug}/conditions` — the "is it worth going today"
+/** `GET /catalogue/locations/{slug}/conditions` — the "is it worth going today"
  *  page: a 3-day forecast plus, where public data exists nearby, NOAA tide
  *  predictions and USGS river stage. `tides`/`river` are null when no
  *  station/gauge is within range, or when the sublocation's override turns
@@ -202,7 +203,7 @@ export interface Conditions {
 export type LightningStatus = 'clear' | 'caution' | 'alert'
 
 /**
- * `GET /sublocations/{slug}/lightning` — satellite lightning status for the
+ * `GET /catalogue/locations/{slug}/lightning` — satellite lightning status for the
  * sublocation's coordinates from NOAA GOES-19 GLM (DAN-34). `alert` = any
  * flash within 10 mi in the last 30 min (`all_clear_at` is the latest such
  * flash + 30 min); `caution` = within 30 mi; `clear` otherwise. `nearest_mi`
@@ -234,7 +235,7 @@ export type AlertSeverity =
 
 /**
  * One active NWS watch/warning/advisory from
- * `GET /sublocations/{slug}/alerts` (DAN-35), sourced from
+ * `GET /catalogue/locations/{slug}/alerts` (DAN-35), sourced from
  * `api.weather.gov/alerts/active`. `description` is truncated to 400
  * characters server-side; `instruction` is null when NWS didn't send one;
  * `ends` falls back to the feature's `expires` when NWS left `ends` unset
@@ -253,7 +254,7 @@ export interface Alert {
   sender: string
 }
 
-/** `GET /sublocations/{slug}/alerts` — active NWS alerts for the
+/** `GET /catalogue/locations/{slug}/alerts` — active NWS alerts for the
  *  sublocation's coordinates, most severe first then soonest-ending.
  *  Always `{ alerts: [] }` on 404/failure so a banner section can render
  *  nothing rather than an error. */
@@ -289,7 +290,7 @@ export interface Video extends Editorial {
   sublocation_slug?: string
   /** The camera's dewarp setting (DAN-567); null/absent = plain video. */
   projection?: Projection | null
-  /** Only on the admin list (`GET /videos/paginated`, DAN-205). */
+  /** Only on the admin list (`GET /staff/cameras`, DAN-205). */
   visibility?: Visibility
   /** Only on the admin list: the camera's location visibility, '' when it
    *  has no location. */
@@ -404,9 +405,9 @@ export interface Ad {
 }
 
 /**
- * The ad the resolver serves to viewers via `GET /ads/next` and `/ads/banner`
- * — a slimmer row than the dashboard `Ad` (no counts, no lifecycle columns).
- * `scope` is how specific the winning target was (higher = more specific).
+ * The ad the resolver serves to viewers (`GET /catalogue/ads/next` and
+ * `/ads/banner`) — a slimmer row than the dashboard `Ad` (no counts, no
+ * lifecycle columns).
  */
 export interface ServedAd {
   ad_id: number
@@ -416,10 +417,6 @@ export interface ServedAd {
   html_code: string
   placement: AdPlacement | ''
   click_url: string
-  weight: number
-  starts_at: string | null
-  ends_at: string | null
-  scope: number
 }
 
 export interface AdInput {
@@ -445,7 +442,7 @@ export type PostStatus = 'draft' | 'published'
 
 /**
  * A field-notes post as returned by the public listing/article endpoints
- * (`GET /posts`, `GET /posts/{slug}`) — includes the resolved scope name/slug
+ * (`GET /catalogue/posts`, `GET /catalogue/posts/{slug}`) — includes the resolved scope name/slug
  * so the list and article pages can link straight to the attached
  * camera/sublocation/state without a second request. `state_name`/`state_slug`
  * and `sublocation_name`/`sublocation_slug` resolve from whichever attachment
@@ -477,7 +474,7 @@ export interface Post {
   video_slug: string
 }
 
-/** `GET /posts` (no scope filter) — a page of `Post` plus whether another page follows. */
+/** The notes listing — a page of `Post` plus whether another page follows. */
 export interface PostsListResponse {
   data: Array<Post>
   has_more: boolean
@@ -485,7 +482,7 @@ export interface PostsListResponse {
 
 /**
  * A related post from the scoped listings
- * (`GET /posts?video_id=|sublocation_id=|state_id=`) that back the "Field
+ * (`GET /catalogue/posts?camera_id=|location_id=|state_id=`) that back the "Field
  * notes" block. No joined scope names here — the caller already knows the
  * scope it asked for.
  */
@@ -506,7 +503,7 @@ export interface RelatedPost {
   updated_at: string
 }
 
-/** A post row in the admin dashboard (`GET /posts/all`) — every status, with
+/** A post row in the admin dashboard (`GET /staff/posts`) — every status, with
  *  scope names for the list row (the dashboard links by id, not by URL). */
 export interface AdminPost {
   post_id: number
@@ -581,7 +578,7 @@ export interface EventInput {
 
 /* ──── Submissions (contact / "Add Your Camera" form) ──── */
 
-/** A contact-form submission as returned by `GET /api/submissions` (admin). */
+/** A contact-form submission as returned by `GET /staff/submissions` (admin). */
 export interface Submission {
   submission_id: number
   name: string
@@ -604,7 +601,7 @@ export type SubmissionDetails = Record<
   string | number | boolean | Array<string>
 >
 
-/** The public payload sent by the public forms to `POST /api/submissions`. */
+/** The public payload sent by the public forms to `POST /catalogue/submissions`. */
 export interface SubmitContactInput {
   name: string
   email: string
@@ -623,13 +620,6 @@ export function isPrivateCamera(v: {
   sublocation_visibility?: string
 }): boolean {
   return v.visibility === 'private' || v.sublocation_visibility === 'private'
-}
-
-export interface PaginatedResponse<T> {
-  data: Array<T>
-  total: number
-  page: number
-  per_page: number
 }
 
 /* ──── Streams (Restreamer) ──── */
@@ -678,23 +668,28 @@ export interface FramesResponse {
 
 /* ──── Owner accounts (DAN-39/DAN-41) ──── */
 
-/** `GET /me` — who the caller is, whether their token carries the admin
- *  scope, the owner limits, and how many rows they own. Works for admins
- *  too (their own rows, if any, count the same way). */
+/** Who the caller is (`GET /credential`), whether they are NationCam staff,
+ *  and the accounts they belong to (`GET /accounts`). `limits` are the
+ *  personal account's; null for someone who has no account yet. */
 export interface Me {
   user_id: string
   is_admin: boolean
-  limits: { max_cameras: number; per_day: number }
-  counts: { sublocations: number; videos: number }
-  personal_account_id?: number | null
-  accounts?: Array<MyAccount>
+  limits: AccountLimits | null
+  personal_account_id: number | null
+  accounts: Array<MyAccount>
+}
+
+/** What makes adding a camera to an account answer 429. */
+export interface AccountLimits {
+  max_cameras: number
+  per_day: number
 }
 
 /* ──── Accounts and members (DAN-381/DAN-382) ──── */
 
 export type AccountRole = 'admin' | 'viewer'
 
-/** One row of `GET /me/accounts` — an account the caller belongs to, with
+/** One row of `GET /accounts` — an account the caller belongs to, with
  *  the caller's own role and camera access in it. */
 export interface MyAccount {
   account_id: number
@@ -704,6 +699,7 @@ export interface MyAccount {
   all_cameras: boolean
   sublocation_count: number
   video_count: number
+  limits?: AccountLimits
 }
 
 /** `GET /accounts/{id}/members` row. Members are known by Logto `sub` only. */
@@ -735,7 +731,7 @@ export interface CreatedInvite {
   expires_at: string
 }
 
-/** `GET /accounts` row (NationCam admins). */
+/** `GET /staff/accounts` row (NationCam staff). */
 export interface AdminAccount {
   account_id: number
   name: string
@@ -752,8 +748,8 @@ export interface AdminAccount {
 export type SublocationStatus = 'pending' | 'approved' | 'rejected'
 
 /**
- * A sublocation row as returned by the owner (`/me/sublocations`) and admin
- * review (`/review`) endpoints — every status, with `owner_id`/`review_note`
+ * A sublocation row as returned by the owner (`/accounts/{id}/locations`) and admin
+ * review (`/review-queue`) endpoints — every status, with `owner_id`/`review_note`
  * that the public `Sublocation` type never carries.
  */
 export interface OwnerSublocation {
@@ -780,7 +776,7 @@ export interface OwnerSublocation {
   account_id?: number | null
 }
 
-/** A camera's live state on the Overwatch wall (`GET /me/videos/status`). */
+/** A camera's live state on the Overwatch wall (`GET /accounts/{id}/cameras/status`). */
 export type VideoState = 'live' | 'offline' | 'paused' | 'pending' | 'unknown'
 
 export interface VideoStatus {
@@ -792,8 +788,8 @@ export type OwnerVideoStatus =
   'pending' | 'active' | 'inactive' | 'paused' | 'rejected'
 
 /**
- * A camera row as returned by the owner (`/me/videos`) and admin review
- * (`/review`) endpoints — every status, with `owner_id`/`stream_id`/
+ * A camera row as returned by the owner (`/accounts/{id}/cameras`) and admin review
+ * (`/review-queue`) operations — every status, with `owner_id`/`stream_id`/
  * `review_note` and the parent sublocation's own status (so a pending
  * sublocation's still-pending camera can be told apart from an approved
  * one), none of which the public `Video` type carries.
@@ -828,7 +824,7 @@ export interface OwnerVideo {
   sublocation_visibility?: Visibility | ''
 }
 
-/** Body of `POST`/`PUT /me/sublocations`. */
+/** A member's location form (`POST /accounts/{id}/locations`, `PATCH /locations/{id}`). */
 export interface OwnerSublocationInput {
   /** Create only: the account to file the location under (caller must be
    *  its admin). Omitted = the caller's personal account. */
@@ -844,7 +840,7 @@ export interface OwnerSublocationInput {
   host_since?: string | null
 }
 
-/** Body of `POST /me/videos`. */
+/** A new camera for an account (`POST /accounts/{id}/cameras`). */
 export interface CreateOwnerVideoInput {
   title: string
   rtsp_url: string
@@ -852,13 +848,13 @@ export interface CreateOwnerVideoInput {
   about?: string
 }
 
-/** Body of `PUT /me/videos/{id}`. */
+/** A member's camera edit (`PATCH /cameras/{id}`). */
 export interface UpdateOwnerVideoInput {
   title: string
   about?: string
 }
 
-/** `GET /review` — every pending sublocation and camera, oldest first. */
+/** `GET /review-queue` — every pending sublocation and camera, oldest first. */
 export interface ReviewQueue {
   sublocations: Array<OwnerSublocation>
   videos: Array<OwnerVideo>
@@ -866,7 +862,7 @@ export interface ReviewQueue {
 
 /* ──── Logto management connection (admin Users panel, DAN-37/DAN-41) ──── */
 
-/** One row of `GET /admin/users` — a Logto user with its role names resolved. */
+/** One row of `GET /staff/users` — a Logto user with its role names resolved. */
 export interface AdminUser {
   id: string
   name: string
@@ -876,14 +872,14 @@ export interface AdminUser {
   roles: Array<string>
 }
 
+/** One page of `GET /staff/users`; `next_cursor` is absent on the last. */
 export interface AdminUsersResponse {
   total: number
-  page: number
-  page_size: number
   users: Array<AdminUser>
+  next_cursor?: string
 }
 
-/** `GET /admin/users/stats`. */
+/** `GET /staff/users/stats`. */
 export interface AdminUserStats {
   total: number
   new_7d: number
@@ -891,7 +887,7 @@ export interface AdminUserStats {
   admins: number
 }
 
-/** One row of `GET /admin/roles`. */
+/** One row of `GET /staff/roles`. */
 export interface AdminRole {
   id: string
   name: string
@@ -908,7 +904,7 @@ export interface AdminRolesResponse {
 /* ──── Audio stations (DAN-47) ──── */
 
 /**
- * A DB-backed radio station as returned by `GET /audio/stations/all` (admin).
+ * A DB-backed radio station as returned by `GET /staff/audio-stations` (admin).
  * Scope is optional and single-level: state_id or sublocation_id, never both,
  * and there is no per-camera scope. `*_name` are join columns for display.
  */

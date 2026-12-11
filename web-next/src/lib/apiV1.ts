@@ -1,90 +1,15 @@
-import { API_BASE } from '@/lib/api'
+import { v1 } from '@/lib/v1/http'
+
+export { ApiV1Error, v1Error } from '@/lib/v1/http'
 
 /* ════════════════════════════════════════════════
    Client for the versioned API (`/api/v1`, DAN-584).
    v1 has its own error shape:
    `{ error: { code, message, request_id, fields } }`.
-   New screens call v1 through this file; the older
-   helpers in lib/api.ts stay on the unversioned routes
-   until those move over.
+   API tokens and the API-access switch live here; the
+   rest of the app's calls are in lib/api.ts. Both use
+   the transport in lib/v1/http.ts.
    ════════════════════════════════════════════════ */
-
-const V1 = `${API_BASE}/v1`
-
-/** An error answer from v1. `message` is safe to show; `requestId` is what
- *  to quote when reporting a problem. */
-export class ApiV1Error extends Error {
-  status: number
-  code: string
-  requestId: string | null
-
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    requestId: string | null,
-  ) {
-    super(message)
-    this.name = 'ApiV1Error'
-    this.status = status
-    this.code = code
-    this.requestId = requestId
-  }
-}
-
-interface ErrorEnvelope {
-  error?: {
-    code?: string
-    message?: string
-    request_id?: string
-    fields?: Array<{ field?: string; message?: string }>
-  }
-}
-
-/** Turns a failed v1 response into an `ApiV1Error`. A validation failure
- *  shows its first field problem, which says more than "validation failed". */
-export async function v1Error(res: Response): Promise<ApiV1Error> {
-  const requestId = res.headers.get('X-Request-Id')
-  let code = 'unknown'
-  let message = res.statusText || `Request failed (${res.status})`
-  try {
-    const body = (await res.json()) as ErrorEnvelope
-    if (body.error) {
-      code = body.error.code ?? code
-      message = body.error.message ?? message
-      const first = body.error.fields?.[0]
-      if (first?.message) {
-        const where = first.field?.replace(/^body\./, '')
-        message = where ? `${where}: ${first.message}` : first.message
-      }
-    }
-  } catch {
-    // Not JSON (a proxy error page, say): keep the status text.
-  }
-  if (res.status >= 500 && requestId) {
-    message = `${message} (reference ${requestId})`
-  }
-  return new ApiV1Error(res.status, code, message, requestId)
-}
-
-async function v1<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  path: string,
-  token: string | null | undefined,
-  body?: unknown,
-): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${V1}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw await v1Error(res)
-  if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
-}
 
 /* ──── API tokens ──── */
 

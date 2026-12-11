@@ -37,7 +37,7 @@ import {
   fetchAllSublocationsAdmin,
   fetchAllVideosAdmin,
   fetchAudioStations,
-  fetchStates,
+  fetchStatesAdmin,
   fetchStreams,
 } from '@/lib/api'
 import CamerasPanel from '@/components/admin/CamerasPanel'
@@ -210,11 +210,11 @@ function AdminConsole({ userName }: { userName: string | null }) {
     setDataError(false)
     try {
       const token = await getToken()
-      // The paginated admin lists carry every status and visibility, so
+      // The staff lists carry every status and visibility, so
       // private cameras and locations show up (and can be switched) here and
       // in the Accounts pickers (DAN-383).
       const [statesData, videosData, sublocationsData] = await Promise.all([
-        fetchStates(),
+        fetchStatesAdmin(token),
         fetchAllVideosAdmin(token),
         fetchAllSublocationsAdmin(token),
       ])
@@ -267,11 +267,11 @@ function AdminConsole({ userName }: { userName: string | null }) {
   const refreshData = async () => {
     try {
       const token = await getToken()
-      // The paginated admin lists carry every status and visibility, so
+      // The staff lists carry every status and visibility, so
       // private cameras and locations show up (and can be switched) here and
       // in the Accounts pickers (DAN-383).
       const [statesData, videosData, sublocationsData] = await Promise.all([
-        fetchStates(),
+        fetchStatesAdmin(token),
         fetchAllVideosAdmin(token),
         fetchAllSublocationsAdmin(token),
       ])

@@ -67,7 +67,7 @@ export function StatusPill({ status }: { status: string }) {
   )
 }
 
-/** A camera's live state in Overwatch (`GET /me/videos/status`):
+/** A camera's live state in Overwatch (`GET /accounts/{id}/cameras/status`):
  *  distinct from `StatusPill`, which is the review status of the row. */
 export function StateBadge({ state }: { state: string }) {
   const config: Record<

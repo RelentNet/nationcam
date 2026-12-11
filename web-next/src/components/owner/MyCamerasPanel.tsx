@@ -108,7 +108,16 @@ export default function MyCamerasPanel({
     setMsg(null)
     try {
       const token = await getToken()
+      // The camera is filed under its location's account.
+      const location = locations.find(
+        (l) => l.sublocation_id === Number(sublocationId),
+      )
+      if (!location?.account_id) {
+        setMsg({ text: "Pick one of this account's locations.", ok: false })
+        return
+      }
       await createMyVideo(
+        location.account_id,
         {
           title,
           rtsp_url: rtspUrl,

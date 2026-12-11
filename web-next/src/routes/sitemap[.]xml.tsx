@@ -23,7 +23,7 @@ const STATIC_PATHS = [
   '/cameras/new',
 ]
 
-// The public listing is paginated (max 100/page), so every published slug is
+// The public listing is paged (100 a request), so every published slug is
 // collected with a bounded page loop rather than one huge request. The loop
 // cap is generous headroom over any realistic post count so a pagination bug
 // cannot hang the sitemap request.

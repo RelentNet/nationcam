@@ -16,6 +16,10 @@ import type { Plugin } from 'vite'
  *
  * Production is the real database: anything other than a read is refused here
  * rather than trusted not to happen.
+ *
+ * This covers `/api/*` only (media, and signed-in `/api/v1` reads). Public
+ * data comes through the app's own `/_site/*` route (`routes/[_]site.$.ts`),
+ * which with no `API_URL` reads production's `/_site` instead, also read-only.
  */
 const DEV_API = process.env.API_URL ?? 'https://nationcam.com/api'
 

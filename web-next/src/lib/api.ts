@@ -11,10 +11,8 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
-  Branding,
   CameraDetail,
   Conditions,
-  ConditionsOverride,
   CreateOwnerVideoInput,
   CreateStateInput,
   CreateStreamInput,
@@ -24,8 +22,6 @@ import type {
   EventInput,
   EventItem,
   FramesResponse,
-  Host,
-  Lightning,
   LightningResult,
   Me,
   MemberSelectionInput,
@@ -33,7 +29,6 @@ import type {
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
-  PaginatedResponse,
   Post,
   PostInput,
   PostsListResponse,
@@ -55,202 +50,120 @@ import type {
   Visibility,
   Weather,
 } from '@/lib/types'
+import type {
+  V1Account,
+  V1Camera,
+  V1CameraStatus,
+  V1CreatedInvite,
+  V1Credential,
+  V1Event,
+  V1FrameDayList,
+  V1FrameList,
+  V1Location,
+  V1Member,
+  V1Page,
+  V1Post,
+  V1PublicCamera,
+  V1PublicCameraWithRelated,
+  V1PublicLocation,
+  V1PublicState,
+  V1ReviewQueue,
+  V1ServedAd,
+  V1StaffAccount,
+  V1StaffAd,
+  V1StaffAudioStation,
+  V1StaffCamera,
+  V1StaffLocation,
+  V1StaffPost,
+  V1StaffRole,
+  V1StaffState,
+  V1StaffSubmission,
+  V1StaffUser,
+  V1Stream,
+} from '@/lib/v1/shapes'
+import {
+  API_BASE,
+  ApiV1Error,
+  catalogue,
+  catalogueAll,
+  catalogueFetch,
+  cataloguePost,
+  followCursor,
+  pagePath,
+  v1,
+  v1All,
+} from '@/lib/v1/http'
+import {
+  adBody,
+  audioStationBody,
+  brandingBody,
+  eventBody,
+  memberSelectionBody,
+  ownerLocationBody,
+  postBody,
+  staffCameraBody,
+  staffLocationBody,
+  staffToSublocation,
+  staffToVideo,
+  toAccountMember,
+  toAd,
+  toAdminAccount,
+  toAdminPost,
+  toAdminRole,
+  toAdminUser,
+  toAlert,
+  toAudioStation,
+  toCamera,
+  toConditions,
+  toCreatedInvite,
+  toEvent,
+  toFrames,
+  toLightning,
+  toMyAccount,
+  toOwnerSublocation,
+  toOwnerVideo,
+  toPost,
+  toRelatedPost,
+  toServedAd,
+  toState,
+  toStreamDetail,
+  toSublocation,
+  toSubmission,
+  toWeather,
+} from '@/lib/v1/mappers'
 
-/**
- * The browser reaches the Go API through a same-origin `/api` proxy (see
- * `routes/api.$.ts`), so a relative path is correct there. Server loaders have
- * no origin to resolve a relative path against, so they need an absolute base:
- *
- *   - production: `API_URL` must be the internal address of the Go API
- *     (e.g. `http://api:8080`) so SSR skips the public round trip
- *   - dev: the Go API does not run locally, so fall back to production's
- *     public read-only API — the same source the dev `/api` proxy uses
- *
- * `import.meta.env.SSR` is replaced at build time, so the client bundle keeps
- * only the relative branch and never references `process`.
- */
-function serverApiBase(): string {
-  const url = process.env.API_URL
-  if (url) return url
-  // A production server that silently fell back to the public URL would keep
-  // working while round-tripping every render out to the internet, so refuse
-  // to start instead.
-  if (import.meta.env.PROD) {
-    throw new Error(
-      'API_URL is not set. The SSR server needs the internal Go API address ' +
-        '(e.g. http://api:8080); refusing to fall back to the public URL in production.',
-    )
-  }
-  return 'https://nationcam.com/api'
+/* ════════════════════════════════════════════════
+   The web app's API client (DAN-584). Every JSON call
+   is an `/api/v1` operation; the mapping from each
+   function here to its operation is
+   docs/api-v1-web-mapping.md.
+
+   - Public reads are Catalogue operations, made as the
+     website itself (see lib/v1/http.ts): straight to
+     the API from a server render, through the web
+     server's `/_site/...` route from a browser.
+   - Signed-in calls go to `/api/v1/...` with the
+     session's bearer token.
+   - Media keeps its unversioned address: playback
+     (`/api/hls`, the stream token, `/api/stream-proxy`),
+     stills and frames, uploads, the ad click redirect.
+
+   The screens keep their own types (lib/types.ts);
+   lib/v1/mappers.ts turns v1's shapes into them.
+   Failures throw `ApiV1Error`, whose message is the
+   API's own.
+   ════════════════════════════════════════════════ */
+
+export { API_BASE }
+
+/** A `{ data }` list that is not paged. */
+type V1List<T> = { data: Array<T> | null }
+
+function enc(segment: string): string {
+  return encodeURIComponent(segment)
 }
 
-export const API_BASE = import.meta.env.SSR ? serverApiBase() : '/api'
-
-/* ──── Helpers ──── */
-
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { Accept: 'application/json' },
-  })
-  if (!res.ok) {
-    throw new Error(`GET ${path} failed: ${res.status} ${res.statusText}`)
-  }
-  return res.json() as Promise<T>
-}
-
-async function post<T>(
-  path: string,
-  body: unknown,
-  token?: string | null,
-): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`POST ${path} failed: ${res.status} ${text}`)
-  }
-  return res.json() as Promise<T>
-}
-
-async function put<T>(
-  path: string,
-  body: unknown,
-  token?: string | null,
-): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`PUT ${path} failed: ${res.status} ${text}`)
-  }
-  return res.json() as Promise<T>
-}
-
-async function patch<T>(
-  path: string,
-  body: unknown,
-  token?: string | null,
-): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`PATCH ${path} failed: ${res.status} ${text}`)
-  }
-  return res.json() as Promise<T>
-}
-
-async function del(path: string, token?: string | null): Promise<void> {
-  const headers: Record<string, string> = {}
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'DELETE',
-    headers,
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`DELETE ${path} failed: ${res.status} ${text}`)
-  }
-}
-
-async function authedGet<T>(path: string, token?: string | null): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, { headers })
-  if (!res.ok) {
-    throw new Error(`GET ${path} failed: ${res.status} ${res.statusText}`)
-  }
-  return res.json() as Promise<T>
-}
-
-/**
- * Fills the five branding fields with their defaults so create/update always
- * send a complete, valid payload (the API validates hero_kind and the URLs).
- */
-function brandingBody(input: Partial<Branding>): Branding {
-  return {
-    hero_url: input.hero_url ?? '',
-    hero_kind: input.hero_kind ?? 'video',
-    logo_url: input.logo_url ?? '',
-    sponsor_url: input.sponsor_url ?? '',
-    sponsor_link: input.sponsor_link ?? '',
-    title_url: input.title_url ?? '',
-    tourism_name: input.tourism_name ?? '',
-    tourism_url: input.tourism_url ?? '',
-  }
-}
-
-/**
- * Same idea for the host block: every field present, nulls for the optional
- * coordinates and date, so the API's validator sees one consistent shape.
- */
-function hostBody(input: Partial<Host>): Host {
-  return {
-    lat: input.lat ?? null,
-    lng: input.lng ?? null,
-    host_name: input.host_name ?? '',
-    host_url: input.host_url ?? '',
-    host_since: input.host_since || null,
-    address: input.address ?? '',
-  }
-}
-
-/**
- * Same idea for the tide-station / river-gauge overrides: every field
- * present, empty string when unset so the API's write path sees "no
- * override" (NULL) rather than omitting the key.
- */
-function conditionsOverrideBody(
-  input: Partial<ConditionsOverride>,
-): ConditionsOverride {
-  return {
-    noaa_station_id: input.noaa_station_id || '',
-    usgs_site_id: input.usgs_site_id || '',
-  }
-}
-
-/* ──── Uploads ──── */
+/* ──── Uploads (media: stays unversioned) ──── */
 
 /**
  * Upload one image to the API's local object storage and return its public URL
@@ -283,28 +196,42 @@ export async function uploadAsset(
 
 /* ──── States ──── */
 
+/** `GET /catalogue/states` — every state with its public camera count. */
 export async function fetchStates(): Promise<Array<State>> {
-  return get<Array<State>>('/states')
+  const res = await catalogue<V1List<V1PublicState>>('/catalogue/states')
+  return (res.data ?? []).map(toState)
 }
 
 export async function fetchStateBySlug(slug: string): Promise<State> {
-  return get<State>(`/states/${slug}`)
+  return toState(
+    await catalogue<V1PublicState>(`/catalogue/states/${enc(slug)}`),
+  )
+}
+
+/** `GET /staff/states` — the console's list (NationCam staff). */
+export async function fetchStatesAdmin(
+  token?: string | null,
+): Promise<Array<State>> {
+  const res = await v1<V1List<V1StaffState>>('GET', '/staff/states', token)
+  return (res.data ?? []).map(toState)
+}
+
+function stateBody(input: CreateStateInput | UpdateStateInput) {
+  return {
+    name: input.name,
+    description: input.description ?? '',
+    about: input.about ?? '',
+    upcoming: input.upcoming ?? false,
+    branding: brandingBody(input),
+  }
 }
 
 export async function createState(
   input: CreateStateInput,
   token?: string | null,
 ): Promise<State> {
-  return post<State>(
-    '/states',
-    {
-      name: input.name,
-      description: input.description ?? '',
-      about: input.about ?? '',
-      upcoming: input.upcoming ?? false,
-      ...brandingBody(input),
-    },
-    token,
+  return toState(
+    await v1<V1StaffState>('POST', '/staff/states', token, stateBody(input)),
   )
 }
 
@@ -313,35 +240,22 @@ export async function updateState(
   input: UpdateStateInput,
   token?: string | null,
 ): Promise<State> {
-  return put<State>(
-    `/states/${id}`,
-    {
-      name: input.name,
-      description: input.description ?? '',
-      about: input.about ?? '',
-      upcoming: input.upcoming ?? false,
-      ...brandingBody(input),
-    },
-    token,
+  return toState(
+    await v1<V1StaffState>(
+      'PATCH',
+      `/staff/states/${id}`,
+      token,
+      stateBody(input),
+    ),
   )
 }
 
+/** Removes the state with every location and camera in it. */
 export async function deleteState(
-  slug: string,
+  id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/states/${slug}`, token)
-}
-
-export async function fetchStatesPaginated(
-  page: number,
-  perPage: number,
-  token?: string | null,
-): Promise<PaginatedResponse<State>> {
-  return authedGet<PaginatedResponse<State>>(
-    `/states/paginated?page=${page}&per_page=${perPage}`,
-    token,
-  )
+  return v1<void>('DELETE', `/staff/states/${id}`, token)
 }
 
 /* ──── Sublocations ──── */
@@ -349,13 +263,18 @@ export async function fetchStatesPaginated(
 export async function fetchSublocationsByState(
   stateSlug: string,
 ): Promise<Array<Sublocation>> {
-  return get<Array<Sublocation>>(`/states/${stateSlug}/sublocations`)
+  const res = await catalogue<V1List<V1PublicLocation>>(
+    `/catalogue/states/${enc(stateSlug)}/locations`,
+  )
+  return (res.data ?? []).map(toSublocation)
 }
 
 export async function fetchSublocationBySlug(
   slug: string,
 ): Promise<Sublocation> {
-  return get<Sublocation>(`/sublocations/${slug}`)
+  return toSublocation(
+    await catalogue<V1PublicLocation>(`/catalogue/locations/${enc(slug)}`),
+  )
 }
 
 /**
@@ -363,7 +282,11 @@ export async function fetchSublocationBySlug(
  * lat/lng set) or any failure — the page simply renders no weather panel.
  */
 export async function fetchWeather(slug: string): Promise<Weather | null> {
-  return get<Weather>(`/sublocations/${slug}/weather`).catch(() => null)
+  return catalogue<Parameters<typeof toWeather>[0]>(
+    `/catalogue/locations/${enc(slug)}/weather`,
+  )
+    .then(toWeather)
+    .catch(() => null)
 }
 
 /**
@@ -374,17 +297,13 @@ export async function fetchWeather(slug: string): Promise<Weather | null> {
 export async function fetchConditions(
   slug: string,
 ): Promise<Conditions | null> {
-  return get<Conditions>(`/sublocations/${slug}/conditions`).catch(() => null)
+  return catalogue<Parameters<typeof toConditions>[0]>(
+    `/catalogue/locations/${enc(slug)}/conditions`,
+  )
+    .then(toConditions)
+    .catch(() => null)
 }
 
-/**
- * Satellite lightning status for the sublocation's coordinates. Unlike the
- * other fetchers this keeps the two failure modes apart, because the panel
- * renders them differently: `null` on 404 (no lat/lng — no card at all),
- * `'unavailable'` on 503 or any other failure (the feed is stale — a muted
- * "Lightning data unavailable" card). Used by the route loaders for the
- * server render and by the card's 60-second client-side poll.
- */
 /** `GET /videos/{id}/stream-token` (DAN-242). */
 export interface StreamToken {
   video_id: number
@@ -399,7 +318,8 @@ export interface StreamToken {
   native_ttl_seconds: number
 }
 
-/** `/api/hls/{id}/index.m3u8` — the proxied src the API hands out for Restreamer cameras. */
+/** `/api/hls/{id}/index.m3u8` — the playback address v1 gives for every
+ *  camera on our streaming server, public or private. */
 const HLS_PROXY_SRC = /^\/api\/hls\/(\d+)\/index\.m3u8$/
 
 /** The camera id of a proxied HLS src, or null for any other src. */
@@ -408,27 +328,10 @@ export function hlsProxyVideoId(src: string): number | null {
   return m ? Number(m[1]) : null
 }
 
-/** A raw Restreamer HLS src, as /me/videos returns it for a public camera. */
-const RAW_RESTREAMER_SRC = /^https?:\/\/[^?]+\/memfs\/[^/?]+\.m3u8/
-
-/**
- * The src to hand a signed-in player for a camera from /me/videos (DAN-207).
- * A private camera already arrives as the `/api/hls/{id}` proxy form; a public
- * one arrives as its raw Restreamer URL, which would play through the
- * unsigned stream-proxy. Normalising it to the proxy form plays every
- * Restreamer camera the same way: a stream token (sent with the bearer) and
- * the signed proxy. Anything else (external HLS/MP4) is left as stored.
- */
-export function watchSrc(video: { video_id: number; src: string }): string {
-  return RAW_RESTREAMER_SRC.test(video.src)
-    ? `/api/hls/${video.video_id}/index.m3u8`
-    : video.src
-}
-
 /**
  * A short-lived playback token for a proxied camera. Browser-only and never
  * cached: the player calls it at mount and again before the token expires.
- * Throws the API's message on failure.
+ * Media, so it keeps its unversioned route. Throws on failure.
  */
 export async function fetchStreamToken(
   videoId: number,
@@ -446,14 +349,23 @@ export async function fetchStreamToken(
   return (await res.json()) as StreamToken
 }
 
+/**
+ * Satellite lightning status for the sublocation's coordinates. Unlike the
+ * other fetchers this keeps the two failure modes apart, because the panel
+ * renders them differently: `null` on 404 (no lat/lng — no card at all),
+ * `'unavailable'` on 503 or any other failure (the feed is stale — a muted
+ * "Lightning data unavailable" card). Used by the route loaders for the
+ * server render and by the card's 60-second poll, which runs in the browser
+ * and so goes through `/_site`.
+ */
 export async function fetchLightning(slug: string): Promise<LightningResult> {
   try {
-    const res = await fetch(`${API_BASE}/sublocations/${slug}/lightning`, {
-      headers: { Accept: 'application/json' },
-    })
+    const res = await catalogueFetch(
+      `/catalogue/locations/${enc(slug)}/lightning`,
+    )
     if (res.status === 404) return null
     if (!res.ok) return 'unavailable'
-    return (await res.json()) as Lightning
+    return toLightning(await res.json())
   } catch {
     return 'unavailable'
   }
@@ -462,33 +374,37 @@ export async function fetchLightning(slug: string): Promise<LightningResult> {
 /**
  * Active NWS watches/warnings/advisories for the sublocation's coordinates,
  * most severe first. Resolves to `[]` on 404 (no lat/lng), any upstream
- * failure, or a timeout — the API itself never errors for this endpoint,
- * but the fetch is wrapped the same defensive way as the other panel
- * fetchers in case the request itself fails client-side. Used by the route
- * loaders for the server render and by the banner's 5-minute client-side poll.
+ * failure, or a timeout, so the banner renders nothing rather than an error.
+ * Used by the route loaders for the server render and by the banner's
+ * 5-minute client-side poll.
  */
 export async function fetchAlerts(slug: string): Promise<Array<Alert>> {
-  return get<{ alerts: Array<Alert> }>(`/sublocations/${slug}/alerts`)
-    .then((r) => r.alerts)
+  return catalogue<V1List<Parameters<typeof toAlert>[0]>>(
+    `/catalogue/locations/${enc(slug)}/alerts`,
+  )
+    .then((r) => (r.data ?? []).map(toAlert))
     .catch(() => [])
+}
+
+/** `GET /staff/locations` — every location, any status and visibility. */
+export async function fetchAllSublocationsAdmin(
+  token?: string | null,
+): Promise<Array<Sublocation>> {
+  const rows = await v1All<V1StaffLocation>('/staff/locations', token)
+  return rows.map(staffToSublocation)
 }
 
 export async function createSublocation(
   input: CreateSublocationInput,
   token?: string | null,
 ): Promise<Sublocation> {
-  return post<Sublocation>(
-    '/sublocations',
-    {
-      name: input.name,
-      description: input.description ?? '',
-      state_id: input.state_id,
-      about: input.about ?? '',
-      ...brandingBody(input),
-      ...hostBody(input),
-      ...conditionsOverrideBody(input),
-    },
-    token,
+  return staffToSublocation(
+    await v1<V1StaffLocation>(
+      'POST',
+      '/staff/locations',
+      token,
+      staffLocationBody(input, false),
+    ),
   )
 }
 
@@ -497,88 +413,118 @@ export async function updateSublocation(
   input: UpdateSublocationInput,
   token?: string | null,
 ): Promise<Sublocation> {
-  return put<Sublocation>(
-    `/sublocations/${id}`,
-    {
-      name: input.name,
-      description: input.description ?? '',
-      state_id: input.state_id,
-      about: input.about ?? '',
-      ...brandingBody(input),
-      ...hostBody(input),
-      ...conditionsOverrideBody(input),
-    },
-    token,
+  return staffToSublocation(
+    await v1<V1StaffLocation>(
+      'PATCH',
+      `/staff/locations/${id}`,
+      token,
+      staffLocationBody(input, true),
+    ),
   )
 }
 
+/** Removes the location even with cameras in it; they stay, with no
+ *  location. */
 export async function deleteSublocation(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/sublocations/${id}`, token)
+  return v1<void>('DELETE', `/staff/locations/${id}`, token)
 }
 
-export async function fetchSublocationsPaginated(
-  page: number,
-  perPage: number,
+/** A private location hides itself and every camera in it. Staff only. */
+export function setSublocationVisibility(
+  id: number,
+  visibility: Visibility,
   token?: string | null,
-): Promise<PaginatedResponse<Sublocation>> {
-  return authedGet<PaginatedResponse<Sublocation>>(
-    `/sublocations/paginated?page=${page}&per_page=${perPage}`,
-    token,
-  )
+): Promise<unknown> {
+  return v1<unknown>('PUT', `/locations/${id}/visibility`, token, {
+    visibility,
+  })
 }
 
 /* ──── Videos ──── */
 
+function camerasPath(params: Record<string, string | number | undefined>) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) q.set(k, String(v))
+  }
+  const qs = q.toString()
+  return `/catalogue/cameras${qs ? `?${qs}` : ''}`
+}
+
+async function publicCameras(
+  params: Record<string, string | number | undefined>,
+): Promise<Array<Video>> {
+  const rows = await catalogueAll<V1PublicCamera>(camerasPath(params))
+  return rows.map(toCamera)
+}
+
 /**
- * `sort` mirrors the API's `GET /videos?sort=` param: `'views'` backs
- * /cameras/popular (and the home "Most watched" row), `'newest'` backs
- * /cameras/new (and the home "Newest" row). Omit for the default title order.
+ * Every public camera. `'views'` backs /cameras/popular (and the home "Most
+ * watched" row), `'newest'` backs /cameras/new (and the home "Newest" row);
+ * omit for the default name order. The list is paged in v1, so this follows
+ * the cursor to the end: the sitemap and the search index need all of it.
  */
 export async function fetchVideos(options?: {
   sort?: 'views' | 'newest'
 }): Promise<Array<Video>> {
-  const query = options?.sort ? `?sort=${options.sort}` : ''
-  return get<Array<Video>>(`/videos${query}`)
+  const sort =
+    options?.sort === 'views' ? 'popular' : (options?.sort ?? undefined)
+  return publicCameras({ sort })
 }
 
 export async function fetchVideosByState(
   stateId: number,
 ): Promise<Array<Video>> {
-  return get<Array<Video>>(`/videos?state_id=${stateId}`)
+  return publicCameras({ state_id: stateId })
 }
 
 export async function fetchVideosBySublocation(
   sublocationId: number,
 ): Promise<Array<Video>> {
-  return get<Array<Video>>(`/videos?sublocation_id=${sublocationId}`)
+  return publicCameras({ location_id: sublocationId })
 }
 
-export async function deleteVideo(
-  id: number,
+/**
+ * Single camera plus its related cameras. Reading this is what counts one
+ * view of the camera: the API does that server-side.
+ */
+export async function fetchCamera(
+  stateSlug: string,
+  sublocationSlug: string,
+  cameraSlug: string,
+): Promise<CameraDetail> {
+  const res = await catalogue<V1PublicCameraWithRelated>(
+    `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}`,
+  )
+  return {
+    camera: toCamera(res.camera),
+    related: (res.related ?? []).map(toCamera),
+  }
+}
+
+/** `GET /staff/cameras` — every camera, any status and visibility, with its
+ *  stored source. */
+export async function fetchAllVideosAdmin(
   token?: string | null,
-): Promise<void> {
-  return del(`/videos/${id}`, token)
+): Promise<Array<Video>> {
+  const rows = await v1All<V1StaffCamera>('/staff/cameras', token)
+  return rows.map(staffToVideo)
 }
 
 export async function createVideo(
   input: CreateVideoInput,
   token?: string | null,
 ): Promise<Video> {
-  return post<Video>(
-    '/videos',
-    {
-      title: input.title,
-      src: input.src,
-      type: input.type,
-      state_id: input.state_id,
-      sublocation_id: input.sublocation_id ?? null,
-      status: input.status ?? 'active',
-      about: input.about ?? '',
-    },
-    token,
+  return staffToVideo(
+    await v1<V1StaffCamera>(
+      'POST',
+      '/staff/cameras',
+      token,
+      staffCameraBody(input, false),
+    ),
   )
 }
 
@@ -587,115 +533,42 @@ export async function updateVideo(
   input: UpdateVideoInput,
   token?: string | null,
 ): Promise<Video> {
-  return put<Video>(
-    `/videos/${id}`,
-    {
-      title: input.title,
-      src: input.src,
-      type: input.type,
-      state_id: input.state_id,
-      sublocation_id: input.sublocation_id ?? null,
-      status: input.status ?? 'active',
-      about: input.about ?? '',
-    },
-    token,
+  return staffToVideo(
+    await v1<V1StaffCamera>(
+      'PATCH',
+      `/staff/cameras/${id}`,
+      token,
+      staffCameraBody(input, true),
+    ),
   )
 }
 
-/** `PUT /videos/{id}/visibility` — NationCam admins only (DAN-205). */
+export async function deleteVideo(
+  id: number,
+  token?: string | null,
+): Promise<void> {
+  return v1<void>('DELETE', `/staff/cameras/${id}`, token)
+}
+
+/** Make a camera public or private. Staff only (DAN-205). */
 export function setVideoVisibility(
   id: number,
   visibility: Visibility,
   token?: string | null,
 ): Promise<unknown> {
-  return meWrite<unknown>(
-    'PUT',
-    `/videos/${id}/visibility`,
-    { visibility },
-    token,
-  )
+  return v1<unknown>('PUT', `/cameras/${id}/visibility`, token, { visibility })
 }
 
 /**
- * `PUT /videos/{id}/projection` — set or clear (null) a camera's dewarp
- * setting. NationCam admins only (DAN-567). Throws the API's own message,
- * e.g. an out-of-range tilt.
+ * Set or clear (null) a camera's dewarp setting. Staff only (DAN-567). Throws
+ * the API's own message, e.g. an out-of-range tilt.
  */
 export function setVideoProjection(
   id: number,
   projection: Projection | null,
   token?: string | null,
 ): Promise<unknown> {
-  return meWrite<unknown>(
-    'PUT',
-    `/videos/${id}/projection`,
-    { projection },
-    token,
-  )
-}
-
-/** `PUT /sublocations/{id}/visibility` — a private location hides itself and
- *  every camera in it. NationCam admins only (DAN-205). */
-export function setSublocationVisibility(
-  id: number,
-  visibility: Visibility,
-  token?: string | null,
-): Promise<unknown> {
-  return meWrite<unknown>(
-    'PUT',
-    `/sublocations/${id}/visibility`,
-    { visibility },
-    token,
-  )
-}
-
-/** Largest page the API serves (`per_page` is capped at 500). */
-const ADMIN_PAGE_SIZE = 500
-
-/**
- * Every row of an admin paginated list, any status and visibility. The
- * console's pickers and panels need the full set, so this walks the pages.
- */
-async function fetchAllPages<T>(
-  fetchPage: (page: number) => Promise<PaginatedResponse<T>>,
-): Promise<Array<T>> {
-  const rows: Array<T> = []
-  for (let page = 1; ; page++) {
-    const res = await fetchPage(page)
-    const data = Array.isArray(res.data) ? res.data : []
-    rows.push(...data)
-    if (data.length === 0 || rows.length >= res.total) break
-  }
-  return rows
-}
-
-/** Every camera for the admin console, private ones included. */
-export function fetchAllVideosAdmin(
-  token?: string | null,
-): Promise<Array<Video>> {
-  return fetchAllPages((page) =>
-    fetchVideosPaginated(page, ADMIN_PAGE_SIZE, token),
-  )
-}
-
-/** Every location for the admin console, private ones included. */
-export function fetchAllSublocationsAdmin(
-  token?: string | null,
-): Promise<Array<Sublocation>> {
-  return fetchAllPages((page) =>
-    fetchSublocationsPaginated(page, ADMIN_PAGE_SIZE, token),
-  )
-}
-
-export async function fetchVideosPaginated(
-  page: number,
-  perPage: number,
-  token?: string | null,
-): Promise<PaginatedResponse<Video>> {
-  return authedGet<PaginatedResponse<Video>>(
-    `/videos/paginated?page=${page}&per_page=${perPage}`,
-    token,
-  )
+  return v1<unknown>('PUT', `/cameras/${id}/projection`, token, { projection })
 }
 
 /* ──── Streams (Restreamer) ──── */
@@ -703,17 +576,19 @@ export async function fetchVideosPaginated(
 export async function fetchStreams(
   token?: string | null,
 ): Promise<Array<StreamDetail>> {
-  return authedGet<Array<StreamDetail>>('/streams', token)
+  const res = await v1<V1List<V1Stream>>('GET', '/staff/streams', token)
+  return (res.data ?? []).map(toStreamDetail)
 }
 
 export async function createStream(
   input: CreateStreamInput,
   token?: string | null,
 ): Promise<StreamResponse> {
-  return post<StreamResponse>(
-    '/streams',
-    { name: input.name, rtspUrl: input.rtspUrl },
-    token,
+  return toStreamDetail(
+    await v1<V1Stream>('POST', '/staff/streams', token, {
+      name: input.name,
+      rtsp_url: input.rtspUrl,
+    }),
   )
 }
 
@@ -721,27 +596,32 @@ export async function deleteStream(
   id: string,
   token?: string | null,
 ): Promise<void> {
-  return del(`/streams/${id}`, token)
+  return v1<void>('DELETE', `/staff/streams/${enc(id)}`, token)
 }
 
 export async function restartStream(
   id: string,
   token?: string | null,
 ): Promise<StreamResponse> {
-  return post<StreamResponse>(`/streams/${id}/restart`, {}, token)
+  return toStreamDetail(
+    await v1<V1Stream>('POST', `/staff/streams/${enc(id)}/restart`, token),
+  )
 }
 
 /* ──── Ads ──── */
 
 export async function fetchAds(token?: string | null): Promise<Array<Ad>> {
-  return authedGet<Array<Ad>>('/ads', token)
+  const rows = await v1All<V1StaffAd>('/staff/ads', token)
+  return rows.map(toAd)
 }
 
 export async function createAd(
   input: AdInput,
   token?: string | null,
 ): Promise<Ad> {
-  return post<Ad>('/ads', input, token)
+  return toAd(
+    await v1<V1StaffAd>('POST', '/staff/ads', token, adBody(input, false)),
+  )
 }
 
 export async function updateAd(
@@ -749,42 +629,43 @@ export async function updateAd(
   input: AdInput,
   token?: string | null,
 ): Promise<Ad> {
-  return put<Ad>(`/ads/${id}`, input, token)
+  return toAd(
+    await v1<V1StaffAd>(
+      'PATCH',
+      `/staff/ads/${id}`,
+      token,
+      adBody(input, true),
+    ),
+  )
 }
 
+/** 409 for an ad that has been shown: switch it off instead. */
 export async function deleteAd(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/ads/${id}`, token)
+  return v1<void>('DELETE', `/staff/ads/${id}`, token)
 }
 
 /* ──── Ads — viewer delivery ──── */
 
 /**
- * Ask the resolver for an ad. 204 (nothing sold) and *any* failure both return
- * null: an ad must never block or break the page it sits on, so the callers
- * treat null as "just show the content". Browser-only — hits the same-origin
- * `/api` proxy.
+ * Ask the resolver for an ad. "Nothing sold" (200 with no `ad`) and *any*
+ * failure both return null: an ad must never block or break the page it sits
+ * on, so the callers treat null as "just show the content". Browser-only, so
+ * it goes through `/_site`.
  */
 async function fetchServedAd(path: string): Promise<ServedAd | null> {
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (res.status === 204 || !res.ok) return null
-    const ad = (await res.json()) as ServedAd
-    // A creative stored with an http:// URL is mixed content on an https page.
-    if (ad.video_url.startsWith('http://'))
-      ad.video_url = `https://${ad.video_url.slice('http://'.length)}`
-    return ad
+    const res = await catalogue<{ ad?: V1ServedAd }>(path)
+    return res.ad ? toServedAd(res.ad) : null
   } catch {
     return null
   }
 }
 
 export function fetchNextAd(videoId: number): Promise<ServedAd | null> {
-  return fetchServedAd(`/ads/next?video_id=${videoId}`)
+  return fetchServedAd(`/catalogue/ads/next?camera_id=${videoId}`)
 }
 
 export function fetchBannerAd(scope: {
@@ -794,20 +675,20 @@ export function fetchBannerAd(scope: {
   stateId?: number
 }): Promise<ServedAd | null> {
   const q = new URLSearchParams({ placement: scope.placement })
-  if (scope.videoId) q.set('video_id', String(scope.videoId))
-  if (scope.sublocationId) q.set('sublocation_id', String(scope.sublocationId))
+  if (scope.videoId) q.set('camera_id', String(scope.videoId))
+  if (scope.sublocationId) q.set('location_id', String(scope.sublocationId))
   if (scope.stateId) q.set('state_id', String(scope.stateId))
-  return fetchServedAd(`/ads/banner?${q.toString()}`)
+  return fetchServedAd(`/catalogue/ads/banner?${q.toString()}`)
 }
 
 /**
  * Record one impression. Fire-and-forget: these are billing rows, but a failed
- * beacon must never surface to the viewer. video_id is optional (banners may be
- * viewed off a camera page).
+ * beacon must never surface to the viewer. The camera is optional (banners
+ * may be viewed off a camera page).
  */
 export function recordAdImpression(adId: number, videoId?: number): void {
-  const q = videoId ? `?video_id=${videoId}` : ''
-  void fetch(`${API_BASE}/ads/${adId}/impression${q}`, {
+  const q = videoId ? `?camera_id=${videoId}` : ''
+  void catalogueFetch(`/catalogue/ads/${adId}/impression${q}`, {
     method: 'POST',
   }).catch(() => {})
 }
@@ -815,61 +696,89 @@ export function recordAdImpression(adId: number, videoId?: number): void {
 /**
  * URL of the click tracker, which records the click then 302-redirects to the
  * ad's click_url. Use as an anchor href / `window.open` target so the redirect
- * lands in a new tab and never navigates the player away.
+ * lands in a new tab and never navigates the player away. A redirect, not a
+ * JSON operation, so it keeps its unversioned address (it is the
+ * `tracked_click_url` v1 gives for the ad).
  */
 export function adClickUrl(adId: number, videoId?: number): string {
   const q = videoId ? `?video_id=${videoId}` : ''
-  return `${API_BASE}/ads/${adId}/click${q}`
+  return `/api/ads/${adId}/click${q}`
 }
 
 /* ──── Submissions (contact / "Add Your Camera" form) ──── */
 
 /**
- * Submit the public contact form. No auth — hits the same-origin `/api` proxy,
- * which forwards to the rate-limited public `POST /submissions`. Returns
- * `{ ok: true }` on success; throws on any non-2xx so the form can show an error.
+ * Submit a public form. No sign-in: the browser posts to `/_site`, which
+ * passes it to the rate-limited `POST /catalogue/submissions` along with the
+ * visitor's address. Returns `{ ok: true }`; throws the API's message
+ * otherwise so the form can show it.
  */
 export async function submitContact(
   input: SubmitContactInput,
 ): Promise<{ ok: boolean }> {
-  return post<{ ok: boolean }>('/submissions', input)
+  return cataloguePost<{ ok: boolean }>('/catalogue/submissions', input)
 }
 
-/** List the latest submissions, newest first (admin). */
+/** The newest 200 submissions (of the given kinds), newest first. Staff. */
 export async function fetchSubmissions(
   token?: string | null,
   kinds?: Array<string>,
 ): Promise<Array<Submission>> {
   const q = kinds?.length ? `?kind=${encodeURIComponent(kinds.join(','))}` : ''
-  return authedGet<Array<Submission>>(`/submissions${q}`, token)
+  const res = await v1<V1List<V1StaffSubmission>>(
+    'GET',
+    `/staff/submissions${q}`,
+    token,
+  )
+  return (res.data ?? []).map(toSubmission)
 }
 
-/** Mark a submission handled/unhandled (admin). Returns the updated row. */
+/** Mark a submission handled/unhandled. Returns the updated row. Staff. */
 export async function markSubmissionHandled(
   id: number,
   handled: boolean,
   token?: string | null,
 ): Promise<Submission> {
-  return patch<Submission>(`/submissions/${id}`, { handled }, token)
+  return toSubmission(
+    await v1<V1StaffSubmission>('PATCH', `/staff/submissions/${id}`, token, {
+      handled,
+    }),
+  )
 }
 
 /* ──── Field notes (posts) ──── */
 
-/** Paginated published posts, newest first (default limit 20). */
+/** The most posts the catalogue gives in one page (other lists give 200). */
+const POSTS_PAGE = 100
+
+/**
+ * A page of published posts, newest first (default limit 20). v1 pages by
+ * cursor, and the notes index is addressed by page number, so this reads
+ * from the start as far as the page asked for (100 posts a request) and
+ * returns that slice. `has_more` says whether another page follows.
+ */
 export async function fetchPosts(
   params: { limit?: number; offset?: number } = {},
 ): Promise<PostsListResponse> {
-  const q = new URLSearchParams()
-  if (params.limit) q.set('limit', String(params.limit))
-  if (params.offset) q.set('offset', String(params.offset))
-  const qs = q.toString()
-  return get<PostsListResponse>(`/posts${qs ? `?${qs}` : ''}`)
+  const limit = params.limit ?? 20
+  const offset = params.offset ?? 0
+  const { rows, more } = await followCursor<V1Post>(
+    (cursor) =>
+      catalogue<V1Page<V1Post>>(
+        pagePath('/catalogue/posts', POSTS_PAGE, cursor),
+      ),
+    { stop: (all) => all.length > offset + limit },
+  )
+  return {
+    data: rows.slice(offset, offset + limit).map(toPost),
+    has_more: more || rows.length > offset + limit,
+  }
 }
 
 /** A single published post by slug. Throws on 404 — callers that render a
  *  page from this (the /notes/$slug route) catch and 404 the route. */
 export async function fetchPostBySlug(slug: string): Promise<Post> {
-  return get<Post>(`/posts/${slug}`)
+  return toPost(await catalogue<V1Post>(`/catalogue/posts/${enc(slug)}`))
 }
 
 /**
@@ -884,26 +793,36 @@ export async function fetchRelatedPosts(scope: {
   stateId?: number
 }): Promise<Array<RelatedPost>> {
   const q = new URLSearchParams()
-  if (scope.videoId) q.set('video_id', String(scope.videoId))
+  if (scope.videoId) q.set('camera_id', String(scope.videoId))
   else if (scope.sublocationId)
-    q.set('sublocation_id', String(scope.sublocationId))
+    q.set('location_id', String(scope.sublocationId))
   else if (scope.stateId) q.set('state_id', String(scope.stateId))
   else return []
-  return get<Array<RelatedPost>>(`/posts?${q.toString()}`).catch(() => [])
+  return catalogue<V1Page<V1Post>>(`/catalogue/posts?${q.toString()}`)
+    .then((r) => (r.data ?? []).map(toRelatedPost))
+    .catch(() => [])
 }
 
-/** Every post, any status, newest first (admin). */
+/** Every post, any status, newest first. Staff. */
 export async function fetchAllPosts(
   token?: string | null,
 ): Promise<Array<AdminPost>> {
-  return authedGet<Array<AdminPost>>('/posts/all', token)
+  const rows = await v1All<V1StaffPost>('/staff/posts', token)
+  return rows.map(toAdminPost)
 }
 
 export async function createPost(
   input: PostInput,
   token?: string | null,
 ): Promise<AdminPost> {
-  return post<AdminPost>('/posts', input, token)
+  return toAdminPost(
+    await v1<V1StaffPost>(
+      'POST',
+      '/staff/posts',
+      token,
+      postBody(input, false),
+    ),
+  )
 }
 
 export async function updatePost(
@@ -911,14 +830,21 @@ export async function updatePost(
   input: PostInput,
   token?: string | null,
 ): Promise<AdminPost> {
-  return put<AdminPost>(`/posts/${id}`, input, token)
+  return toAdminPost(
+    await v1<V1StaffPost>(
+      'PATCH',
+      `/staff/posts/${id}`,
+      token,
+      postBody(input, true),
+    ),
+  )
 }
 
 export async function deletePost(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/posts/${id}`, token)
+  return v1<void>('DELETE', `/staff/posts/${id}`, token)
 }
 
 /* ──── Events ──── */
@@ -927,7 +853,9 @@ export async function deletePost(
  *  Failures resolve to `[]` so the page renders an empty state instead of
  *  breaking. */
 export async function fetchUpcomingEvents(): Promise<Array<EventItem>> {
-  return get<Array<EventItem>>('/events?upcoming=1').catch(() => [])
+  return catalogue<V1List<V1Event>>('/catalogue/events')
+    .then((r) => (r.data ?? []).map(toEvent))
+    .catch(() => [])
 }
 
 /**
@@ -940,25 +868,30 @@ export async function fetchUpcomingEventsFor(scope: {
   sublocationId?: number
 }): Promise<Array<EventItem>> {
   const q = new URLSearchParams()
-  if (scope.videoId) q.set('video_id', String(scope.videoId))
+  if (scope.videoId) q.set('camera_id', String(scope.videoId))
   else if (scope.sublocationId)
-    q.set('sublocation_id', String(scope.sublocationId))
+    q.set('location_id', String(scope.sublocationId))
   else return []
-  return get<Array<EventItem>>(`/events?${q.toString()}`).catch(() => [])
+  return catalogue<V1List<V1Event>>(`/catalogue/events?${q.toString()}`)
+    .then((r) => (r.data ?? []).map(toEvent))
+    .catch(() => [])
 }
 
-/** Every event, upcoming or past, newest starts_at first (admin). */
+/** Every event, upcoming or past, newest starts_at first. Staff. */
 export async function fetchAllEvents(
   token?: string | null,
 ): Promise<Array<EventItem>> {
-  return authedGet<Array<EventItem>>('/events/all', token)
+  const rows = await v1All<V1Event>('/staff/events', token)
+  return rows.map(toEvent)
 }
 
 export async function createEvent(
   input: EventInput,
   token?: string | null,
 ): Promise<EventItem> {
-  return post<EventItem>('/events', input, token)
+  return toEvent(
+    await v1<V1Event>('POST', '/staff/events', token, eventBody(input, false)),
+  )
 }
 
 export async function updateEvent(
@@ -966,30 +899,65 @@ export async function updateEvent(
   input: EventInput,
   token?: string | null,
 ): Promise<EventItem> {
-  return put<EventItem>(`/events/${id}`, input, token)
+  return toEvent(
+    await v1<V1Event>(
+      'PATCH',
+      `/staff/events/${id}`,
+      token,
+      eventBody(input, true),
+    ),
+  )
 }
 
 export async function deleteEvent(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/events/${id}`, token)
+  return v1<void>('DELETE', `/staff/events/${id}`, token)
 }
 
 /* ──── Audio stations (DAN-47) ──── */
 
-/** Every DB-backed station, any scope (admin). AzuraCast stations don't live here. */
+/** A station as the player's picker lists it. */
+export interface PlayerAudioStation {
+  name: string
+  shortcode: string
+  stream_url: string
+}
+
+/**
+ * The stations offered beside a camera's own audio. Browser-only (through
+ * `/_site`); an empty list on any failure, since the picker is optional.
+ */
+export async function fetchPlayerAudioStations(
+  videoId?: number,
+): Promise<Array<PlayerAudioStation>> {
+  const q = videoId ? `?camera_id=${videoId}` : ''
+  return catalogue<V1List<PlayerAudioStation>>(`/catalogue/audio-stations${q}`)
+    .then((r) => r.data ?? [])
+    .catch(() => [])
+}
+
+/** Every DB-backed station, any scope. Staff. AzuraCast stations don't live here. */
 export async function fetchAudioStations(
   token?: string | null,
 ): Promise<Array<AudioStation>> {
-  return authedGet<Array<AudioStation>>('/audio/stations/all', token)
+  const rows = await v1All<V1StaffAudioStation>('/staff/audio-stations', token)
+  return rows.map(toAudioStation)
 }
 
 export async function createAudioStation(
   input: AudioStationInput,
   token?: string | null,
 ): Promise<AudioStation> {
-  return post<AudioStation>('/audio/stations', input, token)
+  return toAudioStation(
+    await v1<V1StaffAudioStation>(
+      'POST',
+      '/staff/audio-stations',
+      token,
+      audioStationBody(input, false),
+    ),
+  )
 }
 
 export async function updateAudioStation(
@@ -997,36 +965,30 @@ export async function updateAudioStation(
   input: AudioStationInput,
   token?: string | null,
 ): Promise<AudioStation> {
-  return put<AudioStation>(`/audio/stations/${id}`, input, token)
+  return toAudioStation(
+    await v1<V1StaffAudioStation>(
+      'PATCH',
+      `/staff/audio-stations/${id}`,
+      token,
+      audioStationBody(input, true),
+    ),
+  )
 }
 
 export async function deleteAudioStation(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return del(`/audio/stations/${id}`, token)
-}
-
-/**
- * Single camera plus its related cameras. Hitting this endpoint is what
- * increments the camera's view count — the API does that server-side.
- */
-export async function fetchCamera(
-  stateSlug: string,
-  sublocationSlug: string,
-  cameraSlug: string,
-): Promise<CameraDetail> {
-  return get<CameraDetail>(
-    `/videos/${stateSlug}/${sublocationSlug}/${cameraSlug}`,
-  )
+  return v1<void>('DELETE', `/staff/audio-stations/${id}`, token)
 }
 
 /* ──── Snapshot archive ──── */
 
 /**
  * One local day's archived stills for a camera — today's by default. Failures
- * (feature not yet available, camera with no archive) resolve to an empty
- * list rather than throwing, so callers can render nothing instead of erroring.
+ * (camera with no archive) resolve to an empty list rather than throwing, so
+ * callers can render nothing instead of erroring. Each frame's `url` is the
+ * public `/api/snapshots/...` address.
  */
 export async function fetchFrames(
   stateSlug: string,
@@ -1034,10 +996,12 @@ export async function fetchFrames(
   cameraSlug: string,
   day?: string,
 ): Promise<FramesResponse> {
-  const q = day ? `?day=${day}` : ''
-  return get<FramesResponse>(
-    `/videos/${stateSlug}/${sublocationSlug}/${cameraSlug}/frames${q}`,
-  ).catch(() => ({ day: day ?? '', frames: [] }))
+  const q = day ? `?day=${encodeURIComponent(day)}` : ''
+  return catalogue<V1FrameList>(
+    `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames${q}`,
+  )
+    .then(toFrames)
+    .catch(() => ({ day: day ?? '', frames: [] }))
 }
 
 /** Local days with at least one archived still, newest first. */
@@ -1046,16 +1010,19 @@ export async function fetchFrameDays(
   sublocationSlug: string,
   cameraSlug: string,
 ): Promise<Array<string>> {
-  return get<{ days: Array<string> }>(
-    `/videos/${stateSlug}/${sublocationSlug}/${cameraSlug}/frames/days`,
+  return catalogue<V1FrameDayList>(
+    `/catalogue/cameras/${enc(stateSlug)}/${enc(sublocationSlug)}/${enc(cameraSlug)}/frames/days`,
   )
-    .then((r) => r.days)
+    .then((r) => r.data ?? [])
     .catch(() => [])
 }
 
 /* ──── Private cameras (DAN-205/DAN-383) ──── */
 
-/** Browser-facing path of a private camera's route, e.g. `snapshot.jpg?w=640`. */
+/**
+ * Browser-facing path of a camera's bearer-authenticated still, e.g.
+ * `snapshot.jpg?w=640`. An image, so it keeps its unversioned route.
+ */
 export function privateVideoPath(videoId: number, rest: string): string {
   return `/api/private/videos/${videoId}/${rest}`
 }
@@ -1063,8 +1030,8 @@ export function privateVideoPath(videoId: number, rest: string): string {
 /**
  * Fetches a bearer-authenticated image (a private still or archive frame) and
  * returns a blob. An `<img>` cannot send headers, so the caller turns this
- * into an object URL and revokes it when done. `url` is the browser-facing
- * `/api/private/videos/...` path, as the frames listing returns it.
+ * into an object URL and revokes it when done. `url` is a browser-facing
+ * path: `privateVideoPath(...)`, or the `url` a member frame list gives.
  */
 export async function fetchPrivateImage(
   url: string,
@@ -1077,211 +1044,267 @@ export async function fetchPrivateImage(
   return res.blob()
 }
 
-/** `GET /private/videos/{id}/frames/days` — newest first; [] on failure. */
+/** Days with archived stills of a camera the caller can view, newest first;
+ *  [] on failure. */
 export async function fetchPrivateFrameDays(
   videoId: number,
   token?: string | null,
 ): Promise<Array<string>> {
-  return meGet<{ days: Array<string> }>(
-    `/private/videos/${videoId}/frames/days`,
-    token,
-  )
-    .then((r) => r.days)
+  return v1<V1FrameDayList>('GET', `/cameras/${videoId}/frames/days`, token)
+    .then((r) => r.data ?? [])
     .catch(() => [])
 }
 
-/** `GET /private/videos/{id}/frames?day=` — an empty day on failure. */
+/**
+ * One day's archived stills of a camera the caller can view; an empty day on
+ * failure. Each frame's `url` is a `/api/v1/cameras/{id}/frames/...jpg` path
+ * that needs the bearer (load it with `fetchPrivateImage`); `?w=320|640`
+ * gives a smaller copy.
+ */
 export async function fetchPrivateFrames(
   videoId: number,
   day: string,
   token?: string | null,
 ): Promise<FramesResponse> {
-  return meGet<FramesResponse>(
-    `/private/videos/${videoId}/frames?day=${encodeURIComponent(day)}`,
+  return v1<V1FrameList>(
+    'GET',
+    `/cameras/${videoId}/frames?day=${encodeURIComponent(day)}`,
     token,
-  ).catch(() => ({ day, frames: [] }))
+  )
+    .then(toFrames)
+    .catch(() => ({ day, frames: [] }))
 }
 
 /* ──── Owner accounts (DAN-39/DAN-41) ──── */
 
-/**
- * Parses the API's `{ error, detail? }` JSON error body into one message,
- * preferring `detail` when present — it carries the specific unmet
- * condition (missing permission, limit reached, wrong status for the
- * action) that the owner/admin dashboards show inline. Falls back to the
- * raw response text, then the status text, so a non-JSON body still
- * surfaces something readable.
- */
-async function apiErrorMessage(res: Response): Promise<string> {
-  const text = await res.text()
-  try {
-    const body = JSON.parse(text) as { error?: string; detail?: string }
-    if (body.detail) return body.detail
-    if (body.error) return body.error
-  } catch {
-    // Not JSON — fall through to the raw text.
-  }
-  return text || res.statusText || `Request failed (${res.status})`
-}
-
-/** GET for the /me and /review families — throws the API's own error/detail
- *  message on failure (401/403/404/etc.), not a generic "GET x failed". */
-async function meGet<T>(path: string, token?: string | null): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${API_BASE}${path}`, { headers })
-  if (!res.ok) throw new Error(await apiErrorMessage(res))
-  return res.json() as Promise<T>
-}
-
-/** POST/PUT for the /me and /review families — same error handling as
- *  `meGet`. A 204 (no body) resolves to `undefined`. */
-async function meWrite<T>(
-  method: 'POST' | 'PUT' | 'DELETE',
-  path: string,
-  body: unknown,
+/** `GET /accounts` — every account the caller belongs to. */
+export async function fetchMyAccounts(
   token?: string | null,
-): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
+): Promise<Array<MyAccount>> {
+  const res = await v1<V1List<V1Account>>('GET', '/accounts', token)
+  return (res.data ?? []).map(toMyAccount)
+}
+
+/**
+ * Who the caller is (`GET /credential`) and the accounts they belong to
+ * (`GET /accounts`). `limits` are the personal account's (every account has
+ * the same ones today), null for someone with no account yet.
+ */
+export async function fetchMe(token?: string | null): Promise<Me> {
+  const [credential, accounts] = await Promise.all([
+    v1<V1Credential>('GET', '/credential', token),
+    fetchMyAccounts(token),
+  ])
+  const personal = accounts.find((a) => a.personal)
+  return {
+    user_id: credential.user_id ?? '',
+    is_admin: credential.admin,
+    limits: (personal ?? accounts.at(0))?.limits ?? null,
+    personal_account_id: personal?.account_id ?? null,
+    accounts,
   }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(await apiErrorMessage(res))
-  if (res.status === 204) return undefined as T
-  return res.json() as Promise<T>
 }
 
-/** `GET /me` — the caller's admin flag, owner limits, and row counts. */
-export function fetchMe(token?: string | null): Promise<Me> {
-  return meGet<Me>('/me', token)
+/** One list per account, joined. `accounts` saves the lookup when the caller
+ *  already has them. */
+async function acrossAccounts<T>(
+  token: string | null | undefined,
+  accounts: Array<MyAccount> | undefined,
+  list: (accountId: number) => Promise<Array<T>>,
+): Promise<Array<T>> {
+  const mine = accounts ?? (await fetchMyAccounts(token))
+  const lists = await Promise.all(mine.map((a) => list(a.account_id)))
+  return lists.flat()
 }
 
-/** `GET /me/sublocations` — the caller's own sublocations, any status. */
+/**
+ * The locations of the caller's accounts, any status (a restricted viewer:
+ * only those holding a camera picked for them).
+ */
 export function fetchMySublocations(
   token?: string | null,
+  accounts?: Array<MyAccount>,
 ): Promise<Array<OwnerSublocation>> {
-  return meGet<Array<OwnerSublocation>>('/me/sublocations', token)
+  return acrossAccounts(token, accounts, async (id) =>
+    (await v1All<V1Location>(`/accounts/${id}/locations`, token)).map(
+      toOwnerSublocation,
+    ),
+  )
 }
 
-export function createMySublocation(
+/**
+ * A location in `input.account_id`, or in the caller's own account, which
+ * `POST /accounts/personal` returns (creating it the first time).
+ */
+export async function createMySublocation(
   input: OwnerSublocationInput,
   token?: string | null,
 ): Promise<OwnerSublocation> {
-  return meWrite<OwnerSublocation>('POST', '/me/sublocations', input, token)
+  const accountId =
+    input.account_id ??
+    (await v1<V1Account>('POST', '/accounts/personal', token)).id
+  return toOwnerSublocation(
+    await v1<V1Location>(
+      'POST',
+      `/accounts/${accountId}/locations`,
+      token,
+      ownerLocationBody(input, false),
+    ),
+  )
 }
 
-export function updateMySublocation(
+export async function updateMySublocation(
   id: number,
   input: OwnerSublocationInput,
   token?: string | null,
 ): Promise<OwnerSublocation> {
-  return meWrite<OwnerSublocation>(
-    'PUT',
-    `/me/sublocations/${id}`,
-    input,
-    token,
+  return toOwnerSublocation(
+    await v1<V1Location>(
+      'PATCH',
+      `/locations/${id}`,
+      token,
+      ownerLocationBody(input, true),
+    ),
   )
 }
 
-/** 409 (the API's "delete or move its cameras first") when it still has
- *  cameras — the caller shows that message inline rather than deleting. */
+/** 409 (the API's own message) when it still has cameras — the caller shows
+ *  that message inline rather than deleting. */
 export function deleteMySublocation(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return meWrite<void>('DELETE', `/me/sublocations/${id}`, undefined, token)
+  return v1<void>('DELETE', `/locations/${id}`, token)
 }
 
-/** `GET /me/videos` — the caller's own cameras, any status. */
+/** The cameras the caller can view through their accounts, any status. */
 export function fetchMyVideos(
   token?: string | null,
+  accounts?: Array<MyAccount>,
 ): Promise<Array<OwnerVideo>> {
-  return meGet<Array<OwnerVideo>>('/me/videos', token)
+  return acrossAccounts(token, accounts, async (id) =>
+    (await v1All<V1Camera>(`/accounts/${id}/cameras`, token)).map(toOwnerVideo),
+  )
 }
 
-/** `GET /me/videos/status` — live/offline/paused/pending/unknown per camera
- *  the caller can view (DAN-207). Never fails per camera: an unreachable
- *  Restreamer just reads `unknown`. */
-export function fetchMyVideoStatuses(
+/**
+ * One camera the caller may see: a member's, or any camera for NationCam
+ * staff. Null when there is no such camera for them (the API answers 404
+ * either way, so a camera's existence is never revealed).
+ */
+export async function fetchMyVideo(
+  id: number,
+  token?: string | null,
+): Promise<OwnerVideo | null> {
+  try {
+    return toOwnerVideo(await v1<V1Camera>('GET', `/cameras/${id}`, token))
+  } catch (err) {
+    if (err instanceof ApiV1Error && err.status === 404) return null
+    throw err
+  }
+}
+
+/**
+ * live/offline/paused/pending/unknown for every camera of one account the
+ * caller can view (DAN-207). Never fails per camera: an unreachable
+ * streaming server just reads `unknown`.
+ */
+export async function fetchMyVideoStatuses(
+  accountId: number,
   token?: string | null,
 ): Promise<Array<VideoStatus>> {
-  return meGet<Array<VideoStatus>>('/me/videos/status', token)
+  const rows = await v1All<V1CameraStatus>(
+    `/accounts/${accountId}/cameras/status`,
+    token,
+  )
+  return rows.map((r) => ({ video_id: r.camera_id, state: r.state }))
 }
 
-/** 429 past the camera limit or the daily creation limit; 503 when stream
- *  management is not configured — both carry a clear `error` message. */
-export function createMyVideo(
+/** 429 past the account's camera limit or its daily limit; 503 when stream
+ *  management is not configured — both carry the API's own message. */
+export async function createMyVideo(
+  accountId: number,
   input: CreateOwnerVideoInput,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('POST', '/me/videos', input, token)
+  return toOwnerVideo(
+    await v1<V1Camera>('POST', `/accounts/${accountId}/cameras`, token, {
+      name: input.title,
+      rtsp_url: input.rtsp_url,
+      location_id: input.sublocation_id,
+      about: input.about ?? '',
+    }),
+  )
 }
 
-export function updateMyVideo(
+export async function updateMyVideo(
   id: number,
   input: UpdateOwnerVideoInput,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('PUT', `/me/videos/${id}`, input, token)
+  return toOwnerVideo(
+    await v1<V1Camera>('PATCH', `/cameras/${id}`, token, {
+      name: input.title,
+      about: input.about ?? '',
+    }),
+  )
 }
 
-/** 409 when the camera isn't `active`. */
-export function pauseMyVideo(
+/** 409 when the camera isn't `active`; 502 when the streaming server
+ *  refuses. */
+export async function pauseMyVideo(
   id: number,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('POST', `/me/videos/${id}/pause`, {}, token)
+  return toOwnerVideo(await v1<V1Camera>('POST', `/cameras/${id}/pause`, token))
 }
 
 /** 409 when the camera isn't `paused`. */
-export function resumeMyVideo(
+export async function resumeMyVideo(
   id: number,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('POST', `/me/videos/${id}/resume`, {}, token)
+  return toOwnerVideo(
+    await v1<V1Camera>('POST', `/cameras/${id}/resume`, token),
+  )
 }
 
 export function deleteMyVideo(
   id: number,
   token?: string | null,
 ): Promise<void> {
-  return meWrite<void>('DELETE', `/me/videos/${id}`, undefined, token)
+  return v1<void>('DELETE', `/cameras/${id}`, token)
 }
 
 /* ──── Accounts, members and invites (DAN-381/DAN-382) ──── */
 
-/** `GET /me/accounts` — every account the caller belongs to. */
-export function fetchMyAccounts(
-  token?: string | null,
-): Promise<Array<MyAccount>> {
-  return meGet<Array<MyAccount>>('/me/accounts', token)
-}
-
-export function fetchAccountMembers(
+export async function fetchAccountMembers(
   accountId: number,
   token?: string | null,
 ): Promise<Array<AccountMember>> {
-  return meGet<Array<AccountMember>>(`/accounts/${accountId}/members`, token)
+  const res = await v1<V1List<V1Member>>(
+    'GET',
+    `/accounts/${accountId}/members`,
+    token,
+  )
+  return (res.data ?? []).map((m) => toAccountMember(accountId, m))
 }
 
 /** 409 when it would demote the account's last admin. */
-export function updateAccountMember(
+export async function updateAccountMember(
   accountId: number,
   userId: string,
   input: MemberSelectionInput,
   token?: string | null,
 ): Promise<AccountMember> {
-  return meWrite<AccountMember>(
-    'PUT',
-    `/accounts/${accountId}/members/${encodeURIComponent(userId)}`,
-    input,
-    token,
+  return toAccountMember(
+    accountId,
+    await v1<V1Member>(
+      'PUT',
+      `/accounts/${accountId}/members/${enc(userId)}`,
+      token,
+      memberSelectionBody(input),
+    ),
   )
 }
 
@@ -1292,25 +1315,27 @@ export function removeAccountMember(
   userId: string,
   token?: string | null,
 ): Promise<void> {
-  return meWrite<void>(
+  return v1<void>(
     'DELETE',
-    `/accounts/${accountId}/members/${encodeURIComponent(userId)}`,
-    undefined,
+    `/accounts/${accountId}/members/${enc(userId)}`,
     token,
   )
 }
 
 /** The response carries the invite token, once — never stored by the API. */
-export function createAccountInvite(
+export async function createAccountInvite(
   accountId: number,
   input: MemberSelectionInput,
   token?: string | null,
 ): Promise<CreatedInvite> {
-  return meWrite<CreatedInvite>(
-    'POST',
-    `/accounts/${accountId}/invites`,
-    input,
-    token,
+  return toCreatedInvite(
+    accountId,
+    await v1<V1CreatedInvite>(
+      'POST',
+      `/accounts/${accountId}/invites`,
+      token,
+      memberSelectionBody(input),
+    ),
   )
 }
 
@@ -1329,53 +1354,61 @@ export async function acceptInvite(
   inviteToken: string,
   token?: string | null,
 ): Promise<AccountMember> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
+  try {
+    const res = await v1<V1Member & { account_id: number }>(
+      'POST',
+      '/invites/accept',
+      token,
+      { token: inviteToken },
+    )
+    return toAccountMember(res.account_id, res)
+  } catch (err) {
+    if (err instanceof ApiV1Error)
+      throw new InviteError(err.message, err.status)
+    throw err
   }
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${API_BASE}/invites/accept`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ token: inviteToken }),
-  })
-  if (!res.ok) throw new InviteError(await apiErrorMessage(res), res.status)
-  return res.json() as Promise<AccountMember>
 }
 
-/** `GET /accounts` — every account with counts (NationCam admins). */
-export function fetchAllAccounts(
+/** `GET /staff/accounts` — every account with counts (NationCam staff). */
+export async function fetchAllAccounts(
   token?: string | null,
 ): Promise<Array<AdminAccount>> {
-  return meGet<Array<AdminAccount>>('/accounts', token)
+  const rows = await v1All<V1StaffAccount>('/staff/accounts', token)
+  return rows.map(toAdminAccount)
 }
 
-export function createAccount(
+export async function createAccount(
   input: { name: string; admin_user_id?: string },
   token?: string | null,
 ): Promise<AdminAccount> {
-  return meWrite<AdminAccount>('POST', '/accounts', input, token)
+  return toAdminAccount(
+    await v1<V1StaffAccount>('POST', '/staff/accounts', token, input),
+  )
 }
 
-/** `PUT /accounts/{id}` — 409 for a personal account. */
-export function renameAccount(
+/** 409 for a personal account. */
+export async function renameAccount(
   accountId: number,
   name: string,
   token?: string | null,
 ): Promise<AdminAccount> {
-  return meWrite<AdminAccount>('PUT', `/accounts/${accountId}`, { name }, token)
+  return toAdminAccount(
+    await v1<V1StaffAccount>('PATCH', `/staff/accounts/${accountId}`, token, {
+      name,
+    }),
+  )
 }
 
 /**
- * `DELETE /accounts/{id}` — removes the account with its members and invite
- * links. 409 (with the reason as the error message) while it still owns a
- * location or camera, and for a personal account.
+ * Removes the account with its members and invite links. 409 (the message
+ * says why) while it still owns a location or camera, and for a personal
+ * account. The counts are on the list row, not in the 409.
  */
 export function deleteAccount(
   accountId: number,
   token?: string | null,
 ): Promise<void> {
-  return meWrite<void>('DELETE', `/accounts/${accountId}`, undefined, token)
+  return v1<void>('DELETE', `/staff/accounts/${accountId}`, token)
 }
 
 export function moveVideoToAccount(
@@ -1383,12 +1416,9 @@ export function moveVideoToAccount(
   accountId: number,
   token?: string | null,
 ): Promise<unknown> {
-  return meWrite<unknown>(
-    'PUT',
-    `/videos/${videoId}/account`,
-    { account_id: accountId },
-    token,
-  )
+  return v1<unknown>('PUT', `/cameras/${videoId}/account`, token, {
+    account_id: accountId,
+  })
 }
 
 /** Moves the location and every camera in it. */
@@ -1397,103 +1427,124 @@ export function moveSublocationToAccount(
   accountId: number,
   token?: string | null,
 ): Promise<unknown> {
-  return meWrite<unknown>(
-    'PUT',
-    `/sublocations/${sublocationId}/account`,
-    { account_id: accountId },
-    token,
-  )
+  return v1<unknown>('PUT', `/locations/${sublocationId}/account`, token, {
+    account_id: accountId,
+  })
 }
 
 /* ──── Admin review queue (DAN-39/DAN-41) ──── */
 
-/** `GET /review` — every pending sublocation and camera, oldest first. */
-export function fetchReviewQueue(token?: string | null): Promise<ReviewQueue> {
-  return meGet<ReviewQueue>('/review', token)
+/** `GET /review-queue` — pending locations and cameras, oldest first (at
+ *  most 200 of each). */
+export async function fetchReviewQueue(
+  token?: string | null,
+): Promise<ReviewQueue> {
+  const res = await v1<V1ReviewQueue>('GET', '/review-queue', token)
+  return {
+    sublocations: (res.locations ?? []).map(toOwnerSublocation),
+    videos: (res.cameras ?? []).map(toOwnerVideo),
+  }
 }
 
-export function approveVideo(
+export async function approveVideo(
   id: number,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('POST', `/videos/${id}/approve`, {}, token)
+  return toOwnerVideo(
+    await v1<V1StaffCamera>('POST', `/cameras/${id}/approve`, token),
+  )
 }
 
-export function rejectVideo(
+export async function rejectVideo(
   id: number,
   note: string,
   token?: string | null,
 ): Promise<OwnerVideo> {
-  return meWrite<OwnerVideo>('POST', `/videos/${id}/reject`, { note }, token)
-}
-
-export function approveSublocation(
-  id: number,
-  token?: string | null,
-): Promise<OwnerSublocation> {
-  return meWrite<OwnerSublocation>(
-    'POST',
-    `/sublocations/${id}/approve`,
-    {},
-    token,
+  return toOwnerVideo(
+    await v1<V1StaffCamera>('POST', `/cameras/${id}/reject`, token, { note }),
   )
 }
 
-export function rejectSublocation(
+export async function approveSublocation(
+  id: number,
+  token?: string | null,
+): Promise<OwnerSublocation> {
+  return toOwnerSublocation(
+    await v1<V1StaffLocation>('POST', `/locations/${id}/approve`, token),
+  )
+}
+
+export async function rejectSublocation(
   id: number,
   note: string,
   token?: string | null,
 ): Promise<OwnerSublocation> {
-  return meWrite<OwnerSublocation>(
-    'POST',
-    `/sublocations/${id}/reject`,
-    { note },
-    token,
+  return toOwnerSublocation(
+    await v1<V1StaffLocation>('POST', `/locations/${id}/reject`, token, {
+      note,
+    }),
   )
 }
 
-/* ──── Logto management connection (admin Users panel, DAN-37/DAN-41) ────
-   All three endpoints are optional server-side (unset LOGTO_M2M_APP_ID/
-   SECRET means the routes are never mounted, so a request 404s exactly like
-   any undefined route). The Users panel renders "Not configured" for that
-   one case, so these resolve to `null` on 404 specifically rather than
-   throwing — any other failure (401/403/5xx) still throws so the panel can
-   show a real error instead of silently looking unconfigured. */
+/* ──── Sign-in provider's users (admin Users panel, DAN-37/DAN-41) ────
+   The connection to the sign-in provider is optional server-side. When it is
+   not set up these three answer 503 `unavailable`, and the panel renders
+   "Not configured": so they resolve to `null` for that one case. Any other
+   failure (401/403, 502 when the provider is down) still throws, so the
+   panel shows a real error instead of silently looking unconfigured. */
 
-async function adminGetOrNotConfigured<T>(
+async function staffGetOrNotConfigured<T>(
   path: string,
   token?: string | null,
 ): Promise<T | null> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${API_BASE}${path}`, { headers })
-  if (res.status === 404) return null
-  if (!res.ok) throw new Error(await apiErrorMessage(res))
-  return res.json() as Promise<T>
+  try {
+    return await v1<T>('GET', path, token)
+  } catch (err) {
+    if (
+      err instanceof ApiV1Error &&
+      err.status === 503 &&
+      err.code === 'unavailable'
+    )
+      return null
+    throw err
+  }
 }
 
-/** `GET /admin/users?page=&page_size=` — `null` when not configured. */
-export function fetchAdminUsers(
-  page: number,
-  pageSize: number,
+/**
+ * `GET /staff/users` — one page. `cursor` is the `next_cursor` of the page
+ * before (leave out for the first); keep `limit` the same from page to page.
+ * `null` when not configured.
+ */
+export async function fetchAdminUsers(
+  limit: number,
+  cursor: string | undefined,
   token?: string | null,
 ): Promise<AdminUsersResponse | null> {
-  return adminGetOrNotConfigured<AdminUsersResponse>(
-    `/admin/users?page=${page}&page_size=${pageSize}`,
-    token,
-  )
+  const res = await staffGetOrNotConfigured<
+    V1Page<V1StaffUser> & { total: number }
+  >(pagePath('/staff/users', limit, cursor), token)
+  if (!res) return null
+  return {
+    total: res.total,
+    users: (res.data ?? []).map(toAdminUser),
+    next_cursor: res.next_cursor,
+  }
 }
 
-/** `GET /admin/users/stats` — `null` when not configured. */
+/** `GET /staff/users/stats` — `null` when not configured. */
 export function fetchAdminUserStats(
   token?: string | null,
 ): Promise<AdminUserStats | null> {
-  return adminGetOrNotConfigured<AdminUserStats>('/admin/users/stats', token)
+  return staffGetOrNotConfigured<AdminUserStats>('/staff/users/stats', token)
 }
 
-/** `GET /admin/roles` — `null` when not configured. */
-export function fetchAdminRoles(
+/** `GET /staff/roles` — `null` when not configured. */
+export async function fetchAdminRoles(
   token?: string | null,
 ): Promise<AdminRolesResponse | null> {
-  return adminGetOrNotConfigured<AdminRolesResponse>('/admin/roles', token)
+  const res = await staffGetOrNotConfigured<V1List<V1StaffRole>>(
+    '/staff/roles',
+    token,
+  )
+  return res ? { roles: (res.data ?? []).map(toAdminRole) } : null
 }

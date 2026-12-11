@@ -39,13 +39,13 @@ import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
    Accounts Panel (DAN-382) — NationCam staff only.
-   Lists every account (GET /accounts), creates a
+   Lists every account (GET /staff/accounts), creates a
    customer account with an optional first admin
-   (POST /accounts), renames (PUT /accounts/{id}) or
-   deletes (DELETE /accounts/{id}) a customer account,
+   (POST /staff/accounts), renames (PATCH) or deletes
+   (DELETE /staff/accounts/{id}) a customer account,
    and moves an existing camera
-   (PUT /videos/{id}/account) or location with its
-   cameras (PUT /sublocations/{id}/account) into one.
+   (PUT /cameras/{id}/account) or location with its
+   cameras (PUT /locations/{id}/account) into one.
    Personal accounts get neither rename nor delete:
    the API refuses both. API access (DAN-584), the paid
    switch that lets an account hold API tokens, is set

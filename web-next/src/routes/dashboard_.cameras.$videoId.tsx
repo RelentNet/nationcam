@@ -22,13 +22,11 @@ import SnapshotStrip from '@/components/SnapshotStrip'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StatusPill, VisibilityPill } from '@/components/owner/ownerUi'
 import {
-  fetchAllVideosAdmin,
-  fetchMyVideos,
+  fetchMyVideo,
   fetchPrivateFrameDays,
   fetchPrivateFrames,
   fetchPrivateImage,
   privateVideoPath,
-  watchSrc,
 } from '@/lib/api'
 
 /**
@@ -145,19 +143,10 @@ function PrivateCameraPage({ id }: { id: number }) {
     ;(async () => {
       try {
         const token = await getToken()
-        // Everything a member can view is in /me/videos (the same
-        // CanViewCamera rule the private routes enforce).
-        let found: WatchCamera | null =
-          (await fetchMyVideos(token)).find((v) => v.video_id === id) ?? null
-        // A NationCam admin may open any camera for support without being a
-        // member; their list is the admin one (raw src, plays via the proxy).
-        // Asked of everyone not found above: for a non-admin the API answers
-        // 403, which just means "not found" here.
-        if (!found) {
-          found = await fetchAllVideosAdmin(token)
-            .then((all) => all.find((v) => v.video_id === id) ?? null)
-            .catch(() => null)
-        }
+        // One call answers for a member (the same rule the private image
+        // routes enforce) and for NationCam staff, who may open any camera
+        // for support. Anyone else gets "not found".
+        const found: WatchCamera | null = await fetchMyVideo(id, token)
         if (run.cancelled) return
         setCamera(found)
         setState(found ? 'ready' : 'missing')
@@ -272,7 +261,7 @@ function LiveSection({
       <div>
         {live ? (
           <StreamPlayer
-            src={watchSrc(camera)}
+            src={camera.src}
             type={camera.type}
             autoplay
             muted

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -21,7 +21,7 @@ const PAGE_SIZE = 20
 
 /* ════════════════════════════════════════════════
    Users Panel (DAN-41) — admin-only. Reads
-   GET /admin/users, /admin/users/stats and /admin/roles
+   GET /staff/users, /staff/users/stats and /staff/roles
    (the Logto management connection, DAN-37) and renders
    "Not configured" when those endpoints 404 — the M2M
    app credentials are optional server-side config.
@@ -39,6 +39,8 @@ export default function UsersPanel() {
   const [users, setUsers] = useState<Array<AdminUser>>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
+  // v1 pages by cursor: cursors[n] opens page n + 1 (the first needs none).
+  const cursors = useRef<Array<string | undefined>>([undefined])
 
   const load = async (targetPage: number) => {
     try {
@@ -46,10 +48,10 @@ export default function UsersPanel() {
       const [statsRes, rolesRes, usersRes] = await Promise.all([
         fetchAdminUserStats(token),
         fetchAdminRoles(token),
-        fetchAdminUsers(targetPage, PAGE_SIZE, token),
+        fetchAdminUsers(PAGE_SIZE, cursors.current[targetPage - 1], token),
       ])
-      // All three endpoints are mounted (or not) together — if the users
-      // list 404s, the panel is "not configured" regardless of the others.
+      // All three need the same connection: if the users list says it is
+      // not set up, the panel is "not configured" regardless of the others.
       if (usersRes === null) {
         setState('not-configured')
         return
@@ -58,6 +60,7 @@ export default function UsersPanel() {
       setRoles(rolesRes?.roles ?? [])
       setUsers(usersRes.users)
       setTotal(usersRes.total)
+      cursors.current[targetPage] = usersRes.next_cursor
       setPage(targetPage)
       setState('ready')
     } catch (err) {
@@ -196,7 +199,7 @@ export default function UsersPanel() {
                   </button>
                   <button
                     type="button"
-                    disabled={page >= totalPages}
+                    disabled={page >= totalPages || !cursors.current[page]}
                     onClick={() => load(page + 1)}
                     className="flex h-8 w-8 items-center justify-center rounded-md text-subtext1 transition-colors duration-150 hover:bg-surface1 disabled:pointer-events-none disabled:opacity-30"
                     aria-label="Next page"
