@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -168,7 +169,7 @@ func GetVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		rec := &responseRecorder{ResponseWriter: w, body: &bytes.Buffer{}}
 		handler(rec, r)
 		if rec.status == http.StatusOK {
-			recordView(r, pool, c, params)
+			recordView(r.Context(), pool, c, params)
 		}
 	}
 }
@@ -182,8 +183,7 @@ func GetVideo(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 // view_count in the response lags by the same amount. Fine for a "views" badge;
 // move to a real analytics pipeline if the number ever has to be exact or
 // ad-billable.
-func recordView(r *http.Request, pool *pgxpool.Pool, c *cache.Cache, params db.GetVideoBySlugParams) {
-	ctx := r.Context()
+func recordView(ctx context.Context, pool *pgxpool.Pool, c *cache.Cache, params db.GetVideoBySlugParams) {
 	key := "views:pending:" + params.StateSlug + ":" + params.SublocationSlug + ":" + params.Slug
 
 	pending, err := c.Incr(ctx, key)

@@ -110,6 +110,10 @@ LIGHTNING_BUCKET=noaa-goes19    # GOES-East; noaa-goes18 (GOES-West) has the sam
 HLS_SIGNING_KEY=<32+ random chars — HMAC key for /api/hls tokens and signed URLs>
                                 # unset: random per-process key + one WARN line; streams play,
                                 # but issued URLs die on restart and differ across replicas
+
+# The website's credential for /api/v1 (DAN-584) — same value on api and web-next
+SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /api/v1/catalogue>
+                                # unset: the credential does not exist (401)
 ```
 
 **First deploy steps:**
@@ -1429,6 +1433,24 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `handler/admin_users.go`, shared by `/admin/*` and v1 through
   `apiv1.Directory` (`v1Directory` in `handler/v1streams.go`), with the same
   cache entries. v1 `Deps` are wired in `handler/router.go`, not `main.go`.
+- **The public catalogue and the website credential live in v1 (DAN-584).**
+  `apiv1/catalogue.go` and `catalogue_content.go`, tag "Catalogue", paths
+  `/v1/catalogue/...`: the public reads (states, places, cameras, frames,
+  weather/conditions/lightning/alerts, posts, events, audio stations, ads) and
+  the two public writes (ad impression, submission). Register one with
+  `catalogueOp(...)`: any credential, no scope. Slugs are path keys here and
+  nowhere else in v1. Database reads go through the public sqlc queries (the
+  visibility rule stays in SQL; `v1_catalogue.sql` holds the two v1-only lists
+  and `sql/v1_catalogue_test.go` holds them to the old ones) and are cached
+  with `cached(...)` under `states:v1:`/`sublocations:v1:`/`videos:v1:`/
+  `posts:v1:`/`events:v1:` keys, so the existing flushes cover them. Readings
+  computed in `handler` (weather, conditions, lightning, alerts, audio, ads,
+  the submission check) reach v1 through `Deps` hooks wired by `v1Catalogue`
+  in `handler/v1catalogue.go`, which runs the unversioned handler in-process,
+  so both surfaces answer from one piece of logic. `SITE_API_KEY` makes
+  `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
+  only (`mayCall`), limited per `X-Site-Visitor` value (300/min proposed),
+  never an account. web-next does not use it yet.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

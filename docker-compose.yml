@@ -71,6 +71,10 @@ services:
       # a random per-process key — streams play, but every issued URL dies on
       # restart. Set it in production.
       HLS_SIGNING_KEY: ${HLS_SIGNING_KEY:-}
+      # The website's own credential for /api/v1 (DAN-584), 32+ random chars.
+      # web_next sends it as "Bearer nc_site_<key>" and may then read the
+      # public catalogue. Unset: that credential does not exist.
+      SITE_API_KEY: ${SITE_API_KEY:-}
     volumes:
       - uploads:/app/data/uploads
       - snapshots:/app/data/snapshots
@@ -108,6 +112,10 @@ services:
       # Internal address. Server renders and the /api proxy must stay inside
       # the Docker network — the app refuses to start in production without it.
       API_URL: ${API_URL:-http://api:8080}
+      # The same key the api service has: the web server's credential for the
+      # public catalogue at /api/v1/catalogue. Read at runtime, server-side
+      # only; it must never reach the browser bundle.
+      SITE_API_KEY: ${SITE_API_KEY:-}
     depends_on:
       - api
 

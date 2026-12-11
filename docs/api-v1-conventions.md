@@ -22,7 +22,8 @@ Background: `docs/api-audit.md`. Tracking: DAN-575, DAN-584.
   (the web app acting for a signed-in person).
 - The public website still shows public cameras to visitors who are not signed in.
   It does that through the web server, which calls the API with a first-party
-  credential and is rate-limited per visitor. Visitors' browsers never hold a token.
+  credential (the **website credential**, see Catalogue) and is rate-limited per
+  visitor. Visitors' browsers never hold a token.
 - This stops anonymous use of the documented API. It does not stop someone reading
   what the public website shows; rate limits are what bound that.
 - The existing unversioned routes stay as they are until the web app has moved to
@@ -37,7 +38,7 @@ Background: `docs/api-audit.md`. Tracking: DAN-575, DAN-584.
 | Bodies | JSON only. A request with a body and another content type gets 415. Bodies are size-limited. |
 | Times | ISO 8601 in UTC (`2026-12-04T15:04:05Z`). Where a local time matters (archive days, weather), the UTC instant is given next to it. |
 | Request id | Every response carries `X-Request-Id`. Errors repeat it in the body. |
-| Ids | **proposed:** numeric ids, as today. Slugs are returned as fields and accepted as filters, not as path keys. |
+| Ids | **proposed:** numeric ids, as today. Slugs are returned as fields and accepted as filters, not as path keys. **One exception:** the Catalogue operations take slugs in the path, because the public pages they feed are addressed by slug. |
 | Names | **proposed:** `cameras` (was videos), `locations` (was sublocations), `states`, `accounts`, `members`, `invites`, `tokens`, `webhooks`. Fields are `snake_case`. |
 | Media | Streams, stills, uploads and embed pages keep their current unversioned addresses. They are not JSON operations, and third parties have stored those links. |
 
@@ -139,6 +140,77 @@ Changing cameras needs `write:cameras`:
 - A location with cameras cannot be deleted (409).
 - Review, visibility, branding, the weather-station ids and moving a location
   to another account are staff operations (below).
+
+## Catalogue
+
+What the public website shows a visitor who is not signed in: public, approved
+places and live public cameras, and the content around them. Paths start with
+`/catalogue`. They answer what the unversioned public routes answer, from the
+same queries, caches and visibility rule, with v1 names.
+
+- **Any credential may call them and no scope is needed.** A token, a sign-in
+  and the website credential all work. No credential is still 401.
+- **Never private data.** A private or unapproved camera or place is 404 here
+  and missing from every list, whoever asks. An account reads its own private
+  cameras through Cameras, not here.
+- **Slugs are the path keys** (the one exception to "ids, not slugs"): the
+  pages these feed are addressed by slug. Ids are in every response and are
+  what the filters take.
+- A camera here is `PublicCamera`: the `Camera` fields a visitor may see plus
+  `playback` (the `/api/hls/...` address, or the stored address for a camera
+  not on our streaming server), `poster_url`, `still_url`, `view_count` and
+  `projection`. No streaming-server address or process id. A place carries
+  `poster_url` (the first live camera's poster) instead of the old `first_src`.
+
+| Operation | Method and path | Notes |
+| --- | --- | --- |
+| `list-catalogue-states` | `GET /catalogue/states` | Every state with its camera count |
+| `get-catalogue-state` | `GET /catalogue/states/{state_slug}` | |
+| `list-catalogue-state-locations` | `GET /catalogue/states/{state_slug}/locations` | Public places of the state |
+| `get-catalogue-location` | `GET /catalogue/locations/{location_slug}` | |
+| `get-catalogue-location-weather` | `GET /catalogue/locations/{location_slug}/weather` | 404 for a place without coordinates (all four readings) |
+| `get-catalogue-location-conditions` | `GET .../conditions` | Forecast, tides, river stage |
+| `get-catalogue-location-lightning` | `GET .../lightning` | Never cached; 503 `unavailable` while the satellite feed is stale |
+| `list-catalogue-location-alerts` | `GET .../alerts` | `{data}`; empty when the weather service does not answer |
+| `list-catalogue-cameras` | `GET /catalogue/cameras` | `?state_id`, `?location_id`, `?sort=name\|popular\|newest`, paged |
+| `get-catalogue-camera` | `GET /catalogue/cameras/{state_slug}/{location_slug}/{camera_slug}` | `{camera, related}`; counts one view |
+| `list-catalogue-camera-frame-days` | `GET .../frames/days` | Days that have archived stills |
+| `list-catalogue-camera-frames` | `GET .../frames?day=YYYY-MM-DD` | One day's stills, default today |
+| `list-catalogue-posts` | `GET /catalogue/posts` | Paged; with `camera_id`, `location_id` or `state_id` the newest 3 for it |
+| `get-catalogue-post` | `GET /catalogue/posts/{slug}` | Published only |
+| `list-catalogue-events` | `GET /catalogue/events` | Upcoming; with `camera_id` or `location_id` the next 3 for it |
+| `list-catalogue-audio-stations` | `GET /catalogue/audio-stations?camera_id=` | |
+| `get-catalogue-next-ad` | `GET /catalogue/ads/next?camera_id=` | `{ad}`, or `{}` when there is none (was 204) |
+| `get-catalogue-banner-ad` | `GET /catalogue/ads/banner` | Same, for a banner placement |
+| `record-catalogue-ad-impression` | `POST /catalogue/ads/{ad_id}/impression` | 204; unknown ad 404 |
+| `create-catalogue-submission` | `POST /catalogue/submissions` | Contact and quote forms; 16 KB, 201 |
+
+- Lists of cameras and posts page with `limit` and `cursor` like every list;
+  here the cursor is a position in the sorted list, since `popular` has no
+  stable key. Treat it as opaque.
+- An ad's `tracked_click_url` is the unversioned click redirect
+  (`/api/ads/{id}/click`): it records the click and sends the visitor on, so
+  it stays a link, not a JSON operation.
+- Responses are cached for 5 minutes (today's frames 60 s) under the same key
+  families the unversioned routes use, so one write flushes both.
+- Left where they are, as media: stream, still, poster and frame addresses,
+  the `stream-token` call, uploads and the ad click redirect.
+
+### The website credential
+
+- One secret, `SITE_API_KEY`, set on the API and on the web server. The web
+  server sends `Authorization: Bearer nc_site_<key>`. Unset, the credential
+  does not exist and such a request is 401.
+- It is not an account and not a person: `GET /credential` answers
+  `kind: "site"` with no account, user or scopes.
+- It may call **only** Catalogue operations (and `GET /credential`). Anything
+  else is 403, including operations that need no scope.
+- It is rate-limited **per visitor**: the web server names the visitor in
+  `X-Site-Visitor` (an opaque string up to 64 characters, for example a hash
+  of the address) and each value has its own allowance. Requests without the
+  header share one allowance. The header is read only with this credential;
+  with a token or a sign-in it is ignored.
+- It never reaches a browser.
 
 ## Staff
 
@@ -278,7 +350,9 @@ token, answers 403.
   Path and query values are top-level arguments; a JSON body goes in `body`.
 - A tool call is served by the v1 router in-process with the caller's credential,
   so scopes, account rules, the rate limit and the error envelope are the same.
-  `tools/list` shows only what the credential could call.
+  `tools/list` shows only what the credential could call. Catalogue
+  operations are tools for every credential; the website credential sees only
+  those.
 - Bearer credential only. Clients that require OAuth cannot attach until the
   sign-in provider can issue it (after the move to Authentik, DAN-609).
 
@@ -332,11 +406,14 @@ A token's scopes can never exceed what its creator could do.
 - Per credential, in fixed one-minute windows, counted in Redis so the count
   holds across restarts and instances.
 - **proposed** numbers: 120 requests a minute for a token, 600 for a sign-in
-  session. The owner has not set these.
+  session, 300 for each visitor behind the website credential. The owner has
+  not set these.
 - Every response carries `RateLimit-Limit`, `RateLimit-Remaining` and
   `RateLimit-Reset` (seconds). Over the limit: 429 with `Retry-After`.
 - If Redis cannot be reached the request is let through and a warning is logged.
-- Not built yet: the per-visitor limit for the web server's own calls.
+- The website credential is counted per visitor, not per credential (see
+  Catalogue). Public form submissions also share the unversioned route's
+  limit of 30 a minute across the whole site.
 
 ## Working rule for new features
 
@@ -349,7 +426,7 @@ the screen. The screen calls only that endpoint.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- Not in v1 yet: the public catalogue reads the website uses, the content
-  operations (ads, notes, events, audio, submissions, streams), and moving the
-  web app itself onto v1. The unversioned JSON routes are retired
+- Not in v1 yet: the staff side of content (writing ads, notes, events,
+  audio stations, reading submissions, streams), and moving the web app
+  itself onto v1 (the public reads it needs are the Catalogue). The unversioned JSON routes are retired
   only after that.

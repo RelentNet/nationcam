@@ -10,7 +10,7 @@ import (
 // CredentialOutput describes the credential a request was made with.
 type CredentialOutput struct {
 	Body struct {
-		Kind   string `json:"kind" enum:"session,token" doc:"What was presented: a signed-in person's session, or an account API token"`
+		Kind   string `json:"kind" enum:"session,token,site" doc:"What was presented: a signed-in person's session, an account API token, or the NationCam website's own credential (not an account and not a person; it reaches only the catalogue)"`
 		UserID string `json:"user_id,omitempty" doc:"The signed-in person, for a session"`
 		Admin  bool   `json:"admin" doc:"Whether this is NationCam staff"`
 

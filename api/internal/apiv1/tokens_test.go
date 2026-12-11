@@ -46,6 +46,8 @@ type fakeStore struct {
 	names       map[int32]string // accounts renamed or created by staff
 	staffStates []db.ListStatesStaffV1Row
 
+	cat fakeCatalogue // the public catalogue: catalogue_test.go
+
 	hooks      []*fakeHook
 	hookSeq    int32
 	deliveries []fakeDelivery

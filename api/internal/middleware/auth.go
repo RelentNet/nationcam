@@ -58,7 +58,7 @@ func (a *Auth) Authenticate(next http.Handler) http.Handler {
 		// An account API token is not a sign-in token: it is checked by the
 		// v1 API against its own table, and means nothing to the unversioned
 		// routes, where the request stays anonymous.
-		if token == "" || strings.HasPrefix(token, APITokenPrefix) {
+		if token == "" || strings.HasPrefix(token, APITokenPrefix) || strings.HasPrefix(token, SiteKeyPrefix) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -79,6 +79,10 @@ func (a *Auth) Authenticate(next http.Handler) http.Handler {
 // APITokenPrefix starts every account API token, so one can be told from a
 // sign-in token without parsing it (and found by secret scanners).
 const APITokenPrefix = "nc_live_"
+
+// SiteKeyPrefix starts the website's own credential (SITE_API_KEY). Like an
+// account token it is checked by the v1 API and means nothing anywhere else.
+const SiteKeyPrefix = "nc_site_"
 
 // RequireAdmin rejects any request whose validated access token does not carry
 // the adminScope permission in its `scope` claim. Unauthenticated requests have

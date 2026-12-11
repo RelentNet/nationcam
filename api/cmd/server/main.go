@@ -144,7 +144,18 @@ func run() error {
 		slog.Warn("HLS_SIGNING_KEY is shorter than 32 characters; use 32+ random characters")
 	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore)
+	// ── The website's own /api/v1 credential (DAN-584) ─────────────
+	// Never logs the key.
+	switch {
+	case cfg.SiteAPIKey == "":
+		slog.Info("SITE_API_KEY not set: the website's credential for /api/v1 is off")
+	case len(cfg.SiteAPIKey) < 32:
+		slog.Warn("SITE_API_KEY is shorter than 32 characters; use 32+ random characters")
+	default:
+		slog.Info("the website's credential for /api/v1 is on")
+	}
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey)
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes, plus hourly
