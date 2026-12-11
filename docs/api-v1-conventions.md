@@ -91,6 +91,10 @@ capped at 25 and is not paged).
 - A camera's `name` is the database's `title`. The streaming server's address
   and process id are never in a response; `playback.url` is the address a
   player uses.
+- `location_status` (absent without a location) is where the camera's
+  location is in review: an active camera is public only once its location is
+  approved. `projection` is the camera's dewarp setting for a player, or
+  `null`; only staff set it.
 - `status` is where the camera is in its life (pending, active, paused,
   rejected, inactive). Whether it is sending video right now is the status
   operation's `state` (live, offline, paused, pending, unknown).
@@ -240,7 +244,7 @@ token, answers 403.
 - **Staff shapes.** These operations answer with the camera or location plus what
   only staff see. A camera adds `source` (where the video is read from),
   `stream_id`, `camera_visibility` and `location_visibility` (`visibility` stays
-  the effective one), `location_status`, `owner_id` and `projection`. A location
+  the effective one) and `owner_id`. A location
   adds `about`, `branding`, `noaa_station_id`, `usgs_site_id` and `owner_id`.
   These are the only v1 responses that carry a camera's source.
 - **Review.** `pending → active` on approve; `pending`, `active` or `paused →
@@ -280,11 +284,66 @@ token, answers 403.
   be reached. The user list pages with `limit` and `cursor` like every other
   list (keep `limit` the same from page to page) and adds `total`.
 
+## Content
+
+What NationCam staff publish around the cameras, and the two back-office lists
+that go with it. Tag "Content". Like Staff, every operation needs the `admin`
+scope and is sign-in only: 401 with no credential, 403 for a signed-in person who
+is not staff and for any token. The public side of the same rows is the Catalogue.
+
+| Operation | Path |
+| --- | --- |
+| Every ad, with what it billed | `GET /staff/ads` |
+| Create, edit, delete an ad | `POST /staff/ads`, `PATCH`/`DELETE /staff/ads/{ad_id}` |
+| Every field note, drafts included | `GET /staff/posts` |
+| Write, edit, delete a field note | `POST /staff/posts`, `PATCH`/`DELETE /staff/posts/{post_id}` |
+| Every event, past ones included | `GET /staff/events` |
+| Add, edit, delete an event | `POST /staff/events`, `PATCH`/`DELETE /staff/events/{event_id}` |
+| Every audio station | `GET /staff/audio-stations` |
+| Add, edit, delete an audio station | `POST /staff/audio-stations`, `PATCH`/`DELETE /staff/audio-stations/{station_id}` |
+| The inbox of public forms | `GET /staff/submissions` (`?kind=a,b`) |
+| Mark a submission handled | `PATCH /staff/submissions/{submission_id}` |
+| The streams on the streaming server | `GET /staff/streams`, `GET /staff/streams/{stream_id}` |
+| Start, remove, restart a stream | `POST /staff/streams`, `DELETE /staff/streams/{stream_id}`, `POST /staff/streams/{stream_id}/restart` |
+
+- **Same rules as the old admin routes.** Each write is checked by the
+  unversioned route's own check, so both accept and refuse the same things; a
+  refusal is 422 with the old message in v1's names (`location_id`, `camera_id`).
+  The same caches are dropped: `ads:*`, `posts:*`, `events:*`, `audio:*`.
+- **Edits are partial** (`PATCH`). A field left out is left alone; `null` clears
+  a date or a scope id. The row is checked as it will be after the change, so
+  adding a second scope to an ad is refused until the first is cleared in the
+  same request.
+- **At most one scope.** An ad or a field note is for one state, one location
+  or one camera, or none; an audio station for one state or one location, or
+  none. An id that does not exist is 422.
+- **Ads.** A pre-roll needs `video_url`, a banner `html_code` and a `placement`;
+  fields of the other type are dropped. The list carries `impressions` and
+  `clicks` and is never cached. An ad that has been shown cannot be deleted
+  (409): switch it off.
+- **Field notes.** New ones are drafts unless `status` is `published`.
+  `published_at` is set the first time a note is published and never moved.
+- **Events** belong to one location. `camera_id` is optional and must be a
+  camera at that location (422 otherwise), also after an edit moves the event.
+- **Lists** of ads, notes, events and stations page with `limit` and `cursor`
+  in their own order (newest first; stations in picker order); the cursor is a
+  position. The inbox is the newest 200 (of the given kinds) and is not paged.
+- **Streams** are staff working on the streaming server by hand; adding a
+  camera through Cameras makes its stream for it. 503 `unavailable` when no
+  streaming server is set up, 502 `upstream_failed` when it does not answer,
+  404 for an unknown stream. Starting one is limited to 10 a minute. These
+  responses carry the streaming server's address (`hls_url`), which is what a
+  staff-made camera's `source` is set to.
+- The unversioned `/streams` is untouched and still takes its `X-API-Key`
+  (outside provisioning tools use it). The v1 stream operations take a staff
+  sign-in only.
+
 ## Members and invites
 
 | Operation | Path | Scope |
 | --- | --- | --- |
 | The accounts this credential reaches | `GET /accounts` | any credential |
+| Your own account, made if needed | `POST /accounts/personal` | sign-in only |
 | List members | `GET /accounts/{account_id}/members` | `read:members` |
 | Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
 | Remove a member | `DELETE /accounts/{account_id}/members/{user_id}` | `write:members` |
@@ -296,6 +355,14 @@ token, answers 403.
 - An account keeps at least one admin: removing or demoting the last answers 409.
   The check and the change run in one transaction with the account locked.
 - An invitation is single-use, lasts 7 days, and its token is shown once.
+- Each account carries `limits` (`max_cameras`, `cameras_per_day`): the bounds
+  that make adding a camera answer 429. They are the same for every account
+  today.
+- A person's own account does not exist until they need it.
+  `POST /accounts/personal` returns it, creating it the first time, with the
+  caller as its admin; repeating the call changes nothing. A token gets 403
+  (a token already belongs to an account). Someone who left their personal
+  account gets 409, not a new one.
 - Not built yet: sending the invitation by mail (phase 5), member names.
 
 ## Archive
@@ -426,7 +493,8 @@ the screen. The screen calls only that endpoint.
 - How a token holder watches a private camera outside a browser (signed playback
   addresses exist but last about an hour).
 - Which plan or plans include API access.
-- Not in v1 yet: the staff side of content (writing ads, notes, events,
-  audio stations, reading submissions, streams), and moving the web app
-  itself onto v1 (the public reads it needs are the Catalogue). The unversioned JSON routes are retired
-  only after that.
+- Not done yet: moving the web app itself onto v1. Every JSON call it makes
+  now has a v1 operation; `docs/api-v1-web-mapping.md` lists each web function,
+  its old route, its v1 operation and what differs. The web-server route for
+  anonymous browser calls (`/_site/*`) is part of that move. The unversioned
+  JSON routes are retired only after it.

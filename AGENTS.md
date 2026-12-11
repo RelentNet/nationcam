@@ -1451,6 +1451,31 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `Bearer nc_site_<key>` a `Principal{Kind: "site"}`: Catalogue operations
   only (`mayCall`), limited per `X-Site-Visitor` value (300/min proposed),
   never an account. web-next does not use it yet.
+- **Content admin lives in v1 too (DAN-584).** `apiv1/content.go` and
+  `content_streams.go`, tag "Content", paths `/v1/staff/{ads,posts,events,
+  audio-stations,submissions,streams}`. Register one with `contentOp(...)`
+  (`admin` scope, `session_only`); `content_test.go` fails if a Content
+  operation is missing either or is not in its list. The writes use the
+  unversioned routes' own sqlc queries and their own checks: `v1ContentRules`
+  in `handler/v1content.go` wraps `adRequest.validate`, `postRequest.validate`
+  (plus `publishedAtFor`), `eventRequest.validate` and
+  `audioStationRequest.validate` as `apiv1.ContentRules`, and `ruleProblem`
+  turns their messages into a 422 in v1's names. Change a rule in the request
+  type and both surfaces follow; `handler/v1content_test.go` holds the
+  adapters to it. `Deps.ContentChanged(ctx, family)` is the `ads:*`/`posts:*`/
+  `events:*`/`audio:*` flush. Streams are the `/streams` handlers run
+  in-process (`v1StreamAdmin`, `callLegacyWith`); v1 mounts them whenever
+  Restreamer is configured and never reads `STREAMER_API_KEY`.
+- **The web app can run on v1 alone (DAN-584); it has not moved yet.**
+  `docs/api-v1-web-mapping.md` maps every function in `web-next/src/lib/api.ts`
+  and every direct fetch to its v1 operation (or "media, stays") with the
+  shape differences; keep it current when either side changes. The gaps it
+  found are closed in `apiv1`: `POST /v1/accounts/personal`
+  (`ensure-personal-account`, sign-in only; `Deps.PersonalAccount` is
+  `ensurePersonalAccount` from `handler/me.go`, wired in `router.go`),
+  `limits` on each account of `GET /v1/accounts` (from `Deps.Limits`), and
+  `location_status` and `projection` on every v1 `Camera` (they were
+  staff-only). Tests: `apiv1/webgaps_test.go`.
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

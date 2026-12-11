@@ -113,13 +113,11 @@ func (d Deps) stopStream(ctx context.Context, cameraID int32, streamID pgtype.Te
 // from and how it is set up.
 type StaffCamera struct {
 	Camera
-	Source             string          `json:"source" doc:"Where the video is read from, as stored"`
-	StreamID           string          `json:"stream_id,omitempty" doc:"The camera's process on the streaming server; absent when NationCam did not start one"`
-	CameraVisibility   string          `json:"camera_visibility" enum:"public,private" doc:"The camera's own setting; visibility is the effective one, which a private location overrides"`
-	LocationVisibility string          `json:"location_visibility,omitempty" enum:"public,private" doc:"The location's setting; absent without a location"`
-	LocationStatus     string          `json:"location_status,omitempty" enum:"pending,approved,rejected" doc:"Where the location is in review; absent without a location"`
-	OwnerID            string          `json:"owner_id,omitempty" doc:"The person or token that added the camera; absent for one staff added"`
-	Projection         json.RawMessage `json:"projection" doc:"How the frame is dewarped: an object with a profile and tuning, or null for none"`
+	Source             string `json:"source" doc:"Where the video is read from, as stored"`
+	StreamID           string `json:"stream_id,omitempty" doc:"The camera's process on the streaming server; absent when NationCam did not start one"`
+	CameraVisibility   string `json:"camera_visibility" enum:"public,private" doc:"The camera's own setting; visibility is the effective one, which a private location overrides"`
+	LocationVisibility string `json:"location_visibility,omitempty" enum:"public,private" doc:"The location's setting; absent without a location"`
+	OwnerID            string `json:"owner_id,omitempty" doc:"The person or token that added the camera; absent for one staff added"`
 }
 
 // Branding is the pictures and links shown on a state's or location's page.
@@ -166,13 +164,10 @@ type StaffLocation struct {
 func (d Deps) staffCamera(r db.ListCamerasV1Row) StaffCamera {
 	c := StaffCamera{
 		Camera: d.camera(r), Source: r.Src, CameraVisibility: r.Visibility, OwnerID: r.OwnerID,
-		Projection: r.Projection, LocationVisibility: r.SublocationVisibility, LocationStatus: r.SublocationStatus,
+		LocationVisibility: r.SublocationVisibility,
 	}
 	if r.StreamID.Valid {
 		c.StreamID = r.StreamID.String
-	}
-	if len(c.Projection) == 0 {
-		c.Projection = json.RawMessage("null")
 	}
 	return c
 }

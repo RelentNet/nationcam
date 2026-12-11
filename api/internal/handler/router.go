@@ -72,7 +72,13 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 				img, err := privateStill(ctx, pgHLSStore{pool}, c, v1StillClient, id, width)
 				return []byte(img), err
 			},
-			SiteKey: siteAPIKey,
+			SiteKey:        siteAPIKey,
+			Content:        v1ContentRules(),
+			ContentChanged: v1ContentChanged(c),
+			StreamAdmin:    v1StreamAdmin(rc),
+			PersonalAccount: func(ctx context.Context, userID string) (int32, error) {
+				return ensurePersonalAccount(ctx, newOwnerStore(pool), userID)
+			},
 		}, pool, c, azuracastURL, lightningStore, submitRL))
 	})
 

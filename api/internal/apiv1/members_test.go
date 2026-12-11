@@ -47,7 +47,7 @@ func (f *fakeStore) ListMyAccounts(_ context.Context, user string) ([]db.ListMyA
 	for id, ms := range f.members {
 		if role, ok := ms[user]; ok {
 			_, restricted := f.picks[user]
-			rows = append(rows, db.ListMyAccountsRow{AccountID: id, Name: fmt.Sprintf("Account %d", id), Role: role, AllCameras: !restricted})
+			rows = append(rows, db.ListMyAccountsRow{AccountID: id, Name: fmt.Sprintf("Account %d", id), Personal: f.personal[id], Role: role, AllCameras: !restricted})
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].AccountID < rows[j].AccountID })

@@ -111,6 +111,24 @@ type Deps struct {
 	// SubmissionAllowed is the form's own site-wide limit; false means over
 	// it. nil: no limit beyond the credential's.
 	SubmissionAllowed func() bool
+
+	// What content admin needs.
+
+	// Content checks an ad, a field note, an event or an audio station before
+	// it is written, as the unversioned routes do. A rule left nil answers 503.
+	Content ContentRules
+
+	// ContentChanged is called after a content write with the family that
+	// changed (FamilyAds, ...), so cached public answers are dropped. May be nil.
+	ContentChanged func(ctx context.Context, family string)
+
+	// StreamAdmin manages streams on the streaming server directly. nil when
+	// there is no streaming server.
+	StreamAdmin StreamAdmin
+
+	// PersonalAccount returns the id of a person's own account, making it
+	// (with them as its admin) if they have none yet. nil: 503.
+	PersonalAccount func(ctx context.Context, userID string) (int32, error)
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
@@ -148,6 +166,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
 		{Name: "Catalogue", Description: "The public catalogue: what nationcam.com shows everyone. Public cameras, locations and states by slug, with weather, field notes, events, ads and the contact form. Any credential may call these; no scope is needed."},
 		{Name: "Staff", Description: "What only NationCam staff do: review, visibility, accounts, every camera and location, and who can sign in. Sign-in only; no token can call these."},
+		{Name: "Content", Description: "What NationCam staff publish around the cameras: ads, field notes, events and audio stations, the inbox of public forms, and streams on the streaming server. Sign-in only; no token can call these."},
 	}
 	cfg.OpenAPIPath = "/openapi" // serves /openapi.json and /openapi.yaml
 	cfg.DocsPath = ""            // the developers page lives in the web app
@@ -178,6 +197,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerStaffUsers(api, d)
 	registerCatalogue(api, d)
 	registerCatalogueContent(api, d)
+	registerContent(api, d)
 	// Say in the document which operations only a signed-in person can call,
 	// so the developers page does not offer them to token holders.
 	for _, item := range api.OpenAPI().Paths {
