@@ -702,7 +702,7 @@ export interface MyAccount {
   limits?: AccountLimits
 }
 
-/** `GET /accounts/{id}/members` row. Members are known by Logto `sub` only. */
+/** `GET /accounts/{id}/members` row. Members are known by user id only. */
 export interface AccountMember {
   account_id: number
   user_id: string

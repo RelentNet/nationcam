@@ -70,7 +70,7 @@ export default function UsersPanel() {
   }
 
   // Fetch once on mount — same empty-deps pattern as SubmissionsInbox
-  // (avoids the Logto isLoading-flicker refetch loop, see useAuth.ts).
+  // (avoids an isLoading-flicker refetch loop, see useAuth.ts).
   useEffect(() => {
     load(1)
   }, [])
@@ -81,7 +81,7 @@ export default function UsersPanel() {
     <div className="space-y-4">
       <PanelHeaderStatic
         title="Users"
-        subtitle="Signed-in accounts and roles, from Logto"
+        subtitle="Signed-in accounts and roles, from the sign-in provider"
       />
 
       {state === 'loading' && (
@@ -98,8 +98,8 @@ export default function UsersPanel() {
           <ServerOff size={22} className="text-subtext0" />
           <p className="mb-0 max-w-sm text-sm text-subtext1">
             Not configured — set <code>LOGTO_M2M_APP_ID</code> and{' '}
-            <code>LOGTO_M2M_APP_SECRET</code> to enable the Logto management
-            connection (see AGENTS.md).
+            <code>LOGTO_M2M_APP_SECRET</code> to enable the sign-in provider
+            management connection (see AGENTS.md).
           </p>
         </Panel>
       )}

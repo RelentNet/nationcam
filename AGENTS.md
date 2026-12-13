@@ -47,8 +47,8 @@ code change.
 ### Auth Flow
 
 1. User clicks "Sign In" on admin page
-2. Browser redirects to Logto at `auth.nationcam.com` (`/callback` route handles return)
-3. Logto issues access token scoped to API resource (`https://api.nationcam.com`)
+2. Browser redirects to the sign-in provider the build was configured with (`/callback` route handles return): any OIDC provider, authorization code + PKCE through `oidc-client-ts`; Logto at `auth.nationcam.com` unless `VITE_AUTH_AUTHORITY` is set — see "Web sign-in" under "Sign-in provider settings"
+3. The provider issues a JWT access token (Logto: scoped to the API resource `https://api.nationcam.com`; Authentik: `aud` = the client id)
 4. Frontend sends `Authorization: Bearer <token>` on admin write requests
 5. Go API validates JWT via Logto's JWKS endpoint (cached 1 hour), checking `exp`/`nbf`/`iss`/`aud`
 6. `RequireAdmin` requires the `admin` permission in the token's `scope` claim (space-delimited) — write endpoints fail closed with 403 without it
@@ -63,8 +63,9 @@ is (a) defined on the API resource, (b) granted to the user via a role, **and**
    ("Full administrative access to NationCam write endpoints").
 2. Roles → create `admin` → assign the `admin` permission from that API resource.
 3. Users → your account → Roles → assign `admin`.
-4. `web-next/src/components/LogtoProvider.tsx` (and `web/`'s copy) → `scopes`
-   must include `'admin'`.
+4. The client must ask for the `admin` scope: `resolveAuthConfig` in
+   `web-next/src/lib/authConfig.ts` adds it in the Logto fallback (and
+   `web/src/components/LogtoProvider.tsx` → `scopes` must include `'admin'`).
    Logto's *scope subset rule* means a token can only carry scopes the client
    asked for at sign-in, so without this the claim is empty no matter what roles
    the user has. Existing sessions must sign out and back in after this changes.
@@ -111,9 +112,10 @@ that sets none of them behaves exactly as before.
   five resolved values (none is a secret).
 - **Not done yet for the move.** These settings only change how the API
   checks a token. Still Logto-only, each a later step:
-  - the web sign-in (`@logto/react`, `LogtoProvider.tsx`, `/callback`, the
-    `VITE_LOGTO_*` build args): the site cannot sign anyone in through
-    another provider yet;
+  - the legacy `web/` SPA (`@logto/react`): it can only sign in through
+    Logto, so it stops being a working rollback target for signed-in use the
+    moment the API checks another provider's tokens (`web-next` is done, see
+    "Web sign-in" below);
   - stored user ids: `owner_id`, `created_by`, `account_members.user_id`,
     `accounts.personal_owner_id` and the invite columns hold Logto `sub`
     values, and the same person has a different `sub` at another provider, so
@@ -123,6 +125,56 @@ that sets none of them behaves exactly as before.
   - moving the existing users themselves into the new provider.
   Do not point production at another provider until those exist: every
   current user would lose their cameras and accounts.
+
+**Web sign-in** (DAN-609). `web-next` signs in through any standard OIDC
+provider with `oidc-client-ts` (authorization code + PKCE S256, public client,
+no secret); `@logto/react` is gone from it. Which provider is build-time
+configuration, baked into the client bundle like the `VITE_LOGTO_*` values
+always were. `docker-compose.yml` passes each `VITE_AUTH_*` build arg from the
+Coolify variable in the second column.
+
+| Build arg | Coolify variable | What it is | Default | Authentik (production target) |
+| --- | --- | --- | --- | --- |
+| `VITE_AUTH_AUTHORITY` | `AUTH_AUTHORITY` | Issuer; discovery is read from under it | unset = the Logto fallback below | `https://id.nationcam.com/application/o/nationcam/` |
+| `VITE_AUTH_CLIENT_ID` | `AUTH_CLIENT_ID` | Public client id | — | the Authentik provider's client id |
+| `VITE_AUTH_SCOPES` | `AUTH_SCOPES` | Scopes asked for at sign-in | `openid profile email offline_access` | `openid profile email offline_access nationcam` |
+| `VITE_AUTH_RESOURCE` | `AUTH_RESOURCE` | Sent as the `resource` parameter (authorize and every token request) when set | none | leave unset |
+| `VITE_AUTH_ADMIN_CLAIM` | `AUTH_ADMIN_CLAIM` (the api's) | Access-token claim that shows `/admin` | `scope` | `groups` |
+| `VITE_AUTH_ADMIN_VALUE` | `AUTH_ADMIN_VALUE` (the api's) | The value in it | `admin` | the staff group's name |
+| `VITE_AUTH_ACCOUNT_URL` | `AUTH_ACCOUNT_URL` | The provider's profile page, the user menu's "Account Settings" link | no link | optional |
+
+- **Logto fallback.** With `VITE_AUTH_AUTHORITY` empty the build targets
+  Logto from the three older args: authority `{VITE_LOGTO_ENDPOINT}/oidc`,
+  client id `VITE_LOGTO_APP_ID`, resource `VITE_LOGTO_API_RESOURCE`, scopes
+  the default plus `admin`, `prompt=consent` (Logto issues a refresh token
+  only with it), account link `{VITE_LOGTO_ENDPOINT}/account`. A deploy that
+  sets none of the new variables keeps signing in through Logto. The session
+  is stored by the new client under a new key, so everyone signs in once more
+  after the deploy that ships it.
+- **Files.** `lib/authConfig.ts` (pure, unit-tested: `resolveAuthConfig`, the
+  admin-claim reader `tokenIsAdmin`/`claimHasValue` — the same rule as the
+  API's — and `needsRenewal`), `lib/authClient.ts` (the one `UserManager`;
+  session in localStorage, shared between tabs), `components/auth/AuthSync.tsx`
+  (lazy; mirrors the client's state into `AuthBridge`'s context and finishes
+  the code exchange on `/callback`), `components/auth/AuthBridge.tsx` (loads
+  `AuthSync` only on `/dashboard`, `/admin`, `/callback`, `/invite`, with the
+  signed-in hint, or on a Sign In click), `hooks/useAuth.ts` (the context;
+  its shape did not change).
+- **The bearer** is the provider's access token (a JWT), sent exactly where
+  the Logto API-resource token was. `getToken()` returns one good for at
+  least 60 s: closer to expiry than that, it is renewed by refresh token
+  first (one renewal at a time; no timer, no iframe). If the provider refuses
+  the refresh token the stored session is removed and the app reads
+  signed-out (hint cleared, sign-in prompt); if the provider cannot be
+  reached the session is kept and the token in hand is used until it expires.
+- **`isAdmin`** is read from the access token's configured claim — UI gating
+  only, the API decides. `user.sub` is the id token's `sub`, which is not the
+  NationCam user id at every provider (Authentik carries that as `nc_uid`):
+  take the user id from the API (`/me`, v1 credential answers), never from
+  `useAuth().user`.
+- **Redirect URIs** to register at the provider: `{origin}/callback`;
+  post-logout returns to `{origin}`.
+- `web/` (the legacy rollback SPA) is untouched and still Logto-only.
 
 ### Deployment (Coolify)
 
@@ -151,6 +203,15 @@ AUTH_JWKS_URL=       # signing keys; default {LOGTO_ENDPOINT}/oidc/jwks, or disc
 AUTH_AUDIENCE=       # expected `aud`; default LOGTO_API_RESOURCE
 AUTH_ADMIN_CLAIM=    # claim carrying the staff permission (string or array); default scope
 AUTH_ADMIN_VALUE=    # value in that claim meaning NationCam staff; default admin
+
+# Optional — which provider the website signs in through (see "Web sign-in"); build-time, baked into
+# web-next's client bundle (rebuild to change); unset = Logto from the three LOGTO_* values above
+AUTH_AUTHORITY=      # OIDC issuer, e.g. https://id.nationcam.com/application/o/nationcam/
+AUTH_CLIENT_ID=      # public client id (code + PKCE, no secret)
+AUTH_SCOPES=         # default: openid profile email offline_access
+AUTH_RESOURCE=       # sent as `resource` when set; default none
+AUTH_ACCOUNT_URL=    # provider profile page for the "Account Settings" link; default no link
+                     # (the site also reads AUTH_ADMIN_CLAIM / AUTH_ADMIN_VALUE above to gate /admin)
 
 # Optional — enable RTSP-to-HLS stream management
 RESTREAMER_URL=https://streamer.nationcam.com
@@ -203,7 +264,7 @@ LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, 
 **Technical notes:**
 - **Go API LOGTO_ENDPOINT**: Points to the public Logto URL (`https://auth.nationcam.com`). Unless `AUTH_ISSUER`/`AUTH_JWKS_URL` say otherwise, the API fetches the signing keys from `{LOGTO_ENDPOINT}/oidc/jwks` and expects the issuer `{LOGTO_ENDPOINT}/oidc`.
 - **Go API DATABASE_URL**: Uses pgx key-value DSN format (`host=... password=...`) instead of URL format to avoid issues with special characters in passwords.
-- **Web Dockerfile build args**: `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` are passed as build args and baked into the client bundle at build time — for both `web` and `web-next`.
+- **Web Dockerfile build args**: `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` are passed as build args and baked into the client bundle at build time — for both `web` and `web-next`. `web-next` also takes the seven `VITE_AUTH_*` args (see "Web sign-in"); when `VITE_AUTH_AUTHORITY` is set they replace the Logto three.
 - **web-next API_URL**: read at *runtime*, not baked in, so one image works anywhere. It has no production fallback on purpose: a deploy that forgot it would otherwise silently round-trip every server render out to the public internet, so `web-next` returns 500 with `API_URL is not set...` instead.
 - **web-next SITE_API_KEY**: the same, and for the same reason: read at runtime on the server only (`web-next/src/lib/v1/siteServer.ts`), never baked in and never in the client bundle (after a build, `grep -r SITE_API_KEY web-next/.output/public` must find nothing). Every public page reads the catalogue with it, so in production a server without it answers 500 with `SITE_API_KEY is not set...` rather than rendering pages of errors. It must be set on `web-next` before this version is deployed.
 
@@ -747,14 +808,14 @@ v1's `camera`/`location` shapes become them.
 - **`/invite`** (`routes/invite.tsx`, `ssr:false`) — accepting a link
   (DAN-382). On mount it reads `#t=` (`lib/inviteToken.ts`), parks the token
   in `sessionStorage` (`nc_invite_token`) and strips the fragment from the
-  address bar. Signed out it shows "Sign in to join"; `callback.tsx`'s
-  `CallbackRunner` (`components/auth/LogtoAuthSync.tsx`) sends the user to
-  `/invite` instead of `/dashboard` when a token is parked, so the Logto round
+  address bar. Signed out it shows "Sign in to join"; on `/callback`,
+  `components/auth/AuthSync.tsx` sends the user to
+  `/invite` instead of `/dashboard` when a token is parked, so the sign-in round
   trip lands back here. Signed in it POSTs `/invites/accept` (token in the
   body) once, clears the stored token and shows "You've joined" with a
   `/dashboard` link; 404/409/410 show the API's message (and clear the token),
   other failures offer "Try again". `/invite` is in `AuthBridge`'s auth-path
-  list so the Logto SDK loads there.
+  list so the sign-in client loads there.
 - **`/admin`** (`routes/admin.tsx`) — the full console, guarded by `isAdmin`
   (`useAuth`'s token-scope check); a signed-in non-admin is redirected to
   `/dashboard`, a signed-out visitor sees a sign-in prompt. Twelve tabs: the
@@ -1557,7 +1618,7 @@ maths and a pure-Go still remap.
 | Package                  | Purpose                              |
 | ------------------------ | ------------------------------------ |
 | `@tanstack/react-router` | File-based routing with type safety  |
-| `@logto/react`           | Logto OIDC React SDK                |
+| `oidc-client-ts`         | OIDC sign-in client (`web-next`; `web/` still uses `@logto/react`) |
 | `tailwindcss` v4         | Styling                              |
 | `lucide-react`           | Icons                                |
 | `hls.js`                 | HLS streaming                        |
@@ -1694,7 +1755,7 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   (`DATABASE_URL`, `REDIS_URL`, `PORT`, `SITE_API_KEY`; set `UPLOADS_DIR` and
   `SNAPSHOTS_DIR` outside the repo; the schema applies itself on boot) and
   `API_URL=… SITE_API_KEY=… npx vite dev` in `web-next/`. Public pages can be
-  checked end to end that way; signed-in screens cannot (no Logto), so they
+  checked end to end that way; signed-in screens cannot (no sign-in provider), so they
   are covered by `lib/api.test.ts`. Stop it all afterwards (`docker rm -f`,
   `colima stop`). Say in the PR body what was run and what was not.
 - **Deploy order for API-plus-frontend changes is api first, then web-next.** A

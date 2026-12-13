@@ -3,7 +3,7 @@ import { API_BASE } from '@/lib/api'
 
 /**
  * Same-origin `/api` proxy — the one job nginx did for the SPA that the SSR
- * server has to keep doing. The browser can only safely send its Logto bearer
+ * server has to keep doing. The browser can only safely send its sign-in bearer
  * token to its own origin, and the Go API is only reachable inside the Docker
  * network, so browser calls have to land here and be forwarded.
  *

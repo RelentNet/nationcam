@@ -8,15 +8,26 @@ RUN npm ci
 
 COPY . .
 
-# Build-time env vars (passed via docker-compose build args). Logto runs in the
-# browser, so its config is baked into the client bundle exactly as it is for
-# the old SPA. The API base URL is NOT baked in — it is read from `API_URL` at
-# runtime, so the same image works in any environment.
+# Build-time env vars (passed via docker-compose build args). Sign-in runs in
+# the browser, so its config is baked into the client bundle. The API base URL
+# is NOT baked in — it is read from `API_URL` at runtime, so the same image
+# works in any environment.
+#
+# Sign-in provider (any OIDC provider; see src/lib/authConfig.ts). With
+# VITE_AUTH_AUTHORITY empty the build targets Logto from the three
+# VITE_LOGTO_* values, as it always has.
+ARG VITE_AUTH_AUTHORITY=""
+ARG VITE_AUTH_CLIENT_ID=""
+ARG VITE_AUTH_SCOPES=""
+ARG VITE_AUTH_RESOURCE=""
+ARG VITE_AUTH_ADMIN_CLAIM=""
+ARG VITE_AUTH_ADMIN_VALUE=""
+ARG VITE_AUTH_ACCOUNT_URL=""
 ARG VITE_LOGTO_ENDPOINT=""
 ARG VITE_LOGTO_APP_ID=""
 ARG VITE_LOGTO_API_RESOURCE=""
 
-RUN echo "Building with VITE_LOGTO_ENDPOINT=$VITE_LOGTO_ENDPOINT" && \
+RUN echo "Building with VITE_AUTH_AUTHORITY=$VITE_AUTH_AUTHORITY VITE_LOGTO_ENDPOINT=$VITE_LOGTO_ENDPOINT" && \
     npm run build
 
 # Stage 2: Run the Nitro server output

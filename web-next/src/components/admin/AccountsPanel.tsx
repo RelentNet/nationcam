@@ -164,7 +164,7 @@ export default function AccountsPanel({
                 label="First admin user id (optional)"
                 value={adminUserId}
                 onChange={setAdminUserId}
-                placeholder="Logto sub — leave blank to make yourself the admin"
+                placeholder="User id — leave blank to make yourself the admin"
               />
               <FormFooter
                 msg={msg}

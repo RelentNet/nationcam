@@ -44,9 +44,9 @@ function PrivacyPage() {
           <p>
             <strong>Account information.</strong> Camera hosts and
             administrators who sign in to manage cameras do so through our
-            authentication provider, Logto. We receive the basic profile
-            information associated with that account (such as a name and email
-            address) in order to identify you and control access.
+            sign-in provider. We receive the basic profile information
+            associated with that account (such as a name and email address) in
+            order to identify you and control access.
           </p>
           <p>
             <strong>Usage and device information.</strong> Like most websites,

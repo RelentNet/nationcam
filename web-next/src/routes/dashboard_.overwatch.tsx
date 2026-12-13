@@ -56,7 +56,7 @@ export const Route = createFileRoute('/dashboard_/overwatch')({
 function OverwatchRoute() {
   const { isAuthenticated, isLoading, login } = useAuth()
 
-  // The Logto SDK flickers isLoading on every token call; once the first
+  // The auth state may report loading more than once; once the first
   // check settles, never unmount the page for it (see routes/dashboard.tsx).
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
@@ -132,7 +132,7 @@ function Overwatch() {
   const [fullscreen, setFullscreen] = useState(false)
   const wallRef = useRef<HTMLDivElement>(null)
 
-  // Load the cameras once. Deliberately empty deps (Logto isLoading flicker).
+  // Load the cameras once. Deliberately empty deps (isLoading flicker).
   useEffect(() => {
     const run = { cancelled: false }
     ;(async () => {
