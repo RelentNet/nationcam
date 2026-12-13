@@ -12,6 +12,8 @@
 --               queue).
 -- Paging is by id: after_id is the last id of the previous page (0 to start).
 -- sublocation_status, owner_id and projection are for the staff operations.
+-- capture_interval_minutes is what is stored; with account_plan it gives the
+-- interval the camera is really photographed at (plans.EffectiveCaptureMinutes).
 -- name: ListCamerasV1 :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.stream_id, v.review_note, v.about, v.created_at, v.updated_at,
@@ -22,10 +24,12 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.slug, '') AS sublocation_slug,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
-       v.owner_id, v.projection
+       v.owner_id, v.projection,
+       v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE (sqlc.narg(account_id)::int IS NULL OR v.account_id = sqlc.narg(account_id)::int)
   AND (sqlc.narg(camera_id)::int IS NULL OR v.video_id = sqlc.narg(camera_id)::int)
   AND (sqlc.narg(status)::text IS NULL OR v.status = sqlc.narg(status)::text)

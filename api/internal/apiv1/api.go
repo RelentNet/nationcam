@@ -58,6 +58,10 @@ type Deps struct {
 	// lists are then empty.
 	Snapshots *archive.Store
 
+	// ArchiveStats returns what the capture job has measured per camera
+	// since the server started. nil when there is no job: 503.
+	ArchiveStats func() archive.StatsSnapshot
+
 	// Still returns a camera's latest still as a JPEG, width pixels wide (0
 	// for full size), or ErrNoStill. nil when stills are not available.
 	Still func(ctx context.Context, cameraID int32, width int) ([]byte, error)
@@ -193,6 +197,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerArchive(api, d)
 	registerWebhooks(api, d)
 	registerStaff(api, d)
+	registerCapture(api, d)
 	registerStaffAccounts(api, d)
 	registerStaffCatalog(api, d)
 	registerStaffUsers(api, d)

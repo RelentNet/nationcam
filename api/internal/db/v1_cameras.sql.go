@@ -23,10 +23,12 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.slug, '') AS sublocation_slug,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
-       v.owner_id, v.projection
+       v.owner_id, v.projection,
+       v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE ($1::int IS NULL OR v.account_id = $1::int)
   AND ($2::int IS NULL OR v.video_id = $2::int)
   AND ($3::text IS NULL OR v.status = $3::text)
@@ -50,29 +52,31 @@ type ListCamerasV1Params struct {
 }
 
 type ListCamerasV1Row struct {
-	VideoID               int32           `json:"video_id"`
-	Title                 string          `json:"title"`
-	Slug                  string          `json:"slug"`
-	Src                   string          `json:"src"`
-	Type                  string          `json:"type"`
-	Status                string          `json:"status"`
-	AccountID             *int32          `json:"account_id"`
-	StreamID              pgtype.Text     `json:"stream_id"`
-	ReviewNote            string          `json:"review_note"`
-	About                 string          `json:"about"`
-	CreatedAt             time.Time       `json:"created_at"`
-	UpdatedAt             time.Time       `json:"updated_at"`
-	Visibility            string          `json:"visibility"`
-	StateID               int32           `json:"state_id"`
-	StateName             string          `json:"state_name"`
-	StateSlug             string          `json:"state_slug"`
-	SublocationID         *int32          `json:"sublocation_id"`
-	SublocationName       string          `json:"sublocation_name"`
-	SublocationSlug       string          `json:"sublocation_slug"`
-	SublocationVisibility string          `json:"sublocation_visibility"`
-	SublocationStatus     string          `json:"sublocation_status"`
-	OwnerID               string          `json:"owner_id"`
-	Projection            json.RawMessage `json:"projection"`
+	VideoID                int32           `json:"video_id"`
+	Title                  string          `json:"title"`
+	Slug                   string          `json:"slug"`
+	Src                    string          `json:"src"`
+	Type                   string          `json:"type"`
+	Status                 string          `json:"status"`
+	AccountID              *int32          `json:"account_id"`
+	StreamID               pgtype.Text     `json:"stream_id"`
+	ReviewNote             string          `json:"review_note"`
+	About                  string          `json:"about"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
+	Visibility             string          `json:"visibility"`
+	StateID                int32           `json:"state_id"`
+	StateName              string          `json:"state_name"`
+	StateSlug              string          `json:"state_slug"`
+	SublocationID          *int32          `json:"sublocation_id"`
+	SublocationName        string          `json:"sublocation_name"`
+	SublocationSlug        string          `json:"sublocation_slug"`
+	SublocationVisibility  string          `json:"sublocation_visibility"`
+	SublocationStatus      string          `json:"sublocation_status"`
+	OwnerID                string          `json:"owner_id"`
+	Projection             json.RawMessage `json:"projection"`
+	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
+	AccountPlan            pgtype.Text     `json:"account_plan"`
 }
 
 // Cameras as /api/v1 serves them (DAN-584). One query backs the list, the
@@ -91,6 +95,8 @@ type ListCamerasV1Row struct {
 //
 // Paging is by id: after_id is the last id of the previous page (0 to start).
 // sublocation_status, owner_id and projection are for the staff operations.
+// capture_interval_minutes is what is stored; with account_plan it gives the
+// interval the camera is really photographed at (plans.EffectiveCaptureMinutes).
 func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([]ListCamerasV1Row, error) {
 	rows, err := q.db.Query(ctx, listCamerasV1,
 		arg.AccountID,
@@ -131,6 +137,8 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.SublocationStatus,
 			&i.OwnerID,
 			&i.Projection,
+			&i.CaptureIntervalMinutes,
+			&i.AccountPlan,
 		); err != nil {
 			return nil, err
 		}

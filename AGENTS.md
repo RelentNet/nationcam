@@ -222,6 +222,10 @@ STREAMER_API_KEY=<secret key for /api/streams/* endpoints>
 # Optional — snapshot archive location (docker-compose mounts the `snapshots` volume here)
 SNAPSHOTS_DIR=/app/data/snapshots
 
+# Optional — how many stills the archive's fast lane (cameras photographed every
+# 1 or 5 minutes, DAN-208) fetches at once; the 15-minute lane keeps its own 4
+ARCHIVE_FAST_CONCURRENCY=4
+
 # Optional — Logto management connection (admin console Users panel + Home)
 LOGTO_M2M_APP_ID=<Logto machine-to-machine app ID>
 LOGTO_M2M_APP_SECRET=<Logto machine-to-machine app secret>
@@ -459,7 +463,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 
 - **states**: `state_id`, `name`, `description`, `slug`, `created_at`, `updated_at`
 - **sublocations**: `sublocation_id`, `name`, `description`, `state_id` (FK), `slug`, `lat`/`lng` (nullable, unlock the weather panel), `host_name`, `host_url`, `host_since` (nullable date), `address`, `noaa_station_id`/`usgs_site_id` (nullable, pin or disable the conditions page's tide station / river gauge — see API Endpoints), `status` (`pending` | `approved` | `rejected`, default `approved`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`; NULL = admin-owned), `review_note`, `visibility` (`public` | `private`, default `public` — a private location hides itself and every camera in it, DAN-205), `project_end_date` (nullable `DATE` — the day the project here ends; wins over the account's for this location's cameras, DAN-586), `created_at`, `updated_at`
-- **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status` (`pending` | `active` | `inactive` | `paused` | `rejected`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`), `stream_id` (nullable — the Restreamer process UUID when the API created the ingest), `review_note`, `visibility` (`public` | `private`, default `public`; see "Private cameras"), `projection` (nullable `JSONB` — how a multi-sensor camera's frame is dewarped, NULL = no dewarp; see "Camera projection (dewarp)"), `created_by`, `created_at`, `updated_at`
+- **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status` (`pending` | `active` | `inactive` | `paused` | `rejected`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`), `stream_id` (nullable — the Restreamer process UUID when the API created the ingest), `review_note`, `visibility` (`public` | `private`, default `public`; see "Private cameras"), `projection` (nullable `JSONB` — how a multi-sensor camera's frame is dewarped, NULL = no dewarp; see "Camera projection (dewarp)"), `capture_interval_minutes` (`SMALLINT NOT NULL DEFAULT 15`, CHECK 1 | 5 | 15 — how often the archive photographs the camera; what is stored is the setting, the job captures at the slower of it and the plan's fastest, DAN-208, see "Plans and retention"), `created_by`, `created_at`, `updated_at`
 - **ads**: `ad_id`, `name`, `video_url`, `click_url`, `weight`, `starts_at`, `ends_at`, `enabled`, `state_id` / `sublocation_id` / `video_id` (all nullable FKs — at most one set, this is the targeting scope), `created_by`, `created_at`, `updated_at`
 - **ad_impressions**: `impression_id`, `ad_id` (FK), `video_id` (nullable FK), `kind` (`impression` | `click`), `created_at`
 - **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status`, `slug`, `view_count`, `created_by`, `created_at`, `updated_at`
@@ -742,8 +746,8 @@ user, so a customer's team can share them.
   two ownership moves flush `videos:*`, `sublocations:*`, `states:*`;
   member and invite changes, a rename (the name is in no public response)
   and a delete (the account owns no rows by then) touch no public data.
-- **Not here**: capture interval per camera (DAN-208); the dashboard screens
-  (the sibling UI issue). Private visibility is DAN-205, "Private cameras"
+- **Not here**: the dashboard screens (the sibling UI issue). The capture
+  interval per camera (DAN-208) is under "Plans and retention". Private visibility is DAN-205, "Private cameras"
   below.
 - **Tests**: `handler/accounts_test.go` (on the same fake store, account half
   in `account_fakes_test.go`) and `sql/accounts_test.go` (migration and
@@ -1463,6 +1467,36 @@ from `main.go` runs on the server's root context and stops with it:
   `{video_id}/{YYYY-MM-DD}/{HHMM}.jpg` with day and time in **America/Chicago**,
   atomically (temp file + rename). Four captures run at once, each with a 20s
   timeout; one camera failing is logged and never stops the rest.
+- **Two lanes** (DAN-208). The loop above is the **standard lane**
+  (`Job.CaptureAll`) and is what every camera at 15 minutes gets, unchanged:
+  same ticks, same file names, same pipeline
+  (`TestStandardLaneUnchangedFor15MinuteSources` compares it with the old
+  loop, kept there as `legacyCaptureAll`). A camera whose effective interval
+  is 1 or 5 minutes (see "Plans and retention") is captured by the **fast
+  lane** instead (`Job.CaptureFast`): a second loop ticking every minute,
+  capturing the sources that are due (`archive.Due`: minutes since the epoch
+  modulo the interval, so 5-minute cameras land on :00/:05/…), 1-minute ones
+  first, with its own pool (`ARCHIVE_FAST_CONCURRENCY`, default 4) and the
+  same 20 s timeout. The lanes share no pool and no lock, so a slow fast lane
+  cannot hold up the standard one. A fast capture that has not **started**
+  within 30 s of its tick is dropped and counted as `late`: nothing is queued,
+  a late frame is never filed under the wrong minute, and a pass ends within
+  50 s so passes never overlap. Each minute starts one camera further along
+  the list, so an overloaded lane does not always drop the same cameras. The
+  fast lane reads the source list once a minute (5 s limit) and logs nothing
+  on a minute with nothing due.
+- **Measurement** (`archive.Stats`, in memory, since the process started):
+  per camera `frames`, `bytes`, average and largest frame, average and
+  slowest capture (ms, from asking for the still to the file being on disk),
+  `failed`, `late`, `unchanged` and the last capture time. `unchanged` counts
+  a frame whose JPEG is byte-identical to that camera's previous one (the
+  frame is still written): it says whether the streaming server really
+  produces a new still that often. Staff read it at `GET
+  /api/v1/staff/archive/stats`. Each lane's `snapshot archive tick` log line
+  carries `lane`, `ok`, `failed`, `skipped`, `late`, `unchanged`, `bytes`,
+  `ms_avg`, `ms_max`. Streaming-server CPU is not visible from this process:
+  capture time and failures are the proxy, the host graph is the real number.
+  Read these before selling one photo a minute.
 - **Retention** runs hourly (and one minute after boot), camera by camera,
   under the rule of the camera's plan (see "Plans and retention" below). A
   camera with no account, and an account with no plan, get the `standard`
@@ -1478,7 +1512,9 @@ from `main.go` runs on the server's root context and stops with it:
   everything else the usual 5 min); frame URLs in the JSON are `/api/snapshots/...`,
   the same browser-facing form as `/api/uploads/...`. `/snapshots/*` only serves a
   path that matches `{digits}/{YYYY-MM-DD}/{HHMM}.jpg` exactly, so traversal never
-  reaches the filesystem.
+  reaches the filesystem. A day's frame list is one unpaged array (1,440
+  entries for a one-minute camera). `Store.Days` stops at the first frame of
+  each day directory instead of reading it whole.
 - **Private cameras** (DAN-205) are captured like any other active camera,
   but `/snapshots/*` 404s for them; members read them through
   `/private/videos/{id}/frames…` (see "Private cameras").
@@ -1486,13 +1522,16 @@ from `main.go` runs on the server's root context and stops with it:
 ### Plans and retention
 
 DAN-586: how long a camera's archived photos are kept follows its account's
-plan. The storage layout is unchanged (flat, by camera id); the policy is
-looked up by camera id before each pass.
+plan. DAN-208: so does how often it can be photographed. DAN-585: one gate
+refuses a paid setting a camera is not entitled to. The storage layout is
+unchanged (flat, by camera id); the policy is looked up by camera id before
+each pass.
 
 - **The one rule**: `api/internal/plans` (pure, no database). `plans.For(
   hasAccount, plan, retentionOverride)` returns `{Plan, Retention,
-  FastestCaptureMinutes, Paid}`; the retention job and the API both call it,
-  and nothing else decides what a plan gives. `GET /api/v1/plans` serves the
+  FastestCaptureMinutes, Paid}`; the retention job, the capture job and the
+  API all call it, and nothing else decides what a plan gives. `Paid` is true
+  only for a camera that has an account whose plan this build knows. `GET /api/v1/plans` serves the
   table. Plan ids match `web-next/src/lib/constructionPricing.ts` and the
   CHECK on `accounts.plan`: add a plan in all three.
 
@@ -1527,6 +1566,34 @@ looked up by camera id before each pass.
   asking): the next hourly pass deletes for good, with no grace period.
   Customers read `plan` on `GET /api/v1/accounts` and `project_end_date` on a
   location; they cannot change either.
+- **The gate** (DAN-585): `Deps.entitled(ctx, cameraRow, plans.Need)` in
+  `apiv1/entitlement.go` is the single check in front of every paid setting.
+  It answers **403** when the camera has no account ("camera 42 is not on a
+  paid plan: it has no account"), when its account has no plan, or when the
+  plan does not cover the need ("the Essential plan captures every 15 minutes
+  at most", from `Spec.Covers`). **Staff do not bypass it**: it is about what
+  the camera is entitled to, not who asks, and staff are the ones who would
+  switch a paid feature on for a free camera by mistake. It takes the camera
+  row, so it runs after `oneCamera` and leaks nothing. A new paid operation
+  (time-lapse export, share links) calls it with its own `Need`; existing
+  frame reads are not gated.
+- **Capture interval** (DAN-208): `videos.capture_interval_minutes` (1, 5 or
+  15; default 15) is the **setting**, written only by staff with `PUT
+  /api/v1/cameras/{camera_id}/capture-interval` `{ "minutes": 1|5|15 }` →
+  `{ camera_id, capture_interval_minutes, effective_minutes }` (emits
+  `camera.updated`). Anything under 15 goes through the gate; 15 is always
+  allowed. The **effective** interval is `plans.EffectiveCaptureMinutes(
+  stored, spec)` = the slower of the setting and the plan's fastest, worked
+  out at each capture (`archiveSources` in `cmd/server/retention.go`, from
+  `ListArchiveSources`' `account_id`, `capture_interval_minutes` and
+  `account_plan`) and at each read (`ListCamerasV1` carries the same two
+  columns). A setting the plan no longer allows is **never rewritten**: the
+  camera is captured at 15 and goes back to its setting when the plan
+  returns. `Camera.capture_interval_minutes` in v1 is the effective one; the
+  staff camera shape adds `capture_interval_set_minutes`. The Catalogue's
+  public camera does not carry it. How the job runs the faster cameras is
+  under "Snapshot archive" ("Two lanes"). Nothing sets a camera faster than
+  15 except that staff call.
 - **Rollback**: the columns are nullable and added idempotently at the end of
   `schema.sql`; the previous image ignores them. But the previous image prunes
   every camera under `standard`, so a rollback of more than an hour thins a
@@ -1535,9 +1602,11 @@ looked up by camera id before each pass.
 - **Known limits on the flat layout**: a camera row that is deleted leaves its
   directory behind with no account to look up, so its frames fall to
   `standard`. The customer storage area (the next units) fixes that by
-  putting the account in the path. The capture interval is not built yet:
-  `FastestCaptureMinutes` is reported but every camera is still captured
-  every 15 minutes.
+  putting the account in the path. The autumn clock change repeats 01:00 to
+  01:59 in Chicago, so a one-minute camera overwrites 60 frames that night (a
+  15-minute one already overwrites 4). `capture_interval_minutes` is `NOT
+  NULL DEFAULT 15`, so the previous image runs against it and captures every
+  camera at 15.
 - **Tests**: `plans/plans_test.go` (the table, `For`, `Shorter`),
   `archive/retention_test.go` (`Decide` at every boundary day; `Prune` per
   plan on one tree; a no-account camera and a no-plan account leave a tree
@@ -1545,7 +1614,15 @@ looked up by camera id before each pass.
   failed policy read), `cmd/server/retention_test.go`,
   `apiv1/plans_test.go` (the PATCH, the confirm guard, the account and
   location shapes) and `sql/plans_test.go` (CHECKs, the retention query, the
-  schema applied twice; `TEST_DATABASE_URL`).
+  schema applied twice; `TEST_DATABASE_URL`). For the gate and the interval:
+  `apiv1/entitlement_test.go` (`TestPaidSettingGate` is DAN-585's done-when:
+  403 for a public camera with no account, for an account with no plan and
+  for Essential, 200 for Pro), `archive/capture_test.go` (`Due`, the fast
+  lane and its late-drop on a fake clock, the standard lane against the old
+  loop, the counters, a 1,440-frame day through `Frames` and `Days`),
+  `cmd/server/retention_test.go` (`TestArchiveSources`) and
+  `sql/capture_interval_test.go` (the CHECK, both queries;
+  `TEST_DATABASE_URL`).
 
 ### Camera projection (dewarp)
 

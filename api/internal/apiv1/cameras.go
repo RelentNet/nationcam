@@ -58,8 +58,11 @@ type Camera struct {
 	LocationStatus string          `json:"location_status,omitempty" enum:"pending,approved,rejected" doc:"Where the camera's location is in review; absent without a location. An active camera is shown publicly only once this is approved"`
 	Playback       CameraPlayback  `json:"playback"`
 	Projection     json.RawMessage `json:"projection" doc:"How a multi-sensor camera's frame is dewarped by the player: an object with a profile and tuning, or null for none. Set by NationCam staff"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// CaptureIntervalMinutes is the effective interval, not the stored one:
+	// what an account sees must be what it gets.
+	CaptureIntervalMinutes int       `json:"capture_interval_minutes" enum:"1,5,15" doc:"How often the camera is photographed for the archive, in minutes. 15 unless NationCam set it faster on a plan that allows it"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // CameraState is the US state a camera is in.
@@ -92,10 +95,11 @@ func (d Deps) camera(r db.ListCamerasV1Row) Camera {
 	c := Camera{
 		ID: r.VideoID, AccountID: r.AccountID, Name: r.Title, Slug: r.Slug, About: r.About,
 		Status: r.Status, ReviewNote: r.ReviewNote, Visibility: "public",
-		State:      CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
-		Playback:   CameraPlayback{URL: r.Src, Type: r.Type},
-		Projection: r.Projection,
-		CreatedAt:  r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		State:                  CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
+		Playback:               CameraPlayback{URL: r.Src, Type: r.Type},
+		Projection:             r.Projection,
+		CaptureIntervalMinutes: effectiveCaptureMinutes(r),
+		CreatedAt:              r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 	if len(c.Projection) == 0 {
 		c.Projection = json.RawMessage("null")

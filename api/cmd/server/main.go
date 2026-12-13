@@ -170,11 +170,15 @@ func run() error {
 		slog.Info("LEGACY_ROUTES off: the unversioned JSON routes answer 410; media and /v1 are not affected")
 	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes)
+	// What the capture job measures per camera; the staff API reads it.
+	archiveStats := archive.NewStats()
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats)
 
 	// ── Snapshot archive job ───────────────────────────────────────
-	// One watermarked still per active camera every 15 minutes, plus hourly
-	// retention by each camera's plan. Runs on the server's root context, so cancelling it below is
+	// One watermarked still per active camera every 15 minutes (every 1 or 5
+	// for a camera set faster on a plan that allows it, in a lane of its
+	// own), plus hourly retention by each camera's plan. Runs on the server's root context, so cancelling it below is
 	// what stops the job; jobDone lets shutdown wait for in-flight captures.
 	snapshotClient := handler.NewSnapshotClient()
 	job := &archive.Job{
@@ -186,12 +190,10 @@ func run() error {
 			if err != nil {
 				return nil, err
 			}
-			sources := make([]archive.Source, 0, len(rows))
-			for _, v := range rows {
-				sources = append(sources, archive.Source{VideoID: v.VideoID, Src: v.Src, Projection: v.Projection})
-			}
-			return sources, nil
+			return archiveSources(rows), nil
 		},
+		FastConcurrency: cfg.ArchiveFastConcurrency,
+		Stats:           archiveStats,
 		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
 			return handler.SnapshotForSource(ctx, snapshotClient, s.Src, s.Projection)
 		},

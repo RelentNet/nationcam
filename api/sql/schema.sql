@@ -757,3 +757,15 @@ ALTER TABLE accounts ADD CONSTRAINT accounts_plan_check
 ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_photo_retention_check;
 ALTER TABLE accounts ADD CONSTRAINT accounts_photo_retention_check
   CHECK (photo_retention IN ('standard', 'project_plus_1y', '3y', 'permanent'));
+
+-- ── Capture interval per camera (DAN-208) ───────────────────
+-- How often the snapshot archive photographs a camera, in minutes. 15 is
+-- what every camera got before and what the previous image does whatever is
+-- stored here. A value faster than the account's plan allows is kept as it
+-- is: the job captures at the slower of the two (api/internal/plans), so a
+-- downgrade never rewrites the row and an upgrade restores the setting.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS capture_interval_minutes SMALLINT NOT NULL DEFAULT 15;
+
+ALTER TABLE videos DROP CONSTRAINT IF EXISTS videos_capture_interval_check;
+ALTER TABLE videos ADD CONSTRAINT videos_capture_interval_check
+  CHECK (capture_interval_minutes IN (1, 5, 15));

@@ -69,6 +69,7 @@ type Store interface {
 	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
 	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
 	SetVideoProjection(ctx context.Context, arg db.SetVideoProjectionParams) (int64, error)
+	SetVideoCaptureInterval(ctx context.Context, arg db.SetVideoCaptureIntervalParams) (int64, error)
 	AssignVideoAccount(ctx context.Context, arg db.AssignVideoAccountParams) error
 	AssignSublocationAccount(ctx context.Context, arg db.AssignSublocationAccountParams) error
 	AssignSublocationVideosAccount(ctx context.Context, arg db.AssignSublocationVideosAccountParams) error

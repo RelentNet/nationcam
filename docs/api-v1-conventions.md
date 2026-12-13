@@ -118,6 +118,10 @@ cursor.
   location is in review: an active camera is public only once its location is
   approved. `projection` is the camera's dewarp setting for a player, or
   `null`; only staff set it.
+- `capture_interval_minutes` is how often the camera is photographed for the
+  archive: 15, or 1 or 5 when staff set it faster on a plan that allows it. It
+  is the interval the camera really gets, not the stored setting (see "Plans
+  and photo retention"). The Catalogue's public camera does not carry it.
 - `status` is where the camera is in its life (pending, active, paused,
   rejected, inactive). Whether it is sending video right now is the status
   operation's `state` (live, offline, paused, pending, unknown).
@@ -296,6 +300,8 @@ token, answers 403.
 | Approve, turn down a location | `POST /locations/{location_id}/approve`, `/reject` |
 | Make a camera or location public or private | `PUT /cameras/{camera_id}/visibility`, `PUT /locations/{location_id}/visibility` |
 | Set or clear a camera's dewarp | `PUT /cameras/{camera_id}/projection` |
+| Set how often a camera is photographed | `PUT /cameras/{camera_id}/capture-interval` |
+| What photographing the cameras costs | `GET /staff/archive/stats` |
 | Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
 | Every account | `GET /staff/accounts` |
 | Create, delete an account | `POST /staff/accounts`, `DELETE /staff/accounts/{account_id}` |
@@ -311,7 +317,8 @@ token, answers 403.
 - **Staff shapes.** These operations answer with the camera or location plus what
   only staff see. A camera adds `source` (where the video is read from),
   `stream_id`, `camera_visibility` and `location_visibility` (`visibility` stays
-  the effective one) and `owner_id`. A location
+  the effective one), `capture_interval_set_minutes` (the setting;
+  `capture_interval_minutes` stays the effective one) and `owner_id`. A location
   adds `about`, `branding`, `noaa_station_id`, `usgs_site_id` and `owner_id`.
   These are the only v1 responses that carry a camera's source.
 - **Review.** `pending → active` on approve; `pending`, `active` or `paused →
@@ -326,6 +333,17 @@ token, answers 403.
 - **Visibility.** A camera is private when it or its location is.
 - **Dewarp.** `{ "projection": {…} }` is checked (422 with the reason) and stored
   in a fixed form; `{ "projection": null }` clears it.
+- **Capture interval.** `{ "minutes": 1 | 5 | 15 }` (anything else 422) answers
+  `{ camera_id, capture_interval_minutes, effective_minutes }`. Faster than 15
+  is a paid setting and goes through the gate: 403 when the camera is not
+  entitled to it. See "Plans and photo retention".
+- **Archive stats.** `{ since, data: [{ camera_id, interval_minutes, frames,
+  bytes, avg_bytes, max_bytes, avg_ms, max_ms, failed, late, unchanged,
+  last_capture_at }] }`: what the capture job measured per camera since the
+  server last started (in memory; a restart starts again). `late` counts
+  photos skipped because they could not start within 30 seconds of their
+  minute; `unchanged` counts photos identical to the camera's previous one.
+  503 on a server with no capture job.
 - **Moves.** The target must be an account (422). Viewers of the old account lose
   their picks of the moved cameras.
 - **Accounts.** Delete answers 409 while the account still owns a location or a
@@ -456,8 +474,8 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 ## Plans and photo retention
 
 What a plan gives is one table in the API (`api/internal/plans`), served by
-`GET /plans`. Nothing else decides it: the retention job, the account shapes
-and (later) the capture job all ask the same function.
+`GET /plans`. Nothing else decides it: the retention job, the capture job, the
+account shapes and the gate below all ask the same function.
 
 | Plan | `photo_retention` | `fastest_capture_minutes` |
 | --- | --- | --- |
@@ -495,9 +513,50 @@ and (later) the capture job all ask the same function.
   `project_end_date` on a location. Both read-only.
 - **Not here.** `GET /credential` names a token's account only by `account_id`;
   it has no account object, so the plan is read from `GET /accounts`. A plan
-  does not switch `api_access` on. Changing a plan sends no webhook. The
-  capture interval, and refusing what a plan does not cover, come with the
-  next unit; `fastest_capture_minutes` only reports the plan's figure for now.
+  does not switch `api_access` on. Changing a plan sends no webhook.
+
+### The gate for paid settings
+
+One check stands in front of every setting a plan pays for. It asks what the
+**camera** is entitled to, not who is calling, so staff are refused like anyone
+else: they are the ones who would otherwise switch a paid feature on for a
+free camera by mistake.
+
+- It answers **403 `forbidden`**, with the reason in `message`:
+  - the camera has no account (a camera NationCam runs itself, public or
+    private): `camera 42 is not on a paid plan: it has no account`;
+  - its account has no plan: `camera 42 is not on a paid plan: its account
+    has no plan`;
+  - the plan does not go that far: `the Essential plan captures every 15
+    minutes at most`.
+- It runs after the caller was allowed to see the camera (a camera the caller
+  may not see is still 404), so the refusal reveals nothing.
+- Today one operation goes through it: the capture interval, for anything
+  faster than 15 minutes. Later paid operations use the same check and the
+  same 403. Reading frames is not gated: an account with no plan reads its
+  archive as before.
+
+### Capture interval
+
+- Every camera is photographed every 15 minutes. Staff can set a camera to 5
+  or 1 with `PUT /cameras/{camera_id}/capture-interval`; the plan's
+  `fastest_capture_minutes` says how fast it may go, and the gate refuses the
+  rest. Setting 15 is always allowed.
+- **The setting and what the camera gets are two things.** The camera is
+  photographed at the slower of its setting and its plan's fastest. If an
+  account loses its plan, or the camera moves to an account without one, the
+  setting is kept as it is and the camera goes back to every 15 minutes; when
+  a plan that allows it returns, so does the setting. The operation's answer
+  shows both (`capture_interval_minutes` is the setting there,
+  `effective_minutes` what the camera gets); everywhere else
+  `capture_interval_minutes` on a camera is what it gets.
+- Photos are filed by the minute (`HHMM.jpg`): a 5-minute camera's are on
+  :00, :05, …. A day's frame list is one array, up to 1,440 entries; it is not
+  paged.
+- A photo that cannot be started within 30 seconds of its minute is skipped,
+  not taken late (`late` in the archive stats). Cameras at 15 minutes are
+  never skipped this way.
+- The change sends `camera.updated` to the account's webhooks.
 
 ## Archive
 

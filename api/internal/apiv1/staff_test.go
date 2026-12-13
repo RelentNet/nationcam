@@ -94,6 +94,16 @@ func (f *fakeStore) SetVideoProjection(_ context.Context, arg db.SetVideoProject
 	return 0, nil
 }
 
+func (f *fakeStore) SetVideoCaptureInterval(_ context.Context, arg db.SetVideoCaptureIntervalParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.camera(arg.VideoID); c != nil {
+		c.CaptureIntervalMinutes = arg.CaptureIntervalMinutes
+		return 1, nil
+	}
+	return 0, nil
+}
+
 func (f *fakeStore) AssignVideoAccount(_ context.Context, arg db.AssignVideoAccountParams) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -485,6 +495,7 @@ func TestStaffOperationsAreGuarded(t *testing.T) {
 	for _, id := range []string{
 		"get-review-queue", "approve-camera", "reject-camera", "approve-location", "reject-location",
 		"set-camera-visibility", "set-location-visibility", "set-camera-projection", "move-camera", "move-location",
+		"set-camera-capture-interval", "get-archive-stats",
 		"list-all-accounts", "create-account", "rename-account", "delete-account", "set-account-api-access",
 		"list-all-cameras", "create-camera", "update-camera-as-staff", "delete-camera-as-staff",
 		"list-all-locations", "create-location", "update-location-as-staff", "delete-location-as-staff",

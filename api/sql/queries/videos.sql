@@ -138,10 +138,16 @@ ORDER BY v.created_at DESC, v.title;
 -- pending/rejected ones must not be archived at all. Visibility is ignored on
 -- purpose: private cameras keep being archived (DAN-205); their frames are
 -- served only through the authenticated /private/videos routes.
+--
+-- account_id, capture_interval_minutes and the account's plan are what the
+-- job needs to work out how often to photograph the camera (DAN-208): the
+-- stored interval, or the plan's fastest when that is slower.
 -- name: ListArchiveSources :many
-SELECT v.video_id, v.src, v.projection
+SELECT v.video_id, v.src, v.projection,
+       v.account_id, v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.status = 'active'
   AND (v.sublocation_id IS NULL OR sub.status = 'approved')
 ORDER BY v.video_id;
@@ -241,3 +247,9 @@ FROM videos v
 JOIN accounts a ON a.account_id = v.account_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 ORDER BY v.video_id;
+
+-- SetVideoCaptureInterval stores how often the archive photographs a camera
+-- (1, 5 or 15 minutes; the CHECK refuses anything else). Whether the
+-- camera's plan allows it is the API's gate, not this query's.
+-- name: SetVideoCaptureInterval :execrows
+UPDATE videos SET capture_interval_minutes = $2, updated_at = now() WHERE video_id = $1;
