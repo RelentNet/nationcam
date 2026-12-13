@@ -1,8 +1,10 @@
 import type {
   V1Account,
   V1AccountPlan,
+  V1ArchiveStats,
   V1Branding,
   V1Camera,
+  V1CaptureInterval,
   V1CreatedInvite,
   V1Event,
   V1FrameList,
@@ -40,6 +42,8 @@ import type {
   AudioStationInput,
   Branding,
   Camera,
+  CaptureHealth,
+  CaptureInterval,
   Conditions,
   ConditionsOverride,
   CreateVideoInput,
@@ -255,6 +259,10 @@ export function staffToVideo(c: V1StaffCamera): Video {
     projection: c.projection,
     visibility: c.camera_visibility,
     sublocation_visibility: c.location_visibility ?? '',
+    account_id: c.account_id ?? null,
+    capture_interval_minutes: c.capture_interval_minutes || 15,
+    capture_interval_set_minutes:
+      c.capture_interval_set_minutes || c.capture_interval_minutes || 15,
     created_by: c.owner_id ?? '',
     created_at: c.created_at,
     updated_at: c.updated_at,
@@ -292,8 +300,38 @@ export function toOwnerVideo(c: V1Camera | V1StaffCamera): OwnerVideo {
     account_id: c.account_id ?? null,
     visibility: staff ? c.camera_visibility : c.visibility,
     sublocation_visibility: staff ? (c.location_visibility ?? '') : '',
+    // An API older than capture intervals sends none: every camera was 15.
+    capture_interval_minutes: c.capture_interval_minutes || 15,
     created_at: c.created_at,
     updated_at: c.updated_at,
+  }
+}
+
+export function toCaptureInterval(c: V1CaptureInterval): CaptureInterval {
+  return {
+    video_id: c.camera_id,
+    set_minutes: c.capture_interval_minutes,
+    effective_minutes: c.effective_minutes,
+  }
+}
+
+export function toCaptureHealth(s: V1ArchiveStats): CaptureHealth {
+  return {
+    since: s.since,
+    cameras: (s.data ?? []).map((c) => ({
+      video_id: c.camera_id,
+      interval_minutes: c.interval_minutes,
+      frames: c.frames,
+      bytes: c.bytes,
+      avg_bytes: c.avg_bytes,
+      max_bytes: c.max_bytes,
+      avg_ms: c.avg_ms,
+      max_ms: c.max_ms,
+      failed: c.failed,
+      late: c.late,
+      unchanged: c.unchanged,
+      last_capture_at: c.last_capture_at || null,
+    })),
   }
 }
 

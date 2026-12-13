@@ -849,6 +849,36 @@ v1's `camera`/`location` shapes become them.
   location with its cameras → account (`PUT /locations/{id}/account`); the
   pickers list the console's shared camera/location lists, which since
   DAN-383 are the admin lists, so private and still-pending ones are offered).
+- **Photo interval and capture health** (DAN-208, API in "Plans and
+  retention" → "Capture interval" and "Snapshot archive"):
+  - **Edit Camera → "Photo every"** (`components/admin/
+    CaptureIntervalEditor.tsx`): three choices, every 15 (Standard), 5 or 1
+    minute, saved on its own with `setVideoCaptureInterval` (`PUT
+    /cameras/{id}/capture-interval`), like the dewarp section below it. It
+    looks up the camera's account (`fetchAllAccounts`) and `GET /plans` when
+    the dialog opens and disables what the plan does not allow, with the
+    reason under the choice ("This camera has no account", "This account has
+    no plan", "The Essential plan captures every 15 minutes";
+    `captureOptions` in `lib/capture.ts`, unit tested). The page decides
+    nothing: if the lookup fails nothing is disabled, and the API's 403
+    message shows in the section's banner. A line under the choices says the
+    stored setting and, when the plan makes it slower, the effective one.
+    The admin `Video` row carries `account_id`, `capture_interval_minutes`
+    (effective) and `capture_interval_set_minutes` (stored); a camera faster
+    than 15 gets a "Photo every N min" chip in the Cameras list.
+  - **Capture health** (`components/admin/CaptureHealthPanel.tsx`, under the
+    Streams tab): one table from `fetchCaptureHealth` (`GET
+    /staff/archive/stats`), a row per camera the job has tried since the API
+    started: interval, photos, average and largest photo (`formatBytes`,
+    KB/MB), average and slowest capture (`formatMs`), failed, dropped (the
+    API's `late`), unchanged, last capture. The header says the numbers are
+    since the last restart, with the time. A 503 `unavailable` (no capture
+    job on that server) reads "Not available"; any other failure shows the
+    API's message. Fetched on mount and from its Refresh button, not polled.
+  - **Customers, read-only**: "Photo every N min" (`photoEvery`) after the
+    place name on each `MyCamerasPanel` row and in the head of
+    `/dashboard/cameras/$videoId`, from `OwnerVideo.capture_interval_minutes`
+    (15 when an older API sends none). No control: only staff set it.
 - **Plan and photos** (DAN-586, API in "Plans and photo retention"): the
   dialog in `AccountsPanel.tsx`, for any account, personal ones included. It
   holds the plan (the options are `GET /plans` plus "No plan"), photo
@@ -918,6 +948,24 @@ v1's `camera`/`location` shapes become them.
     last loaded frame until the next arrives, so scrubbing and playback
     never flash empty. Without `member` the strip renders and loads exactly
     as before (plain `/api/snapshots` URLs, no object URLs).
+  - **`SnapshotStrip` on a dense day** (DAN-208; a camera photographed every
+    minute has 1,440 stills a day): past 200 stills the thumbnail row
+    renders only the 40 either side of an anchor, plus one spacer before and
+    one after that keep the row's full scroll width, in public and member
+    mode alike. The anchor is the selected still, or where the row was
+    scrolled to by hand since the selection last changed, so the row never
+    shows an empty stretch. On such a day the row scrolls itself to the
+    selected still (as member mode always does), a clicked thumbnail hands
+    keyboard focus to the strip (the button may be unmounted as the
+    selection moves on), and the speed choices gain 24×. The arithmetic is
+    `lib/thumbWindow.ts` (`thumbWindow`, `spacerWidth`, `indexAtScroll`;
+    unit tested at 96, 288 and 1,440); `THUMB_LAYOUT` in the component must
+    match the row's class names (98px thumbnail, 8px gap, 20px padding). A
+    row of up to 200 stills (96 a day at 15 minutes, 192 for "last 24
+    hours") is rendered whole, exactly as before. The slider, preview,
+    preload and sunrise/sunset marks work by index and did not change; a
+    mark outside the window is simply not rendered until the window reaches
+    it.
   - **Bearer-token player**: `StreamPlayer` takes an optional `getToken`;
     when set, every `GET /videos/{id}/stream-token` (mount, 60 s-early
     renewal, fatal-network-error recovery) sends `Authorization: Bearer`, and

@@ -12,6 +12,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { Frame } from '@/lib/types'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 import { archiveStill } from '@/lib/stills'
+import {
+  THUMB_WINDOW_RADIUS,
+  THUMB_WINDOW_WHOLE,
+  indexAtScroll,
+  spacerWidth,
+  thumbWindow,
+} from '@/lib/thumbWindow'
 import { usePrivateImages } from '@/hooks/usePrivateImages'
 import SectionHead from '@/components/ui/SectionHead'
 
@@ -69,10 +76,18 @@ const THUMB_H = 54
 const PREVIEW_W = 800
 const PREVIEW_H = 450
 
-/** Speeds the timelapse can play at, in frames per second. */
-const SPEEDS = [2, 4, 8] as const
-type Speed = (typeof SPEEDS)[number]
-const DEFAULT_SPEED: Speed = 4
+/** The thumbnail row as laid out below: a 96px image in a 1px border, `gap-2`
+ *  between two, `px-5` before the first. `thumbWindow`'s spacers and the
+ *  scroll arithmetic depend on these matching the class names. */
+const THUMB_LAYOUT = { width: THUMB_W + 2, gap: 8, pad: 20 }
+
+/** Speeds the timelapse can play at, in frames per second. A dense day (a
+ *  camera photographed every 1 or 5 minutes, DAN-208) also gets `DENSE_SPEED`:
+ *  1,440 stills at 8 a second would take three minutes. */
+const SPEEDS: ReadonlyArray<number> = [2, 4, 8]
+const DENSE_SPEED = 24
+const DENSE_SPEEDS: ReadonlyArray<number> = [...SPEEDS, DENSE_SPEED]
+const DEFAULT_SPEED = 4
 
 /** While playing, preload this many frames ahead, capped at this many
  *  concurrent image loads. */
@@ -141,7 +156,13 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
   const [index, setIndex] = useState(frames.length - 1)
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(false)
-  const [speed, setSpeed] = useState<Speed>(DEFAULT_SPEED)
+  const [speed, setSpeed] = useState(DEFAULT_SPEED)
+  // Where the thumbnail row was scrolled to by hand since the selection last
+  // changed; null/stale means the row is windowed around the selection.
+  const [scrolled, setScrolled] = useState<{
+    forIndex: number
+    center: number
+  } | null>(null)
 
   // The thumbnail row is ~25 full-size archive stills (~190 KB each) that
   // `loading="lazy"` still fetches at once (a horizontal strip sits inside the
@@ -231,18 +252,27 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
     retry: retryMember,
   } = usePrivateImages(memberPaths, member?.getToken)
 
-  // Member mode: keep the selected thumbnail in view, since only the ones
-  // around it are loaded. Scrolls the strip itself, never the page.
+  // A dense day renders only the thumbnails near an anchor (`thumbWindow`):
+  // the selected still, or where the row was scrolled to by hand since.
+  const anchor =
+    scrolled && scrolled.forIndex === index ? scrolled.center : index
+  const win = thumbWindow(frames.length, anchor)
+  const windowed = win.windowed
+
+  // Keep the selected thumbnail in view: in member mode since only the ones
+  // around it are loaded, and on a dense day since only the ones around it
+  // are rendered. Scrolls the strip itself, never the page.
+  const containerRef = useRef<HTMLDivElement>(null)
   const thumbRowRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!isMember) return
+    if (!isMember && !windowed) return
     const row = thumbRowRef.current
-    const thumb = row?.children[index] as HTMLElement | undefined
+    const thumb = row?.querySelector<HTMLElement>(`[data-thumb="${index}"]`)
     if (!row || !thumb) return
     const rowBox = row.getBoundingClientRect()
     const box = thumb.getBoundingClientRect()
     row.scrollLeft += box.left - rowBox.left - (rowBox.width - box.width) / 2
-  }, [isMember, index, frames.length])
+  }, [isMember, windowed, index, frames.length])
 
   if (frames.length === 0) return null
 
@@ -266,6 +296,7 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
   const memberPreview = heldPreviewRef.current
     ? memberUrls.get(heldPreviewRef.current)
     : undefined
+  const speeds = frames.length > THUMB_WINDOW_WHOLE ? DENSE_SPEEDS : SPEEDS
   const selectedAlt = `${sublocationName} at ${timeLabel(selected.time)}${selected.yesterday ? ' (yesterday)' : ''}`
 
   function openSelected() {
@@ -277,6 +308,33 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
     if (!playable) return
     if (!playing && index === frames.length - 1) setIndex(0)
     setPlaying((p) => !p)
+  }
+
+  // A dense day: scrolling the row by hand moves the window with it, so the
+  // row never shows an empty stretch. Small moves change nothing.
+  function handleThumbScroll(event: React.UIEvent<HTMLDivElement>) {
+    if (!windowed) return
+    const row = event.currentTarget
+    const center = indexAtScroll(
+      row.scrollLeft,
+      row.clientWidth,
+      frames.length,
+      THUMB_LAYOUT,
+    )
+    setScrolled((prev) => {
+      const current = prev && prev.forIndex === index ? prev.center : index
+      return Math.abs(center - current) >= THUMB_WINDOW_RADIUS / 2
+        ? { forIndex: index, center }
+        : prev
+    })
+  }
+
+  function selectThumb(i: number) {
+    setIndex(i)
+    // On a dense day the clicked thumbnail is unmounted once the selection
+    // moves far enough away, which would drop keyboard focus out of the
+    // strip; hold it on the strip itself instead.
+    if (windowed) containerRef.current?.focus()
   }
 
   function stepBy(delta: number) {
@@ -336,6 +394,7 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
       )}
 
       <div
+        ref={containerRef}
         tabIndex={0}
         onKeyDown={handleKeyDown}
         className="overflow-hidden rounded-xl border border-border bg-surface0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-base"
@@ -480,7 +539,7 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
                 aria-label="Playback speed"
                 className="flex items-center gap-1"
               >
-                {SPEEDS.map((s) => (
+                {speeds.map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -503,54 +562,73 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
 
         <div
           ref={thumbRowRef}
+          onScroll={handleThumbScroll}
           className="flex gap-2 overflow-x-auto border-t border-border px-5 py-3"
         >
-          {frames.map((frame, i) => (
-            <button
-              key={frame.url}
-              type="button"
-              onClick={() => setIndex(i)}
-              aria-current={i === index ? 'true' : undefined}
-              aria-label={`View still from ${timeLabel(frame.time)}${frame.yesterday ? ' yesterday' : ''}`}
-              className={`relative shrink-0 overflow-hidden rounded-lg border transition-colors ${
-                i === index
-                  ? 'border-accent'
-                  : 'border-transparent hover:border-overlay0'
-              }`}
-            >
-              {!member ? (
-                <img
-                  src={thumbsReady ? archiveStill(frame.url, 320) : undefined}
-                  alt=""
-                  width={THUMB_W}
-                  height={THUMB_H}
-                  loading="lazy"
-                  className="block h-[54px] w-24 object-cover"
-                />
-              ) : memberUrls.has(archiveStill(frame.url, 320)) ? (
-                <img
-                  src={memberUrls.get(archiveStill(frame.url, 320))}
-                  alt=""
-                  width={THUMB_W}
-                  height={THUMB_H}
-                  className="block h-[54px] w-24 object-cover"
-                />
-              ) : (
-                <span className="flex h-[54px] w-24 items-center justify-center bg-crust font-mono text-[10px] text-subtext0 tabular-nums">
-                  {timeLabel(frame.time)}
-                </span>
-              )}
-              {(i === sunriseIndex || i === sunsetIndex) && (
-                <span className="absolute right-1 bottom-1 rounded-full bg-black/60 p-0.5">
-                  {i === sunriseIndex ? (
-                    <Sunrise size={10} className="text-white" />
-                  ) : (
-                    <Sunset size={10} className="text-white" />
-                  )}
-                </span>
-              )}
-            </button>
-          ))}
+          {win.before > 0 && (
+            <span
+              aria-hidden="true"
+              className="block shrink-0"
+              style={{ width: spacerWidth(win.before, THUMB_LAYOUT) }}
+            />
+          )}
+          {frames.slice(win.start, win.end).map((frame, offset) => {
+            const i = win.start + offset
+            return (
+              <button
+                key={frame.url}
+                type="button"
+                data-thumb={i}
+                onClick={() => selectThumb(i)}
+                aria-current={i === index ? 'true' : undefined}
+                aria-label={`View still from ${timeLabel(frame.time)}${frame.yesterday ? ' yesterday' : ''}`}
+                className={`relative shrink-0 overflow-hidden rounded-lg border transition-colors ${
+                  i === index
+                    ? 'border-accent'
+                    : 'border-transparent hover:border-overlay0'
+                }`}
+              >
+                {!member ? (
+                  <img
+                    src={thumbsReady ? archiveStill(frame.url, 320) : undefined}
+                    alt=""
+                    width={THUMB_W}
+                    height={THUMB_H}
+                    loading="lazy"
+                    className="block h-[54px] w-24 object-cover"
+                  />
+                ) : memberUrls.has(archiveStill(frame.url, 320)) ? (
+                  <img
+                    src={memberUrls.get(archiveStill(frame.url, 320))}
+                    alt=""
+                    width={THUMB_W}
+                    height={THUMB_H}
+                    className="block h-[54px] w-24 object-cover"
+                  />
+                ) : (
+                  <span className="flex h-[54px] w-24 items-center justify-center bg-crust font-mono text-[10px] text-subtext0 tabular-nums">
+                    {timeLabel(frame.time)}
+                  </span>
+                )}
+                {(i === sunriseIndex || i === sunsetIndex) && (
+                  <span className="absolute right-1 bottom-1 rounded-full bg-black/60 p-0.5">
+                    {i === sunriseIndex ? (
+                      <Sunrise size={10} className="text-white" />
+                    ) : (
+                      <Sunset size={10} className="text-white" />
+                    )}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+          {win.after > 0 && (
+            <span
+              aria-hidden="true"
+              className="block shrink-0"
+              style={{ width: spacerWidth(win.after, THUMB_LAYOUT) }}
+            />
+          )}
         </div>
       </div>
     </section>

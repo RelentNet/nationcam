@@ -298,6 +298,14 @@ export interface Video extends Editorial {
   /** Only on the admin list: the camera's location visibility, '' when it
    *  has no location. */
   sublocation_visibility?: Visibility | ''
+  /** Only on the admin list: the owning account, null with none. */
+  account_id?: number | null
+  /** Only on the admin list (DAN-208): how often the camera is really
+   *  photographed for the archive, in minutes (1, 5 or 15). */
+  capture_interval_minutes?: number
+  /** Only on the admin list: the interval as set for the camera. It differs
+   *  from the effective one when the account's plan does not allow it. */
+  capture_interval_set_minutes?: number
 }
 
 /**
@@ -862,6 +870,47 @@ export interface OwnerVideo {
    *  private when either is — see `isPrivateCamera`. */
   visibility?: Visibility
   sublocation_visibility?: Visibility | ''
+  /** How often the camera is photographed for the archive, in minutes
+   *  (DAN-208). Read-only for members: NationCam sets it. */
+  capture_interval_minutes?: number
+}
+
+/** The answer to setting a camera's capture interval (DAN-208). */
+export interface CaptureInterval {
+  video_id: number
+  /** What is now set for the camera. */
+  set_minutes: number
+  /** How often it is really photographed: slower than the setting when the
+   *  account's plan does not allow it. */
+  effective_minutes: number
+}
+
+/** What the capture job measured for one camera since the API last started. */
+export interface CaptureCameraStats {
+  video_id: number
+  interval_minutes: number
+  /** Photos stored, and their total, average and largest size in bytes. */
+  frames: number
+  bytes: number
+  avg_bytes: number
+  max_bytes: number
+  /** Average and slowest capture, in milliseconds. */
+  avg_ms: number
+  max_ms: number
+  failed: number
+  /** Skipped: not started within 30 seconds of their minute. */
+  late: number
+  /** Stored, but identical to the camera's previous photo. */
+  unchanged: number
+  /** ISO time of the last photo stored, or null if none was. */
+  last_capture_at: string | null
+}
+
+/** `GET /staff/archive/stats` (DAN-208). */
+export interface CaptureHealth {
+  /** ISO time counting started: the API's last start. */
+  since: string
+  cameras: Array<CaptureCameraStats>
 }
 
 /** A member's location form (`POST /accounts/{id}/locations`, `PATCH /locations/{id}`). */

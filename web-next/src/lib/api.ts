@@ -13,6 +13,8 @@ import type {
   AudioStation,
   AudioStationInput,
   CameraDetail,
+  CaptureHealth,
+  CaptureInterval,
   Conditions,
   CreateOwnerVideoInput,
   CreateStateInput,
@@ -54,8 +56,10 @@ import type {
 } from '@/lib/types'
 import type {
   V1Account,
+  V1ArchiveStats,
   V1Camera,
   V1CameraStatus,
+  V1CaptureInterval,
   V1CreatedInvite,
   V1Credential,
   V1Event,
@@ -117,6 +121,8 @@ import {
   toAlert,
   toAudioStation,
   toCamera,
+  toCaptureHealth,
+  toCaptureInterval,
   toConditions,
   toCreatedInvite,
   toEvent,
@@ -573,6 +579,42 @@ export function setVideoProjection(
   token?: string | null,
 ): Promise<unknown> {
   return v1<unknown>('PUT', `/cameras/${id}/projection`, token, { projection })
+}
+
+/**
+ * Set how often a camera is photographed for the archive: every 15, 5 or 1
+ * minute. Staff only (DAN-208). Anything faster than 15 answers 403 with the
+ * reason when the camera's account plan does not allow it; the message is
+ * the API's own.
+ */
+export async function setVideoCaptureInterval(
+  id: number,
+  minutes: number,
+  token?: string | null,
+): Promise<CaptureInterval> {
+  return toCaptureInterval(
+    await v1<V1CaptureInterval>(
+      'PUT',
+      `/cameras/${id}/capture-interval`,
+      token,
+      { minutes },
+    ),
+  )
+}
+
+/**
+ * `GET /staff/archive/stats` — what the capture job measured for each camera
+ * since the API last started (DAN-208). `null` when this server has no
+ * capture job to ask (503 `unavailable`); any other failure throws.
+ */
+export async function fetchCaptureHealth(
+  token?: string | null,
+): Promise<CaptureHealth | null> {
+  const res = await staffGetOrNotConfigured<V1ArchiveStats>(
+    '/staff/archive/stats',
+    token,
+  )
+  return res ? toCaptureHealth(res) : null
 }
 
 /* ──── Streams (Restreamer) ──── */

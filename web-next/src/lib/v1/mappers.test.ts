@@ -23,6 +23,8 @@ import {
   toAdminAccount,
   toAdminUser,
   toCamera,
+  toCaptureHealth,
+  toCaptureInterval,
   toConditions,
   toCreatedInvite,
   toEvent,
@@ -145,6 +147,76 @@ describe('cameras', () => {
       staffToVideo({ ...staffCamera, location_visibility: undefined })
         .sublocation_visibility,
     ).toBe('')
+  })
+
+  it('carries the capture interval, 15 from an API that sends none', () => {
+    expect(toOwnerVideo(memberCamera).capture_interval_minutes).toBe(15)
+    expect(
+      toOwnerVideo({ ...memberCamera, capture_interval_minutes: 5 })
+        .capture_interval_minutes,
+    ).toBe(5)
+
+    const old = staffToVideo(staffCamera)
+    expect(old.capture_interval_minutes).toBe(15)
+    expect(old.capture_interval_set_minutes).toBe(15)
+    expect(old.account_id).toBe(5)
+
+    // Set to every minute on a plan that only allows 15: effective is 15.
+    const row = staffToVideo({
+      ...staffCamera,
+      capture_interval_minutes: 15,
+      capture_interval_set_minutes: 1,
+    })
+    expect(row.capture_interval_minutes).toBe(15)
+    expect(row.capture_interval_set_minutes).toBe(1)
+    expect(
+      staffToVideo({ ...staffCamera, account_id: undefined }).account_id,
+    ).toBeNull()
+  })
+
+  it('maps the capture interval answer and the capture job stats', () => {
+    expect(
+      toCaptureInterval({
+        camera_id: 42,
+        capture_interval_minutes: 1,
+        effective_minutes: 5,
+      }),
+    ).toEqual({ video_id: 42, set_minutes: 1, effective_minutes: 5 })
+
+    const stats = {
+      camera_id: 42,
+      interval_minutes: 1,
+      frames: 1200,
+      bytes: 240_000_000,
+      avg_bytes: 200_000,
+      max_bytes: 310_000,
+      avg_ms: 420,
+      max_ms: 2900,
+      failed: 2,
+      late: 1,
+      unchanged: 30,
+    }
+    const health = toCaptureHealth({
+      since: '2026-12-13T08:00:00Z',
+      data: [
+        { ...stats, last_capture_at: '2026-12-13T14:05:00Z' },
+        { ...stats, camera_id: 43 },
+      ],
+    })
+    expect(health.since).toBe('2026-12-13T08:00:00Z')
+    expect(health.cameras[0]).toMatchObject({
+      video_id: 42,
+      interval_minutes: 1,
+      frames: 1200,
+      avg_bytes: 200_000,
+      max_ms: 2900,
+      late: 1,
+      last_capture_at: '2026-12-13T14:05:00Z',
+    })
+    expect(health.cameras[1].last_capture_at).toBeNull()
+    expect(
+      toCaptureHealth({ since: '2026-12-13T08:00:00Z', data: null }).cameras,
+    ).toEqual([])
   })
 
   it('writes a staff camera with v1 names, null clearing the location', () => {
