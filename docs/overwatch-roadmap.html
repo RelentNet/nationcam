@@ -73,10 +73,10 @@
 <div class="wrap">
   <header class="doc">
     <h1>NationCam Overwatch — Build Roadmap</h1>
-    <p class="sub">Snapshot <strong>2026-12-06</strong> — phase 1, the API foundation, is in progress and most of it is live: account tokens, cameras, locations, members and invites, the photo archive, rate limits, webhooks, an AI connector and a developers page at nationcam.com/developers. Left inside phase 1: staff operations, public catalogue reads, moving the web app onto v1 and retiring the old routes. The progress bar is a rough judgement, not a measurement.</p>
+    <p class="sub">Snapshot <strong>2026-12-13</strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1</code>, and the web app calls nothing else. The last five steps were merged on 2026-12-10 and wait for a redeploy. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.</p>
     <div class="chips">
-      <span class="chip">0 / 9 phases shipped · P1 in progress</span>
-      <span class="chip">37 operations live on /api/v1</span>
+      <span class="chip">0 / 9 phases shipped · P1 built, awaiting redeploy</span>
+      <span class="chip">110 operations on /api/v1 · 37 live, the rest awaiting redeploy</span>
       <span class="chip">Benchmark: EarthCam Control Center</span>
       <span class="chip">Rule: every feature ships with its documented API</span>
     </div>
@@ -86,12 +86,12 @@
   <div class="card viz">
     <svg viewBox="0 0 768 410" xmlns="http://www.w3.org/2000/svg" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     <title>NationCam Overwatch — Build Roadmap</title>
-    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with account tokens, cameras, locations, members, the archive, rate limits, webhooks, an AI connector and a developers page live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
+    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, the last steps awaiting a redeploy; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
     <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security</text>
-    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~13%</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~18%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
-    <rect x="24" y="84" width="93.6" height="6" rx="3" fill="#2f9e6b"/>
+    <rect x="24" y="84" width="129.6" height="6" rx="3" fill="#2f9e6b"/>
     <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
     <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
     <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
@@ -182,7 +182,7 @@
         <tr><td class="code">↳ DW.2</td><td>Colour and exposure matching between sensors</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">PLAN</td><td>Overwatch plan <em>(EarthCam teardown · 32 feature decisions · filed as DAN-575 to DAN-608 · shared at command.nationcam.com/roadmap)</em></td><td><span class="badge b-done">Filed in Linear</span></td></tr>
         <tr><td class="code">SEC</td><td>Admin-only stream and user-directory endpoints <em>(found by the API audit)</em></td><td><span class="badge b-done">Shipped and deployed</span></td></tr>
-        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">In progress — 12 of about 16 steps live</span></td></tr>
+        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">Built — 12 of 18 steps live, 5 awaiting redeploy, 1 left</span></td></tr>
         <tr><td class="code">↳ P1.1</td><td>Request ids on every response; no internal error text in failures</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.2</td><td><code>/api/v1</code> skeleton: generated spec, one error shape, credential check</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.3</td><td>Per-account API tokens with scopes; API access as a paid switch</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
@@ -195,6 +195,12 @@
         <tr><td class="code">↳ P1.10</td><td>Webhooks: signed deliveries with retries, a test send and a delivery log</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.11</td><td>AI connector at <code>/api/v1/mcp</code>: every operation as a tool, limited to the token's scopes</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.12</td><td>Developers page at nationcam.com/developers, drawn from the API's own spec</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.13</td><td>Staff operations: review, visibility, dewarp setting, moves between accounts, account create/rename/delete, staff edits, users</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.14</td><td>Public catalogue reads, called by the website with its own credential and limited per visitor</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.15</td><td>Content admin: ads, field notes, events, audio stations, submissions inbox, streams</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.16</td><td>The web app makes only <code>/api/v1</code> calls</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.17</td><td>Old unversioned routes marked deprecated and logged, with a switch to turn them off</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.18</td><td>Switch the old routes off, once the log shows nothing calls them</td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -211,11 +217,11 @@
         <tr><td class="code">REQ</td><td>On-request solutions <em>(DAN-572 gigapixel · DAN-573 BIM/4D, 360° tours, drone)</em></td><td><span class="badge b-addon">Build when a customer asks</span></td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: staff operations (review, visibility, dewarp settings, creating and assigning accounts), public catalogue reads, moving the web app onto v1, and retiring the old unversioned routes.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: redeploy, then switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.</p>
   </div>
 
   <div class="card">
-    <h2>Build log — to 2026-12-06</h2>
+    <h2>Build log — to 2026-12-13</h2>
     <table>
       <thead><tr><th>PR</th><th>Step</th><th>What shipped</th></tr></thead>
       <tbody>
@@ -243,9 +249,15 @@
         <tr><td class="code">#132</td><td>P1.10</td><td>Webhooks: up to 10 per account, 11 events, signed deliveries retried five times over about nine hours</td></tr>
         <tr><td class="code">#133</td><td>P1.11</td><td>AI connector at <code>/api/v1/mcp</code>, tools generated from the spec</td></tr>
         <tr><td class="code">#134</td><td>P1.12</td><td>Developers page generated from the spec; linked from the site footer</td></tr>
+        <tr><td class="code">#136</td><td>P1.13</td><td>Staff operations (30)</td></tr>
+        <tr><td class="code">#137</td><td>P1.14</td><td>Public catalogue reads (20) and the website credential</td></tr>
+        <tr><td class="code">#138</td><td>P1.15</td><td>Content admin (23) and the last operations the web app needed</td></tr>
+        <tr><td class="code">#139</td><td>P1.16</td><td>Web app runs on <code>/api/v1</code>; anonymous browser calls go through the web server</td></tr>
+        <tr><td class="code">#140</td><td>P1.17</td><td>Old routes marked deprecated and logged; website limit of 1800 requests a minute per visitor</td></tr>
+        <tr><td class="code">#141</td><td>P1.13–16</td><td>Four fixes from an independent review of the six changes</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything up to #134 is deployed (checked 2026-12-06: 37 operations in the live spec, the developers page and the connector answer). Not yet tried for real: a webhook delivered to a customer's receiver, the connector used from an AI client, and the camera write operations against the real streaming server, which so far ran against a stand-in.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything up to #134 is deployed. #136 to #141 are merged and not deployed (checked 2026-12-13: the live spec still lists 37 operations). They were run locally as a whole, with a database and seeded data: public pages render and hidden cameras stay hidden. Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, playback through the moved web app, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
   </div>
 
   <div class="card">
@@ -266,8 +278,10 @@
   <div class="card">
     <h2>Open follow-ups</h2>
     <ul>
-      <li>Next inside P1: staff operations, public catalogue reads, the web app on v1, then retiring the old routes.</li>
-      <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
+      <li>Before the redeploy: set SITE_API_KEY to the same value on the API and the website. Without it the website answers 500 on every page, on purpose. API first, then the website.</li>
+      <li>After the redeploy: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
+      <li>Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.</li>
+      <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
       <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
       <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
       <li>The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.</li>
@@ -287,13 +301,13 @@
     "title": "NationCam Overwatch — Build Roadmap",
     "svgTitle": "NationCam Overwatch — Build Roadmap",
     "svgSubtitle": "API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security",
-    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is in progress, with account tokens, cameras, locations, members, the archive, rate limits, webhooks, an AI connector and a developers page live on /api/v1; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
-    "snapshot": "2026-12-06",
-    "progress": 13,
-    "subtitle": "Snapshot <strong>2026-12-06<\/strong> — phase 1, the API foundation, is in progress and most of it is live: account tokens, cameras, locations, members and invites, the photo archive, rate limits, webhooks, an AI connector and a developers page at nationcam.com/developers. Left inside phase 1: staff operations, public catalogue reads, moving the web app onto v1 and retiring the old routes. The progress bar is a rough judgement, not a measurement.",
+    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, the last steps awaiting a redeploy; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
+    "snapshot": "2026-12-13",
+    "progress": 18,
+    "subtitle": "Snapshot <strong>2026-12-13<\/strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1<\/code>, and the web app calls nothing else. The last five steps were merged on 2026-12-10 and wait for a redeploy. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.",
     "chips": [
-      "0 / 9 phases shipped · P1 in progress",
-      "37 operations live on /api/v1",
+      "0 / 9 phases shipped · P1 built, awaiting redeploy",
+      "110 operations on /api/v1 · 37 live, the rest awaiting redeploy",
       "Benchmark: EarthCam Control Center",
       "Rule: every feature ships with its documented API"
     ],
@@ -338,7 +352,7 @@
       "label": "<strong>API foundation<\/strong> <em>(DAN-575 · versioned <code>/api/v1<\/code>, generated spec, per-account tokens and scopes, developers page)<\/em>",
       "short": "API",
       "status": "next",
-      "statusLabel": "In progress — 12 of about 16 steps live",
+      "statusLabel": "Built — 12 of 18 steps live, 5 awaiting redeploy, 1 left",
       "revisions": [
         {
           "code": "P1.1",
@@ -387,6 +401,36 @@
         {
           "code": "P1.12",
           "label": "Developers page at nationcam.com/developers, drawn from the API's own spec"
+        },
+        {
+          "code": "P1.13",
+          "label": "Staff operations: review, visibility, dewarp setting, moves between accounts, account create/rename/delete, staff edits, users",
+          "statusLabel": "Revision — merged, awaiting redeploy"
+        },
+        {
+          "code": "P1.14",
+          "label": "Public catalogue reads, called by the website with its own credential and limited per visitor",
+          "statusLabel": "Revision — merged, awaiting redeploy"
+        },
+        {
+          "code": "P1.15",
+          "label": "Content admin: ads, field notes, events, audio stations, submissions inbox, streams",
+          "statusLabel": "Revision — merged, awaiting redeploy"
+        },
+        {
+          "code": "P1.16",
+          "label": "The web app makes only <code>/api/v1<\/code> calls",
+          "statusLabel": "Revision — merged, awaiting redeploy"
+        },
+        {
+          "code": "P1.17",
+          "label": "Old unversioned routes marked deprecated and logged, with a switch to turn them off",
+          "statusLabel": "Revision — merged, awaiting redeploy"
+        },
+        {
+          "code": "P1.18",
+          "label": "Switch the old routes off, once the log shows nothing calls them",
+          "statusLabel": "Not started"
         }
       ]
     },
@@ -496,9 +540,9 @@
     }
   ],
   "buildPackagesTitle": "Phases",
-  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: staff operations (review, visibility, dewarp settings, creating and assigning accounts), public catalogue reads, moving the web app onto v1, and retiring the old unversioned routes.",
+  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: redeploy, then switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.",
   "buildLog": {
-    "title": "Build log — to 2026-12-06",
+    "title": "Build log — to 2026-12-13",
     "rows": [
       {
         "pr": "#111",
@@ -619,9 +663,39 @@
         "pr": "#134",
         "step": "P1.12",
         "what": "Developers page generated from the spec; linked from the site footer"
+      },
+      {
+        "pr": "#136",
+        "step": "P1.13",
+        "what": "Staff operations (30)"
+      },
+      {
+        "pr": "#137",
+        "step": "P1.14",
+        "what": "Public catalogue reads (20) and the website credential"
+      },
+      {
+        "pr": "#138",
+        "step": "P1.15",
+        "what": "Content admin (23) and the last operations the web app needed"
+      },
+      {
+        "pr": "#139",
+        "step": "P1.16",
+        "what": "Web app runs on <code>/api/v1<\/code>; anonymous browser calls go through the web server"
+      },
+      {
+        "pr": "#140",
+        "step": "P1.17",
+        "what": "Old routes marked deprecated and logged; website limit of 1800 requests a minute per visitor"
+      },
+      {
+        "pr": "#141",
+        "step": "P1.13–16",
+        "what": "Four fixes from an independent review of the six changes"
       }
     ],
-    "note": "Everything up to #134 is deployed (checked 2026-12-06: 37 operations in the live spec, the developers page and the connector answer). Not yet tried for real: a webhook delivered to a customer's receiver, the connector used from an AI client, and the camera write operations against the real streaming server, which so far ran against a stand-in."
+    "note": "Everything up to #134 is deployed. #136 to #141 are merged and not deployed (checked 2026-12-13: the live spec still lists 37 operations). They were run locally as a whole, with a database and seeded data: public pages render and hidden cameras stay hidden. Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, playback through the moved web app, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
@@ -682,8 +756,10 @@
   "followUps": {
     "title": "Open follow-ups",
     "items": [
-      "Next inside P1: staff operations, public catalogue reads, the web app on v1, then retiring the old routes.",
-      "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
+      "Before the redeploy: set SITE_API_KEY to the same value on the API and the website. Without it the website answers 500 on every page, on purpose. API first, then the website.",
+      "After the redeploy: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
+      "Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.",
+      "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
       "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
       "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
       "The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.",
