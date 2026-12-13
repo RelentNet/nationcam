@@ -372,6 +372,26 @@ export interface V1ArchiveStats {
   data: Array<V1ArchiveCameraStats> | null
 }
 
+/** One camera of `GET /staff/accounts/{account_id}/storage`. */
+export interface V1CameraStorage {
+  camera_id: number
+  bytes: number
+  frames: number
+  /** `YYYY-MM-DD`; absent when it has no photo. */
+  oldest_day?: string
+  newest_day?: string
+}
+
+/** `GET /staff/accounts/{account_id}/storage`. */
+export interface V1AccountStorage {
+  measured_at: string
+  bytes: number
+  frames: number
+  /** The smaller copies made of the photos, on top of `bytes`. */
+  thumb_bytes: number
+  cameras: Array<V1CameraStorage> | null
+}
+
 export interface V1Location {
   id: number
   name: string

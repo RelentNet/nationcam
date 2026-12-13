@@ -146,11 +146,16 @@ type hlsHostAllowlist struct {
 	fetched time.Time
 }
 
+// overwatch.nationcam.com is the Overwatch address (DAN-585): the same web
+// app on a second host name, so its players send that Referer/Origin. The
+// web app's copy of the name is OVERWATCH_HOST in
+// web-next/src/lib/overwatchHost.ts.
 var hlsStaticHosts = map[string]struct{}{
-	"nationcam.com": {},
-	"localhost":     {},
-	"127.0.0.1":     {},
-	"::1":           {},
+	"nationcam.com":           {},
+	"overwatch.nationcam.com": {},
+	"localhost":               {},
+	"127.0.0.1":               {},
+	"::1":                     {},
 }
 
 // normalizeHost lowercases a hostname and drops a leading "www." so

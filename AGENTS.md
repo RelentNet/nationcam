@@ -27,6 +27,11 @@ Server loaders ──▶ http://api:8080/v1/catalogue/* (internal, never the pub
                    X-Site-Visitor
 
 Browser ──▶ auth.nationcam.com ──▶ Logto (separate Coolify service, not in this compose)
+
+Browser ──▶ overwatch.nationcam.com ──▶ the same web-next app on a second host
+                                        name: `/` → 302 /dashboard/overwatch,
+                                        every response `X-Robots-Tag: noindex`
+                                        (see "Overwatch address")
 ```
 
 ### Services (Docker Compose — 5 total)
@@ -179,7 +184,8 @@ Coolify variable in the second column.
 ### Deployment (Coolify)
 
 **Domains** — set in Coolify's general tab per service (NOT env vars):
-- `web-next`: `https://nationcam.com` (port 3000)
+- `web-next`: `https://nationcam.com` (port 3000), and `https://overwatch.nationcam.com`
+  as a second domain on the same service (see "Overwatch address")
 - `web`: no domain — legacy SPA kept only as a rollback target
 - `api`: `https://api.nationcam.com` (optional — the frontend reaches the API via the same-origin `/api/*` proxy)
 
@@ -879,6 +885,19 @@ v1's `camera`/`location` shapes become them.
     place name on each `MyCamerasPanel` row and in the head of
     `/dashboard/cameras/$videoId`, from `OwnerVideo.capture_interval_minutes`
     (15 when an older API sends none). No control: only staff set it.
+- **Storage line** (DAN-585): each row of the Accounts list says how much
+  disk the account's archived photos take, "Storage: 3.2 GB · 12,400 photos
+  · measured Dec 13, 3:00 AM" (`storageSummary`, `photoCount`, `formatBytes`
+  in `lib/capture.ts`; the size is photos plus their smaller copies, split
+  in the tooltip). It comes from `fetchAccountStorage` (`GET
+  /staff/accounts/{account_id}/storage` → `toAccountStorage`), read once per
+  account after the list loads, four at a time. A 503 `unavailable` reads
+  "Not measured yet", and since the measurement covers the whole archive
+  the remaining accounts are not asked; any other failure reads "could not
+  be read" on that row only. The per-camera breakdown (size, photos, first
+  and last day, largest first; a camera no longer in the admin list reads
+  "Deleted camera") is the Storage box of the "Plan and photos" dialog.
+  The archive is measured once a day, so nothing re-reads it.
 - **Plan and photos** (DAN-586, API in "Plans and photo retention"): the
   dialog in `AccountsPanel.tsx`, for any account, personal ones included. It
   holds the plan (the options are `GET /plans` plus "No plan"), photo
@@ -1017,7 +1036,8 @@ v1's `camera`/`location` shapes become them.
   only when `isAdmin`. `Navbar.tsx` itself carries no auth-aware links (both
   its desktop and mobile menus render `UserMenu`).
 - **Overwatch** (DAN-207; named "command center" until 2026-12, and
-  `/dashboard/command-center` still redirects): `/dashboard/overwatch`
+  `/dashboard/command-center` still redirects; also reachable at its own
+  address, see "Overwatch address"): `/dashboard/overwatch`
   (`routes/dashboard_.overwatch.tsx`, `ssr:false`, underscore pattern as
   above; linked from a card on `/dashboard` and "Overwatch" in
   `UserMenu`). Every camera the caller can view (`GET /accounts/{id}/cameras` per account) in one
@@ -1052,6 +1072,63 @@ v1's `camera`/`location` shapes become them.
   through the signed proxy with a bearer-authenticated stream token, with no
   rewriting in the browser (the old `watchSrc` is gone); other sources are
   left as stored.
+
+### Overwatch address
+
+DAN-585: `https://overwatch.nationcam.com` is the customers' front door to
+the camera wall. It is **the same `web-next` app on a second host name**: the
+same build, the same `/api` proxy (so no CORS change), no env var. The name
+is one constant on each side: `OVERWATCH_HOST` in
+`web-next/src/lib/overwatchHost.ts` and the entry in `hlsStaticHosts`
+(`api/internal/handler/hls.go`). Change both together.
+
+- **Server entry** (`web-next/src/server.ts`): when the request's `Host` is
+  the Overwatch host, `GET`/`HEAD /` answers `302 Location:
+  /dashboard/overwatch` (`Cache-Control: no-store`), and every response the
+  app produces from that host (pages, `/api/*`, `/_site/*`, the redirect)
+  carries `X-Robots-Tag: noindex`, so the address never competes with
+  nationcam.com in search. Every other path is served as it is, and
+  `/dashboard/overwatch` on nationcam.com is untouched (no redirect, no
+  header). Files Nitro serves straight from `public/` and `/assets/`
+  (favicon, `robots.txt`, bundles) do not pass through the entry and get no
+  header. Canonical links come from the constant `SITE_URL`, so they still
+  point at nationcam.com.
+- **Reading the host**: the `Host` header only, which Coolify's Traefik
+  passes through unchanged. No `X-Forwarded-Host` is read (the app trusts
+  none, and a header any client can send must not change what a
+  nationcam.com request gets). The match is exact (`isOverwatchHost`: case, a
+  port and a trailing dot ignored; `overwatch.nationcam.com.evil.example`
+  is not it), and the redirect target is a constant relative path, so
+  nothing from the request reaches `Location`.
+- **Sign-in**: `redirect_uri` and the post-sign-out address follow the page
+  origin (`lib/authClient.ts`), so the provider must list the Overwatch
+  addresses too (owner actions below). The session is per origin: someone
+  signed in on nationcam.com signs in once more here (one click while the
+  provider session is alive). After sign-in on this host `AuthSync` lands on
+  `/dashboard/overwatch` instead of `/dashboard` (`afterSignInPath`; a parked
+  invite still wins and goes to `/invite`).
+- **Ads**: `AdSenseLoader` in `__root.tsx` never loads the AdSense library
+  on the Overwatch host, whatever page a link there leads to. Nothing else
+  in the root layout looks at the host: analytics, the navbar and the
+  dashboard's own ad-free layout are as on nationcam.com.
+- **Players**: `overwatch.nationcam.com` is in `hlsStaticHosts`, so the
+  wall's and the camera page's players pass the HLS Referer/Origin gate.
+- **Tests**: `lib/overwatchHost.test.ts` (the host match, the landing page,
+  the redirect rule) and `TestHLSRefererGate` (the host and a look-alike).
+  Checking the host without DNS: `npm run build`, start
+  `.output/server/index.mjs` on a spare port with `API_URL` and
+  `SITE_API_KEY` set to anything, then `curl -I -H 'Host:
+  overwatch.nationcam.com' http://127.0.0.1:<port>/`. `vite dev` answers 403
+  to a foreign `Host` (its own host check), so use the built server.
+- **Owner actions** (once, outside the code):
+  1. DNS: nothing to do, `*.nationcam.com` is already a wildcard.
+  2. Coolify → `web-next` → general tab → Domains: add
+     `https://overwatch.nationcam.com` beside `https://nationcam.com`, then
+     redeploy.
+  3. Sign-in provider → the web application: add
+     `https://overwatch.nationcam.com/callback` as a redirect URI and
+     `https://overwatch.nationcam.com` as a post-sign-out URI.
+  4. Deploy order as always: api first (the HLS allow-list), then web-next.
 
 ### How the web app calls the API
 
@@ -1432,8 +1509,10 @@ keeps the stored URL, since the admin list reads the public endpoint.
     `stream_id` as null, so a private camera plays there with a stream token.
 - **Referer/Origin gate** (player-token requests only): a request must carry a
   Referer or Origin and
-  every one it carries must be nationcam.com / www.nationcam.com, localhost /
-  127.0.0.1 (dev), or a licensed embed host; otherwise 403. Licensed hosts are
+  every one it carries must be nationcam.com / www.nationcam.com,
+  overwatch.nationcam.com (the Overwatch address, DAN-585; no other
+  subdomain), localhost / 127.0.0.1 (dev), or a licensed embed host;
+  otherwise 403. The fixed names are `hlsStaticHosts` in `handler/hls.go`. Licensed hosts are
   the `host_url` domains of approved sublocations
   (`ListLicensedHostURLs`), compared without `www.`, cached in memory for 5
   minutes (same TTL as the stream-proxy allow-list, stale set kept if a refresh

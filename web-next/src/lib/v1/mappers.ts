@@ -1,6 +1,7 @@
 import type {
   V1Account,
   V1AccountPlan,
+  V1AccountStorage,
   V1ArchiveStats,
   V1Branding,
   V1Camera,
@@ -30,6 +31,7 @@ import type {
 import type {
   AccountMember,
   AccountPlan,
+  AccountStorage,
   Ad,
   AdInput,
   AdPlacement,
@@ -332,6 +334,27 @@ export function toCaptureHealth(s: V1ArchiveStats): CaptureHealth {
       unchanged: c.unchanged,
       last_capture_at: c.last_capture_at || null,
     })),
+  }
+}
+
+export function toAccountStorage(s: V1AccountStorage): AccountStorage {
+  const bytes = s.bytes || 0
+  const thumbBytes = s.thumb_bytes || 0
+  return {
+    measured_at: s.measured_at,
+    total_bytes: bytes + thumbBytes,
+    bytes,
+    thumb_bytes: thumbBytes,
+    frames: s.frames || 0,
+    cameras: (s.cameras ?? [])
+      .map((c) => ({
+        video_id: c.camera_id,
+        bytes: c.bytes || 0,
+        frames: c.frames || 0,
+        oldest_day: c.oldest_day || null,
+        newest_day: c.newest_day || null,
+      }))
+      .sort((a, b) => b.bytes - a.bytes || a.video_id - b.video_id),
   }
 }
 

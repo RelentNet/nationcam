@@ -15,6 +15,7 @@ import Footer from '@/components/Footer'
 import GrainOverlay from '@/components/GrainOverlay'
 import ThemeProvider, { themeInitScript } from '@/components/ThemeProvider'
 import AuthBridge from '@/components/auth/AuthBridge'
+import { isOverwatchHost } from '@/lib/overwatchHost'
 import PostHogInit from '@/lib/posthog'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 
@@ -115,6 +116,9 @@ function AdSenseLoader() {
       isAdFreeSurface(pathname)
     )
       return
+    // The Overwatch address (DAN-585) is the customers' camera wall on its
+    // own host: no network ads there, whatever page a link leads to.
+    if (isOverwatchHost(window.location.hostname)) return
     // Waits for `load` + an idle moment as well (DAN-239): the library and
     // the ~170 KB it pulls in next otherwise compete with the camera still and
     // the app's own scripts for the first seconds on a phone.

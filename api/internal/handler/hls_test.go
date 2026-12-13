@@ -134,6 +134,10 @@ func TestHLSRefererGate(t *testing.T) {
 		"foreign referer": {"Referer": "https://evil.example/page"},
 		"foreign origin":  {"Origin": "https://evil.example"},
 		"lookalike":       {"Referer": "https://nationcam.com.evil.example/"},
+		"overwatch lookalike": {
+			"Referer": "https://overwatch.nationcam.com.evil.example/",
+		},
+		"other subdomain": {"Referer": "https://other.nationcam.com/"},
 		"origin null":     {"Origin": "null"},
 		"ok referer, bad origin": {
 			"Referer": "https://nationcam.com/x", "Origin": "https://evil.example",
@@ -149,6 +153,8 @@ func TestHLSRefererGate(t *testing.T) {
 		"www nationcam":     {"Referer": "https://www.nationcam.com/"},
 		"origin only":       {"Origin": "https://nationcam.com"},
 		"localhost dev":     {"Referer": "http://localhost:3131/embed/x"},
+		"overwatch referer": {"Referer": "https://overwatch.nationcam.com/dashboard/overwatch"},
+		"overwatch origin":  {"Origin": "https://overwatch.nationcam.com"},
 		"licensed host":     {"Referer": "https://licensed-host.com/rodeo/page"},
 		"licensed www":      {"Referer": "https://www.licensed-host.com/"},
 		"licensed (no www)": {"Origin": "https://ranch.example"},

@@ -1,4 +1,4 @@
-import type { AdminAccount, Plan } from '@/lib/types'
+import type { AccountStorage, AdminAccount, Plan } from '@/lib/types'
 import { planName } from '@/lib/plans'
 
 /* ════════════════════════════════════════════════
@@ -91,4 +91,25 @@ export function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0 ms'
   if (ms < 1000) return `${Math.round(ms)} ms`
   return `${(ms / 1000).toFixed(1)} s`
+}
+
+/** A count of photos: "1 photo", "12,400 photos". */
+export function photoCount(frames: number): string {
+  const n = Number.isFinite(frames) && frames > 0 ? Math.round(frames) : 0
+  return `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`
+}
+
+/**
+ * An account's storage in a few words for the admin Accounts list (DAN-585):
+ * "3.2 GB · 12,400 photos". `null` is an archive that has not been measured
+ * yet; `undefined` is still loading. The size counts the photos and the
+ * smaller copies made of them.
+ */
+export function storageSummary(
+  storage: AccountStorage | null | undefined,
+): string {
+  if (storage === undefined) return 'Loading...'
+  if (storage === null) return 'Not measured yet'
+  if (storage.frames <= 0 && storage.total_bytes <= 0) return 'No photos'
+  return `${formatBytes(storage.total_bytes)} · ${photoCount(storage.frames)}`
 }

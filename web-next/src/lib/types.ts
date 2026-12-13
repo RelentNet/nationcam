@@ -913,6 +913,31 @@ export interface CaptureHealth {
   cameras: Array<CaptureCameraStats>
 }
 
+/** One camera's share of an account's photo storage. */
+export interface CameraStorage {
+  video_id: number
+  bytes: number
+  frames: number
+  /** `YYYY-MM-DD` of its first and last photo, or null with none. */
+  oldest_day: string | null
+  newest_day: string | null
+}
+
+/** `GET /staff/accounts/{account_id}/storage` (DAN-585): how much disk an
+ *  account's archived photos take, as of the last daily measurement. */
+export interface AccountStorage {
+  /** ISO time the archive was measured. */
+  measured_at: string
+  /** Photos and the smaller copies made of them, together. */
+  total_bytes: number
+  /** The photos alone, and the smaller copies alone. */
+  bytes: number
+  thumb_bytes: number
+  frames: number
+  /** Largest first. */
+  cameras: Array<CameraStorage>
+}
+
 /** A member's location form (`POST /accounts/{id}/locations`, `PATCH /locations/{id}`). */
 export interface OwnerSublocationInput {
   /** Create only: the account to file the location under (caller must be
