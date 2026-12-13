@@ -37,7 +37,7 @@ var v1StillClient = NewSnapshotClient()
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
 // archiveStats is the capture job's per-camera counters, read by the staff
 // API; nil (tests) reads as empty.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats) *chi.Mux {
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -76,6 +76,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
 			ArchiveStats:   archiveStats.Snapshot,
+			ArchiveUsage:   archiveUsage.Get,
 			Directory:      v1Directory(la, c),
 			Resize:         resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {
@@ -199,7 +200,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r.Get("/videos/{stateSlug}/{sublocationSlug}/{slug}/frames/days", ListFrameDays(pool, c, snapshots))
 	// A private camera's frames 404 here (DAN-205); they are served by the
 	// authenticated /private/videos routes below.
-	r.Get("/snapshots/*", ServeSnapshots(snapshots, VideoPrivacy(pool)).ServeHTTP)
+	r.Get("/snapshots/*", ServeSnapshots(snapshots, VideoArchiveOwner(pool)).ServeHTTP)
 
 	// ── Private cameras (DAN-205) ─────────────────────────────────
 	// Bearer + CanViewCamera: a camera's latest still and archived frames

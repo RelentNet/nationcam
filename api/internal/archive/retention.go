@@ -103,27 +103,57 @@ func decide(rule Rule, day string, today time.Time, projectEnd *time.Time) Decis
 
 // Policy is the retention of one camera that belongs to an account.
 type Policy struct {
+	// AccountID is the account the camera belongs to.
+	AccountID int32
+	// Rule is that account's rule.
 	Rule Rule
 	// ProjectEnd is the camera's project end date (its location's, else its
 	// account's); nil when none is set. Only RuleProjectPlus1Y reads it.
 	ProjectEnd *time.Time
 }
 
-// Policies is what one retention pass is told about the cameras.
+// AccountPolicy is the retention of one account's area.
+type AccountPolicy struct {
+	Rule Rule
+	// ProjectEnd is the account's own end date. It applies to a directory in
+	// the account's area whose camera is not the account's any more (deleted,
+	// or left without an account); a camera that is still the account's uses
+	// its own Policy.ProjectEnd.
+	ProjectEnd *time.Time
+}
+
+// Policies is what one retention pass is told about the cameras and accounts.
 //
-// The zero value is "no camera belongs to an account": every camera gets
-// RuleStandard, which is what Prune did before plans existed.
+// The zero value is "no camera belongs to an account and no account exists":
+// every camera in the public area gets RuleStandard, which is what Prune did
+// before plans existed, and every directory under accounts/ is an orphan and
+// is kept.
 type Policies struct {
 	// Cameras holds every camera that belongs to an account, by video id.
-	// A camera not listed gets RuleStandard.
 	Cameras map[int32]Policy
-	// Hold lists cameras whose frames must not be touched in this pass: the
-	// account-owned cameras as last known, when their policies could not be
-	// read.
+	// Accounts holds every account that exists, by id.
+	Accounts map[int32]AccountPolicy
+	// Hold lists cameras whose frames in the public area must not be touched
+	// in this pass: the account-owned cameras as last known, when the
+	// policies could not be read.
 	Hold map[int32]bool
+	// HoldAccounts leaves everything under accounts/ untouched: the policies
+	// could not be read.
+	HoldAccounts bool
 	// HoldAll leaves the whole archive untouched: the policies could not be
 	// read and it is not known which cameras belong to an account.
 	HoldAll bool
+}
+
+// Owners is the camera → account map Reconcile takes.
+func (p Policies) Owners() map[int32]int32 {
+	out := make(map[int32]int32, len(p.Cameras))
+	for id, c := range p.Cameras {
+		if c.AccountID > 0 {
+			out[id] = c.AccountID
+		}
+	}
+	return out
 }
 
 // PruneResult reports what one retention pass did.
@@ -136,18 +166,29 @@ type PruneResult struct {
 	DaysKept    int
 	DaysThinned int
 	// CamerasSkipped counts camera directories left untouched because their
-	// policy was not known (Policies.Hold / HoldAll).
+	// policy was not known (Policies.Hold / HoldAll / HoldAccounts), or
+	// because they are an account camera's frames still in the public area
+	// (Reconcile moves those; retention never thins them there).
 	CamerasSkipped int
 	// UnknownRules counts cameras whose rule this build does not know; all
 	// their frames are kept.
 	UnknownRules int
+	// OrphanAccounts counts directories under accounts/ whose account does
+	// not exist. They are kept whole.
+	OrphanAccounts int
 }
 
-// Prune applies retention to the whole tree as of now. Each camera directory
-// is handled under its Policy (RuleStandard when it has none): a day is left
-// whole, thinned to the frame closest to 12:00 local, or removed, as Decide
-// says. Empty day and camera directories are removed. Errors on one entry are
-// logged and never stop the pass.
+// Prune applies retention to the whole tree as of now.
+//
+// The public area (the all-digit directories of the root) always gets
+// RuleStandard. Each account's area (accounts/{account_id}) gets that
+// account's rule, for every camera directory in it, whichever account the
+// camera belongs to today: retention goes by the account in the path. A
+// directory under accounts/ whose account does not exist is kept and counted.
+//
+// A day is left whole, thinned to the frame closest to 12:00 local, or
+// removed, as Decide says. Empty day and camera directories are removed.
+// Errors on one entry are logged and never stop the pass.
 func (s *Store) Prune(now time.Time, p Policies) PruneResult {
 	var res PruneResult
 	today := now.In(Location)
@@ -172,71 +213,102 @@ func (s *Store) Prune(now time.Time, p Policies) PruneResult {
 			res.CamerasSkipped++
 			continue
 		}
-		policy := Policy{Rule: RuleStandard}
-		if owned, ok := p.Cameras[id]; ok && known {
-			policy = owned
+		if _, owned := p.Cameras[id]; owned && known {
+			// An account camera's frames that are still here: Reconcile has
+			// not moved them yet, or could not (a collision). They are not
+			// the public area's to thin.
+			res.CamerasSkipped++
+			continue
+		}
+		s.pruneCamera(filepath.Join(s.Dir, cam.Name()), RuleStandard, nil, today, &res)
+	}
+
+	accountsRoot := filepath.Join(s.Dir, AccountsDir)
+	accounts := idDirs(accountsRoot)
+	if p.HoldAll || p.HoldAccounts {
+		for _, a := range accounts {
+			res.CamerasSkipped += len(idDirs(filepath.Join(accountsRoot, strconv.Itoa(int(a)))))
+		}
+		return res
+	}
+	for _, a := range accounts {
+		policy, ok := p.Accounts[a]
+		if !ok {
+			res.OrphanAccounts++
+			continue
 		}
 		switch policy.Rule {
 		case RuleStandard, RuleProjectPlus1Y, Rule3Y, RulePermanent:
 		default:
 			res.UnknownRules++
 		}
-		camDir := filepath.Join(s.Dir, cam.Name())
-		days, err := os.ReadDir(camDir)
-		if err != nil {
-			slog.Warn("archive prune: read camera", "dir", camDir, "error", err)
-			continue
-		}
-		for _, day := range days {
-			if !day.IsDir() || !dayName.MatchString(day.Name()) {
-				continue
+		accountDir := filepath.Join(accountsRoot, strconv.Itoa(int(a)))
+		for _, id := range idDirs(accountDir) {
+			end := policy.ProjectEnd
+			if cam, ok := p.Cameras[id]; ok && cam.AccountID == a {
+				end = cam.ProjectEnd
 			}
-			dayDir := filepath.Join(camDir, day.Name())
-			switch decide(policy.Rule, day.Name(), today, policy.ProjectEnd) {
-			case KeepAll:
-				res.DaysKept++
-			case DeleteDay:
-				n, err := removeDay(dayDir)
-				res.FramesDeleted += n
-				if err != nil {
-					slog.Warn("archive prune: remove day", "dir", dayDir, "error", err)
-					continue
-				}
-				res.DaysDeleted++
-			case KeepNoon:
-				names, err := frameNamesIn(dayDir)
-				if err != nil {
-					slog.Warn("archive prune: read day", "dir", dayDir, "error", err)
-					continue
-				}
-				keep := NoonFrame(names)
-				for _, n := range names {
-					if n == keep {
-						continue
-					}
-					if err := os.Remove(filepath.Join(dayDir, n)); err != nil {
-						slog.Warn("archive prune: remove frame", "file", n, "dir", dayDir, "error", err)
-						continue
-					}
-					removeThumbs(dayDir, n)
-					res.FramesDeleted++
-				}
-				if keep == "" {
-					// Nothing to keep: only stray files, or nothing at all.
-					_ = os.RemoveAll(filepath.Join(dayDir, ThumbsDir))
-					if err := os.Remove(dayDir); err == nil {
-						res.DaysDeleted++
-					}
-					continue
-				}
-				res.DaysThinned++
-			}
+			s.pruneCamera(filepath.Join(accountDir, strconv.Itoa(int(id))), policy.Rule, end, today, &res)
 		}
-		// A camera whose archive has been emptied leaves no directory behind
-		// (Remove fails harmlessly on a non-empty directory).
-		_ = os.Remove(camDir)
 	}
 	return res
+}
+
+// pruneCamera applies one rule to one camera directory.
+func (s *Store) pruneCamera(camDir string, rule Rule, projectEnd *time.Time, today time.Time, res *PruneResult) {
+	days, err := os.ReadDir(camDir)
+	if err != nil {
+		slog.Warn("archive prune: read camera", "dir", camDir, "error", err)
+		return
+	}
+	for _, day := range days {
+		if !day.IsDir() || !dayName.MatchString(day.Name()) {
+			continue
+		}
+		dayDir := filepath.Join(camDir, day.Name())
+		switch decide(rule, day.Name(), today, projectEnd) {
+		case KeepAll:
+			res.DaysKept++
+		case DeleteDay:
+			n, err := removeDay(dayDir)
+			res.FramesDeleted += n
+			if err != nil {
+				slog.Warn("archive prune: remove day", "dir", dayDir, "error", err)
+				continue
+			}
+			res.DaysDeleted++
+		case KeepNoon:
+			names, err := frameNamesIn(dayDir)
+			if err != nil {
+				slog.Warn("archive prune: read day", "dir", dayDir, "error", err)
+				continue
+			}
+			keep := NoonFrame(names)
+			for _, n := range names {
+				if n == keep {
+					continue
+				}
+				if err := os.Remove(filepath.Join(dayDir, n)); err != nil {
+					slog.Warn("archive prune: remove frame", "file", n, "dir", dayDir, "error", err)
+					continue
+				}
+				removeThumbs(dayDir, n)
+				res.FramesDeleted++
+			}
+			if keep == "" {
+				// Nothing to keep: only stray files, or nothing at all.
+				_ = os.RemoveAll(filepath.Join(dayDir, ThumbsDir))
+				if err := os.Remove(dayDir); err == nil {
+					res.DaysDeleted++
+				}
+				continue
+			}
+			res.DaysThinned++
+		}
+	}
+	// A camera whose archive has been emptied leaves no directory behind
+	// (Remove fails harmlessly on a non-empty directory).
+	_ = os.Remove(camDir)
 }
 
 // NoonFrame picks, from a day's frame names ("HHMM.jpg"), the one closest to

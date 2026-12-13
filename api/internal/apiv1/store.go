@@ -73,6 +73,7 @@ type Store interface {
 	AssignVideoAccount(ctx context.Context, arg db.AssignVideoAccountParams) error
 	AssignSublocationAccount(ctx context.Context, arg db.AssignSublocationAccountParams) error
 	AssignSublocationVideosAccount(ctx context.Context, arg db.AssignSublocationVideosAccountParams) error
+	ListSublocationVideoOwners(ctx context.Context, sublocationID *int32) ([]db.ListSublocationVideoOwnersRow, error)
 	DropStaleVideoPicks(ctx context.Context) error
 	ListAccountsStaffV1(ctx context.Context, arg db.ListAccountsStaffV1Params) ([]db.ListAccountsStaffV1Row, error)
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)
@@ -97,6 +98,7 @@ type Store interface {
 	ListPublicLocationsV1(ctx context.Context, arg db.ListPublicLocationsV1Params) ([]db.ListPublicLocationsV1Row, error)
 	ListPublicCamerasV1(ctx context.Context, arg db.ListPublicCamerasV1Params) ([]db.ListPublicCamerasV1Row, error)
 	GetVideoBySlug(ctx context.Context, arg db.GetVideoBySlugParams) (db.GetVideoBySlugRow, error)
+	GetVideoArchiveOwner(ctx context.Context, videoID int32) (db.GetVideoArchiveOwnerRow, error)
 	ListRelatedVideos(ctx context.Context, arg db.ListRelatedVideosParams) ([]db.ListRelatedVideosRow, error)
 	ListPublishedPosts(ctx context.Context, arg db.ListPublishedPostsParams) ([]db.ListPublishedPostsRow, error)
 	GetPublishedPostBySlug(ctx context.Context, slug string) (db.GetPublishedPostBySlugRow, error)

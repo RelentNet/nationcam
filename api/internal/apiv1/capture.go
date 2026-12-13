@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
@@ -49,9 +50,56 @@ type ArchiveCameraStats struct {
 
 type archiveStatsOutput struct {
 	Body struct {
-		Since time.Time            `json:"since" doc:"When counting started: the last time the server started. The numbers are not kept across a restart"`
-		Data  []ArchiveCameraStats `json:"data" doc:"One entry per camera the job has tried to photograph since then, by camera id"`
+		Since           time.Time            `json:"since" doc:"When counting started: the last time the server started. The numbers are not kept across a restart"`
+		Data            []ArchiveCameraStats `json:"data" doc:"One entry per camera the job has tried to photograph since then, by camera id"`
+		UsageMeasuredAt *time.Time           `json:"usage_measured_at,omitempty" doc:"When the archive's disk use was last measured (daily, and a few minutes after a start); public_area and orphans are from then. Absent before the first measurement"`
+		PublicArea      *StorageSize         `json:"public_area,omitempty" doc:"The photos of every camera that belongs to no account, together. Absent before the first measurement"`
+		Orphans         []StorageOrphan      `json:"orphans" doc:"Storage areas nothing points at any more: a deleted account's, or a camera's that is no longer in the account whose area holds it. They are never removed automatically. Empty before the first measurement"`
 	}
+}
+
+// StorageSize is how much disk a set of archived photos takes.
+type StorageSize struct {
+	Bytes      int64 `json:"bytes" doc:"The size of the photos themselves"`
+	Frames     int64 `json:"frames" doc:"How many photos"`
+	ThumbBytes int64 `json:"thumb_bytes" doc:"The size of the smaller copies made of them, on top of bytes"`
+}
+
+func storageSize(a archive.AreaUsage) StorageSize {
+	return StorageSize{Bytes: a.Bytes, Frames: a.Frames, ThumbBytes: a.ThumbBytes}
+}
+
+// StorageOrphan is a storage area nothing points at.
+type StorageOrphan struct {
+	Path      string `json:"path" doc:"The directory, relative to the archive's root" example:"accounts/12/40"`
+	AccountID int32  `json:"account_id" doc:"The account whose storage area it is in"`
+	CameraID  *int32 `json:"camera_id,omitempty" doc:"The camera; absent when the whole account's area is the orphan"`
+	Reason    string `json:"reason" enum:"account_deleted,camera_not_in_account" doc:"account_deleted: the account no longer exists. camera_not_in_account: the camera was deleted or no longer belongs to that account"`
+	StorageSize
+}
+
+// CameraStorage is one camera's share of an account's storage area.
+type CameraStorage struct {
+	CameraID  int32  `json:"camera_id"`
+	Bytes     int64  `json:"bytes" doc:"The size of its photos"`
+	Frames    int64  `json:"frames" doc:"How many photos"`
+	OldestDay string `json:"oldest_day,omitempty" doc:"The first day it has a photo for, YYYY-MM-DD on the archive's clock; absent with none"`
+	NewestDay string `json:"newest_day,omitempty" doc:"The last day it has a photo for; absent with none"`
+}
+
+// AccountStorage is how much disk an account's archived photos take.
+type AccountStorage struct {
+	MeasuredAt time.Time       `json:"measured_at" doc:"When the archive was measured: daily at 03:00 on the archive's clock, and a few minutes after the server starts"`
+	Bytes      int64           `json:"bytes" doc:"The size of the account's photos"`
+	Frames     int64           `json:"frames" doc:"How many photos"`
+	ThumbBytes int64           `json:"thumb_bytes" doc:"The size of the smaller copies made of them, on top of bytes"`
+	Cameras    []CameraStorage `json:"cameras" doc:"One entry per camera with photos in the account's storage area, by camera id. A camera deleted since still counts while its photos are there"`
+}
+
+type accountStorageOutput struct{ Body AccountStorage }
+
+type accountStorageInput struct {
+	AccountID int32 `path:"account_id" minimum:"1" doc:"The account"`
 }
 
 func registerCapture(api huma.API, d Deps) {
@@ -95,7 +143,8 @@ func registerCapture(api huma.API, d Deps) {
 	huma.Register(api, staffOp("get-archive-stats", http.MethodGet, "/staff/archive/stats", "See what photographing the cameras costs",
 		"What the capture job has measured for each camera since the server last started: how many photos it stored and how big they are, how long one takes, "+
 			"and how many failed, were skipped for being late, or came out identical to the one before. In memory only: a restart starts the count again. "+
-			"Use it to judge a camera set to every 1 or 5 minutes before more are."),
+			"Use it to judge a camera set to every 1 or 5 minutes before more are. "+
+			"`public_area` and `orphans` are not from the capture job but from the archive's daily disk-use measurement (`usage_measured_at`): the size of the photos of cameras with no account, and the storage areas nothing points at any more."),
 		func(ctx context.Context, _ *struct{}) (*archiveStatsOutput, error) {
 			if d.ArchiveStats == nil {
 				return nil, fail(ctx, http.StatusServiceUnavailable, "the capture job's measurements are not available on this server")
@@ -115,6 +164,51 @@ func registerCapture(api huma.API, d Deps) {
 					s.LastCaptureAt = &at
 				}
 				out.Body.Data = append(out.Body.Data, s)
+			}
+			out.Body.Orphans = []StorageOrphan{}
+			if d.ArchiveUsage != nil {
+				if u, ok := d.ArchiveUsage(); ok {
+					at, public := u.MeasuredAt.UTC(), storageSize(u.Public)
+					out.Body.UsageMeasuredAt, out.Body.PublicArea = &at, &public
+					for _, o := range u.Orphans {
+						so := StorageOrphan{Path: o.Path, AccountID: o.AccountID, Reason: o.Reason, StorageSize: storageSize(o.AreaUsage)}
+						if o.CameraID != 0 {
+							id := o.CameraID
+							so.CameraID = &id
+						}
+						out.Body.Orphans = append(out.Body.Orphans, so)
+					}
+				}
+			}
+			return out, nil
+		})
+
+	huma.Register(api, staffOp("get-account-storage", http.MethodGet, "/staff/accounts/{account_id}/storage", "See how much disk an account's photos take",
+		"The size of the account's storage area in the photo archive, in total and per camera, as of the last measurement. "+
+			"The archive is measured once a day at 03:00 on its clock and a few minutes after the server starts, so the figures can be up to a day old (`measured_at`). "+
+			"An account with no photos answers zeros. 404 for an account that does not exist; 503 `unavailable` until the first measurement has been taken."),
+		func(ctx context.Context, in *accountStorageInput) (*accountStorageOutput, error) {
+			if _, err := store.GetAccountV1(ctx, in.AccountID); isNotFound(err) {
+				return nil, fail(ctx, http.StatusNotFound, "account not found")
+			} else if err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "account lookup failed", err)
+			}
+			if d.ArchiveUsage == nil {
+				return nil, fail(ctx, http.StatusServiceUnavailable, "the archive's disk use is not measured on this server")
+			}
+			u, ok := d.ArchiveUsage()
+			if !ok {
+				return nil, fail(ctx, http.StatusServiceUnavailable, "the archive's disk use has not been measured yet; try again in a few minutes")
+			}
+			acct := u.Accounts[in.AccountID]
+			out := &accountStorageOutput{Body: AccountStorage{
+				MeasuredAt: u.MeasuredAt.UTC(), Bytes: acct.Bytes, Frames: acct.Frames, ThumbBytes: acct.ThumbBytes,
+				Cameras: make([]CameraStorage, 0, len(acct.Cameras)),
+			}}
+			for _, c := range acct.Cameras {
+				out.Body.Cameras = append(out.Body.Cameras, CameraStorage{
+					CameraID: c.CameraID, Bytes: c.Bytes, Frames: c.Frames, OldestDay: c.OldestDay, NewestDay: c.NewestDay,
+				})
 			}
 			return out, nil
 		})

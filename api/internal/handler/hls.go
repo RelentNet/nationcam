@@ -107,6 +107,10 @@ func (s pgHLSStore) PlayableVideoSource(ctx context.Context, id int32) (db.GetPl
 	return db.New(s.pool).GetPlayableVideoSource(ctx, id)
 }
 
+func (s pgHLSStore) ArchiveOwner(ctx context.Context, id int32) (db.GetVideoArchiveOwnerRow, error) {
+	return db.New(s.pool).GetVideoArchiveOwner(ctx, id)
+}
+
 func (s pgHLSStore) GetMemberVideoAccess(ctx context.Context, arg db.GetMemberVideoAccessParams) (db.GetMemberVideoAccessRow, error) {
 	return db.New(s.pool).GetMemberVideoAccess(ctx, arg)
 }

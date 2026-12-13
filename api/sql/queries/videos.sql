@@ -217,11 +217,15 @@ WHERE v.video_id = $1
   AND v.status IN ('active', 'paused')
   AND (v.sublocation_id IS NULL OR sub.status = 'approved');
 
--- IsVideoPrivate backs the public /snapshots archive file route: a private
--- camera's (or a camera in a private location's) frames 404 there. No row for
--- an unknown id.
--- name: IsVideoPrivate :one
-SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
+-- GetVideoArchiveOwner backs every archive read that starts from a camera id
+-- (the public /snapshots file route, the public frame lists, the
+-- authenticated private routes): whether the camera is private (its own
+-- visibility or its location's; such a camera's frames 404 on the public
+-- route), and the account it belongs to, which says where in the archive its
+-- frames are (DAN-585). No row for an unknown id.
+-- name: GetVideoArchiveOwner :one
+SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       v.account_id
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1;
@@ -247,6 +251,16 @@ FROM videos v
 JOIN accounts a ON a.account_id = v.account_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 ORDER BY v.video_id;
+
+-- ListAccountRetention is the retention rule of every account, whether or not
+-- it has a camera: the snapshot archive prunes each account's area
+-- (accounts/{account_id}) by the account in the path, including directories
+-- of cameras that have since been deleted (DAN-585). An account not listed
+-- does not exist; its directory is kept whole.
+-- name: ListAccountRetention :many
+SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date
+FROM accounts a
+ORDER BY a.account_id;
 
 -- SetVideoCaptureInterval stores how often the archive photographs a camera
 -- (1, 5 or 15 minutes; the CHECK refuses anything else). Whether the

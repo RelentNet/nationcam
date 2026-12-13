@@ -550,6 +550,38 @@ func (q *Queries) ListMyAccounts(ctx context.Context, userID string) ([]ListMyAc
 	return items, nil
 }
 
+const listSublocationVideoOwners = `-- name: ListSublocationVideoOwners :many
+SELECT video_id, account_id FROM videos WHERE sublocation_id = $1 ORDER BY video_id
+`
+
+type ListSublocationVideoOwnersRow struct {
+	VideoID   int32  `json:"video_id"`
+	AccountID *int32 `json:"account_id"`
+}
+
+// ListSublocationVideoOwners is every camera of a location with the account
+// it belongs to. A location move reads it first, so each camera's archived
+// frames can follow it from the old account's area to the new one (DAN-585).
+func (q *Queries) ListSublocationVideoOwners(ctx context.Context, sublocationID *int32) ([]ListSublocationVideoOwnersRow, error) {
+	rows, err := q.db.Query(ctx, listSublocationVideoOwners, sublocationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSublocationVideoOwnersRow{}
+	for rows.Next() {
+		var i ListSublocationVideoOwnersRow
+		if err := rows.Scan(&i.VideoID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAccount = `-- name: LockAccount :one
 SELECT account_id FROM accounts WHERE account_id = $1 FOR UPDATE
 `

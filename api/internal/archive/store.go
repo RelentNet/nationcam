@@ -1,9 +1,15 @@
 // Package archive keeps a per-camera archive of watermarked stills on local
 // disk and prunes it on a fixed retention schedule.
 //
-// Layout: {Dir}/{video_id}/{YYYY-MM-DD}/{HHMM}.jpg, with the day and time in
-// America/Chicago. The tree is the only index — listing a camera's days or a
-// day's frames is a directory read, so no database table backs it.
+// Layout, with the day and time in America/Chicago:
+//
+//	{Dir}/{video_id}/{YYYY-MM-DD}/{HHMM}.jpg                        the public area: cameras with no account
+//	{Dir}/accounts/{account_id}/{video_id}/{YYYY-MM-DD}/{HHMM}.jpg  an account's area: every camera it owns
+//
+// A Key says which of the two a camera's frames are in. The tree is the only
+// index — listing a camera's days or a day's frames is a directory read, so no
+// database table backs it. Frames change area only by rename (move.go): both
+// areas are on one volume, so a move is never a copy.
 //
 // ponytail: host-local disk (a Docker volume), same as uploads. Ceiling: one
 // host, not backed up, not shared across replicas. Upgrade path: put the same
@@ -19,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata" // America/Chicago must resolve even on a runtime image without tzdata.
 )
@@ -32,6 +39,12 @@ const (
 	// URLPrefix is where the frames are fetched from, as the browser sees it
 	// through the web-next /api proxy (same convention as /api/uploads/).
 	URLPrefix = "/api/snapshots/"
+
+	// AccountsDir is the top-level directory that holds the accounts' areas.
+	// Its name is not a number on purpose: a build from before the areas
+	// existed only ever walks all-digit top-level entries, so after a rollback
+	// its retention pass cannot touch a customer's photos.
+	AccountsDir = "accounts"
 )
 
 var (
@@ -42,7 +55,8 @@ var (
 
 // ErrBadPath is returned for any archive path component that is not exactly
 // the shape the archive writes. It makes traversal impossible by construction:
-// only "{digits}/{YYYY-MM-DD}/{HHMM}.jpg" ever reaches the filesystem.
+// the camera and account parts of a path are printed from integers, and only
+// a real "{YYYY-MM-DD}/{HHMM}.jpg" is ever joined to them.
 var ErrBadPath = errors.New("archive: malformed path")
 
 // Location is the archive's wall clock. Day boundaries, file names and the
@@ -68,6 +82,39 @@ type Frame struct {
 // Store is a root directory of archived frames.
 type Store struct {
 	Dir string
+
+	// moveMu lets one Relocate or Reconcile run at a time, so two of them
+	// never work on the same directory.
+	moveMu sync.Mutex
+}
+
+// Key names one camera's frames: the camera, and the account whose area they
+// are in. AccountID 0 is the public area (a camera with no account).
+type Key struct {
+	VideoID   int32
+	AccountID int32
+}
+
+// KeyOf is the Key of a camera row: accountID is the row's nullable
+// account_id.
+func KeyOf(videoID int32, accountID *int32) Key {
+	k := Key{VideoID: videoID}
+	if accountID != nil {
+		k.AccountID = *accountID
+	}
+	return k
+}
+
+func (k Key) valid() bool { return k.VideoID > 0 && k.AccountID >= 0 }
+
+// camDir is the directory of one camera's frames. The path is built from the
+// two integers and nothing else.
+func (s *Store) camDir(k Key) string {
+	id := strconv.Itoa(int(k.VideoID))
+	if k.AccountID == 0 {
+		return filepath.Join(s.Dir, id)
+	}
+	return filepath.Join(s.Dir, AccountsDir, strconv.Itoa(int(k.AccountID)), id)
 }
 
 // ResolveDir returns a writable archive directory, creating it if needed. It
@@ -100,16 +147,19 @@ func ParseDay(s string) (string, error) {
 	return s, nil
 }
 
-// FramePath is where the still for camera videoID taken at t lives.
-func (s *Store) FramePath(videoID int32, t time.Time) string {
+// FramePath is where the still for camera k taken at t lives.
+func (s *Store) FramePath(k Key, t time.Time) string {
 	local := t.In(Location)
-	return filepath.Join(s.Dir, strconv.Itoa(int(videoID)), local.Format(DayLayout), local.Format(FileLayout))
+	return filepath.Join(s.camDir(k), local.Format(DayLayout), local.Format(FileLayout))
 }
 
-// Write stores a still for videoID at t and returns its path. The write is
+// Write stores a still for camera k at t and returns its path. The write is
 // atomic (temp file + rename) so a reader never sees a half-written JPEG.
-func (s *Store) Write(videoID int32, t time.Time, jpeg []byte) (string, error) {
-	path := s.FramePath(videoID, t)
+func (s *Store) Write(k Key, t time.Time, jpeg []byte) (string, error) {
+	if !k.valid() {
+		return "", ErrBadPath
+	}
+	path := s.FramePath(k, t)
 	if err := WriteAtomic(path, jpeg); err != nil {
 		return "", err
 	}
@@ -152,14 +202,17 @@ func ThumbPath(framePath string, w int) string {
 	return filepath.Join(dir, ThumbsDir, strings.TrimSuffix(file, ".jpg")+".w"+strconv.Itoa(w)+".jpg")
 }
 
-// Days lists the days that hold at least one frame for videoID, newest first.
+// Days lists the days that hold at least one frame for camera k, newest first.
 // A camera with no archive yields an empty (non-nil) slice.
 //
 // It stops at the first frame of each day rather than reading the day whole:
 // a camera at one photo a minute has 1,440 frames (and as many thumbnails) a
 // day, and years of those are over a million directory entries.
-func (s *Store) Days(videoID int32) ([]string, error) {
-	root := filepath.Join(s.Dir, strconv.Itoa(int(videoID)))
+func (s *Store) Days(k Key) ([]string, error) {
+	if !k.valid() {
+		return nil, ErrBadPath
+	}
+	root := s.camDir(k)
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -207,17 +260,21 @@ func hasFrame(dayDir string) (found bool, read int) {
 	}
 }
 
-// Frames lists the frames for videoID on day, sorted by time. A day with no
-// frames yields an empty (non-nil) slice; a malformed day is ErrBadPath.
-func (s *Store) Frames(videoID int32, day string) ([]Frame, error) {
+// Frames lists the frames for camera k on day, sorted by time. A day with no
+// frames yields an empty (non-nil) slice; a malformed day is ErrBadPath. The
+// URLs name the camera only, so they are the same in either area.
+func (s *Store) Frames(k Key, day string) ([]Frame, error) {
 	if _, err := ParseDay(day); err != nil {
 		return nil, err
 	}
-	names, err := s.frameNames(videoID, day)
+	if !k.valid() {
+		return nil, ErrBadPath
+	}
+	names, err := frameNamesIn(filepath.Join(s.camDir(k), day))
 	if err != nil {
 		return nil, err
 	}
-	id := strconv.Itoa(int(videoID))
+	id := strconv.Itoa(int(k.VideoID))
 	frames := make([]Frame, 0, len(names))
 	for _, n := range names {
 		frames = append(frames, Frame{
@@ -228,13 +285,9 @@ func (s *Store) Frames(videoID int32, day string) ([]Frame, error) {
 	return frames, nil
 }
 
-// frameNames returns the sorted frame file names ("HHMM.jpg") for one day,
-// ignoring anything that is not a frame (temp files, stray entries).
-func (s *Store) frameNames(videoID int32, day string) ([]string, error) {
-	return frameNamesIn(filepath.Join(s.Dir, strconv.Itoa(int(videoID)), day))
-}
-
-// frameNamesIn is frameNames for a day directory.
+// frameNamesIn returns the sorted frame file names ("HHMM.jpg") of a day
+// directory, ignoring anything that is not a frame (temp files, stray
+// entries).
 func frameNamesIn(dayDir string) ([]string, error) {
 	entries, err := os.ReadDir(dayDir)
 	if err != nil {
@@ -253,21 +306,40 @@ func frameNamesIn(dayDir string) ([]string, error) {
 	return names, nil
 }
 
-// Resolve maps a request path "{video_id}/{YYYY-MM-DD}/{HHMM}.jpg" to a file
-// under Dir. Every component is matched against the exact shape the archive
-// writes, so "..", absolute paths, encoded slashes and anything else is
-// ErrBadPath before the filesystem is touched.
-func (s *Store) Resolve(rel string) (string, error) {
+// ParseRel splits a request path "{video_id}/{YYYY-MM-DD}/{HHMM}.jpg" into the
+// camera id, the day and the file name. Every component is matched against
+// the exact shape the archive writes, so "..", absolute paths, encoded
+// slashes and anything else is ErrBadPath. It touches no file: the caller
+// looks the camera up and hands the parts to Resolve.
+func ParseRel(rel string) (videoID int32, day, file string, err error) {
 	parts := strings.Split(rel, "/")
-	if len(parts) != 3 {
-		return "", ErrBadPath
+	if len(parts) != 3 || !idName.MatchString(parts[0]) {
+		return 0, "", "", ErrBadPath
 	}
-	id, day, file := parts[0], parts[1], parts[2]
-	if !idName.MatchString(id) || !fileName.MatchString(file) {
+	id, err := strconv.ParseInt(parts[0], 10, 32)
+	if err != nil || id <= 0 {
+		return 0, "", "", ErrBadPath
+	}
+	if !fileName.MatchString(parts[2]) {
+		return 0, "", "", ErrBadPath
+	}
+	if _, err := ParseDay(parts[1]); err != nil {
+		return 0, "", "", ErrBadPath
+	}
+	return int32(id), parts[1], parts[2], nil
+}
+
+// Resolve maps one frame of camera k, day "YYYY-MM-DD" and file "HHMM.jpg",
+// to a file under Dir. The camera and account parts of the path come from
+// the Key's integers; day and file are matched against the exact shape the
+// archive writes, so "..", absolute paths, slashes and anything else is
+// ErrBadPath before the filesystem is touched.
+func (s *Store) Resolve(k Key, day, file string) (string, error) {
+	if !k.valid() || !fileName.MatchString(file) {
 		return "", ErrBadPath
 	}
 	if _, err := ParseDay(day); err != nil {
 		return "", ErrBadPath
 	}
-	return filepath.Join(s.Dir, id, day, file), nil
+	return filepath.Join(s.camDir(k), day, file), nil
 }

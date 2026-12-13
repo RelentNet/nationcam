@@ -19,7 +19,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Private cameras (DAN-205). A camera or a location has a visibility,
@@ -61,7 +60,22 @@ func isPrivateVisibility(video, sublocation string) bool {
 // satisfies it.
 type privateStore interface {
 	PlayableVideoSource(ctx context.Context, videoID int32) (db.GetPlayableVideoSourceRow, error)
+	// ArchiveOwner says which account a camera belongs to: where in the
+	// archive its frames are (DAN-585). pgx.ErrNoRows for an unknown id.
+	ArchiveOwner(ctx context.Context, videoID int32) (db.GetVideoArchiveOwnerRow, error)
 	CameraAccessQuerier
+}
+
+// privateArchiveKey is where a viewable camera's frames are; it answers 500
+// itself when the lookup fails.
+func privateArchiveKey(w http.ResponseWriter, r *http.Request, store privateStore, id int32) (archive.Key, bool) {
+	row, err := store.ArchiveOwner(r.Context(), id)
+	if err != nil && !isNotFound(err) {
+		slog.Warn("private: archive owner lookup failed", "video_id", id, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lookup failed"})
+		return archive.Key{}, false
+	}
+	return archive.KeyOf(id, row.AccountID), true
 }
 
 // mountPrivateRoutes wires the bearer-authenticated camera routes. They work
@@ -212,7 +226,11 @@ func privateFrames(store privateStore, snapshots *archive.Store) http.HandlerFun
 		}
 		frames := []archive.Frame{}
 		if snapshots != nil {
-			frames, err = snapshots.Frames(id, day)
+			key, ok := privateArchiveKey(w, r, store, id)
+			if !ok {
+				return
+			}
+			frames, err = snapshots.Frames(key, day)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read archive"})
 				return
@@ -235,8 +253,12 @@ func privateFrameDays(store privateStore, snapshots *archive.Store) http.Handler
 		}
 		days := []string{}
 		if snapshots != nil {
+			key, ok := privateArchiveKey(w, r, store, id)
+			if !ok {
+				return
+			}
 			var err error
-			days, err = snapshots.Days(id)
+			days, err = snapshots.Days(key)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read archive"})
 				return
@@ -260,21 +282,11 @@ func privateFrameFile(store privateStore, snapshots *archive.Store) http.Handler
 			http.NotFound(w, r)
 			return
 		}
-		rel := fmt.Sprintf("%d/%s/%s", id, chi.URLParam(r, "day"), chi.URLParam(r, "file"))
-		serveArchiveFile(w, r, snapshots, rel, privateFrameCacheControl)
-	}
-}
-
-// VideoPrivacy is the visibility lookup behind the public /snapshots route:
-// true for a private camera or a camera in a private location, false for an
-// unknown id.
-func VideoPrivacy(pool *pgxpool.Pool) func(ctx context.Context, videoID int32) (bool, error) {
-	return func(ctx context.Context, videoID int32) (bool, error) {
-		private, err := db.New(pool).IsVideoPrivate(ctx, videoID)
-		if isNotFound(err) {
-			return false, nil
+		key, ok := privateArchiveKey(w, r, store, id)
+		if !ok {
+			return
 		}
-		return private, err
+		serveArchiveFile(w, r, snapshots, key, chi.URLParam(r, "day"), chi.URLParam(r, "file"), privateFrameCacheControl)
 	}
 }
 

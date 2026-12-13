@@ -129,6 +129,18 @@ func (f *fakeStore) AssignSublocationVideosAccount(_ context.Context, arg db.Ass
 	return nil
 }
 
+func (f *fakeStore) ListSublocationVideoOwners(_ context.Context, sublocationID *int32) ([]db.ListSublocationVideoOwnersRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []db.ListSublocationVideoOwnersRow
+	for _, c := range f.cameras {
+		if c.SublocationID != nil && *c.SublocationID == *sublocationID {
+			out = append(out, db.ListSublocationVideoOwnersRow{VideoID: c.VideoID, AccountID: c.AccountID})
+		}
+	}
+	return out, nil
+}
+
 // DropStaleVideoPicks: a pick survives only while its camera is in an account
 // the viewer belongs to.
 func (f *fakeStore) DropStaleVideoPicks(context.Context) error {

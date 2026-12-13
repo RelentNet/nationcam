@@ -62,6 +62,10 @@ type Deps struct {
 	// since the server started. nil when there is no job: 503.
 	ArchiveStats func() archive.StatsSnapshot
 
+	// ArchiveUsage returns the archive's latest disk-use measurement; false
+	// before the first one. nil when there is no job: 503.
+	ArchiveUsage func() (archive.Usage, bool)
+
 	// Still returns a camera's latest still as a JPEG, width pixels wide (0
 	// for full size), or ErrNoStill. nil when stills are not available.
 	Still func(ctx context.Context, cameraID int32, width int) ([]byte, error)

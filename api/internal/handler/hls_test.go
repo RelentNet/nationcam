@@ -23,6 +23,21 @@ type fakeHLSStore struct {
 	hosts   []string
 	// projections is videos.projection per camera (DAN-567); absent = NULL.
 	projections map[int32]json.RawMessage
+	// accounts is videos.account_id per camera (DAN-585); absent = NULL.
+	accounts map[int32]int32
+}
+
+func (f fakeHLSStore) ArchiveOwner(_ context.Context, id int32) (db.GetVideoArchiveOwnerRow, error) {
+	_, public := f.srcs[id]
+	_, private := f.private[id]
+	if !public && !private {
+		return db.GetVideoArchiveOwnerRow{}, pgx.ErrNoRows
+	}
+	row := db.GetVideoArchiveOwnerRow{Private: private}
+	if a, ok := f.accounts[id]; ok {
+		row.AccountID = &a
+	}
+	return row, nil
 }
 
 func (f fakeHLSStore) PublicVideoSource(_ context.Context, id int32) (db.GetPublicVideoSourceRow, error) {

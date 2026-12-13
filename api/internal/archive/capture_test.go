@@ -112,7 +112,7 @@ func legacyCaptureAll(j *Job, ctx context.Context, at time.Time) {
 			if err != nil {
 				return
 			}
-			_, _ = j.Store.Write(s.VideoID, at, jpeg)
+			_, _ = j.Store.Write(Key{VideoID: s.VideoID}, at, jpeg)
 		}(s)
 	}
 	wg.Wait()
@@ -483,7 +483,7 @@ func seedDenseDay(t *testing.T, dir, cam, day string) {
 func TestFramesOfADenseDay(t *testing.T) {
 	s := &Store{Dir: t.TempDir()}
 	seedDenseDay(t, s.Dir, "7", "2026-09-26")
-	frames, err := s.Frames(7, "2026-09-26")
+	frames, err := s.Frames(Key{VideoID: 7}, "2026-09-26")
 	if err != nil || len(frames) != 1440 {
 		t.Fatalf("Frames = %d frames, %v; want 1440", len(frames), err)
 	}
@@ -510,7 +510,7 @@ func TestDaysStopsAtTheFirstFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	days, err := s.Days(7)
+	days, err := s.Days(Key{VideoID: 7})
 	if want := []string{"2026-09-26", "2026-09-25", "2026-09-24"}; err != nil || !reflect.DeepEqual(days, want) {
 		t.Fatalf("Days = %v, %v; want %v", days, err, want)
 	}

@@ -172,13 +172,24 @@ func run() error {
 
 	// What the capture job measures per camera; the staff API reads it.
 	archiveStats := archive.NewStats()
+	// The archive's disk use per account, measured daily by the job; loaded
+	// from its Redis mirror first so a restart does not blank it.
+	archiveUsage := archive.NewUsageTracker()
+	if ok, err := archiveUsage.Load(ctx, redisCache); err != nil {
+		slog.Warn("snapshot archive: usage mirror load failed", "error", err)
+	} else if ok {
+		slog.Info("snapshot archive: last disk-use measurement loaded")
+	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats)
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage)
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes (every 1 or 5
 	// for a camera set faster on a plan that allows it, in a lane of its
-	// own), plus hourly retention by each camera's plan. Runs on the server's root context, so cancelling it below is
+	// own), plus hourly retention by each account's plan and a daily
+	// measurement of disk use. Account cameras are filed in their account's
+	// area of the archive (DAN-585); frames found in the wrong area are moved
+	// when the job starts and before each retention pass. Runs on the server's root context, so cancelling it below is
 	// what stops the job; jobDone lets shutdown wait for in-flight captures.
 	snapshotClient := handler.NewSnapshotClient()
 	job := &archive.Job{
@@ -197,16 +208,24 @@ func run() error {
 		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
 			return handler.SnapshotForSource(ctx, snapshotClient, s.Src, s.Projection)
 		},
-		// How long each account-owned camera's photos are kept (DAN-586).
-		// Read before every retention pass; if it fails, the job deletes
-		// nothing of theirs in that pass.
-		Policies: func(ctx context.Context) (map[int32]archive.Policy, error) {
-			rows, err := db.New(pool).ListCameraRetention(ctx)
+		// How long each account's photos are kept (DAN-586) and which
+		// account each camera belongs to (DAN-585). Read before every
+		// reconcile and retention pass; if it fails, the job moves nothing
+		// and deletes nothing of an account's in that pass.
+		Policies: func(ctx context.Context) (archive.Policies, error) {
+			q := db.New(pool)
+			accounts, err := q.ListAccountRetention(ctx)
 			if err != nil {
-				return nil, err
+				return archive.Policies{}, err
 			}
-			return retentionPolicies(rows), nil
+			cameras, err := q.ListCameraRetention(ctx)
+			if err != nil {
+				return archive.Policies{}, err
+			}
+			return retentionPolicies(accounts, cameras), nil
 		},
+		Usage:       archiveUsage,
+		UsageMirror: redisCache,
 	}
 	jobDone := make(chan struct{})
 	go func() {

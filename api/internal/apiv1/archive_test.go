@@ -34,7 +34,7 @@ func archiveRouter(t *testing.T) (http.Handler, *fakeStore, *archive.Store) {
 }
 
 func TestArchive(t *testing.T) {
-	h, _, snaps := archiveRouter(t)
+	h, store, snaps := archiveRouter(t)
 	tok := mustCreate(t, h, "read:archive").Token
 	camsOnly := mustCreate(t, h, "read:cameras").Token
 
@@ -47,7 +47,7 @@ func TestArchive(t *testing.T) {
 		id int32
 		t  time.Time
 	}{{10, at("2026-07-01", 14, 30)}, {10, at("2026-07-01", 9, 0)}, {10, at("2026-06-30", 12, 0)}, {20, at("2026-07-01", 8, 0)}} {
-		if _, err := snaps.Write(w.id, w.t, []byte("jpeg-"+w.t.Format("1504"))); err != nil {
+		if _, err := snaps.Write(archive.KeyOf(w.id, store.camera(w.id).AccountID), w.t, []byte("jpeg-"+w.t.Format("1504"))); err != nil {
 			t.Fatal(err)
 		}
 	}
