@@ -101,3 +101,56 @@ func TestShorter(t *testing.T) {
 		}
 	}
 }
+
+// The capture half of the table: what each plan allows, and what a camera is
+// really captured at whatever is stored for it.
+func TestCaptureInterval(t *testing.T) {
+	str := func(s string) *string { return &s }
+	specs := map[string]Spec{
+		"no account":           For(false, str(Pro), nil),
+		"account with no plan": For(true, nil, nil),
+		"essential":            For(true, str(Essential), nil),
+		"pro":                  For(true, str(Pro), nil),
+		"premium":              For(true, str(Premium), nil),
+		"unknown plan":         For(true, str("enterprise"), nil),
+	}
+	fast := map[string]bool{"pro": true, "premium": true}
+	for name, spec := range specs {
+		for _, m := range []int{1, 5, 15} {
+			ok, why := spec.Covers(Need{CaptureMinutes: m})
+			// Only a paid plan covers anything; of those only Pro and
+			// Premium cover faster than 15.
+			wantOK := spec.Paid && (m == 15 || fast[name])
+			if ok != wantOK || (ok == (why != "")) {
+				t.Errorf("%s covers %d min = %v (%q), want %v", name, m, ok, why, wantOK)
+			}
+			wantEff := 15
+			if fast[name] {
+				wantEff = m
+			}
+			if got := EffectiveCaptureMinutes(m, spec); got != wantEff {
+				t.Errorf("%s stored %d: effective = %d, want %d", name, m, got, wantEff)
+			}
+		}
+		// A stored value this build does not know is the standard interval.
+		for _, m := range []int{0, 2, -1, 60} {
+			if got := EffectiveCaptureMinutes(m, spec); got != 15 {
+				t.Errorf("%s stored %d: effective = %d, want 15", name, m, got)
+			}
+		}
+	}
+	if _, why := specs["essential"].Covers(Need{CaptureMinutes: 1}); why != "the Essential plan captures every 15 minutes at most" {
+		t.Errorf("essential reason = %q", why)
+	}
+	if ok, _ := specs["essential"].Covers(Need{}); !ok {
+		t.Error("a paid plan should cover the empty need")
+	}
+	for _, m := range []int{1, 5, 15} {
+		if !ValidCaptureMinutes(m) {
+			t.Errorf("%d should be valid", m)
+		}
+	}
+	if ValidCaptureMinutes(0) || ValidCaptureMinutes(10) {
+		t.Error("0 and 10 are not capture intervals")
+	}
+}

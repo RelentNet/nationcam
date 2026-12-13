@@ -70,6 +70,10 @@ services:
       # {video_id}/{YYYY-MM-DD}/{HHMM}.jpg, pruned to 14 days (+ a daily noon
       # frame for a year).
       SNAPSHOTS_DIR: /app/data/snapshots
+      # How many stills the archive's fast lane (cameras photographed every 1
+      # or 5 minutes, DAN-208) fetches at once. The 15-minute lane has its own
+      # pool of 4 and is not affected.
+      ARCHIVE_FAST_CONCURRENCY: ${ARCHIVE_FAST_CONCURRENCY:-4}
       # Lightning (DAN-34): NOAA GOES-19 GLM satellite strike detection. Public
       # S3, no credentials. Set LIGHTNING_ENABLED=false to turn the job off.
       LIGHTNING_ENABLED: ${LIGHTNING_ENABLED:-true}

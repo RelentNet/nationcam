@@ -35,7 +35,9 @@ var v1StillClient = NewSnapshotClient()
 // (SITE_RATE_LIMIT; 0 uses apiv1.DefaultSiteRate).
 // legacyRoutes false (LEGACY_ROUTES=off) makes every deprecated unversioned
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool) *chi.Mux {
+// archiveStats is the capture job's per-camera counters, read by the staff
+// API; nil (tests) reads as empty.
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -73,6 +75,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			Tx:             v1Tx(pool),
 			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
+			ArchiveStats:   archiveStats.Snapshot,
 			Directory:      v1Directory(la, c),
 			Resize:         resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {

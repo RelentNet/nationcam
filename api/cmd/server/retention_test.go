@@ -59,3 +59,34 @@ func TestRetentionPolicies(t *testing.T) {
 		}
 	}
 }
+
+// How often a camera is captured is the slower of what is stored and what
+// its account's plan allows.
+func TestArchiveSources(t *testing.T) {
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+	acct := func(id int32) *int32 { return &id }
+	rows := []db.ListArchiveSourcesRow{
+		{VideoID: 1, Src: "a", CaptureIntervalMinutes: 15},                                                     // no account
+		{VideoID: 2, Src: "b", CaptureIntervalMinutes: 1},                                                      // no account, stored 1
+		{VideoID: 3, Src: "c", CaptureIntervalMinutes: 1, AccountID: acct(10)},                                 // the account lost its plan
+		{VideoID: 4, Src: "d", CaptureIntervalMinutes: 1, AccountID: acct(11), AccountPlan: text("essential")}, // downgraded
+		{VideoID: 5, Src: "e", CaptureIntervalMinutes: 1, AccountID: acct(12), AccountPlan: text("pro")},
+		{VideoID: 6, Src: "f", CaptureIntervalMinutes: 5, AccountID: acct(13), AccountPlan: text("premium")},
+		{VideoID: 7, Src: "g", CaptureIntervalMinutes: 15, AccountID: acct(12), AccountPlan: text("pro")},
+		{VideoID: 8, Src: "h", CaptureIntervalMinutes: 1, AccountID: acct(14), AccountPlan: text("enterprise")}, // a plan a newer build stored
+		{VideoID: 9, Src: "i", AccountID: acct(12), AccountPlan: text("pro"), Projection: []byte(`{"profile":"x"}`)},
+	}
+	want := map[int32]int{1: 15, 2: 15, 3: 15, 4: 15, 5: 1, 6: 5, 7: 15, 8: 15, 9: 15}
+	got := archiveSources(rows)
+	if len(got) != len(rows) {
+		t.Fatalf("sources = %+v", got)
+	}
+	for i, s := range got {
+		if s.VideoID != rows[i].VideoID || s.Src != rows[i].Src || string(s.Projection) != string(rows[i].Projection) {
+			t.Errorf("source %d = %+v", i, s)
+		}
+		if s.IntervalMinutes != want[s.VideoID] {
+			t.Errorf("camera %d: interval = %d, want %d", s.VideoID, s.IntervalMinutes, want[s.VideoID])
+		}
+	}
+}

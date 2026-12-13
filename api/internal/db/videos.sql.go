@@ -303,18 +303,23 @@ func (q *Queries) IsVideoPrivate(ctx context.Context, videoID int32) (bool, erro
 }
 
 const listArchiveSources = `-- name: ListArchiveSources :many
-SELECT v.video_id, v.src, v.projection
+SELECT v.video_id, v.src, v.projection,
+       v.account_id, v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.status = 'active'
   AND (v.sublocation_id IS NULL OR sub.status = 'approved')
 ORDER BY v.video_id
 `
 
 type ListArchiveSourcesRow struct {
-	VideoID    int32           `json:"video_id"`
-	Src        string          `json:"src"`
-	Projection json.RawMessage `json:"projection"`
+	VideoID                int32           `json:"video_id"`
+	Src                    string          `json:"src"`
+	Projection             json.RawMessage `json:"projection"`
+	AccountID              *int32          `json:"account_id"`
+	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
+	AccountPlan            pgtype.Text     `json:"account_plan"`
 }
 
 // ListArchiveSources is the snapshot archive's source list: active cameras
@@ -322,6 +327,10 @@ type ListArchiveSourcesRow struct {
 // pending/rejected ones must not be archived at all. Visibility is ignored on
 // purpose: private cameras keep being archived (DAN-205); their frames are
 // served only through the authenticated /private/videos routes.
+//
+// account_id, capture_interval_minutes and the account's plan are what the
+// job needs to work out how often to photograph the camera (DAN-208): the
+// stored interval, or the plan's fastest when that is slower.
 func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesRow, error) {
 	rows, err := q.db.Query(ctx, listArchiveSources)
 	if err != nil {
@@ -331,7 +340,14 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 	items := []ListArchiveSourcesRow{}
 	for rows.Next() {
 		var i ListArchiveSourcesRow
-		if err := rows.Scan(&i.VideoID, &i.Src, &i.Projection); err != nil {
+		if err := rows.Scan(
+			&i.VideoID,
+			&i.Src,
+			&i.Projection,
+			&i.AccountID,
+			&i.CaptureIntervalMinutes,
+			&i.AccountPlan,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -950,6 +966,26 @@ func (q *Queries) ListVideosPaginated(ctx context.Context, arg ListVideosPaginat
 		return nil, err
 	}
 	return items, nil
+}
+
+const setVideoCaptureInterval = `-- name: SetVideoCaptureInterval :execrows
+UPDATE videos SET capture_interval_minutes = $2, updated_at = now() WHERE video_id = $1
+`
+
+type SetVideoCaptureIntervalParams struct {
+	VideoID                int32 `json:"video_id"`
+	CaptureIntervalMinutes int16 `json:"capture_interval_minutes"`
+}
+
+// SetVideoCaptureInterval stores how often the archive photographs a camera
+// (1, 5 or 15 minutes; the CHECK refuses anything else). Whether the
+// camera's plan allows it is the API's gate, not this query's.
+func (q *Queries) SetVideoCaptureInterval(ctx context.Context, arg SetVideoCaptureIntervalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setVideoCaptureInterval, arg.VideoID, arg.CaptureIntervalMinutes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setVideoProjection = `-- name: SetVideoProjection :execrows

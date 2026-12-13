@@ -508,7 +508,7 @@ func TestArchiveCaptureProjection(t *testing.T) {
 			}
 			sources := make([]archive.Source, 0, len(rows))
 			for _, v := range rows {
-				sources = append(sources, archive.Source{VideoID: v.VideoID, Src: v.Src, Projection: v.Projection})
+				sources = append(sources, archive.Source{VideoID: v.VideoID, Src: v.Src, Projection: v.Projection, IntervalMinutes: 15})
 			}
 			return sources, nil
 		},

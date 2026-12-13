@@ -6,7 +6,10 @@
 // accounts.plan; GET /api/v1/plans serves this table.
 package plans
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // Plan ids, as stored in accounts.plan.
 const (
@@ -113,6 +116,50 @@ func For(hasAccount bool, plan *string, retentionOverride *string) Spec {
 		}
 	}
 	return s
+}
+
+// Need is a paid setting someone asks for on a camera. The zero value asks
+// only that the camera is on a paid plan at all.
+type Need struct {
+	// CaptureMinutes is the capture interval asked for; 0 asks for none.
+	CaptureMinutes int
+}
+
+// ValidCaptureMinutes says whether m is an interval a camera can be set to.
+func ValidCaptureMinutes(m int) bool { return m == 1 || m == 5 || m == StandardCaptureMinutes }
+
+// Covers says whether the spec gives what need asks for, and if not, why in
+// words for a person. A spec that is not Paid covers nothing.
+func (s Spec) Covers(need Need) (bool, string) {
+	if !s.Paid {
+		return false, "it is not on a paid plan"
+	}
+	if need.CaptureMinutes > 0 && need.CaptureMinutes < s.FastestCaptureMinutes {
+		name := s.Plan
+		if p, ok := Lookup(s.Plan); ok {
+			name = p.Name
+		}
+		if s.FastestCaptureMinutes == 1 {
+			return false, "the " + name + " plan captures every minute at most"
+		}
+		return false, "the " + name + " plan captures every " + strconv.Itoa(s.FastestCaptureMinutes) + " minutes at most"
+	}
+	return true, ""
+}
+
+// EffectiveCaptureMinutes is how often a camera is really photographed: what
+// is stored for it, or the plan's fastest when that is slower. A stored value
+// this build does not know (0 included) counts as the standard 15. The stored
+// value is never rewritten: a camera whose account loses its plan is captured
+// every 15 minutes and goes back to its setting when the plan returns.
+func EffectiveCaptureMinutes(stored int, s Spec) int {
+	if !ValidCaptureMinutes(stored) {
+		stored = StandardCaptureMinutes
+	}
+	if stored < s.FastestCaptureMinutes {
+		return s.FastestCaptureMinutes
+	}
+	return stored
 }
 
 // Shorter says whether changing an account (or a location) from one

@@ -56,6 +56,10 @@ type Config struct {
 	// SnapshotsDir is where the snapshot archive (one still per camera every
 	// 15 minutes) is written and served from.
 	SnapshotsDir string
+	// ArchiveFastConcurrency is how many stills the snapshot archive's fast
+	// lane (cameras photographed every 1 or 5 minutes, DAN-208) fetches at
+	// once. 0 = the job's default (4). Env: ARCHIVE_FAST_CONCURRENCY.
+	ArchiveFastConcurrency int
 
 	// LightningEnabled runs the GOES GLM lightning job (default true);
 	// LightningBucket is the NOAA Open Data bucket it reads (default
@@ -141,8 +145,9 @@ func Load() (*Config, error) {
 		LogtoM2MAppSecret: os.Getenv("LOGTO_M2M_APP_SECRET"),
 		OpsAPIKey:         os.Getenv("OPS_API_KEY"),
 
-		UploadsDir:   envOr("UPLOADS_DIR", "/app/data/uploads"),
-		SnapshotsDir: envOr("SNAPSHOTS_DIR", "/app/data/snapshots"),
+		UploadsDir:             envOr("UPLOADS_DIR", "/app/data/uploads"),
+		SnapshotsDir:           envOr("SNAPSHOTS_DIR", "/app/data/snapshots"),
+		ArchiveFastConcurrency: envPositiveInt("ARCHIVE_FAST_CONCURRENCY"),
 
 		LightningEnabled: envBool("LIGHTNING_ENABLED", true),
 		LightningBucket:  envOr("LIGHTNING_BUCKET", "noaa-goes19"),

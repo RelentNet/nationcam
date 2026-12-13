@@ -18,6 +18,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 // Staff operations (DAN-584): what only NationCam staff do. Every one needs
@@ -118,6 +119,7 @@ type StaffCamera struct {
 	CameraVisibility   string `json:"camera_visibility" enum:"public,private" doc:"The camera's own setting; visibility is the effective one, which a private location overrides"`
 	LocationVisibility string `json:"location_visibility,omitempty" enum:"public,private" doc:"The location's setting; absent without a location"`
 	OwnerID            string `json:"owner_id,omitempty" doc:"The person or token that added the camera; absent for one staff added"`
+	CaptureIntervalSet int    `json:"capture_interval_set_minutes" enum:"1,5,15" doc:"The capture interval as set for the camera; capture_interval_minutes is the effective one, which is slower when the account's plan does not allow the setting"`
 }
 
 // Branding is the pictures and links shown on a state's or location's page.
@@ -165,6 +167,8 @@ func (d Deps) staffCamera(r db.ListCamerasV1Row) StaffCamera {
 	c := StaffCamera{
 		Camera: d.camera(r), Source: r.Src, CameraVisibility: r.Visibility, OwnerID: r.OwnerID,
 		LocationVisibility: r.SublocationVisibility,
+		// The stored value with no plan applied (an empty Spec limits nothing).
+		CaptureIntervalSet: plans.EffectiveCaptureMinutes(int(r.CaptureIntervalMinutes), plans.Spec{}),
 	}
 	if r.StreamID.Valid {
 		c.StreamID = r.StreamID.String

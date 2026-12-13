@@ -154,8 +154,13 @@ func ThumbPath(framePath string, w int) string {
 
 // Days lists the days that hold at least one frame for videoID, newest first.
 // A camera with no archive yields an empty (non-nil) slice.
+//
+// It stops at the first frame of each day rather than reading the day whole:
+// a camera at one photo a minute has 1,440 frames (and as many thumbnails) a
+// day, and years of those are over a million directory entries.
 func (s *Store) Days(videoID int32) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(s.Dir, strconv.Itoa(int(videoID))))
+	root := filepath.Join(s.Dir, strconv.Itoa(int(videoID)))
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []string{}, nil
@@ -167,14 +172,39 @@ func (s *Store) Days(videoID int32) ([]string, error) {
 		if !e.IsDir() || !dayName.MatchString(e.Name()) {
 			continue
 		}
-		names, err := s.frameNames(videoID, e.Name())
-		if err != nil || len(names) == 0 {
-			continue
+		if ok, _ := hasFrame(filepath.Join(root, e.Name())); ok {
+			days = append(days, e.Name())
 		}
-		days = append(days, e.Name())
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(days)))
 	return days, nil
+}
+
+// daysBatch is how many directory entries hasFrame reads at a time.
+const daysBatch = 16
+
+// hasFrame reports whether a day directory holds at least one frame, reading
+// it a few entries at a time and stopping at the first. read is how many
+// entries it looked at (for the test). A directory that cannot be read has
+// none.
+func hasFrame(dayDir string) (found bool, read int) {
+	d, err := os.Open(dayDir)
+	if err != nil {
+		return false, 0
+	}
+	defer d.Close()
+	for {
+		entries, err := d.ReadDir(daysBatch)
+		for _, e := range entries {
+			read++
+			if e.Type().IsRegular() && fileName.MatchString(e.Name()) {
+				return true, read
+			}
+		}
+		if err != nil || len(entries) == 0 {
+			return false, read
+		}
+	}
 }
 
 // Frames lists the frames for videoID on day, sorted by time. A day with no
