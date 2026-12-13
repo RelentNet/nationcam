@@ -86,8 +86,8 @@ const TABS: Array<{ id: Tab; label: string; icon: typeof Film }> = [
   { id: 'accounts', label: 'Accounts', icon: Building2 },
 ]
 
-// Behind Logto sign-in, so no crawler ever sees it and there is nothing to
-// server-render — @logto/react is browser-only anyway.
+// Behind sign-in, so no crawler ever sees it and there is nothing to
+// server-render — the sign-in client is browser-only anyway.
 export const Route = createFileRoute('/admin')({
   ssr: false,
   component: AdminPage,
@@ -107,7 +107,7 @@ function AdminPage() {
     useAuth()
   const navigate = useNavigate()
 
-  // Track whether the initial auth check has completed. The Logto SDK's
+  // Track whether the initial auth check has completed. The sign-in client's
   // proxy wraps every method with setIsLoading(true/false), so calling
   // getAccessToken or getIdTokenClaims causes isLoading to flicker. Without
   // this guard, each flicker would unmount the console (which fetches on

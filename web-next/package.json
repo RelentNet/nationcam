@@ -14,7 +14,6 @@
     "check": "prettier --write . && eslint --fix"
   },
   "dependencies": {
-    "@logto/react": "^4.0.14",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-devtools": "^0.10.9",
     "@tanstack/react-router": "^1.170.18",
@@ -23,6 +22,7 @@
     "hls.js": "^1.6.15",
     "lucide-react": "^0.545.0",
     "nitro": "3.0.260610-beta",
+    "oidc-client-ts": "^3.5.0",
     "posthog-js": "^1.407.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

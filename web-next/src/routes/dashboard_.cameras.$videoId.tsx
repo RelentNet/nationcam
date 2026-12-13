@@ -86,7 +86,7 @@ function PrivateCameraRoute() {
   const { videoId } = Route.useParams()
   const { isAuthenticated, isLoading, login } = useAuth()
 
-  // The Logto SDK flickers isLoading on every token call; once the first
+  // The auth state may report loading more than once; once the first
   // check settles, never unmount the page for it (see routes/dashboard.tsx).
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
@@ -135,7 +135,7 @@ function PrivateCameraPage({ id }: { id: number }) {
   )
   const [error, setError] = useState('')
 
-  // Fetch once per camera. Deliberately not keyed on isAdmin: the Logto
+  // Fetch once per camera. Deliberately not keyed on isAdmin: the loading
   // flicker described in routes/dashboard.tsx would refetch in a loop.
   useEffect(() => {
     const run = { cancelled: false }

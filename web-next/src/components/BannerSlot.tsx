@@ -18,7 +18,7 @@ interface BannerSlotProps {
  * we then fire the `adsbygoogle` push the tag expects.
  *
  * SECURITY: `html` is trusted, admin-only content that can ONLY originate from
- * the `/ads/banner` endpoint (rows are created behind Logto RBAC — `admin`
+ * the `/ads/banner` endpoint (rows are created behind admin RBAC — `admin`
  * scope required). It is never user input, and injection is scoped to this one
  * container, so this deliberate `innerHTML` is safe.
  */

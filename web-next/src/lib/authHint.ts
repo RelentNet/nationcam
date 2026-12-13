@@ -1,7 +1,7 @@
 // A cheap "this browser has a signed-in session" hint. Public pages do not ship
-// the Logto SDK; they only load it when this is set (or the visitor clicks Sign
+// the sign-in client; they only load it when this is set (or the visitor clicks Sign
 // In), so returning signed-in users still see their avatar. It is a UI hint
-// only, never trusted: the SDK is the source of truth and clears it when it
+// only, never trusted: the client is the source of truth and clears it when it
 // reports signed-out.
 const KEY = 'nc_signed_in'
 

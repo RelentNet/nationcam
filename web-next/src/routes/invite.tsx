@@ -14,8 +14,8 @@ import {
 
 // An invite link is /invite#t=<token>. The token is in the fragment so it
 // never reaches a server log or a Referer; this page parks it in
-// sessionStorage (to survive the Logto round trip), strips it from the
-// address bar, and POSTs it in a request body. Behind Logto sign-in and
+// sessionStorage (to survive the sign-in round trip), strips it from the
+// address bar, and POSTs it in a request body. Behind sign-in and
 // browser-only, so no server render.
 export const Route = createFileRoute('/invite')({
   ssr: false,
@@ -50,7 +50,7 @@ function InvitePage() {
     }
   }, [])
 
-  // The Logto SDK flips isLoading around every call it makes; only the first
+  // The auth state may report loading more than once; only the first
   // settle matters here (same guard as /dashboard and /admin).
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true

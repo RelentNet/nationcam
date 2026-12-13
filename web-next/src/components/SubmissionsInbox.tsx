@@ -316,7 +316,7 @@ export default function SubmissionsInbox() {
   }
 
   // Fetch once on mount. Empty deps (matching the dashboard pattern) avoids the
-  // Logto isLoading-flicker loop: getToken's identity changes when the SDK
+  // isLoading-flicker loop: getToken's identity changes when the SDK
   // toggles isLoading, so re-running on it would refetch endlessly.
   useEffect(() => {
     load()

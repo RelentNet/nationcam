@@ -9,8 +9,8 @@ import SectionHead from '@/components/ui/SectionHead'
 import { fetchMe, fetchMySublocations, fetchMyVideos } from '@/lib/api'
 import AccountSection from '@/components/owner/AccountSection'
 
-// Behind Logto sign-in, so no crawler ever sees it and there is nothing to
-// server-render — @logto/react is browser-only anyway.
+// Behind sign-in, so no crawler ever sees it and there is nothing to
+// server-render — the sign-in client is browser-only anyway.
 export const Route = createFileRoute('/dashboard')({
   ssr: false,
   component: DashboardPage,
@@ -23,7 +23,7 @@ export const Route = createFileRoute('/dashboard')({
 function DashboardPage() {
   const { isAuthenticated, isLoading, user, login } = useAuth()
 
-  // Track whether the initial auth check has completed. The Logto SDK's
+  // Track whether the initial auth check has completed. The sign-in client's
   // proxy wraps every method with setIsLoading(true/false), so calling
   // getAccessToken or getIdTokenClaims causes isLoading to flicker.
   // Without this guard, each flicker unmounts DashboardContent (which
@@ -129,7 +129,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
   }
 
   // Fetch once on mount — same empty-deps pattern the admin console and
-  // SubmissionsInbox use, to avoid the Logto isLoading-flicker refetch loop
+  // SubmissionsInbox use, to avoid an isLoading-flicker refetch loop
   // (see useAuth.ts).
   useEffect(() => {
     loadAll()

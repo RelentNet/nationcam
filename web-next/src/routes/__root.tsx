@@ -202,7 +202,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body>
         <PostHogInit />
         <AdSenseLoader />
-        {/* The Logto SDK is loaded lazily by AuthBridge, never in this bundle. */}
+        {/* The sign-in client is loaded lazily by AuthBridge, never in this bundle. */}
         <AuthBridge>
           <ThemeProvider>
             <DeferredGrain />

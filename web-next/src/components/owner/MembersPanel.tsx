@@ -35,8 +35,8 @@ import { useAuth } from '@/hooks/useAuth'
    Members Panel (DAN-382) — an account admin's view
    of who is in the account: list, change role and
    camera access, remove, and create single-use invite
-   links. Members are shown by Logto sub only (names
-   need the optional Logto management connection).
+   links. Members are shown by user id only (names
+   need the optional management connection).
    Leaving the account lives on the account header.
    ════════════════════════════════════════════════ */
 

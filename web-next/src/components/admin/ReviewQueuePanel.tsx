@@ -65,7 +65,7 @@ export default function ReviewQueuePanel() {
   }
 
   // Fetch once on mount — same empty-deps pattern as SubmissionsInbox, to
-  // avoid the Logto isLoading-flicker refetch loop (see useAuth.ts).
+  // avoid an isLoading-flicker refetch loop (see useAuth.ts).
   useEffect(() => {
     load()
   }, [])

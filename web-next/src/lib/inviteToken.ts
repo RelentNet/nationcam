@@ -1,6 +1,6 @@
 // An invite link is /invite#t=<token>. The token lives in the URL fragment
 // (never sent to a server, never in the query string) and is parked in
-// sessionStorage while the visitor signs in, so the round trip through Logto
+// sessionStorage while the visitor signs in, so the round trip through sign-in
 // can bring them back to /invite. It is removed the moment the invite is
 // accepted or found dead.
 const KEY = 'nc_invite_token'

@@ -9,12 +9,11 @@ import {
   Shield,
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { resolveAuthConfig } from '@/lib/authConfig'
 
-const LOGTO_ENDPOINT =
-  import.meta.env['VITE_LOGTO_ENDPOINT'] ?? 'https://auth.nationcam.com'
-
-/** Profile management lives on the Logto instance. */
-const ACCOUNT_URL = `${LOGTO_ENDPOINT}/account`
+/** Profile management lives with the sign-in provider; no link when the
+ *  build names no page for it. */
+const ACCOUNT_URL = resolveAuthConfig(import.meta.env).accountUrl
 
 export default function UserMenu() {
   const { isAuthenticated, isLoading, isAdmin, user, login, logout } = useAuth()
@@ -105,11 +104,13 @@ export default function UserMenu() {
             label="Overwatch"
             onClick={() => setOpen(false)}
           />
-          <MenuExternalLink
-            href={ACCOUNT_URL}
-            icon={ExternalLink}
-            label="Account Settings"
-          />
+          {ACCOUNT_URL && (
+            <MenuExternalLink
+              href={ACCOUNT_URL}
+              icon={ExternalLink}
+              label="Account Settings"
+            />
+          )}
           {isAdmin && (
             <MenuLink
               to="/admin"

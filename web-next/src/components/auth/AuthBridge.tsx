@@ -15,8 +15,8 @@ import {
   setSignedInHint,
 } from '@/lib/authHint'
 
-// The only reference to the Logto SDK on public pages, and it is dynamic.
-const LogtoAuthSync = lazy(() => import('@/components/auth/LogtoAuthSync'))
+// The only reference to the sign-in client on public pages, and it is dynamic.
+const AuthSync = lazy(() => import('@/components/auth/AuthSync'))
 
 function isAuthPath(pathname: string): boolean {
   return (
@@ -31,12 +31,13 @@ function isAuthPath(pathname: string): boolean {
 
 /**
  * Lightweight auth context for every page. It reports signed-out until the
- * Logto SDK is needed, and loads the SDK (lazily, once, sticky) when:
- *  - the route is /dashboard, /admin or /callback,
+ * sign-in client (oidc-client-ts) is needed, and loads it (lazily, once,
+ * sticky) when:
+ *  - the route is /dashboard, /admin, /callback or /invite,
  *  - this browser carries the signed-in hint (lib/authHint.ts), or
  *  - the visitor clicks Sign In (the click queues a login that runs as soon
- *    as the SDK is ready).
- * Children are never remounted when the SDK arrives; the real state is
+ *    as the client is ready).
+ * Children are never remounted when the client arrives; the real state is
  * mirrored in through context.
  */
 export default function AuthBridge({
@@ -82,7 +83,7 @@ export default function AuthBridge({
     <AuthContext.Provider value={value}>
       {enabled ? (
         <Suspense fallback={null}>
-          <LogtoAuthSync
+          <AuthSync
             onValue={onValue}
             isCallback={pathname === '/callback'}
             pendingLogin={pendingLogin}

@@ -117,6 +117,17 @@ services:
     build:
       context: ./web-next
       args:
+        # Sign-in provider, baked into the client bundle (see AGENTS.md
+        # "Sign-in provider settings"). Leave AUTH_AUTHORITY empty to sign in
+        # through Logto from the three LOGTO_* values below. The admin claim
+        # and value are the api service's own, so the two always agree.
+        VITE_AUTH_AUTHORITY: ${AUTH_AUTHORITY:-}
+        VITE_AUTH_CLIENT_ID: ${AUTH_CLIENT_ID:-}
+        VITE_AUTH_SCOPES: ${AUTH_SCOPES:-}
+        VITE_AUTH_RESOURCE: ${AUTH_RESOURCE:-}
+        VITE_AUTH_ADMIN_CLAIM: ${AUTH_ADMIN_CLAIM:-}
+        VITE_AUTH_ADMIN_VALUE: ${AUTH_ADMIN_VALUE:-}
+        VITE_AUTH_ACCOUNT_URL: ${AUTH_ACCOUNT_URL:-}
         VITE_LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-https://auth.nationcam.com}
         VITE_LOGTO_APP_ID: ${LOGTO_APP_ID:-}
         VITE_LOGTO_API_RESOURCE: ${LOGTO_API_RESOURCE:-https://api.nationcam.com}
