@@ -8,7 +8,13 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react'
-import type { AdminAccount, Plan, Sublocation, Video } from '@/lib/types'
+import type {
+  AccountStorage,
+  AdminAccount,
+  Plan,
+  Sublocation,
+  Video,
+} from '@/lib/types'
 import type { PlanDraft } from '@/lib/plans'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
@@ -33,6 +39,7 @@ import Panel from '@/components/ui/Panel'
 import {
   createAccount,
   deleteAccount,
+  fetchAccountStorage,
   fetchAllAccounts,
   fetchPlans,
   moveSublocationToAccount,
@@ -49,6 +56,7 @@ import {
   retentionLabel,
   retentionSentence,
 } from '@/lib/plans'
+import { formatBytes, photoCount, storageSummary } from '@/lib/capture'
 import { errorText } from '@/lib/v1/http'
 import { fetchApiAccess, setApiAccess as putApiAccess } from '@/lib/apiV1'
 import { useAuth } from '@/hooks/useAuth'
@@ -69,6 +77,10 @@ import { useAuth } from '@/hooks/useAuth'
    the photo retention override and the project end date
    (DAN-586): each row shows the plan, and "Plan and
    photos" edits the three through the same PATCH.
+   Each row also has a Storage line (DAN-585): the size
+   of the account's archived photos from
+   GET /staff/accounts/{id}/storage, with the per-camera
+   breakdown in "Plan and photos".
    ════════════════════════════════════════════════ */
 
 export default function AccountsPanel({
@@ -84,11 +96,42 @@ export default function AccountsPanel({
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
+  // Each account's photo storage, by account id: absent while loading, null
+  // when the archive has not been measured yet, 'failed' when it could not
+  // be read. It is measured once a day, so one read per account is enough.
+  const [storage, setStorage] = useState<StorageById>({})
+
+  const loadStorage = async (list: Array<AdminAccount>) => {
+    const queue = list.map((a) => a.account_id)
+    let unmeasured = false
+    const worker = async () => {
+      for (;;) {
+        const id = queue.shift()
+        if (id === undefined) return
+        let result: StorageState = null
+        // The measurement covers the whole archive: once one account says
+        // it has not been taken, the rest are not asked.
+        if (!unmeasured) {
+          try {
+            result = await fetchAccountStorage(id, await getToken())
+            if (result === null) unmeasured = true
+          } catch {
+            result = 'failed'
+          }
+        }
+        setStorage((prev) => ({ ...prev, [id]: result }))
+      }
+    }
+    await Promise.all(Array.from({ length: STORAGE_READS }, worker))
+  }
+
   const load = async () => {
     try {
       const token = await getToken()
-      setAccounts(await fetchAllAccounts(token))
+      const list = await fetchAllAccounts(token)
+      setAccounts(list)
       setLoadError(null)
+      void loadStorage(list)
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Failed to load accounts.',
@@ -243,6 +286,13 @@ export default function AccountsPanel({
                   {a.sublocation_count === 1 ? '' : 's'} &middot;{' '}
                   {a.video_count} camera{a.video_count === 1 ? '' : 's'}
                 </p>
+                <p
+                  className="mb-0 mt-0.5 truncate text-xs text-subtext0"
+                  data-testid="account-storage"
+                  title={storageTitle(storage[a.account_id])}
+                >
+                  Storage: {storageWords(storage[a.account_id])}
+                </p>
               </div>
               <div
                 className="w-28 shrink-0 sm:w-40"
@@ -312,6 +362,8 @@ export default function AccountsPanel({
           account={planning}
           plans={plans}
           plansError={plansError}
+          storage={storage[planning.account_id]}
+          videos={videos}
           onClose={() => setPlanning(null)}
           onDone={async () => {
             setPlanning(null)
@@ -338,6 +390,84 @@ export default function AccountsPanel({
         sublocations={sublocations}
         onMoved={load}
       />
+    </div>
+  )
+}
+
+/* ──── Storage ──── */
+
+/** How many accounts' storage is read at once. */
+const STORAGE_READS = 4
+
+type StorageState = AccountStorage | null | 'failed'
+type StorageById = Partial<Record<number, StorageState>>
+
+/** When the archive was measured, in the viewer's own time. */
+function measuredAt(iso: string): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return ''
+  return at.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+/** The row's line: "3.2 GB · 12,400 photos · measured Dec 13, 3:00 AM". */
+function storageWords(state: StorageState | undefined): string {
+  if (state === 'failed') return 'could not be read'
+  const words = storageSummary(state)
+  if (!state) return words
+  const at = measuredAt(state.measured_at)
+  return at ? `${words} · measured ${at}` : words
+}
+
+function storageTitle(state: StorageState | undefined): string | undefined {
+  if (!state || state === 'failed') return undefined
+  return `Photos ${formatBytes(state.bytes)}, smaller copies ${formatBytes(state.thumb_bytes)}. The archive is measured once a day.`
+}
+
+/** The per-camera breakdown, in the "Plan and photos" dialog. */
+function StorageBreakdown({
+  state,
+  videos,
+}: {
+  state: StorageState | undefined
+  videos: Array<Video>
+}) {
+  const titles = useMemo(
+    () => new Map(videos.map((v) => [v.video_id, v.title])),
+    [videos],
+  )
+  return (
+    <div
+      className="rounded-lg border border-overlay0/60 px-3.5 py-3"
+      data-testid="storage-breakdown"
+    >
+      <p className="mono-label mb-1">Storage</p>
+      <p className="mb-0 text-sm text-text">{storageWords(state)}</p>
+      {state && state !== 'failed' && state.cameras.length > 0 && (
+        <ul className="mb-0 mt-2 max-h-48 list-none space-y-1 overflow-y-auto p-0">
+          {state.cameras.map((c) => (
+            <li
+              key={c.video_id}
+              className="flex items-baseline justify-between gap-3 text-xs text-subtext0"
+            >
+              <span className="min-w-0 truncate">
+                {titles.get(c.video_id) ?? 'Deleted camera'}{' '}
+                <span className="mono-label">#{c.video_id}</span>
+              </span>
+              <span className="shrink-0 text-right">
+                {formatBytes(c.bytes)} &middot; {photoCount(c.frames)}
+                {c.oldest_day && c.newest_day
+                  ? ` · ${c.oldest_day} to ${c.newest_day}`
+                  : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -441,12 +571,16 @@ function PlanModal({
   account,
   plans,
   plansError,
+  storage,
+  videos,
   onClose,
   onDone,
 }: {
   account: AdminAccount
   plans: Array<Plan>
   plansError: string | null
+  storage: StorageState | undefined
+  videos: Array<Video>
   onClose: () => void
   onDone: () => Promise<void>
 }) {
@@ -588,6 +722,7 @@ function PlanModal({
         >
           {retentionSentence(rule, draft.project_end_date)}
         </p>
+        <StorageBreakdown state={storage} videos={videos} />
         <FormFooter msg={msg} submitting={busy} label="Save" />
       </form>
     </ModalShell>

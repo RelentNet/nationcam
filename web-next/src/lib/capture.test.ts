@@ -5,7 +5,9 @@ import {
   captureOptions,
   formatBytes,
   formatMs,
+  photoCount,
   photoEvery,
+  storageSummary,
 } from '@/lib/capture'
 
 const PLANS: Array<Plan> = [
@@ -113,6 +115,28 @@ describe('words', () => {
     expect(formatBytes(1.44 * 1024 * 1024)).toBe('1.4 MB')
     expect(formatBytes(25 * 1024 * 1024)).toBe('25 MB')
     expect(formatBytes(3.2 * 1024 * 1024 * 1024)).toBe('3.2 GB')
+  })
+
+  it("counts photos and sums up an account's storage", () => {
+    expect(photoCount(0)).toBe('0 photos')
+    expect(photoCount(1)).toBe('1 photo')
+    expect(photoCount(12400)).toBe('12,400 photos')
+    expect(photoCount(Number.NaN)).toBe('0 photos')
+
+    const measured = {
+      measured_at: '2026-12-13T09:00:00Z',
+      total_bytes: 3.2 * 1024 * 1024 * 1024,
+      bytes: 3 * 1024 * 1024 * 1024,
+      thumb_bytes: 0.2 * 1024 * 1024 * 1024,
+      frames: 12400,
+      cameras: [],
+    }
+    expect(storageSummary(measured)).toBe('3.2 GB · 12,400 photos')
+    expect(
+      storageSummary({ ...measured, total_bytes: 0, bytes: 0, frames: 0 }),
+    ).toBe('No photos')
+    expect(storageSummary(null)).toBe('Not measured yet')
+    expect(storageSummary(undefined)).toBe('Loading...')
   })
 
   it('formats capture times', () => {

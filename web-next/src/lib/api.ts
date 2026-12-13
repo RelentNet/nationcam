@@ -2,6 +2,7 @@ import type { Projection } from '@/lib/dewarp/projection'
 import type { AccountPlanChange } from '@/lib/plans'
 import type {
   AccountMember,
+  AccountStorage,
   Ad,
   AdInput,
   AdminAccount,
@@ -56,6 +57,7 @@ import type {
 } from '@/lib/types'
 import type {
   V1Account,
+  V1AccountStorage,
   V1ArchiveStats,
   V1Camera,
   V1CameraStatus,
@@ -113,6 +115,7 @@ import {
   staffToSublocation,
   staffToVideo,
   toAccountMember,
+  toAccountStorage,
   toAd,
   toAdminAccount,
   toAdminPost,
@@ -615,6 +618,22 @@ export async function fetchCaptureHealth(
     token,
   )
   return res ? toCaptureHealth(res) : null
+}
+
+/**
+ * `GET /staff/accounts/{account_id}/storage` — how much disk an account's
+ * archived photos take, in total and per camera (DAN-585). `null` until the
+ * archive has been measured (503 `unavailable`); any other failure throws.
+ */
+export async function fetchAccountStorage(
+  accountId: number,
+  token?: string | null,
+): Promise<AccountStorage | null> {
+  const res = await staffGetOrNotConfigured<V1AccountStorage>(
+    `/staff/accounts/${accountId}/storage`,
+    token,
+  )
+  return res ? toAccountStorage(res) : null
 }
 
 /* ──── Streams (Restreamer) ──── */

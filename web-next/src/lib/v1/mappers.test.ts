@@ -19,6 +19,7 @@ import {
   staffToVideo,
   toAccountMember,
   toAccountPlan,
+  toAccountStorage,
   toAd,
   toAdminAccount,
   toAdminUser,
@@ -217,6 +218,52 @@ describe('cameras', () => {
     expect(
       toCaptureHealth({ since: '2026-12-13T08:00:00Z', data: null }).cameras,
     ).toEqual([])
+  })
+
+  it("reads an account's storage, largest camera first", () => {
+    const storage = toAccountStorage({
+      measured_at: '2026-12-13T09:00:00Z',
+      bytes: 5000,
+      frames: 30,
+      thumb_bytes: 700,
+      cameras: [
+        { camera_id: 42, bytes: 1000, frames: 10, oldest_day: '2026-11-01' },
+        {
+          camera_id: 43,
+          bytes: 4000,
+          frames: 20,
+          oldest_day: '2026-10-01',
+          newest_day: '2026-12-13',
+        },
+        { camera_id: 41, bytes: 1000, frames: 0 },
+      ],
+    })
+    expect(storage).toMatchObject({
+      measured_at: '2026-12-13T09:00:00Z',
+      total_bytes: 5700,
+      bytes: 5000,
+      thumb_bytes: 700,
+      frames: 30,
+    })
+    expect(storage.cameras.map((c) => c.video_id)).toEqual([43, 41, 42])
+    expect(storage.cameras[0]).toEqual({
+      video_id: 43,
+      bytes: 4000,
+      frames: 20,
+      oldest_day: '2026-10-01',
+      newest_day: '2026-12-13',
+    })
+    expect(storage.cameras[2].newest_day).toBeNull()
+    // An account with no photos: zeros, and a null list from the API.
+    expect(
+      toAccountStorage({
+        measured_at: '2026-12-13T09:00:00Z',
+        bytes: 0,
+        frames: 0,
+        thumb_bytes: 0,
+        cameras: null,
+      }),
+    ).toMatchObject({ total_bytes: 0, frames: 0, cameras: [] })
   })
 
   it('writes a staff camera with v1 names, null clearing the location', () => {
