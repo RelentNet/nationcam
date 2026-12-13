@@ -375,6 +375,18 @@ func (f *fakeStore) AssignSublocationAccount(_ context.Context, arg db.AssignSub
 	return nil
 }
 
+func (f *fakeStore) ListSublocationVideoOwners(_ context.Context, sublocationID *int32) ([]db.ListSublocationVideoOwnersRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []db.ListSublocationVideoOwnersRow{}
+	for _, v := range f.vids {
+		if v.SublocationID != nil && sublocationID != nil && *v.SublocationID == *sublocationID {
+			out = append(out, db.ListSublocationVideoOwnersRow{VideoID: v.VideoID, AccountID: v.AccountID})
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) AssignSublocationVideosAccount(_ context.Context, arg db.AssignSublocationVideosAccountParams) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

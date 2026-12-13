@@ -1513,8 +1513,125 @@ from `main.go` runs on the server's root context and stops with it:
   video via the same `SnapshotForSource` pipeline as `snapshot.jpg` (Restreamer
   `memfs/{id}.jpg` + watermark; non-Restreamer sources are skipped). Written to
   `{video_id}/{YYYY-MM-DD}/{HHMM}.jpg` with day and time in **America/Chicago**,
-  atomically (temp file + rename). Four captures run at once, each with a 20s
-  timeout; one camera failing is logged and never stops the rest.
+  atomically (temp file in `{SNAPSHOTS_DIR}/.tmp`, then a rename into the
+  day; thumbnails the same way through `Store.WriteThumb`, so no temp file is
+  ever made beside the frames). Four captures run at once, each with a 20s
+  timeout; one camera failing is logged and never stops the rest. A camera
+  that belongs to an account is written to its account's area instead (see
+  "Two areas" below).
+- **Two areas** (DAN-585), on the one volume:
+
+  ```
+  {SNAPSHOTS_DIR}/{video_id}/{day}/{HHMM}.jpg                        public area: cameras with no account
+  {SNAPSHOTS_DIR}/accounts/{account_id}/{video_id}/{day}/{HHMM}.jpg  an account's area: every camera it owns
+  ```
+
+  Keyed by **account, not plan**: every account-owned camera, personal
+  accounts included, is in its account's area, and the plan only picks the
+  retention rule, so setting or clearing a plan moves no file. A camera with
+  no account is where it always was and behaves exactly as before.
+  `archive.Key{VideoID, AccountID}` (`AccountID` 0 = public area) names one
+  camera's frames; `Store.Write`, `Days`, `Frames` and `Resolve` take it, and
+  `archive.KeyOf(videoID, row.AccountID)` builds it from a row. Thumbnails
+  stay beside their frames in either area.
+- **URLs do not change.** `/api/snapshots/{video_id}/…`,
+  `/api/v1/cameras/{id}/frames/…`, `/api/private/videos/{id}/…` and the frame
+  lists name the camera only and answer the same bodies whichever area holds
+  the frames. Each read gets the camera's `account_id` first: the v1 archive
+  operations from the camera row, everything that starts from a camera id
+  (`/snapshots/*`, the public and catalogue frame lists, the private routes)
+  from `GetVideoArchiveOwner` (private flag + `account_id`, the one query
+  `/snapshots/*` already made as `IsVideoPrivate`). Only the owner's area is
+  read: there is no fallback to the other one.
+- **Path safety.** The camera and account parts of a path are printed from
+  integers (`Key`), never taken from a request string. `archive.ParseRel`
+  checks a `/snapshots/*` path and returns the id as a number;
+  `Store.Resolve(key, day, file)` checks the day and the file against the
+  exact shape the archive writes. No request can name `accounts/`.
+- **Capture** reads each camera's `account_id` with the source list on every
+  tick (`archive.Source.AccountID`, both lanes), so an account camera is
+  filed in its account's area from the first capture after deploy and a moved
+  camera from the next tick.
+- **Moving frames never deletes or overwrites** (`archive/move.go`). A move
+  is a rename on the one volume: a day the destination does not have is
+  renamed whole, a day both sides have is merged frame by frame (a hard link
+  under the new name, then the old name removed, so an existing file cannot
+  be replaced), thumbnails follow their frame. Where both sides hold the
+  **same frame**, the destination's is kept, the source's is left where it
+  is, and it is counted as a collision and logged (WARN). The only things
+  removed are directories the move emptied. A move cut short is safe to run
+  again.
+  - `Store.Relocate(videoID, from, to)`: every route that moves a camera
+    calls it right after the database change, through the one helper
+    `Store.MoveCamera(videoID, row.AccountID before, to)`: the two v1 staff
+    operations (`move-camera`, `move-location`) and the unversioned
+    `PUT /videos/{id}/account` and `/sublocations/{id}/account`. It moves from
+    the old account's area, or from the public area when the camera had no
+    account. If it fails the move still stands, one WARN is logged, and the
+    next reconcile finishes it. The frames then follow the **new** account's
+    retention rule.
+  - `Store.Reconcile(owners)`: runs when the job starts, before anything is
+    captured or pruned, and before every retention pass (hourly). It moves a
+    camera in the public area that has an account to its account's area (the
+    frames from before the areas existed, anything a rolled-back build wrote,
+    a move cut short), and a camera in one account's area that now belongs to
+    another. One `snapshot archive reconciled` info line per pass:
+    `cameras_moved`, `days_moved`, `days_merged`, `frames_moved`,
+    `collisions`, `failed`. If the owners cannot be read it does nothing.
+  - **Locks** (`Store`, comment at the top of `archive/store.go`). The
+    **area lock** is held by `Relocate`, `Reconcile` and `Prune`, and the job
+    takes it once (`Store.Exclusive`) around "read the policies, reconcile,
+    prune" and around the boot "read, reconcile". A `Relocate` follows the
+    commit of its database change, so it runs either wholly before that read
+    (which then sees the new account) or wholly after the pass: a reconcile
+    can never move frames back to where an older read says they belong,
+    retention never judges frames by a policy read before they moved, and
+    retention's tidying of empty directories never removes one a move has
+    just made. The policy read made under the lock is limited to 30 s. A
+    staff move therefore waits for a running retention pass. A **per-camera
+    lock** is held while that camera's directory is moved and while a capture
+    renames its finished frame into place. Capture never takes the area lock,
+    so a long reconcile or retention pass does not delay it; it waits only
+    for a move of its own camera.
+  - **A capture in flight during a move** loses nothing. Each move records
+    the camera's new area for an hour (`Store.current`), so a capture that
+    was started with the old account files its frame in the new area. If its
+    day directory is removed under it anyway (retention tidying, another
+    process), `Store.Write` makes it again and places the frame once more:
+    one retry, then the error, and the staged temp file is removed either
+    way. `moveDay` treats a "not found" from the rename as "already moved"
+    only when the source day itself is gone; otherwise it makes the
+    destination's camera directory again, retries once, and counts a failure
+    if that fails too.
+  - **Temp files** (`.tmp-*`) are never frames: every listing, move and
+    retention rule ignores them. Ones older than 10 minutes (left by a
+    process that died, or by a build that wrote them beside the frames) are
+    removed by retention from the staging directory, from thinned days and
+    from the last two days of every camera, and by a move from a day it
+    merges.
+  - **Known, not fixable in code: a deploy overlap.** While an old and a new
+    container both run, both capture. If the old one is a build from before
+    the areas (or has not seen a move yet), it writes an account camera's
+    frame to the public area while the new one writes the same minute to the
+    account's area. The account-area copy is the one served. The next
+    reconcile finds the public-area copy, leaves it where it is, and reports
+    it as a collision on every hourly pass (`collisions` on the info line and
+    one WARN) until someone removes it by hand; retention never thins it
+    there. Nothing is lost.
+  - **A camera that loses its account** (only through `ON DELETE SET NULL`)
+    and **a deleted camera or account**: the directory stays in the old
+    account's area and is not served; new captures of a camera with no
+    account go to the public area. Moving the old frames to the public area
+    would hand paid-for photos to the 14-day rule. Nothing removes such a
+    directory automatically; it shows up as an orphan (below).
+- **Rollback.** The build before the areas walks only all-digit top-level
+  directories, so its retention pass cannot touch `accounts/`
+  (`TestLegacyPruneLeavesAccountAreasAlone` runs that build's pass, kept in
+  the tests as `legacyPrune`, over a tree with `accounts/`). While rolled
+  back, account cameras' frames are safe but not shown, and new captures land
+  in the public area under the 14-day rule; the next roll-forward's reconcile
+  moves them. A rollback of more than 14 days loses the thinned frames of
+  that window.
 - **Two lanes** (DAN-208). The loop above is the **standard lane**
   (`Job.CaptureAll`) and is what every camera at 15 minutes gets, unchanged:
   same ticks, same file names, same pipeline
@@ -1545,16 +1662,36 @@ from `main.go` runs on the server's root context and stops with it:
   `ms_avg`, `ms_max`. Streaming-server CPU is not visible from this process:
   capture time and failures are the proxy, the host graph is the real number.
   Read these before selling one photo a minute.
-- **Retention** runs hourly (and one minute after boot), camera by camera,
-  under the rule of the camera's plan (see "Plans and retention" below). A
-  camera with no account, and an account with no plan, get the `standard`
-  rule, which is what every camera had before plans: frames older than 14
-  days are deleted except the frame closest to 12:00 local per day, which is
-  kept for 365 days. Empty day and camera directories are removed. The rule
-  per day is the pure `archive.Decide(rule, day, today, projectEnd)`;
-  `Store.Prune(now, policies)` walks the tree with it. Each pass logs one
-  `snapshot archive pruned` line: `days_kept`, `days_thinned`, `days_deleted`,
-  `frames_deleted`, `cameras_skipped`.
+- **Retention** runs hourly (and one minute after boot), after a reconcile,
+  area by area (see "Plans and retention" below). The public area always
+  gets the `standard` rule, which is what every camera had before plans:
+  frames older than 14 days are deleted except the frame closest to 12:00
+  local per day, which is kept for 365 days. Each `accounts/{account_id}`
+  gets that account's rule (an account with no plan: `standard`), for every
+  camera directory in it: retention goes **by the account in the path**, so
+  a deleted camera's directory is still pruned by its account's rule and the
+  account's own end date. A directory whose account does not exist is kept
+  whole and reported (`orphan_accounts`, one WARN). An account camera's
+  frames still in the public area (not yet reconciled, or left by a
+  collision) are never thinned there. Empty day and camera directories are
+  removed. The rule per day is the pure `archive.Decide(rule, day, today,
+  projectEnd)`; `Store.Prune(now, policies)` walks the tree with it. Each
+  pass logs one `snapshot archive pruned` line: `days_kept`, `days_thinned`,
+  `days_deleted`, `frames_deleted`, `cameras_skipped`, `orphan_accounts`.
+- **Disk use** (`archive/usage.go`): `Store.Measure` walks the archive and
+  adds up, per account and per camera directory, `bytes`, `frames`,
+  `thumb_bytes`, `oldest_day`, `newest_day`, plus one figure for the public
+  area and the list of **orphans** (a directory under `accounts/` whose
+  account is gone, or whose camera is no longer that account's). The job runs
+  it on a goroutine of its own, 5 minutes after it starts and daily at 03:00
+  archive time, so it never holds up capture or retention; the result sits in
+  `archive.UsageTracker` (a mutex around a value) and is mirrored to Redis
+  (`archive:usage`, one JSON value, 50 h TTL, loaded at boot like
+  `lightning:store`). No table. One `snapshot archive measured` info line
+  with the totals. Staff read it at `GET
+  /api/v1/staff/accounts/{account_id}/storage` (404 unknown account, 503
+  `unavailable` before the first measurement) and, for the public area and
+  the orphans, in `GET /api/v1/staff/archive/stats`.
 - **Reads**: the directory tree is the only index — no table backs it. The two
   `/frames` listings are cached under `videos:*` (today's frame list for 60s,
   everything else the usual 5 min); frame URLs in the JSON are `/api/snapshots/...`,
@@ -1571,9 +1708,9 @@ from `main.go` runs on the server's root context and stops with it:
 
 DAN-586: how long a camera's archived photos are kept follows its account's
 plan. DAN-208: so does how often it can be photographed. DAN-585: one gate
-refuses a paid setting a camera is not entitled to. The storage layout is
-unchanged (flat, by camera id); the policy is looked up by camera id before
-each pass.
+refuses a paid setting a camera is not entitled to, and each account's photos
+are in its own area of the archive (see "Snapshot archive"), which retention
+prunes by that account's rule.
 
 - **The one rule**: `api/internal/plans` (pure, no database). `plans.For(
   hasAccount, plan, retentionOverride)` returns `{Plan, Retention,
@@ -1596,14 +1733,19 @@ each pass.
   accounts.project_end_date)`. A photo taken after the end date is kept one
   year from its own day.
 - **The job** (`archive.Job.Policies`, wired in `cmd/server/main.go` from
-  `ListCameraRetention` through `retentionPolicies`): one query before each
-  pass lists every camera that has an account with its plan, override and
-  end date. A camera not in the list is pruned under `standard`.
-- **Never delete on missing data.** If that query fails, the cameras that
-  belonged to an account at the last read that worked are not touched in that
-  pass and the rest are pruned under `standard` as always; if no read has
-  worked since the process started, the whole pass is skipped. One WARN
-  either way. A plan or rule this build does not know (one a newer image
+  `ListAccountRetention` and `ListCameraRetention` through
+  `retentionPolicies`): two queries before each pass list every account with
+  its plan, override and end date (`Policies.Accounts`: the rule of each
+  account's area) and every camera that has an account with that account and
+  its own end date (`Policies.Cameras`: who owns what, for the reconcile, and
+  the location's end date where it has one). The accounts are read first, so
+  an account created in between is at worst treated as unknown and kept.
+- **Never delete on missing data.** If either query fails, nothing is moved
+  between areas, nothing under `accounts/` is touched in that pass, nor the
+  public-area frames of cameras that belonged to an account at the last read
+  that worked; the rest of the public area is pruned under `standard` as
+  always. If no read has worked since the process started, the whole pass is
+  skipped. One WARN either way. A plan or rule this build does not know (one a newer image
   stored, after a rollback) keeps everything, with one WARN per pass.
 - **Staff set it** with `PATCH /api/v1/staff/accounts/{account_id}` (`plan`,
   `photo_retention`, `project_end_date`, beside `name`; operation id still

@@ -136,7 +136,7 @@ func TestImageOperationsAreNotCountedForSessions(t *testing.T) {
 	seedCameras(store)
 	snaps := &archive.Store{Dir: t.TempDir()}
 	day, _ := time.ParseInLocation("2006-01-02", "2026-07-01", archive.Location)
-	if _, err := snaps.Write(10, day.Add(14*time.Hour+30*time.Minute), []byte("jpeg")); err != nil {
+	if _, err := snaps.Write(archive.KeyOf(10, store.camera(10).AccountID), day.Add(14*time.Hour+30*time.Minute), []byte("jpeg")); err != nil {
 		t.Fatal(err)
 	}
 	counter := &memCounter{n: map[string]int64{}}

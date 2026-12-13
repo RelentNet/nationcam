@@ -158,9 +158,9 @@ func TestPrivateVisibility(t *testing.T) {
 		if err != nil || src.Private != tc.private {
 			t.Errorf("GetPlayableVideoSource(%d) = %+v, %v; want private %v", tc.id, src, err, tc.private)
 		}
-		p, err := q.IsVideoPrivate(ctx, tc.id)
-		if err != nil || p != tc.private {
-			t.Errorf("IsVideoPrivate(%d) = %v, %v; want %v", tc.id, p, err, tc.private)
+		p, err := q.GetVideoArchiveOwner(ctx, tc.id)
+		if err != nil || p.Private != tc.private {
+			t.Errorf("GetVideoArchiveOwner(%d) = %+v, %v; want private %v", tc.id, p, err, tc.private)
 		}
 	}
 

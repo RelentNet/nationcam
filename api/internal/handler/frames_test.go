@@ -63,7 +63,7 @@ func TestArchiveCapturePipeline(t *testing.T) {
 	job.CaptureAll(context.Background(), t1)
 	job.CaptureAll(context.Background(), t1.Add(15*time.Minute))
 
-	frames, err := store.Frames(1, "2026-09-25")
+	frames, err := store.Frames(archive.Key{VideoID: 1}, "2026-09-25")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +71,11 @@ func TestArchiveCapturePipeline(t *testing.T) {
 		frames[1].URL != "/api/snapshots/1/2026-09-25/1215.jpg" {
 		t.Fatalf("frames = %+v", frames)
 	}
-	if days, _ := store.Days(1); len(days) != 1 || days[0] != "2026-09-25" {
+	if days, _ := store.Days(archive.Key{VideoID: 1}); len(days) != 1 || days[0] != "2026-09-25" {
 		t.Errorf("days = %v", days)
 	}
 	for _, id := range []int32{2, 3} {
-		if f, _ := store.Frames(id, "2026-09-25"); len(f) != 0 {
+		if f, _ := store.Frames(archive.Key{VideoID: id}, "2026-09-25"); len(f) != 0 {
 			t.Errorf("camera %d should have no frames, got %v", id, f)
 		}
 	}

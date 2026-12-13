@@ -1,30 +1,46 @@
 package main
 
 import (
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
-// retentionPolicies turns the database's view of every account-owned camera
-// into what the archive's retention pass takes. The rule itself comes from
-// plans.For, the one place that says what a plan gives.
-func retentionPolicies(rows []db.ListCameraRetentionRow) map[int32]archive.Policy {
-	out := make(map[int32]archive.Policy, len(rows))
-	for _, r := range rows {
-		var plan, override *string
-		if r.Plan.Valid {
-			plan = &r.Plan.String
+// retentionPolicies turns the database's view of every account and every
+// account-owned camera into what the archive's reconcile and retention
+// passes take. The rule itself comes from plans.For, the one place that says
+// what a plan gives.
+func retentionPolicies(accounts []db.ListAccountRetentionRow, cameras []db.ListCameraRetentionRow) archive.Policies {
+	rule := func(plan, override pgtype.Text) archive.Rule {
+		var p, o *string
+		if plan.Valid {
+			p = &plan.String
 		}
-		if r.PhotoRetention.Valid {
-			override = &r.PhotoRetention.String
+		if override.Valid {
+			o = &override.String
 		}
-		p := archive.Policy{Rule: archive.Rule(plans.For(true, plan, override).Retention)}
-		if r.ProjectEndDate.Valid {
-			end := r.ProjectEndDate.Time
-			p.ProjectEnd = &end
+		return archive.Rule(plans.For(true, p, o).Retention)
+	}
+	end := func(d pgtype.Date) *time.Time {
+		if !d.Valid {
+			return nil
 		}
-		out[r.VideoID] = p
+		t := d.Time
+		return &t
+	}
+	out := archive.Policies{
+		Accounts: make(map[int32]archive.AccountPolicy, len(accounts)),
+		Cameras:  make(map[int32]archive.Policy, len(cameras)),
+	}
+	for _, a := range accounts {
+		out.Accounts[a.AccountID] = archive.AccountPolicy{Rule: rule(a.Plan, a.PhotoRetention), ProjectEnd: end(a.ProjectEndDate)}
+	}
+	for _, r := range cameras {
+		out.Cameras[r.VideoID] = archive.Policy{AccountID: r.AccountID, Rule: rule(r.Plan, r.PhotoRetention), ProjectEnd: end(r.ProjectEndDate)}
 	}
 	return out
 }
@@ -43,7 +59,8 @@ func archiveSources(rows []db.ListArchiveSourcesRow) []archive.Source {
 		}
 		spec := plans.For(v.AccountID != nil, plan, nil)
 		sources = append(sources, archive.Source{
-			VideoID: v.VideoID, Src: v.Src, Projection: v.Projection,
+			VideoID: v.VideoID, AccountID: archive.KeyOf(v.VideoID, v.AccountID).AccountID,
+			Src: v.Src, Projection: v.Projection,
 			IntervalMinutes: plans.EffectiveCaptureMinutes(int(v.CaptureIntervalMinutes), spec),
 		})
 	}

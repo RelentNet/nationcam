@@ -140,6 +140,12 @@ UPDATE sublocations SET account_id = $2 WHERE sublocation_id = $1;
 -- name: AssignSublocationVideosAccount :exec
 UPDATE videos SET account_id = $2 WHERE sublocation_id = $1;
 
+-- ListSublocationVideoOwners is every camera of a location with the account
+-- it belongs to. A location move reads it first, so each camera's archived
+-- frames can follow it from the old account's area to the new one (DAN-585).
+-- name: ListSublocationVideoOwners :many
+SELECT video_id, account_id FROM videos WHERE sublocation_id = $1 ORDER BY video_id;
+
 -- DropStaleVideoPicks removes picks that point at cameras no longer in the
 -- picking member's account (after a camera moved to another account).
 -- name: DropStaleVideoPicks :exec

@@ -145,7 +145,7 @@ func TestFramesAndDays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	frames, err := s.Frames(7, "2026-09-25")
+	frames, err := s.Frames(Key{VideoID: 7}, "2026-09-25")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestFramesAndDays(t *testing.T) {
 		t.Errorf("frames = %+v, want %+v", frames, want)
 	}
 
-	days, err := s.Days(7)
+	days, err := s.Days(Key{VideoID: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,13 +166,13 @@ func TestFramesAndDays(t *testing.T) {
 	}
 
 	// Empty, not nil, for a day and a camera with nothing.
-	if f, err := s.Frames(7, "2026-01-01"); err != nil || f == nil || len(f) != 0 {
+	if f, err := s.Frames(Key{VideoID: 7}, "2026-01-01"); err != nil || f == nil || len(f) != 0 {
 		t.Errorf("empty day = %v, %v", f, err)
 	}
-	if d, err := s.Days(99); err != nil || d == nil || len(d) != 0 {
+	if d, err := s.Days(Key{VideoID: 99}); err != nil || d == nil || len(d) != 0 {
 		t.Errorf("unknown camera days = %v, %v", d, err)
 	}
-	if _, err := s.Frames(7, "2026-13-01"); !errors.Is(err, ErrBadPath) {
+	if _, err := s.Frames(Key{VideoID: 7}, "2026-13-01"); !errors.Is(err, ErrBadPath) {
 		t.Errorf("bad day err = %v", err)
 	}
 }
@@ -191,10 +191,16 @@ func TestParseDay(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	s := &Store{Dir: filepath.Join("root")}
-	good, err := s.Resolve("12/2026-09-26/1215.jpg")
+	good, err := s.Resolve(Key{VideoID: 12}, "2026-09-26", "1215.jpg")
 	if err != nil || good != filepath.Join("root", "12", "2026-09-26", "1215.jpg") {
 		t.Errorf("Resolve good = %q, %v", good, err)
 	}
+	owned, err := s.Resolve(Key{VideoID: 12, AccountID: 5}, "2026-09-26", "1215.jpg")
+	if err != nil || owned != filepath.Join("root", "accounts", "5", "12", "2026-09-26", "1215.jpg") {
+		t.Errorf("Resolve in an account's area = %q, %v", owned, err)
+	}
+	// The same request paths as before the areas existed, through ParseRel
+	// (the public /snapshots route) and then Resolve.
 	for _, bad := range []string{
 		"", "12", "12/2026-09-26", "12/2026-09-26/1215.jpg/x",
 		"../2026-09-26/1215.jpg", "12/../1215.jpg", "12/2026-09-26/../1215.jpg",
@@ -202,10 +208,73 @@ func TestResolve(t *testing.T) {
 		"0/2026-09-26/1215.jpg", "-1/2026-09-26/1215.jpg", "a/2026-09-26/1215.jpg",
 		"12/2026-13-01/1215.jpg", "/12/2026-09-26/1215.jpg", "12\\2026-09-26\\1215.jpg",
 		"12/2026-09-26/1215.jpg\x00",
+		// Nothing a request says can name the accounts directory or an account.
+		"accounts/2026-09-26/1215.jpg", "accounts/5/12/2026-09-26/1215.jpg", "accounts/5/12",
+		"12/accounts/1215.jpg", "9999999999/2026-09-26/1215.jpg", "2147483648/2026-09-26/1215.jpg",
+		"+12/2026-09-26/1215.jpg", "012/2026-09-26/1215.jpg", "12 /2026-09-26/1215.jpg",
 	} {
-		if _, err := s.Resolve(bad); !errors.Is(err, ErrBadPath) {
-			t.Errorf("Resolve(%q) err = %v, want ErrBadPath", bad, err)
+		if _, _, _, err := ParseRel(bad); !errors.Is(err, ErrBadPath) {
+			t.Errorf("ParseRel(%q) err = %v, want ErrBadPath", bad, err)
 		}
+	}
+	id, day, file, err := ParseRel("12/2026-09-26/1215.jpg")
+	if err != nil || id != 12 || day != "2026-09-26" || file != "1215.jpg" {
+		t.Errorf("ParseRel good = %d %q %q, %v", id, day, file, err)
+	}
+	if id, _, _, err := ParseRel("2147483647/2026-09-26/1215.jpg"); err != nil || id != 2147483647 {
+		t.Errorf("ParseRel of the largest id = %d, %v", id, err)
+	}
+}
+
+// Whatever day and file a caller hands Resolve, and whatever ids, the result
+// is ErrBadPath or a path inside the camera's own directory.
+func TestResolveCannotLeaveTheCameraDirectory(t *testing.T) {
+	s := &Store{Dir: filepath.Join("root")}
+	days := []string{"2026-09-26", "..", ".", "", "../..", "2026-09-26/..", "accounts", "/etc", "2026-09-26\x00", "2026-9-26", "....-..-..", "2026-02-30", "0000-00-00"}
+	files := []string{"1215.jpg", "..", "../1215.jpg", "", "1215.jpg/..", "/1215.jpg", "thumbs/1215.w320.jpg", "..jpg", "12\\15.jpg", "1215.jpg\x00", "9999.jpg", ".tmp-1"}
+	keys := []Key{{VideoID: 12}, {VideoID: 12, AccountID: 5}, {VideoID: 0}, {VideoID: -1}, {VideoID: 12, AccountID: -5}, {VideoID: -12, AccountID: 5}, {}}
+	ok := 0
+	for _, k := range keys {
+		for _, d := range days {
+			for _, f := range files {
+				p, err := s.Resolve(k, d, f)
+				if err != nil {
+					if !errors.Is(err, ErrBadPath) {
+						t.Errorf("Resolve(%+v, %q, %q) err = %v", k, d, f, err)
+					}
+					continue
+				}
+				ok++
+				if !k.valid() || d != "2026-09-26" || f != "1215.jpg" {
+					t.Errorf("Resolve(%+v, %q, %q) = %q, want ErrBadPath", k, d, f, p)
+				}
+				rel, err := filepath.Rel(s.camDir(k), p)
+				if err != nil || rel != filepath.Join("2026-09-26", "1215.jpg") {
+					t.Errorf("Resolve(%+v, %q, %q) = %q: outside the camera's directory", k, d, f, p)
+				}
+			}
+		}
+	}
+	if ok != 2 {
+		t.Errorf("%d combinations resolved, want exactly the 2 good ones", ok)
+	}
+	// An invalid key reaches no other call either.
+	for _, k := range []Key{{VideoID: 0}, {VideoID: -1}, {VideoID: 3, AccountID: -1}} {
+		if _, err := s.Write(k, time.Now(), []byte("x")); !errors.Is(err, ErrBadPath) {
+			t.Errorf("Write(%+v) err = %v", k, err)
+		}
+		if _, err := s.Days(k); !errors.Is(err, ErrBadPath) {
+			t.Errorf("Days(%+v) err = %v", k, err)
+		}
+		if _, err := s.Frames(k, "2026-09-26"); !errors.Is(err, ErrBadPath) {
+			t.Errorf("Frames(%+v) err = %v", k, err)
+		}
+		if _, err := s.Relocate(k.VideoID, 0, 5); k.VideoID <= 0 && !errors.Is(err, ErrBadPath) {
+			t.Errorf("Relocate(%d) err = %v", k.VideoID, err)
+		}
+	}
+	if _, err := os.Stat("root"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused call touched the filesystem: %v", err)
 	}
 }
 
@@ -213,7 +282,7 @@ func TestWriteAndFramePath(t *testing.T) {
 	s := &Store{Dir: t.TempDir()}
 	// 2026-09-26 17:15 UTC is 12:15 CDT.
 	at := time.Date(2026, 9, 26, 17, 15, 0, 0, time.UTC)
-	p, err := s.Write(3, at, []byte("jpeg"))
+	p, err := s.Write(Key{VideoID: 3}, at, []byte("jpeg"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +290,7 @@ func TestWriteAndFramePath(t *testing.T) {
 		t.Errorf("path = %q, want %q", p, want)
 	}
 	// Day boundary: 2026-01-10 05:30 UTC is 23:30 CST on Jan 9.
-	if got := s.FramePath(3, time.Date(2026, 1, 10, 5, 30, 0, 0, time.UTC)); !strings.HasSuffix(filepath.ToSlash(got), "/3/2026-01-09/2330.jpg") {
+	if got := s.FramePath(Key{VideoID: 3}, time.Date(2026, 1, 10, 5, 30, 0, 0, time.UTC)); !strings.HasSuffix(filepath.ToSlash(got), "/3/2026-01-09/2330.jpg") {
 		t.Errorf("winter path = %q", got)
 	}
 	if got := tree(t, s.Dir); !reflect.DeepEqual(got, []string{"3/2026-09-26/1215.jpg"}) {

@@ -42,6 +42,7 @@ type fakeLoc struct {
 
 type fakeCam struct {
 	row                db.GetVideoBySlugRow
+	account            int32 // the account it belongs to; 0 for none
 	visibility         string
 	locStatus, locVisi string // of its location; "" when it has none
 }
@@ -133,6 +134,27 @@ func (f *fakeStore) GetVideoBySlug(_ context.Context, arg db.GetVideoBySlugParam
 		}
 	}
 	return db.GetVideoBySlugRow{}, pgx.ErrNoRows
+}
+
+// GetVideoArchiveOwner answers for the catalogue's cameras first, then the
+// account ones.
+func (f *fakeStore) GetVideoArchiveOwner(_ context.Context, id int32) (db.GetVideoArchiveOwnerRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.cat.cams {
+		if c.row.VideoID == id {
+			row := db.GetVideoArchiveOwnerRow{Private: c.visibility == "private" || c.locVisi == "private"}
+			if c.account != 0 {
+				a := c.account
+				row.AccountID = &a
+			}
+			return row, nil
+		}
+	}
+	if c := f.camera(id); c != nil {
+		return db.GetVideoArchiveOwnerRow{Private: c.Visibility == "private" || c.SublocationVisibility == "private", AccountID: c.AccountID}, nil
+	}
+	return db.GetVideoArchiveOwnerRow{}, pgx.ErrNoRows
 }
 
 func (f *fakeStore) ListRelatedVideos(_ context.Context, arg db.ListRelatedVideosParams) ([]db.ListRelatedVideosRow, error) {
@@ -726,7 +748,7 @@ func TestCatalogueFrames(t *testing.T) {
 		id int32
 		t  time.Time
 	}{{1, at("2026-07-01", 14, 30)}, {1, at("2026-07-01", 9, 0)}, {1, at("2026-06-30", 12, 0)}, {5, at("2026-07-01", 8, 0)}} {
-		if _, err := snaps.Write(w.id, w.t, []byte("jpeg")); err != nil {
+		if _, err := snaps.Write(archive.Key{VideoID: w.id}, w.t, []byte("jpeg")); err != nil {
 			t.Fatal(err)
 		}
 	}

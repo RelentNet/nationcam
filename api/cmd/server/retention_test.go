@@ -16,16 +16,28 @@ import (
 func TestRetentionPolicies(t *testing.T) {
 	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 	end := time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC)
-	got := retentionPolicies([]db.ListCameraRetentionRow{
-		{VideoID: 1, AccountID: 10},                          // account, no plan
-		{VideoID: 2, AccountID: 11, Plan: text("essential")}, // running project
-		{VideoID: 3, AccountID: 11, Plan: text("essential"), ProjectEndDate: pgtype.Date{Time: end, Valid: true}},
-		{VideoID: 4, AccountID: 12, Plan: text("pro")},
-		{VideoID: 5, AccountID: 13, Plan: text("premium")},
-		{VideoID: 6, AccountID: 14, Plan: text("pro"), PhotoRetention: text("permanent")}, // override
-		{VideoID: 7, AccountID: 15, PhotoRetention: text("3y")},                           // override, no plan
-		{VideoID: 8, AccountID: 16, Plan: text("enterprise")},                             // a plan a newer build stored
-	})
+	policies := retentionPolicies(
+		[]db.ListAccountRetentionRow{
+			{AccountID: 10},
+			{AccountID: 11, Plan: text("essential"), ProjectEndDate: pgtype.Date{Time: end.AddDate(0, 1, 0), Valid: true}},
+			{AccountID: 12, Plan: text("pro")},
+			{AccountID: 13, Plan: text("premium")},
+			{AccountID: 14, Plan: text("pro"), PhotoRetention: text("permanent")},
+			{AccountID: 15, PhotoRetention: text("3y")},
+			{AccountID: 16, Plan: text("enterprise")},
+			{AccountID: 17, Plan: text("pro")}, // an account with no camera
+		},
+		[]db.ListCameraRetentionRow{
+			{VideoID: 1, AccountID: 10},                          // account, no plan
+			{VideoID: 2, AccountID: 11, Plan: text("essential")}, // running project
+			{VideoID: 3, AccountID: 11, Plan: text("essential"), ProjectEndDate: pgtype.Date{Time: end, Valid: true}},
+			{VideoID: 4, AccountID: 12, Plan: text("pro")},
+			{VideoID: 5, AccountID: 13, Plan: text("premium")},
+			{VideoID: 6, AccountID: 14, Plan: text("pro"), PhotoRetention: text("permanent")}, // override
+			{VideoID: 7, AccountID: 15, PhotoRetention: text("3y")},                           // override, no plan
+			{VideoID: 8, AccountID: 16, Plan: text("enterprise")},                             // a plan a newer build stored
+		})
+	got := policies.Cameras
 	want := map[int32]archive.Rule{
 		1: archive.RuleStandard, 2: archive.RuleProjectPlus1Y, 3: archive.RuleProjectPlus1Y, 4: archive.Rule3Y,
 		5: archive.RulePermanent, 6: archive.RulePermanent, 7: archive.Rule3Y, 8: archive.Rule(plans.RetentionUnknown),
@@ -43,6 +55,28 @@ func TestRetentionPolicies(t *testing.T) {
 	}
 	if !got[3].ProjectEnd.Equal(end) {
 		t.Errorf("camera 3 end = %v", got[3].ProjectEnd)
+	}
+	// Each account's area gets its account's rule and own end date, and each
+	// camera names its account: where its frames are filed.
+	wantAccounts := map[int32]archive.Rule{
+		10: archive.RuleStandard, 11: archive.RuleProjectPlus1Y, 12: archive.Rule3Y, 13: archive.RulePermanent,
+		14: archive.RulePermanent, 15: archive.Rule3Y, 16: archive.Rule(plans.RetentionUnknown), 17: archive.Rule3Y,
+	}
+	if len(policies.Accounts) != len(wantAccounts) {
+		t.Fatalf("accounts = %+v", policies.Accounts)
+	}
+	for id, rule := range wantAccounts {
+		a := policies.Accounts[id]
+		if a.Rule != rule || (a.ProjectEnd != nil) != (id == 11) {
+			t.Errorf("account %d = %+v, want rule %q", id, a, rule)
+		}
+	}
+	if !policies.Accounts[11].ProjectEnd.Equal(end.AddDate(0, 1, 0)) {
+		t.Errorf("account 11 end = %v", policies.Accounts[11].ProjectEnd)
+	}
+	owners := policies.Owners()
+	if len(owners) != 8 || owners[1] != 10 || owners[3] != 11 || owners[8] != 16 {
+		t.Errorf("owners = %v", owners)
 	}
 	// The unknown plan deletes nothing, however old the day.
 	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -84,6 +118,9 @@ func TestArchiveSources(t *testing.T) {
 	for i, s := range got {
 		if s.VideoID != rows[i].VideoID || s.Src != rows[i].Src || string(s.Projection) != string(rows[i].Projection) {
 			t.Errorf("source %d = %+v", i, s)
+		}
+		if wantAccount := archive.KeyOf(s.VideoID, rows[i].AccountID).AccountID; s.AccountID != wantAccount {
+			t.Errorf("camera %d: account = %d, want %d", s.VideoID, s.AccountID, wantAccount)
 		}
 		if s.IntervalMinutes != want[s.VideoID] {
 			t.Errorf("camera %d: interval = %d, want %d", s.VideoID, s.IntervalMinutes, want[s.VideoID])

@@ -2,6 +2,7 @@ package sql
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -171,6 +172,71 @@ func TestPlansAndRetention(t *testing.T) {
 	}
 	if _, listed := seen[noAccount]; listed {
 		t.Error("a camera with no account is in the retention list")
+	}
+
+	// The storage area (DAN-585). Every account is in the account retention
+	// list, with or without a camera, with its own end date (not a
+	// location's).
+	empty := one(`INSERT INTO accounts (name, created_by, plan) VALUES ('No cameras yet', 'staff', 'premium') RETURNING account_id`)
+	accounts, err := q.ListAccountRetention(ctx)
+	if err != nil {
+		t.Fatalf("ListAccountRetention: %v", err)
+	}
+	type accountPolicy struct{ plan, rule, end string }
+	seenAccounts := map[int32]accountPolicy{}
+	for _, a := range accounts {
+		seenAccounts[a.AccountID] = accountPolicy{a.Plan.String, a.PhotoRetention.String, day(a.ProjectEndDate)}
+	}
+	for id, want := range map[int32]accountPolicy{
+		none:      {"", "", ""},
+		essential: {"essential", "", "2027-01-31"},
+		pro:       {"pro", "permanent", ""},
+		empty:     {"premium", "", ""},
+	} {
+		if got, ok := seenAccounts[id]; !ok || got != want {
+			t.Errorf("account %d in the retention list: %+v (listed %v), want %+v", id, got, ok, want)
+		}
+	}
+	// Where a camera's frames are: its account, or none; and whether it is
+	// private. No row for an id that is not a camera.
+	for id, want := range map[int32]*int32{noAccount: nil, atA: &essential, proCam: &pro} {
+		owner, err := q.GetVideoArchiveOwner(ctx, id)
+		if err != nil || owner.Private || (owner.AccountID == nil) != (want == nil) || (want != nil && *owner.AccountID != *want) {
+			t.Errorf("GetVideoArchiveOwner(%d) = %+v, %v", id, owner, err)
+		}
+	}
+	if _, err := q.GetVideoArchiveOwner(ctx, -1); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("GetVideoArchiveOwner of no camera: %v", err)
+	}
+	// A location move reads each camera's owner first, then moves them all.
+	siteC := one(`INSERT INTO sublocations (name, state_id, account_id) VALUES ('Site C', $1, $2) RETURNING sublocation_id`, state, essential)
+	own := cam("Site C cam", &essential, &siteC, "active")
+	mixed := cam("Moved in from another account", &pro, &siteC, "active")
+	owners, err := q.ListSublocationVideoOwners(ctx, &siteC)
+	if err != nil || len(owners) != 2 || owners[0].VideoID != own || *owners[0].AccountID != essential || owners[1].VideoID != mixed || *owners[1].AccountID != pro {
+		t.Fatalf("ListSublocationVideoOwners = %+v, %v", owners, err)
+	}
+	if err := q.AssignSublocationVideosAccount(ctx, db.AssignSublocationVideosAccountParams{SublocationID: &siteC, AccountID: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if owner, err := q.GetVideoArchiveOwner(ctx, mixed); err != nil || *owner.AccountID != empty {
+		t.Errorf("after the move: %+v, %v", owner, err)
+	}
+	// An account that is deleted leaves its cameras with no account: their
+	// frames stay in its old area and it drops out of the account list.
+	doomed := one(`INSERT INTO accounts (name, created_by, plan) VALUES ('Leaving', 'staff', 'pro') RETURNING account_id`)
+	orphaned := cam("Leaving cam", &doomed, nil, "active")
+	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE account_id = $1`, doomed); err != nil {
+		t.Fatal(err)
+	}
+	if owner, err := q.GetVideoArchiveOwner(ctx, orphaned); err != nil || owner.AccountID != nil {
+		t.Errorf("a deleted account's camera: %+v, %v", owner, err)
+	}
+	accounts, _ = q.ListAccountRetention(ctx)
+	for _, a := range accounts {
+		if a.AccountID == doomed {
+			t.Error("a deleted account is still in the retention list")
+		}
 	}
 
 	// A location's own date: set, read back through the v1 location query,

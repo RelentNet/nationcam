@@ -37,7 +37,7 @@ var v1StillClient = NewSnapshotClient()
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
 // archiveStats is the capture job's per-camera counters, read by the staff
 // API; nil (tests) reads as empty.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats) *chi.Mux {
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -76,6 +76,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
 			ArchiveStats:   archiveStats.Snapshot,
+			ArchiveUsage:   archiveUsage.Get,
 			Directory:      v1Directory(la, c),
 			Resize:         resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {
@@ -199,7 +200,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	r.Get("/videos/{stateSlug}/{sublocationSlug}/{slug}/frames/days", ListFrameDays(pool, c, snapshots))
 	// A private camera's frames 404 here (DAN-205); they are served by the
 	// authenticated /private/videos routes below.
-	r.Get("/snapshots/*", ServeSnapshots(snapshots, VideoPrivacy(pool)).ServeHTTP)
+	r.Get("/snapshots/*", ServeSnapshots(snapshots, VideoArchiveOwner(pool)).ServeHTTP)
 
 	// ── Private cameras (DAN-205) ─────────────────────────────────
 	// Bearer + CanViewCamera: a camera's latest still and archived frames
@@ -265,14 +266,14 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// not configured): creating a camera then answers 503, and pause/resume/
 	// delete on a camera that has a stream id do too.
 	owners := newOwnerStore(pool)
-	mountOwnerRoutes(r, owners, c, rc)
+	mountOwnerRoutes(r, owners, c, rc, snapshots)
 
 	return r
 }
 
 // mountOwnerRoutes wires the /me and review endpoints; split out so the
 // handler tests can mount them on a fake store without the rest of NewRouter.
-func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client) {
+func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store) {
 	r.Route("/me", func(r chi.Router) {
 		r.Use(mw.RequireUser)
 		r.Get("/", GetMe(owners))
@@ -304,8 +305,8 @@ func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restr
 	r.With(mw.RequireAdmin).Post("/accounts", CreateAccount(owners))
 	r.With(mw.RequireAdmin).Put("/accounts/{id}", RenameAccount(owners))
 	r.With(mw.RequireAdmin).Delete("/accounts/{id}", DeleteAccount(owners))
-	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c, snapshots))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c, snapshots))
 
 	r.With(mw.RequireAdmin).Get("/review", ReviewQueue(owners))
 	r.With(mw.RequireAdmin).Post("/videos/{id}/approve", ApproveVideo(owners, c))

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,8 +48,10 @@ func legacyPrune(s *Store, now time.Time) (framesDeleted, daysDeleted int) {
 				}
 				daysDeleted++
 			case day.Name() < keepAllFrom:
+				// Was s.frameNames(id, day): the same directory read, which
+				// took the camera id before a Key existed.
 				id, _ := strconv.Atoi(cam.Name())
-				names, err := s.frameNames(int32(id), day.Name())
+				names, err := frameNamesIn(filepath.Join(s.Dir, strconv.Itoa(int(int32(id))), day.Name()))
 				if err != nil {
 					continue
 				}
@@ -103,29 +106,70 @@ func ago(days int) string { return pruneNow.AddDate(0, 0, -days).Format(DayLayou
 
 // seedArchive fills a root with cameras 1 to 4 holding the same frames, at
 // every age the rules turn on, plus thumbs, stray files and a non-camera
-// directory.
+// directory. Every camera is in the public area.
 func seedArchive(t *testing.T) string {
+	t.Helper()
+	return seedArchiveIn(t, nil)
+}
+
+// seedArchiveIn is seedArchive with some cameras in an account's area:
+// owners maps a camera ("1".."4") to its account.
+func seedArchiveIn(t *testing.T, owners map[string]int) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, cam := range []string{"1", "2", "3", "4"} {
-		for _, d := range []int{0, 1, 13, 14, 15, 16, 100, 364, 365, 366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500} {
-			for _, f := range []string{"0000.jpg", "1145.jpg", "1230.jpg", "2345.jpg"} {
-				touch(t, dir, cam, ago(d), f)
-			}
-			touch(t, dir, cam, ago(d), "thumbs/0000.w320.jpg")
-			touch(t, dir, cam, ago(d), "thumbs/1145.w320.jpg")
-		}
-		touch(t, dir, cam, ago(20), ".tmp-abc")      // a day with no frame: stray file only
-		touch(t, dir, cam, ago(500), "notes.txt")    // an old day with no frame
-		touch(t, dir, cam, "2026-13-45", "1200.jpg") // day-shaped, not a date
-		touch(t, dir, cam, "junk", "1200.jpg")
-		if err := os.MkdirAll(filepath.Join(dir, cam, ago(30)), 0o755); err != nil { // empty day
-			t.Fatal(err)
-		}
+		seedCamera(t, dir, camPath(cam, owners))
 	}
 	touch(t, dir, "notacam", ago(400), "1200.jpg")
 	touch(t, dir, "9999999999", ago(400), "1200.jpg") // digits, but no camera's id
 	return dir
+}
+
+// camPath is a camera's directory relative to the root.
+func camPath(cam string, owners map[string]int) string {
+	if a := owners[cam]; a != 0 {
+		return "accounts/" + strconv.Itoa(a) + "/" + cam
+	}
+	return cam
+}
+
+var seedAges = []int{0, 1, 13, 14, 15, 16, 100, 364, 365, 366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}
+
+func seedCamera(t *testing.T, dir, cam string) {
+	t.Helper()
+	for _, d := range seedAges {
+		for _, f := range []string{"0000.jpg", "1145.jpg", "1230.jpg", "2345.jpg"} {
+			touch(t, dir, cam, ago(d), f)
+		}
+		touch(t, dir, cam, ago(d), "thumbs/0000.w320.jpg")
+		touch(t, dir, cam, ago(d), "thumbs/1145.w320.jpg")
+	}
+	touch(t, dir, cam, ago(20), ".tmp-abc")      // a day with no frame: stray file only
+	touch(t, dir, cam, ago(500), "notes.txt")    // an old day with no frame
+	touch(t, dir, cam, "2026-13-45", "1200.jpg") // day-shaped, not a date
+	touch(t, dir, cam, "junk", "1200.jpg")
+	if err := os.MkdirAll(filepath.Join(dir, cam, ago(30)), 0o755); err != nil { // empty day
+		t.Fatal(err)
+	}
+}
+
+// flat rewrites paths under accounts/{id}/ as public-area paths, and drops
+// the accounts directories themselves, so a tree with account areas can be
+// compared with the same cameras in the public area.
+func flat(paths []string) []string {
+	out := []string{}
+	for _, p := range paths {
+		parts := strings.Split(p, "/")
+		if parts[0] == AccountsDir {
+			if len(parts) < 3 {
+				continue
+			}
+			p = strings.Join(parts[2:], "/")
+		}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func TestDecide(t *testing.T) {
@@ -207,27 +251,40 @@ func TestDecide(t *testing.T) {
 }
 
 // A camera with no account, and a camera whose account has no plan, are
-// pruned exactly as before plans: the old pass and the new one, run over the
-// same tree, leave the same files and directories and report the same counts.
+// pruned exactly as before plans and before the account areas: the old pass
+// over the cameras in one flat tree and the new one over the same cameras in
+// their areas leave the same files and directories and report the same
+// counts.
 func TestPruneWithoutPlanMatchesLegacy(t *testing.T) {
-	for name, p := range map[string]Policies{
+	type tc struct {
+		owners map[string]int
+		p      Policies
+	}
+	for name, c := range map[string]tc{
 		"no policies at all": {},
-		"cameras with an account and no plan": {Cameras: map[int32]Policy{
-			1: {Rule: RuleStandard},
-			2: {Rule: RuleStandard, ProjectEnd: &pruneNow},
-			// 3 and 4 have no account: not listed.
-		}},
+		"cameras with an account and no plan": {
+			owners: map[string]int{"1": 11, "2": 12}, // 3 and 4 have no account
+			p: Policies{
+				Accounts: map[int32]AccountPolicy{11: {Rule: RuleStandard}, 12: {Rule: RuleStandard, ProjectEnd: &pruneNow}},
+				Cameras: map[int32]Policy{
+					1: {AccountID: 11, Rule: RuleStandard},
+					2: {AccountID: 12, Rule: RuleStandard, ProjectEnd: &pruneNow},
+				},
+			},
+		},
 	} {
-		oldDir, newDir := seedArchive(t), seedArchive(t)
+		oldDir, newDir := seedArchive(t), seedArchiveIn(t, c.owners)
 		before := tree(t, oldDir)
 		oldFrames, oldDays := legacyPrune(&Store{Dir: oldDir}, pruneNow)
-		res := (&Store{Dir: newDir}).Prune(pruneNow, p)
+		res := (&Store{Dir: newDir}).Prune(pruneNow, c.p)
 
-		if got, want := tree(t, newDir), tree(t, oldDir); !reflect.DeepEqual(got, want) {
+		if got, want := flat(tree(t, newDir)), tree(t, oldDir); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: files differ\n new %v\n old %v", name, got, want)
 		}
-		if got, want := dirs(t, newDir), dirs(t, oldDir); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: directories differ\n new %v\n old %v", name, got, want)
+		wantDirs := dirs(t, oldDir)
+		sort.Strings(wantDirs)
+		if got := flat(dirs(t, newDir)); !reflect.DeepEqual(got, wantDirs) {
+			t.Errorf("%s: directories differ\n new %v\n old %v", name, got, wantDirs)
 		}
 		if res.FramesDeleted != oldFrames || res.DaysDeleted != oldDays {
 			t.Errorf("%s: new pass removed %d frames / %d days, old %d / %d", name, res.FramesDeleted, res.DaysDeleted, oldFrames, oldDays)
@@ -235,18 +292,18 @@ func TestPruneWithoutPlanMatchesLegacy(t *testing.T) {
 		if len(tree(t, oldDir)) >= len(before) || oldFrames == 0 {
 			t.Fatalf("%s: the old pass removed nothing; the comparison proves nothing", name)
 		}
-		if res.CamerasSkipped != 0 || res.UnknownRules != 0 {
+		if res.CamerasSkipped != 0 || res.UnknownRules != 0 || res.OrphanAccounts != 0 {
 			t.Errorf("%s: result = %+v", name, res)
 		}
 	}
 }
 
 // frameDays says which of a camera's days still hold all four frames, only
-// the noon one, or nothing.
+// the noon one, or nothing. cam is the camera's directory under dir.
 func frameDays(t *testing.T, dir, cam string) (whole, noon, gone []int) {
 	t.Helper()
-	for _, d := range []int{0, 1, 13, 14, 15, 16, 100, 364, 365, 366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500} {
-		names, err := frameNamesIn(filepath.Join(dir, cam, ago(d)))
+	for _, d := range seedAges {
+		names, err := frameNamesIn(filepath.Join(dir, filepath.FromSlash(cam), ago(d)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,21 +321,30 @@ func frameDays(t *testing.T, dir, cam string) (whole, noon, gone []int) {
 	return
 }
 
-// Each plan keeps exactly its row of the plan table, camera by camera, in
-// one tree.
+// Each plan keeps exactly its row of the plan table, account area by account
+// area, in one tree; the public area keeps the standard rule.
 func TestPrunePerPlan(t *testing.T) {
-	dir := seedArchive(t)
+	owners := map[string]int{"1": 11, "2": 12, "3": 13}
+	dir := seedArchiveIn(t, owners)
 	// pruneNow is 2026-09-26; three years back is 2023-09-26 = 1096 days.
 	if got := pruneNow.AddDate(-3, 0, 0).Format(DayLayout); got != ago(1096) {
 		t.Fatalf("three years ago = %s, want %s", got, ago(1096))
 	}
 	ended, _ := time.Parse(DayLayout, ago(400+365)) // project ended 400 days + 1 year ago
-	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{Cameras: map[int32]Policy{
-		1: {Rule: RuleProjectPlus1Y, ProjectEnd: &ended}, // essential, ended
-		2: {Rule: Rule3Y},                                // pro
-		3: {Rule: RulePermanent},                         // premium
-		// 4: no account → standard
-	}})
+	policies := Policies{
+		Accounts: map[int32]AccountPolicy{
+			11: {Rule: RuleProjectPlus1Y}, // essential; the account itself has no end date
+			12: {Rule: Rule3Y},            // pro
+			13: {Rule: RulePermanent},     // premium
+		},
+		Cameras: map[int32]Policy{
+			1: {AccountID: 11, Rule: RuleProjectPlus1Y, ProjectEnd: &ended}, // its location's project has ended
+			2: {AccountID: 12, Rule: Rule3Y},
+			3: {AccountID: 13, Rule: RulePermanent},
+			// 4: no account → the public area → standard
+		},
+	}
+	res := (&Store{Dir: dir}).Prune(pruneNow, policies)
 
 	type kept struct{ whole, noon, gone []int }
 	for cam, want := range map[string]kept{
@@ -287,11 +353,11 @@ func TestPrunePerPlan(t *testing.T) {
 		// (365 days is exactly a year here, no leap day in between).
 		"1": {whole: []int{0, 1, 13, 14, 15, 16, 100, 364, 365}, gone: []int{366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
 		"2": {whole: []int{0, 1, 13, 14, 15, 16, 100, 364, 365, 366, 367, 400, 730, 1094, 1095, 1096}, gone: []int{1097, 1500}},
-		"3": {whole: []int{0, 1, 13, 14, 15, 16, 100, 364, 365, 366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
+		"3": {whole: seedAges},
 		"4": {whole: []int{0, 1, 13, 14}, noon: []int{15, 16, 100, 364, 365}, gone: []int{366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
 	} {
 		var got kept
-		got.whole, got.noon, got.gone = frameDays(t, dir, cam)
+		got.whole, got.noon, got.gone = frameDays(t, dir, camPath(cam, owners))
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("camera %s:\n got %+v\nwant %+v", cam, got, want)
 		}
@@ -303,41 +369,116 @@ func TestPrunePerPlan(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "4", ago(15), "thumbs", "1145.w320.jpg")); err != nil {
 		t.Errorf("thumb of the noon frame: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "2", ago(1096), "thumbs", "0000.w320.jpg")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "accounts", "12", "2", ago(1096), "thumbs", "0000.w320.jpg")); err != nil {
 		t.Errorf("thumb on a kept day: %v", err)
 	}
 	if res.FramesDeleted == 0 || res.DaysDeleted == 0 || res.DaysKept == 0 || res.DaysThinned != 5 {
 		t.Errorf("result = %+v", res)
 	}
 	// A second pass removes nothing more.
-	if again := (&Store{Dir: dir}).Prune(pruneNow, Policies{Cameras: map[int32]Policy{
-		1: {Rule: RuleProjectPlus1Y, ProjectEnd: &ended}, 2: {Rule: Rule3Y}, 3: {Rule: RulePermanent},
-	}}); again.FramesDeleted != 0 || again.DaysDeleted != 0 {
+	if again := (&Store{Dir: dir}).Prune(pruneNow, policies); again.FramesDeleted != 0 || again.DaysDeleted != 0 {
 		t.Errorf("second pass removed %+v", again)
+	}
+}
+
+// Retention goes by the account in the path. A camera directory in an
+// account's area whose camera is gone (deleted, or left without an account,
+// or now another account's and not yet moved) is pruned by that account's
+// rule and the account's own end date; a directory whose account does not
+// exist is kept whole and counted.
+func TestPruneAccountAreas(t *testing.T) {
+	dir := t.TempDir()
+	for _, cam := range []string{"accounts/11/1", "accounts/11/7", "accounts/12/8", "accounts/99/5", "accounts/99/6"} {
+		seedCamera(t, dir, cam)
+	}
+	touch(t, dir, "accounts/notanaccount/1", ago(400), "1200.jpg")
+	touch(t, dir, "accounts/11/notacam", ago(400), "1200.jpg")
+	touch(t, dir, "accounts", "stray.txt", "x")
+	before := tree(t, dir)
+
+	camEnd, _ := time.Parse(DayLayout, ago(400+365)) // camera 1's own project: over, a year and 400 days ago
+	acctEnd, _ := time.Parse(DayLayout, ago(100+365))
+	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{
+		Accounts: map[int32]AccountPolicy{
+			11: {Rule: RuleProjectPlus1Y, ProjectEnd: &acctEnd},
+			12: {Rule: RuleStandard},
+		},
+		Cameras: map[int32]Policy{
+			1: {AccountID: 11, Rule: RuleProjectPlus1Y, ProjectEnd: &camEnd},
+			// 7 was deleted: its directory in account 11's area remains.
+			// 8 now belongs to account 13 (which keeps everything), but its
+			// frames are still in account 12's area: 12's rule applies there.
+			8: {AccountID: 13, Rule: RulePermanent},
+		},
+	})
+
+	type kept struct{ whole, noon, gone []int }
+	for cam, want := range map[string]kept{
+		"accounts/11/1": {whole: []int{0, 1, 13, 14, 15, 16, 100, 364, 365}, gone: []int{366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
+		// The account's end date: end + 1 year is 100 days ago.
+		"accounts/11/7": {whole: []int{0, 1, 13, 14, 15, 16, 100, 364, 365}, gone: []int{366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
+		"accounts/12/8": {whole: []int{0, 1, 13, 14}, noon: []int{15, 16, 100, 364, 365}, gone: []int{366, 367, 400, 730, 1094, 1095, 1096, 1097, 1500}},
+		"accounts/99/5": {whole: seedAges},
+		"accounts/99/6": {whole: seedAges},
+	} {
+		var got kept
+		got.whole, got.noon, got.gone = frameDays(t, dir, cam)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", cam, got, want)
+		}
+	}
+	if res.OrphanAccounts != 1 {
+		t.Errorf("OrphanAccounts = %d, want 1", res.OrphanAccounts)
+	}
+	// Nothing under the orphan, and nothing that is not a camera directory,
+	// was touched.
+	for _, f := range before {
+		if strings.HasPrefix(f, "accounts/99/") || strings.HasPrefix(f, "accounts/not") || strings.HasPrefix(f, "accounts/11/notacam/") || strings.HasPrefix(f, "accounts/stray") {
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+				t.Errorf("%s should have been left alone: %v", f, err)
+			}
+		}
+	}
+
+	// The zero Policies knows no account: every account directory is an
+	// orphan and nothing under accounts/ changes.
+	dir = seedArchiveIn(t, map[string]int{"1": 11, "2": 12})
+	var want []string
+	for _, f := range tree(t, dir) {
+		if strings.HasPrefix(f, "accounts/") {
+			want = append(want, f)
+		}
+	}
+	res = (&Store{Dir: dir}).Prune(pruneNow, Policies{})
+	var got []string
+	for _, f := range tree(t, dir) {
+		if strings.HasPrefix(f, "accounts/") {
+			got = append(got, f)
+		}
+	}
+	if !reflect.DeepEqual(got, want) || res.OrphanAccounts != 2 {
+		t.Errorf("zero Policies: %d files under accounts/ of %d, result %+v", len(got), len(want), res)
 	}
 }
 
 // Essential with no end date keeps everything; a rule this build does not
 // know keeps everything and is counted.
 func TestPruneKeepsEverything(t *testing.T) {
-	dir := seedArchive(t)
+	dir := seedArchiveIn(t, map[string]int{"1": 11, "2": 12, "3": 13, "4": 14})
 	before := tree(t, dir)
-	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{Cameras: map[int32]Policy{
-		1: {Rule: RuleProjectPlus1Y}, 2: {Rule: RulePermanent}, 3: {Rule: Rule("unknown")}, 4: {Rule: Rule("")},
-	}})
-	var kept []string
-	for _, f := range tree(t, dir) {
-		if f[0] >= '1' && f[0] <= '4' && f[1] == '/' {
-			kept = append(kept, f)
+	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{
+		Accounts: map[int32]AccountPolicy{11: {Rule: RuleProjectPlus1Y}, 12: {Rule: RulePermanent}, 13: {Rule: Rule("unknown")}, 14: {Rule: Rule("")}},
+		Cameras:  map[int32]Policy{1: {AccountID: 11}, 2: {AccountID: 12}, 3: {AccountID: 13}, 4: {AccountID: 14}},
+	})
+	owned := func(all []string) (out []string) {
+		for _, f := range all {
+			if strings.HasPrefix(f, "accounts/") {
+				out = append(out, f)
+			}
 		}
+		return
 	}
-	var want []string
-	for _, f := range before {
-		if f[0] >= '1' && f[0] <= '4' && f[1] == '/' {
-			want = append(want, f)
-		}
-	}
-	if !reflect.DeepEqual(kept, want) {
+	if kept, want := owned(tree(t, dir)), owned(before); !reflect.DeepEqual(kept, want) || len(want) == 0 {
 		t.Errorf("files of cameras 1-4 changed: %d left of %d", len(kept), len(want))
 	}
 	if res.UnknownRules != 2 {
@@ -352,7 +493,6 @@ func TestPruneHold(t *testing.T) {
 	legacyPrune(&Store{Dir: ref}, pruneNow)
 	after := tree(t, ref)
 
-	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{Hold: map[int32]bool{1: true, 2: true}})
 	held := func(f string) bool { return f[:2] == "1/" || f[:2] == "2/" }
 	var want []string
 	for _, f := range before {
@@ -366,6 +506,7 @@ func TestPruneHold(t *testing.T) {
 		}
 	}
 	sort.Strings(want)
+	res := (&Store{Dir: dir}).Prune(pruneNow, Policies{Hold: map[int32]bool{1: true, 2: true}})
 	if got := tree(t, dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("held cameras 1 and 2 should be untouched and the rest pruned as before:\n got %d files\nwant %d", len(got), len(want))
 	}
@@ -373,19 +514,50 @@ func TestPruneHold(t *testing.T) {
 		t.Errorf("CamerasSkipped = %d, want 2", res.CamerasSkipped)
 	}
 
-	all := seedArchive(t)
+	// An account camera's frames that are still in the public area (not yet
+	// moved, or left behind by a collision) are never thinned there, whatever
+	// its account's rule.
+	dir = seedArchive(t)
+	res = (&Store{Dir: dir}).Prune(pruneNow, Policies{
+		Accounts: map[int32]AccountPolicy{11: {Rule: RuleStandard}},
+		Cameras:  map[int32]Policy{1: {AccountID: 11, Rule: RuleStandard}, 2: {AccountID: 11, Rule: RuleStandard}},
+	})
+	if got := tree(t, dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("account cameras' frames in the public area should be untouched:\n got %d files\nwant %d", len(got), len(want))
+	}
+	if res.CamerasSkipped != 2 {
+		t.Errorf("CamerasSkipped = %d, want 2", res.CamerasSkipped)
+	}
+
+	all := seedArchiveIn(t, map[string]int{"3": 13})
 	before = tree(t, all)
-	res = (&Store{Dir: all}).Prune(pruneNow, Policies{HoldAll: true})
+	res = (&Store{Dir: all}).Prune(pruneNow, Policies{HoldAll: true, Accounts: map[int32]AccountPolicy{13: {Rule: RuleStandard}}})
 	if got := tree(t, all); !reflect.DeepEqual(got, before) {
 		t.Errorf("HoldAll changed the tree")
 	}
 	if res.FramesDeleted != 0 || res.DaysDeleted != 0 || res.CamerasSkipped != 5 {
 		t.Errorf("HoldAll result = %+v", res)
 	}
+
+	// HoldAccounts: nothing under accounts/ changes even though the account
+	// is known and its rule would thin it; the public area is pruned.
+	acct := seedArchiveIn(t, map[string]int{"3": 13})
+	before = tree(t, acct)
+	res = (&Store{Dir: acct}).Prune(pruneNow, Policies{HoldAccounts: true, Accounts: map[int32]AccountPolicy{13: {Rule: RuleStandard}}})
+	for _, f := range before {
+		if strings.HasPrefix(f, "accounts/") {
+			if _, err := os.Stat(filepath.Join(acct, filepath.FromSlash(f))); err != nil {
+				t.Errorf("HoldAccounts: %s is gone", f)
+			}
+		}
+	}
+	if res.FramesDeleted == 0 || res.CamerasSkipped != 1 {
+		t.Errorf("HoldAccounts result = %+v (the public area should still be pruned)", res)
+	}
 }
 
-// When the policies cannot be read, no account-owned camera loses a frame;
-// cameras with no account are pruned as always.
+// When the policies cannot be read, no account-owned camera loses a frame
+// and none is moved; cameras with no account are pruned as always.
 func TestPruneOnceFailedPolicyRead(t *testing.T) {
 	dir, ref := seedArchive(t), seedArchive(t)
 	before := tree(t, dir)
@@ -393,57 +565,76 @@ func TestPruneOnceFailedPolicyRead(t *testing.T) {
 	standard := tree(t, ref)
 
 	fail := false
-	j := &Job{Store: &Store{Dir: dir}, Policies: func(context.Context) (map[int32]Policy, error) {
+	j := &Job{Store: &Store{Dir: dir}, Policies: func(context.Context) (Policies, error) {
 		if fail {
-			return nil, errors.New("database is down")
+			return Policies{}, errors.New("database is down")
 		}
 		// Cameras 1 and 2 belong to accounts that keep everything.
-		return map[int32]Policy{1: {Rule: RulePermanent}, 2: {Rule: RuleProjectPlus1Y}}, nil
+		return Policies{
+			Accounts: map[int32]AccountPolicy{11: {Rule: RulePermanent}, 12: {Rule: RuleProjectPlus1Y}},
+			Cameras:  map[int32]Policy{1: {AccountID: 11, Rule: RulePermanent}, 2: {AccountID: 12, Rule: RuleProjectPlus1Y}},
+		}, nil
 	}}
 
 	// The process has only just started and the read fails: it is not known
-	// which cameras belong to an account, so nothing at all is deleted.
+	// which cameras belong to an account, so nothing at all is deleted or
+	// moved.
 	fail = true
+	if res := j.ReconcileOnce(context.Background()); res != (MoveResult{}) {
+		t.Fatalf("reconcile with no owners read = %+v", res)
+	}
 	if res := j.PruneOnce(context.Background(), pruneNow); res.FramesDeleted != 0 || res.DaysDeleted != 0 || res.CamerasSkipped != 5 {
 		t.Fatalf("first pass with no policies = %+v", res)
 	}
 	if got := tree(t, dir); !reflect.DeepEqual(got, before) {
-		t.Fatal("a pass with no policies ever read deleted something")
+		t.Fatal("a pass with no policies ever read deleted or moved something")
 	}
 
-	// A read that works: 1 and 2 keep everything, 3 and 4 get the standard rule.
+	// A read that works: 1 and 2 go to their accounts' areas and keep
+	// everything, 3 and 4 get the standard rule where they are.
 	fail = false
 	j.PruneOnce(context.Background(), pruneNow)
-	owned := func(f string) bool { return f[:2] == "1/" || f[:2] == "2/" }
+	area := map[string]string{"1": "accounts/11/1/", "2": "accounts/12/2/"}
 	var want []string
 	for _, f := range before {
-		if owned(f) {
-			want = append(want, f)
+		cam, rest, _ := strings.Cut(f, "/")
+		if prefix, ok := area[cam]; ok {
+			if strings.HasPrefix(rest, "junk/") {
+				want = append(want, f) // not a day: Reconcile leaves it where it is
+			} else {
+				want = append(want, prefix+rest)
+			}
 		}
 	}
 	for _, f := range standard {
-		if !owned(f) {
+		if cam, _, _ := strings.Cut(f, "/"); area[cam] == "" {
 			want = append(want, f)
 		}
 	}
 	sort.Strings(want)
 	if got := tree(t, dir); !reflect.DeepEqual(got, want) {
-		t.Fatalf("after a good read: %d files, want %d", len(got), len(want))
+		t.Fatalf("after a good read: %d files, want %d\n got %v\nwant %v", len(got), len(want), got, want)
 	}
 
-	// New old frames arrive for an owned camera and an unowned one, then the
-	// read fails: the owned camera is held, the unowned one is pruned.
-	for _, cam := range []string{"1", "3"} {
+	// New old frames arrive for an owned camera (in its account's area and,
+	// as a rolled-back build would write them, in the public area) and for
+	// an unowned one, then the read fails: everything of the owned camera is
+	// held where it is, the unowned one is pruned.
+	for _, cam := range []string{"accounts/11/1", "1", "3"} {
 		touch(t, dir, cam, ago(600), "0900.jpg")
 		touch(t, dir, cam, ago(50), "0900.jpg")
 		touch(t, dir, cam, ago(50), "1200.jpg")
 	}
 	fail = true
 	res := j.PruneOnce(context.Background(), pruneNow)
-	if res.CamerasSkipped != 2 {
-		t.Errorf("CamerasSkipped = %d, want 2", res.CamerasSkipped)
+	if res.CamerasSkipped != 4 { // flat 1 and 2 (what is left of them), accounts/11/1, accounts/12/2
+		t.Errorf("CamerasSkipped = %d, want 4", res.CamerasSkipped)
 	}
-	for _, f := range []string{"1/" + ago(600) + "/0900.jpg", "1/" + ago(50) + "/0900.jpg", "1/" + ago(50) + "/1200.jpg", "3/" + ago(50) + "/1200.jpg"} {
+	for _, f := range []string{
+		"1/" + ago(600) + "/0900.jpg", "1/" + ago(50) + "/0900.jpg", "1/" + ago(50) + "/1200.jpg",
+		"accounts/11/1/" + ago(600) + "/0900.jpg", "accounts/11/1/" + ago(50) + "/0900.jpg", "accounts/11/1/" + ago(50) + "/1200.jpg",
+		"3/" + ago(50) + "/1200.jpg",
+	} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
 			t.Errorf("%s should have survived: %v", f, err)
 		}
@@ -451,6 +642,57 @@ func TestPruneOnceFailedPolicyRead(t *testing.T) {
 	for _, f := range []string{"3/" + ago(600) + "/0900.jpg", "3/" + ago(50) + "/0900.jpg"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s should have been pruned as standard: %v", f, err)
+		}
+	}
+}
+
+// Rollback safety (DAN-585): the build from before the account areas, run
+// over a tree that has them, prunes the public area by its 14-day rule and
+// leaves accounts/ exactly as it is. legacyPrune is that build's pass.
+func TestLegacyPruneLeavesAccountAreasAlone(t *testing.T) {
+	dir := seedArchiveIn(t, map[string]int{"1": 11, "2": 12})
+	seedCamera(t, dir, "accounts/99/5") // a deleted account's area
+	var before []string
+	for _, f := range tree(t, dir) {
+		if strings.HasPrefix(f, "accounts/") {
+			before = append(before, f)
+		}
+	}
+	beforeDirs := dirs(t, filepath.Join(dir, "accounts"))
+
+	frames, days := legacyPrune(&Store{Dir: dir}, pruneNow)
+	if frames == 0 || days == 0 {
+		t.Fatal("the old pass removed nothing from the public area; the test proves nothing")
+	}
+	var after []string
+	for _, f := range tree(t, dir) {
+		if strings.HasPrefix(f, "accounts/") {
+			after = append(after, f)
+		}
+	}
+	if !reflect.DeepEqual(after, before) || len(before) == 0 {
+		t.Errorf("the old pass changed accounts/: %d files, was %d", len(after), len(before))
+	}
+	if got := dirs(t, filepath.Join(dir, "accounts")); !reflect.DeepEqual(got, beforeDirs) {
+		t.Errorf("the old pass changed the directories under accounts/")
+	}
+	// And its own cameras are pruned as they always were.
+	ref := seedArchive(t)
+	legacyPrune(&Store{Dir: ref}, pruneNow)
+	for _, cam := range []string{"3/", "4/"} {
+		var got, want []string
+		for _, f := range tree(t, dir) {
+			if strings.HasPrefix(f, cam) {
+				got = append(got, f)
+			}
+		}
+		for _, f := range tree(t, ref) {
+			if strings.HasPrefix(f, cam) {
+				want = append(want, f)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("camera %s pruned differently beside accounts/", cam)
 		}
 	}
 }

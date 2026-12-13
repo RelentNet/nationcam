@@ -11,7 +11,12 @@ import (
 // Source is one camera the job captures.
 type Source struct {
 	VideoID int32
-	Src     string
+	// AccountID is the account the camera belongs to, 0 for none: which area
+	// of the archive its frames are written to (DAN-585). It is read with the
+	// sources on every tick, so a camera that changes account is filed under
+	// the new one from the next tick.
+	AccountID int32
+	Src       string
 	// Projection is the camera's raw videos.projection JSON (DAN-567), nil
 	// when it has none. The job only carries it to Capture.
 	Projection []byte
@@ -30,8 +35,9 @@ func (s Source) fast() bool { return s.IntervalMinutes == 1 || s.IntervalMinutes
 // but not logged as a failure.
 var ErrSkip = errors.New("archive: no snapshot for this source")
 
-// Job captures one still per active camera on a fixed cadence and prunes the
-// archive hourly. Zero values fall back to the production defaults.
+// Job captures one still per active camera on a fixed cadence, prunes the
+// archive hourly (moving frames that are in the wrong area first) and
+// measures its disk use daily. Zero values fall back to the production defaults.
 //
 // Capture runs in two lanes (DAN-208) so that faster cameras change nothing
 // for the rest. The standard lane is the loop there always was: every
@@ -72,10 +78,24 @@ type Job struct {
 	// PruneInterval is how often retention runs. Default 1h.
 	PruneInterval time.Duration
 
-	// Policies returns the retention policy of every camera that belongs to
-	// an account, by video id (DAN-586). It is read before each retention
-	// pass. nil means no camera has one: everything gets RuleStandard.
-	Policies func(ctx context.Context) (map[int32]Policy, error)
+	// Policies returns every account's retention rule and every
+	// account-owned camera's account and project end date (DAN-586,
+	// DAN-585): Policies.Cameras and Policies.Accounts. It is read before
+	// each reconcile and retention pass and before each usage measurement.
+	// nil means no camera belongs to an account: everything is in the public
+	// area and gets RuleStandard.
+	Policies func(ctx context.Context) (Policies, error)
+
+	// Usage receives the daily disk-use measurement. nil: the job keeps its
+	// own.
+	Usage *UsageTracker
+	// UsageMirror is where the measurement is saved after each walk; may be
+	// nil (no persistence).
+	UsageMirror Mirror
+	// UsageDelay is how long after the job starts the first measurement is
+	// taken. Default 5m. After that it is taken daily at UsageHour o'clock
+	// on the archive's clock (03:00).
+	UsageDelay time.Duration
 
 	once sync.Once
 
@@ -99,6 +119,12 @@ func (j *Job) setDefaults() {
 	}
 	if j.Stats == nil {
 		j.Stats = NewStats()
+	}
+	if j.Usage == nil {
+		j.Usage = NewUsageTracker()
+	}
+	if j.UsageDelay <= 0 {
+		j.UsageDelay = 5 * time.Minute
 	}
 	if j.Now == nil {
 		j.Now = time.Now
@@ -126,8 +152,17 @@ func (j *Job) Run(ctx context.Context) {
 		"dir", j.Store.Dir, "interval", j.Interval.String(), "concurrency", j.Concurrency,
 		"fast_concurrency", j.FastConcurrency)
 
+	// Before anything is captured or pruned: frames of account cameras that
+	// are still in the public area (from before the areas existed, or written
+	// by a rolled-back build) go to their account's area.
+	j.ReconcileOnce(ctx)
+
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		j.usageLoop(ctx)
+	}()
 	go func() {
 		defer wg.Done()
 		j.captureLoop(ctx)
@@ -183,41 +218,170 @@ func (j *Job) pruneLoop(ctx context.Context) {
 	}
 }
 
-// PruneOnce runs one retention pass as of now and logs one line for it.
+// readPolicies reads the policies, or reports that there are none to read
+// (ok false with a nil error: no Policies func).
+func (j *Job) readPolicies(ctx context.Context) (p Policies, ok bool, err error) {
+	if j.Policies == nil {
+		return Policies{}, false, nil
+	}
+	p, err = j.Policies(ctx)
+	return p, err == nil, err
+}
+
+// ReconcileOnce reads who owns each camera and moves frames that are in the
+// wrong area (Store.Reconcile). If the read fails it does nothing: without
+// the owners there is nothing safe to move.
+//
+// The owners are read while the archive is held (Store.Exclusive), so a staff
+// move cannot land between the read and the reconcile and be undone by it.
+func (j *Job) ReconcileOnce(ctx context.Context) (res MoveResult) {
+	j.Store.Exclusive(func(x Exclusive) {
+		rctx, cancel := context.WithTimeout(ctx, policyReadTimeout)
+		p, ok, err := j.readPolicies(rctx)
+		cancel()
+		if err != nil {
+			slog.Warn("snapshot archive: camera owners could not be read; no frames are moved between areas in this pass", "error", err)
+		}
+		if ok {
+			res = j.reconcile(x, p)
+		}
+	})
+	return res
+}
+
+// policyReadTimeout bounds the read of the policies, which is made while the
+// archive is held: a database that does not answer must not keep a staff
+// move's rename waiting for long.
+const policyReadTimeout = 30 * time.Second
+
+// reconcile runs the reconcile for policies that were read while x was held,
+// and logs one line for it.
+func (j *Job) reconcile(x Exclusive, p Policies) MoveResult {
+	res := x.Reconcile(p.Owners())
+	slog.Info("snapshot archive reconciled",
+		"cameras_moved", res.Cameras, "days_moved", res.DaysMoved, "days_merged", res.DaysMerged,
+		"frames_moved", res.FramesMoved, "collisions", res.Collisions, "failed", res.Failed)
+	if res.Collisions > 0 {
+		slog.Warn("snapshot archive: frames exist in both the old and the new place; the new place's are served, the old ones were left where they are and need a look by hand",
+			"collisions", res.Collisions)
+	}
+	return res
+}
+
+// PruneOnce runs one reconcile and one retention pass as of now and logs one
+// line for each.
 //
 // The policies are read first. If that read fails, nothing is deleted on
-// missing data: the cameras that belonged to an account at the last read that
-// worked are left untouched and the rest are pruned under RuleStandard as
-// always; if no read has worked since this process started, it is not known
-// which cameras belong to an account and the whole pass is skipped.
-func (j *Job) PruneOnce(ctx context.Context, now time.Time) PruneResult {
+// missing data and nothing is moved: everything under accounts/ is left
+// untouched, as are the frames in the public area of cameras that belonged to
+// an account at the last read that worked; the rest of the public area is
+// pruned under RuleStandard as always. If no read has worked since this
+// process started, it is not known which cameras belong to an account and the
+// whole pass is skipped.
+//
+// The read, the reconcile and the retention pass are one Store.Exclusive
+// call. A staff move's Relocate therefore runs wholly before the read (and
+// the read sees the camera's new account) or wholly after the pass: the
+// reconcile never moves frames back to where an older read says they belong,
+// and retention never applies a rule read before the frames changed area.
+func (j *Job) PruneOnce(ctx context.Context, now time.Time) (res PruneResult) {
+	j.Store.Exclusive(func(x Exclusive) { res = j.pruneOnce(ctx, x, now) })
+	return res
+}
+
+func (j *Job) pruneOnce(ctx context.Context, x Exclusive, now time.Time) PruneResult {
 	var p Policies
 	if j.Policies != nil {
-		cams, err := j.Policies(ctx)
+		rctx, cancel := context.WithTimeout(ctx, policyReadTimeout)
+		read, err := j.Policies(rctx)
+		cancel()
 		switch {
 		case err == nil:
-			p.Cameras = cams
-			j.owned = make(map[int32]bool, len(cams))
-			for id := range cams {
+			p = read
+			p.Hold, p.HoldAccounts, p.HoldAll = nil, false, false
+			j.owned = make(map[int32]bool, len(p.Cameras))
+			for id := range p.Cameras {
 				j.owned[id] = true
 			}
+			j.reconcile(x, p)
 		case j.owned == nil:
 			p.HoldAll = true
 			slog.Warn("snapshot archive: retention policies could not be read and none were read before; nothing is pruned in this pass", "error", err)
 		default:
-			p.Hold = j.owned
-			slog.Warn("snapshot archive: retention policies could not be read; cameras that belong to an account are not pruned in this pass",
+			p.Hold, p.HoldAccounts = j.owned, true
+			slog.Warn("snapshot archive: retention policies could not be read; nothing that belongs to an account is pruned in this pass",
 				"error", err, "cameras_held", len(j.owned))
 		}
 	}
-	res := j.Store.Prune(now, p)
+	res := x.Prune(now, p)
 	if res.UnknownRules > 0 {
-		slog.Warn("snapshot archive: cameras with a retention rule this build does not know; all their frames are kept", "cameras", res.UnknownRules)
+		slog.Warn("snapshot archive: accounts with a retention rule this build does not know; all their frames are kept", "accounts", res.UnknownRules)
+	}
+	if res.OrphanAccounts > 0 {
+		slog.Warn("snapshot archive: directories under accounts/ whose account does not exist; they are kept whole", "directories", res.OrphanAccounts)
 	}
 	slog.Info("snapshot archive pruned",
 		"days_kept", res.DaysKept, "days_thinned", res.DaysThinned, "days_deleted", res.DaysDeleted,
-		"frames_deleted", res.FramesDeleted, "cameras_skipped", res.CamerasSkipped)
+		"frames_deleted", res.FramesDeleted, "cameras_skipped", res.CamerasSkipped, "orphan_accounts", res.OrphanAccounts)
 	return res
+}
+
+// UsageHour is the hour, on the archive's clock, of the daily measurement.
+const UsageHour = 3
+
+// NextUsageRun is the first UsageHour o'clock (archive time) strictly after
+// now.
+func NextUsageRun(now time.Time) time.Time {
+	local := now.In(Location)
+	next := time.Date(local.Year(), local.Month(), local.Day(), UsageHour, 0, 0, 0, Location)
+	if !next.After(now) {
+		next = time.Date(local.Year(), local.Month(), local.Day()+1, UsageHour, 0, 0, 0, Location)
+	}
+	return next
+}
+
+// usageLoop measures disk use UsageDelay after the job starts and then daily.
+// It is a goroutine of its own: a walk of a big archive takes a while and
+// must hold up neither capture nor retention.
+func (j *Job) usageLoop(ctx context.Context) {
+	next := time.Now().Add(j.UsageDelay)
+	for {
+		if !sleepUntil(ctx, next) {
+			return
+		}
+		j.MeasureOnce(ctx, time.Now())
+		next = NextUsageRun(time.Now())
+	}
+}
+
+// MeasureOnce takes one disk-use measurement, hands it to Usage, mirrors it
+// and logs the totals.
+func (j *Job) MeasureOnce(ctx context.Context, now time.Time) Usage {
+	j.defaults()
+	var known *Policies
+	p, ok, err := j.readPolicies(ctx)
+	if err != nil {
+		slog.Warn("snapshot archive: accounts could not be read; disk use is measured without the list of orphan directories", "error", err)
+	}
+	if ok {
+		known = &p
+	}
+	u := j.Store.Measure(now, known)
+	j.Usage.Set(u)
+	if j.UsageMirror != nil {
+		if err := j.Usage.Save(ctx, j.UsageMirror); err != nil {
+			slog.Warn("snapshot archive: usage mirror save failed", "error", err)
+		}
+	}
+	var total AreaUsage
+	for _, a := range u.Accounts {
+		total.add(a.AreaUsage)
+	}
+	slog.Info("snapshot archive measured",
+		"accounts", len(u.Accounts), "account_bytes", total.Bytes, "account_frames", total.Frames, "account_thumb_bytes", total.ThumbBytes,
+		"public_bytes", u.Public.Bytes, "public_frames", u.Public.Frames, "public_thumb_bytes", u.Public.ThumbBytes,
+		"orphans", len(u.Orphans), "took_ms", u.TookMs)
+	return u
 }
 
 // NextTick is the first multiple of interval strictly after now. Because
@@ -395,7 +559,7 @@ func (j *Job) captureOne(ctx context.Context, s Source, at time.Time) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err := j.Store.Write(s.VideoID, at, jpeg); err != nil {
+	if _, err := j.Store.Write(Key{VideoID: s.VideoID, AccountID: s.AccountID}, at, jpeg); err != nil {
 		return nil, err
 	}
 	return jpeg, nil

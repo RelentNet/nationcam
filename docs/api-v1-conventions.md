@@ -301,7 +301,8 @@ token, answers 403.
 | Make a camera or location public or private | `PUT /cameras/{camera_id}/visibility`, `PUT /locations/{location_id}/visibility` |
 | Set or clear a camera's dewarp | `PUT /cameras/{camera_id}/projection` |
 | Set how often a camera is photographed | `PUT /cameras/{camera_id}/capture-interval` |
-| What photographing the cameras costs | `GET /staff/archive/stats` |
+| What photographing the cameras costs, the public area's size, storage nothing points at | `GET /staff/archive/stats` |
+| How much disk an account's photos take | `GET /staff/accounts/{account_id}/storage` |
 | Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
 | Every account | `GET /staff/accounts` |
 | Create, delete an account | `POST /staff/accounts`, `DELETE /staff/accounts/{account_id}` |
@@ -557,6 +558,44 @@ free camera by mistake.
   not taken late (`late` in the archive stats). Cameras at 15 minutes are
   never skipped this way.
 - The change sends `camera.updated` to the account's webhooks.
+
+### Storage area and disk use
+
+- Every camera that belongs to an account has its archived photos in that
+  account's own storage area on the archive volume; a camera with no account
+  keeps its photos in the public area. Which one is not visible in the API:
+  **frame addresses name the camera only** and do not change when the photos
+  change area. `/api/snapshots/{camera_id}/…`,
+  `/cameras/{camera_id}/frames/…` and the catalogue frame lists answer the
+  same for the same frames either way.
+- The area follows the **account, not the plan**. Setting or clearing a plan
+  moves nothing; it only changes how long that area's photos are kept. The
+  public area always gets `standard`.
+- `PUT /cameras/{camera_id}/account` and `PUT /locations/{location_id}/account`
+  move the cameras' photos to the new account's area in the same step, from
+  the old account's area or the public area. From then on the new account's
+  rule applies to them. A photo is never deleted or replaced by a move: where
+  the new area already has a photo for the same minute, that one is served
+  and the old one stays where it was.
+- When an account or a camera is deleted, its photos stay on disk in the
+  account's area and are no longer served. They are listed as `orphans` in
+  `GET /staff/archive/stats` and are removed by hand, never automatically.
+  While the account exists its rule still applies to them; a deleted
+  account's area is kept whole.
+- `GET /staff/accounts/{account_id}/storage` (staff, sign-in only): `{
+  measured_at, bytes, frames, thumb_bytes, cameras: [{ camera_id, bytes,
+  frames, oldest_day, newest_day }] }`. `bytes` is the photos themselves;
+  `thumb_bytes` the smaller copies made of them, on top. The archive is
+  measured once a day at 03:00 on its clock and a few minutes after the
+  server starts, so the figures are up to a day old. An account with no
+  photos answers zeros; **404** for an unknown account; **503 `unavailable`**
+  until the first measurement exists.
+- `GET /staff/archive/stats` carries, from the same measurement,
+  `usage_measured_at`, `public_area: { bytes, frames, thumb_bytes }` (both
+  absent before the first measurement) and `orphans: [{ path, account_id,
+  camera_id?, reason, bytes, frames, thumb_bytes }]` with `reason`
+  `account_deleted` or `camera_not_in_account`.
+- Customers do not see their storage figure yet.
 
 ## Archive
 

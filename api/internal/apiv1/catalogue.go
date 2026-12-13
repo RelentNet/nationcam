@@ -329,6 +329,16 @@ func registerCatalogue(api huma.API, d Deps) {
 	tz := archive.Location.String()
 
 	// publicCameraRow finds a public camera by its address, or answers 404.
+	// archiveKey is where a public camera's frames are: its account's area
+	// of the archive, or the public area when it has none (DAN-585).
+	archiveKey := func(ctx context.Context, videoID int32) (archive.Key, error) {
+		owner, err := store.GetVideoArchiveOwner(ctx, videoID)
+		if err != nil && !isNotFound(err) {
+			return archive.Key{}, fail(ctx, http.StatusInternalServerError, "camera lookup failed", err)
+		}
+		return archive.KeyOf(videoID, owner.AccountID), nil
+	}
+
 	publicCameraRow := func(ctx context.Context, p cameraSlugPath) (db.GetVideoBySlugRow, error) {
 		row, err := store.GetVideoBySlug(ctx, p.params())
 		if isNotFound(err) {
@@ -517,7 +527,11 @@ func registerCatalogue(api huma.API, d Deps) {
 					return out, err
 				}
 				if d.Snapshots != nil {
-					if out.Data, err = d.Snapshots.Days(row.VideoID); err != nil {
+					key, err := archiveKey(ctx, row.VideoID)
+					if err != nil {
+						return out, err
+					}
+					if out.Data, err = d.Snapshots.Days(key); err != nil {
 						return out, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
 					}
 				}
@@ -555,7 +569,11 @@ func registerCatalogue(api huma.API, d Deps) {
 				if d.Snapshots == nil {
 					return out, nil
 				}
-				frames, err := d.Snapshots.Frames(row.VideoID, day)
+				key, err := archiveKey(ctx, row.VideoID)
+				if err != nil {
+					return out, err
+				}
+				frames, err := d.Snapshots.Frames(key, day)
 				if err != nil {
 					return out, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
 				}

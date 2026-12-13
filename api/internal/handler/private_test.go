@@ -21,9 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// noPrivateCameras is the ServeSnapshots visibility lookup for tests where
-// every camera is public.
-func noPrivateCameras(context.Context, int32) (bool, error) { return false, nil }
+// noPrivateCameras is the ServeSnapshots owner lookup for tests where every
+// camera is public and has no account.
+func noPrivateCameras(context.Context, int32) (bool, int32, error) { return false, 0, nil }
 
 // privateFixture is one upstream Restreamer, a public camera 1 and a private
 // camera 5 that "member" can view, mounted on the HLS proxy, the stream-token
@@ -79,9 +79,9 @@ func newPrivateFixture(t *testing.T) *privateFixture {
 	r.Get("/hls/{video_id}/poster.jpg", poster)
 	r.Get("/hls/{video_id}/{segment}", segment)
 	r.Get("/videos/{id}/stream-token", newHLSStreamToken(store))
-	r.Get("/snapshots/*", ServeSnapshots(snapshots, func(_ context.Context, id int32) (bool, error) {
+	r.Get("/snapshots/*", ServeSnapshots(snapshots, func(_ context.Context, id int32) (bool, int32, error) {
 		_, private := store.private[id]
-		return private, nil
+		return private, store.accounts[id], nil
 	}).ServeHTTP)
 	mountPrivateRoutes(r, store, newTestCache(t), snapshots, up.Client())
 	return &privateFixture{r: r, store: store, dir: dir}

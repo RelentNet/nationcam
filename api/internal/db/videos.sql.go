@@ -137,6 +137,32 @@ func (q *Queries) GetPublicVideoSource(ctx context.Context, videoID int32) (GetP
 	return i, err
 }
 
+const getVideoArchiveOwner = `-- name: GetVideoArchiveOwner :one
+SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       v.account_id
+FROM videos v
+LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+WHERE v.video_id = $1
+`
+
+type GetVideoArchiveOwnerRow struct {
+	Private   bool   `json:"private"`
+	AccountID *int32 `json:"account_id"`
+}
+
+// GetVideoArchiveOwner backs every archive read that starts from a camera id
+// (the public /snapshots file route, the public frame lists, the
+// authenticated private routes): whether the camera is private (its own
+// visibility or its location's; such a camera's frames 404 on the public
+// route), and the account it belongs to, which says where in the archive its
+// frames are (DAN-585). No row for an unknown id.
+func (q *Queries) GetVideoArchiveOwner(ctx context.Context, videoID int32) (GetVideoArchiveOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getVideoArchiveOwner, videoID)
+	var i GetVideoArchiveOwnerRow
+	err := row.Scan(&i.Private, &i.AccountID)
+	return i, err
+}
+
 const getVideoByID = `-- name: GetVideoByID :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.owner_id, v.stream_id, v.review_note,
@@ -285,21 +311,47 @@ func (q *Queries) IncrementVideoViews(ctx context.Context, arg IncrementVideoVie
 	return err
 }
 
-const isVideoPrivate = `-- name: IsVideoPrivate :one
-SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
-FROM videos v
-LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
-WHERE v.video_id = $1
+const listAccountRetention = `-- name: ListAccountRetention :many
+SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date
+FROM accounts a
+ORDER BY a.account_id
 `
 
-// IsVideoPrivate backs the public /snapshots archive file route: a private
-// camera's (or a camera in a private location's) frames 404 there. No row for
-// an unknown id.
-func (q *Queries) IsVideoPrivate(ctx context.Context, videoID int32) (bool, error) {
-	row := q.db.QueryRow(ctx, isVideoPrivate, videoID)
-	var private bool
-	err := row.Scan(&private)
-	return private, err
+type ListAccountRetentionRow struct {
+	AccountID      int32       `json:"account_id"`
+	Plan           pgtype.Text `json:"plan"`
+	PhotoRetention pgtype.Text `json:"photo_retention"`
+	ProjectEndDate pgtype.Date `json:"project_end_date"`
+}
+
+// ListAccountRetention is the retention rule of every account, whether or not
+// it has a camera: the snapshot archive prunes each account's area
+// (accounts/{account_id}) by the account in the path, including directories
+// of cameras that have since been deleted (DAN-585). An account not listed
+// does not exist; its directory is kept whole.
+func (q *Queries) ListAccountRetention(ctx context.Context) ([]ListAccountRetentionRow, error) {
+	rows, err := q.db.Query(ctx, listAccountRetention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountRetentionRow{}
+	for rows.Next() {
+		var i ListAccountRetentionRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.Plan,
+			&i.PhotoRetention,
+			&i.ProjectEndDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listArchiveSources = `-- name: ListArchiveSources :many

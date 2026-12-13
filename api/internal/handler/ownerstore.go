@@ -65,6 +65,7 @@ type ownerQueries interface {
 	AssignVideoAccount(ctx context.Context, arg db.AssignVideoAccountParams) error
 	AssignSublocationAccount(ctx context.Context, arg db.AssignSublocationAccountParams) error
 	AssignSublocationVideosAccount(ctx context.Context, arg db.AssignSublocationVideosAccountParams) error
+	ListSublocationVideoOwners(ctx context.Context, sublocationID *int32) ([]db.ListSublocationVideoOwnersRow, error)
 	DropStaleVideoPicks(ctx context.Context) error
 }
 

@@ -540,16 +540,18 @@ func registerStaff(api huma.API, d Deps) {
 
 	huma.Register(api, staffOp("move-camera", http.MethodPut, "/cameras/{camera_id}/account", "Move a camera to another account",
 		"The camera now belongs to that account; who added it is not changed. Viewers of the old account who had it picked lose the pick. "+
+			"Its archived photos move to the new account's storage area in the same step, keep their addresses, and from then on are kept for as long as the new account's plan says. "+
 			"The new account's webhooks get `camera.updated`."),
 		func(ctx context.Context, in *moveCameraInput) (*staffCameraOutput, error) {
-			if _, err := cameraRow(ctx, store, in.CameraID); err != nil {
+			before, err := cameraRow(ctx, store, in.CameraID)
+			if err != nil {
 				return nil, err
 			}
 			if err := target(ctx, in.Body.AccountID); err != nil {
 				return nil, err
 			}
 			account := in.Body.AccountID
-			err := d.Tx(ctx, func(q Store) error {
+			err = d.Tx(ctx, func(q Store) error {
 				if err := q.AssignVideoAccount(ctx, db.AssignVideoAccountParams{VideoID: in.CameraID, AccountID: &account}); err != nil {
 					return err
 				}
@@ -558,12 +560,14 @@ func registerStaff(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera move failed", err)
 			}
+			d.relocateFrames(in.CameraID, before.AccountID, account)
 			d.catalogChanged(ctx)
 			return d.cameraChanged(ctx, in.CameraID)
 		})
 
 	huma.Register(api, staffOp("move-location", http.MethodPut, "/locations/{location_id}/account", "Move a location to another account",
 		"The location and every camera in it now belong to that account, in one step. Viewers of the old account lose their picks of those cameras. "+
+			"The cameras' archived photos move to the new account's storage area, keep their addresses, and from then on are kept for as long as the new account's plan says. "+
 			"The new account's webhooks get `location.updated`."),
 		func(ctx context.Context, in *moveLocationInput) (*staffLocationOutput, error) {
 			if _, err := locationRow(ctx, store, in.LocationID); err != nil {
@@ -573,7 +577,12 @@ func registerStaff(api huma.API, d Deps) {
 				return nil, err
 			}
 			account, loc := in.Body.AccountID, in.LocationID
-			err := d.Tx(ctx, func(q Store) error {
+			// Who each camera belongs to now: where its frames are moved from.
+			before, err := store.ListSublocationVideoOwners(ctx, &loc)
+			if err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "location move failed", err)
+			}
+			err = d.Tx(ctx, func(q Store) error {
 				if err := q.AssignSublocationAccount(ctx, db.AssignSublocationAccountParams{SublocationID: loc, AccountID: &account}); err != nil {
 					return err
 				}
@@ -585,7 +594,17 @@ func registerStaff(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "location move failed", err)
 			}
+			for _, cam := range before {
+				d.relocateFrames(cam.VideoID, cam.AccountID, account)
+			}
 			d.catalogChanged(ctx)
 			return d.locationChanged(ctx, in.LocationID)
 		})
+}
+
+// relocateFrames moves a camera's archived frames to the area of the account
+// it has just been given (DAN-585). The unversioned move routes call the same
+// archive.Store.MoveCamera; see there for what a failure means.
+func (d Deps) relocateFrames(videoID int32, from *int32, to int32) {
+	d.Snapshots.MoveCamera(videoID, from, to)
 }

@@ -99,7 +99,7 @@ func registerArchive(api huma.API, d Deps) {
 		out := &cameraFrameDaysOutput{}
 		out.Body.Timezone, out.Body.Data = tz, []string{}
 		if d.Snapshots != nil {
-			if out.Body.Data, err = d.Snapshots.Days(row.VideoID); err != nil {
+			if out.Body.Data, err = d.Snapshots.Days(archive.KeyOf(row.VideoID, row.AccountID)); err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
 			}
 		}
@@ -131,7 +131,7 @@ func registerArchive(api huma.API, d Deps) {
 		if d.Snapshots == nil {
 			return out, nil
 		}
-		frames, err := d.Snapshots.Frames(row.VideoID, day)
+		frames, err := d.Snapshots.Frames(archive.KeyOf(row.VideoID, row.AccountID), day)
 		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
 		}
@@ -168,9 +168,10 @@ func registerArchive(api huma.API, d Deps) {
 		if d.Snapshots == nil {
 			return nil, notFound
 		}
-		// Resolve checks every part against the exact shape the archive
+		// The camera's part of the path comes from the row's ids; Resolve
+		// checks the day and the file against the exact shape the archive
 		// writes, so nothing else reaches the filesystem.
-		file, err := d.Snapshots.Resolve(fmt.Sprintf("%d/%s/%s", row.VideoID, in.Day, in.File))
+		file, err := d.Snapshots.Resolve(archive.KeyOf(row.VideoID, row.AccountID), in.Day, in.File)
 		if err != nil {
 			return nil, notFound
 		}
@@ -188,7 +189,7 @@ func registerArchive(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "frame resize failed", err)
 			}
-			if err := archive.WriteAtomic(thumb, b); err != nil {
+			if err := d.Snapshots.WriteThumb(thumb, b); err != nil {
 				slog.Warn("v1 archive: write thumb failed", "path", thumb, "error", err)
 			}
 			return jpeg(b, cache), nil

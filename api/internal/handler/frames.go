@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -52,7 +51,12 @@ func ListFrames(pool *pgxpool.Pool, c *cache.Cache, store *archive.Store) http.H
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 				return
 			}
-			frames, err := store.Frames(camera.VideoID, day)
+			key, err := archiveKey(r.Context(), VideoArchiveOwner(pool), camera.VideoID)
+			if err != nil {
+				writeInternalError(w, r, err)
+				return
+			}
+			frames, err := store.Frames(key, day)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read archive"})
 				return
@@ -74,7 +78,12 @@ func ListFrameDays(pool *pgxpool.Pool, c *cache.Cache, store *archive.Store) htt
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 				return
 			}
-			days, err := store.Days(camera.VideoID)
+			key, err := archiveKey(r.Context(), VideoArchiveOwner(pool), camera.VideoID)
+			if err != nil {
+				writeInternalError(w, r, err)
+				return
+			}
+			days, err := store.Days(key)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read archive"})
 				return
@@ -99,26 +108,22 @@ func resolveDay(q string) (string, error) {
 // writes before any file is opened, so traversal cannot reach the filesystem.
 // A frame never changes once written, hence the immutable cache header.
 //
-// isPrivate (DAN-205) reports whether a camera is private (or in a private
-// location); such a camera's frames 404 here — they are served only by the
-// authenticated GET /private/videos/{id}/frames/{day}/{file}. An unknown id
-// (a deleted camera) is not private.
-func ServeSnapshots(store *archive.Store, isPrivate func(ctx context.Context, videoID int32) (bool, error)) http.Handler {
+// owner (DAN-205, DAN-585) reports whether a camera is private (or in a
+// private location) and which account it belongs to. A private camera's
+// frames 404 here — they are served only by the authenticated
+// GET /private/videos/{id}/frames/{day}/{file}. The account says which area
+// of the archive the frames are in; the URL is the same either way. An
+// unknown id (a deleted camera) is not private and has no account.
+func ServeSnapshots(store *archive.Store, owner ArchiveOwnerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rel := strings.TrimPrefix(r.URL.Path, "/snapshots/")
-		if _, err := store.Resolve(rel); err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		idStr, _, _ := strings.Cut(rel, "/")
-		id, err := strconv.ParseInt(idStr, 10, 32)
+		id, day, file, err := archive.ParseRel(strings.TrimPrefix(r.URL.Path, "/snapshots/"))
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		private, err := isPrivate(r.Context(), int32(id))
+		private, accountID, err := owner(r.Context(), id)
 		if err != nil {
-			slog.Warn("snapshots: visibility lookup failed", "video_id", id, "error", err)
+			slog.Warn("snapshots: owner lookup failed", "video_id", id, "error", err)
 			http.Error(w, "lookup failed", http.StatusInternalServerError)
 			return
 		}
@@ -126,14 +131,42 @@ func ServeSnapshots(store *archive.Store, isPrivate func(ctx context.Context, vi
 			http.NotFound(w, r)
 			return
 		}
-		serveArchiveFile(w, r, store, rel, "public, max-age=31536000, immutable")
+		serveArchiveFile(w, r, store, archive.Key{VideoID: id, AccountID: accountID}, day, file, "public, max-age=31536000, immutable")
 	})
 }
 
-// serveArchiveFile serves one archived still (or its ?w= thumbnail) at rel,
-// "{video_id}/{day}/{HHMM}.jpg", with the given Cache-Control. Shared by the
-// public /snapshots route and the private frames route.
-func serveArchiveFile(w http.ResponseWriter, r *http.Request, store *archive.Store, rel, cacheControl string) {
+// ArchiveOwnerFunc looks up what the archive routes need to know about a
+// camera: whether it is private, and the account it belongs to (0 for none),
+// which is where its frames are. An unknown id is not private and has no
+// account.
+type ArchiveOwnerFunc func(ctx context.Context, videoID int32) (private bool, accountID int32, err error)
+
+// VideoArchiveOwner is the ArchiveOwnerFunc backed by the database.
+func VideoArchiveOwner(pool *pgxpool.Pool) ArchiveOwnerFunc {
+	return func(ctx context.Context, videoID int32) (bool, int32, error) {
+		row, err := db.New(pool).GetVideoArchiveOwner(ctx, videoID)
+		if isNotFound(err) {
+			return false, 0, nil
+		}
+		if err != nil {
+			return false, 0, err
+		}
+		return row.Private, archive.KeyOf(videoID, row.AccountID).AccountID, nil
+	}
+}
+
+// archiveKey is where a camera's frames are, by owner's answer.
+func archiveKey(ctx context.Context, owner ArchiveOwnerFunc, videoID int32) (archive.Key, error) {
+	_, accountID, err := owner(ctx, videoID)
+	return archive.Key{VideoID: videoID, AccountID: accountID}, err
+}
+
+// serveArchiveFile serves one archived still (or its ?w= thumbnail): camera
+// key's frame `file` ("HHMM.jpg") of `day`, with the given Cache-Control.
+// Shared by the public /snapshots route and the private frames route. The
+// camera part of the path comes from key's integers; day and file are
+// checked by archive.Resolve.
+func serveArchiveFile(w http.ResponseWriter, r *http.Request, store *archive.Store, key archive.Key, day, file, cacheControl string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -144,7 +177,7 @@ func serveArchiveFile(w http.ResponseWriter, r *http.Request, store *archive.Sto
 		badWidth(w)
 		return
 	}
-	path, err := store.Resolve(rel)
+	path, err := store.Resolve(key, day, file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -164,7 +197,7 @@ func serveArchiveFile(w http.ResponseWriter, r *http.Request, store *archive.Sto
 				http.Error(w, "could not resize", http.StatusInternalServerError)
 				return
 			}
-			if err := archive.WriteAtomic(tp, b); err != nil {
+			if err := store.WriteThumb(tp, b); err != nil {
 				slog.Warn("write thumb failed", "path", tp, "error", err)
 				serveFrame(w, r, cacheControl, "thumb.jpg", time.Now(), bytes.NewReader(b))
 				return
