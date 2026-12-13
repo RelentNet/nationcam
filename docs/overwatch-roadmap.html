@@ -89,9 +89,9 @@
     <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
     <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security</text>
-    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~20%</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~23%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
-    <rect x="24" y="84" width="144" height="6" rx="3" fill="#2f9e6b"/>
+    <rect x="24" y="84" width="165.6" height="6" rx="3" fill="#2f9e6b"/>
     <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
     <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
     <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
@@ -204,8 +204,12 @@
         <tr><td class="code">↳ P1.16</td><td>The web app makes only <code>/api/v1</code> calls</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.17</td><td>Old unversioned routes marked deprecated and logged, with a switch to turn them off</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.18</td><td>Switch the old routes off, once the log shows nothing calls them</td><td><span class="badge b-todo">Not started</span></td></tr>
-        <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-partial">Started — 1 step live, waiting on owner decisions</span></td></tr>
+        <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-partial">Switched 2026-12-13 — in bug test, Logto not yet removed</span></td></tr>
         <tr><td class="code">↳ AUTH.1</td><td>API accepts sign-ins from a configurable provider; no change under Logto</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ AUTH.2</td><td>Authentik installed at id.nationcam.com: sign-in application, staff group, open sign-up</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ AUTH.3</td><td>Web app signs in through any standard provider, chosen by configuration</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ AUTH.4</td><td>Production switched to Authentik; starting fresh, no users carried over</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ AUTH.5</td><td>Remove Logto (API fallbacks, legacy site, the service); users panel; email for password reset</td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">BILL</td><td>Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -262,9 +266,10 @@
         <tr><td class="code">#141</td><td>P1.13–16</td><td>Four fixes from an independent review of the six changes</td></tr>
         <tr><td class="code">#144</td><td>P1.14</td><td>Website tells visitors apart when two proxies sit in front of it</td></tr>
         <tr><td class="code">#143</td><td>AUTH.1</td><td>Sign-in checking configurable by provider (issuer, keys, audience, staff claim)</td></tr>
+        <tr><td class="code">#148</td><td>AUTH.3</td><td>Web app signs in through a standard OIDC client; Logto SDK removed</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: a real sign-in after #143 (it changed the code that checks sign-ins; only refusals were checked), the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
   </div>
 
   <div class="card">
@@ -288,7 +293,7 @@
       <li>Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
       <li>Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.</li>
       <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
-      <li>Authentik move, owner to decide before the next step: where Authentik runs; whether the user list stays in the admin console; how existing users move across and what happens to their passwords.</li>
+      <li>Authentik, still to do: decide whether the users panel is rebuilt on Authentik or dropped; give Authentik mail settings so password reset works; remove Logto once bug testing is done (until then it is the rollback).</li>
       <li>Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.</li>
       <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
       <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
@@ -311,7 +316,7 @@
     "svgSubtitle": "API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security",
     "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
     "snapshot": "2026-12-13",
-    "progress": 20,
+    "progress": 23,
     "subtitle": "Snapshot <strong>2026-12-13<\/strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1<\/code>, and the web app calls nothing else. All of it went live on 2026-12-13. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.",
     "chips": [
       "0 / 9 phases shipped · P1 live, one step left",
@@ -447,11 +452,28 @@
       "label": "Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)<\/em>",
       "short": "Authentik",
       "status": "ahead",
-      "statusLabel": "Started — 1 step live, waiting on owner decisions",
+      "statusLabel": "Switched 2026-12-13 — in bug test, Logto not yet removed",
       "revisions": [
         {
           "code": "AUTH.1",
           "label": "API accepts sign-ins from a configurable provider; no change under Logto"
+        },
+        {
+          "code": "AUTH.2",
+          "label": "Authentik installed at id.nationcam.com: sign-in application, staff group, open sign-up"
+        },
+        {
+          "code": "AUTH.3",
+          "label": "Web app signs in through any standard provider, chosen by configuration"
+        },
+        {
+          "code": "AUTH.4",
+          "label": "Production switched to Authentik; starting fresh, no users carried over"
+        },
+        {
+          "code": "AUTH.5",
+          "label": "Remove Logto (API fallbacks, legacy site, the service); users panel; email for password reset",
+          "statusLabel": "Not started"
         }
       ]
     },
@@ -724,9 +746,14 @@
         "pr": "#143",
         "step": "AUTH.1",
         "what": "Sign-in checking configurable by provider (issuer, keys, audience, staff claim)"
+      },
+      {
+        "pr": "#148",
+        "step": "AUTH.3",
+        "what": "Web app signs in through a standard OIDC client; Logto SDK removed"
       }
     ],
-    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: a real sign-in after #143 (it changed the code that checks sign-ins; only refusals were checked), the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
+    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
@@ -793,7 +820,7 @@
       "Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
       "Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.",
       "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
-      "Authentik move, owner to decide before the next step: where Authentik runs; whether the user list stays in the admin console; how existing users move across and what happens to their passwords.",
+      "Authentik, still to do: decide whether the users panel is rebuilt on Authentik or dropped; give Authentik mail settings so password reset works; remove Logto once bug testing is done (until then it is the rollback).",
       "Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.",
       "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
       "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
