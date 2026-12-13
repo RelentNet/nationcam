@@ -12,6 +12,7 @@ import {
   AboutField,
   ActionBtn,
   BrandingFields,
+  ClearableDateField,
   ConfirmDeleteDialog,
   CreatePanel,
   DataList,
@@ -24,6 +25,7 @@ import {
   PaginationBar,
   PanelHeader,
   SelectField,
+  ShorterRetentionConfirm,
   StatusBanner,
   VisibilitySwitch,
   staggerStyle,
@@ -37,6 +39,7 @@ import {
   updateSublocation,
 } from '@/lib/api'
 import { errorText } from '@/lib/v1/http'
+import { needsRetentionConfirm } from '@/lib/plans'
 
 /* ════════════════════════════════════════════════
    Sublocations Panel — moved from routes/dashboard.tsx
@@ -648,18 +651,25 @@ function EditSublocationModal({
   const { host, update: updateHost } = useHostForm(sublocation)
   const { override, update: updateOverride } =
     useConditionsOverrideForm(sublocation)
+  const [projectEnd, setProjectEnd] = useState(
+    sublocation.project_end_date ?? '',
+  )
   const [submitting, setSubmitting] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
   useAutoHide(msg, setMsg)
+  // Set to the API's reason when it refused a date that keeps photos for
+  // less time; the form is then replaced by the confirm step.
+  const [confirmReason, setConfirmReason] = useState<string | null>(null)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const save = async (confirmShorter: boolean) => {
     if (!name || !stateId) {
       setMsg({ text: 'Name and state are required.', ok: false })
       return
     }
     setSubmitting(true)
     setMsg(null)
+    setConfirmError(null)
     try {
       const token = await getToken()
       await updateSublocation(
@@ -672,15 +682,46 @@ function EditSublocationModal({
           ...branding,
           ...hostBody(host),
           ...conditionsOverrideBody(override),
+          project_end_date: projectEnd || null,
+          confirm_shorter_retention: confirmShorter,
         },
         token,
       )
       onSuccess()
-    } catch {
-      setMsg({ text: 'Failed to update sublocation.', ok: false })
+    } catch (err) {
+      const text = errorText(err, 'Failed to update sublocation.')
+      if (!confirmShorter && needsRetentionConfirm(err)) {
+        setConfirmReason(text)
+      } else if (confirmShorter) {
+        setConfirmError(text)
+      } else {
+        setMsg({ text, ok: false })
+      }
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    void save(false)
+  }
+
+  if (confirmReason !== null) {
+    return (
+      <ModalShell title="Edit Sublocation" onClose={onClose}>
+        <ShorterRetentionConfirm
+          reason={confirmReason}
+          busy={submitting}
+          error={confirmError}
+          onBack={() => {
+            setConfirmReason(null)
+            setConfirmError(null)
+          }}
+          onConfirm={() => void save(true)}
+        />
+      </ModalShell>
+    )
   }
 
   return (
@@ -706,6 +747,12 @@ function EditSublocationModal({
         />
         <AboutField value={about} onChange={setAbout} />
         <HostFields host={host} update={updateHost} />
+        <ClearableDateField
+          label="Project end date"
+          value={projectEnd}
+          onChange={setProjectEnd}
+          hint="For a customer's site: the day the project here ends. It decides how long photos are kept on a plan that counts from the end of the project. Empty: the account's own date is used."
+        />
         <ConditionsOverrideFields override={override} update={updateOverride} />
         <BrandingFields
           branding={branding}

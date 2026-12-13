@@ -10,6 +10,7 @@ import MembersPanel from '@/components/owner/MembersPanel'
 import ApiTokensPanel from '@/components/owner/ApiTokensPanel'
 import { RolePill } from '@/components/owner/ownerUi'
 import { removeAccountMember } from '@/lib/api'
+import { formatDay, retentionShort } from '@/lib/plans'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -64,6 +65,21 @@ export default function AccountSection({
     `${locationCount} location${locationCount === 1 ? '' : 's'}`,
   ].join(' · ')
 
+  // Read-only (DAN-586): only NationCam staff change a plan. Nothing is
+  // shown for an account with no plan.
+  const plan = account?.plan
+  const planLine = plan
+    ? [
+        `${plan.name} plan`,
+        retentionShort(plan.photo_retention),
+        plan.project_end_date
+          ? `Project ends ${formatDay(plan.project_end_date)}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+
   return (
     <section className="space-y-6" aria-label={`${name} account`}>
       <Panel className="flex flex-wrap items-center gap-3">
@@ -74,6 +90,9 @@ export default function AccountSection({
             {!isAdmin && <span className="mono-label">View only</span>}
           </div>
           <p className="mono-label mb-0 mt-1">{limits}</p>
+          {planLine && (
+            <p className="mb-0 mt-1 text-xs text-subtext1">{planLine}</p>
+          )}
         </div>
         {account !== null && !account.personal && (
           <Button

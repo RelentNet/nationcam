@@ -292,6 +292,22 @@ export interface V1Account {
   location_count: number
   camera_count: number
   limits?: { max_cameras: number; cameras_per_day: number }
+  /** Absent with no plan. */
+  plan?: V1AccountPlan
+}
+
+/** One plan of `GET /plans`. */
+export interface V1Plan {
+  id: string
+  name: string
+  photo_retention: string
+  fastest_capture_minutes: number
+}
+
+/** The plan an account is on, as its members see it. */
+export interface V1AccountPlan extends V1Plan {
+  /** `YYYY-MM-DD`; absent while the project is running. */
+  project_end_date?: string
 }
 
 export interface V1Camera {
@@ -334,6 +350,8 @@ export interface V1Location {
   camera_count: number
   review_note?: string
   account_id?: number
+  /** `YYYY-MM-DD`; absent when not set. Only staff set it. */
+  project_end_date?: string
   created_at: string
   updated_at: string
 }
@@ -375,6 +393,15 @@ export interface V1StaffAccount {
   personal: boolean
   personal_owner_id?: string
   api_access: boolean
+  /** Absent with no plan. */
+  plan?: string
+  /** The rule in force: the override, else the plan's, else `standard`. */
+  photo_retention: string
+  /** Absent when the account follows its plan. */
+  photo_retention_override?: string
+  /** `YYYY-MM-DD`; absent while the project is running. */
+  project_end_date?: string
+  fastest_capture_minutes: number
   member_count: number
   location_count: number
   camera_count: number

@@ -94,6 +94,7 @@ describe('v1Error', () => {
       ),
     )
     expect(err.message).toBe('name: is required')
+    expect(err.field).toBe('body.name')
     const whole = await v1Error(
       json(
         {

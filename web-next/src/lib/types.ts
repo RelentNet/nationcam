@@ -88,6 +88,9 @@ export interface Sublocation
   visibility?: Visibility
   /** Only on the admin list: review status. */
   status?: SublocationStatus
+  /** Only on the staff list (DAN-586): the day the project here ends,
+   *  `YYYY-MM-DD`, or null. It wins over the account's own date. */
+  project_end_date?: string | null
 }
 
 /** DAN-205: `private` cameras and locations are visible to account members
@@ -347,6 +350,10 @@ export interface UpdateSublocationInput
   name: string
   description?: string
   state_id: number
+  /** `YYYY-MM-DD`, or null to clear; left out, the date is left alone. */
+  project_end_date?: string | null
+  /** Needed when the date would keep photos for less time than now. */
+  confirm_shorter_retention?: boolean
 }
 
 export interface CreateVideoInput extends Partial<Editorial> {
@@ -700,6 +707,28 @@ export interface MyAccount {
   sublocation_count: number
   video_count: number
   limits?: AccountLimits
+  /** The plan the account is on (DAN-586); absent with none. Read-only:
+   *  only NationCam staff change it. */
+  plan?: AccountPlan
+}
+
+/** How long an account's photos are kept. `unknown`: a rule this API build
+ *  does not know, under which nothing is deleted. */
+export type PhotoRetention =
+  'standard' | 'project_plus_1y' | '3y' | 'permanent' | 'unknown'
+
+/** One plan an account can be on (`GET /plans`). */
+export interface Plan {
+  id: string
+  name: string
+  photo_retention: string
+  fastest_capture_minutes: number
+}
+
+/** The plan on one of the caller's accounts, with the rule in force. */
+export interface AccountPlan extends Plan {
+  /** `YYYY-MM-DD`, or null while the project is running. */
+  project_end_date: string | null
 }
 
 /** `GET /accounts/{id}/members` row. Members are known by user id only. */
@@ -743,6 +772,15 @@ export interface AdminAccount {
   member_count: number
   sublocation_count: number
   video_count: number
+  /** The plan id (DAN-586), or null with none. */
+  plan: string | null
+  /** The rule in force: the override, else the plan's, else `standard`. */
+  photo_retention: string
+  /** A rule set in place of the plan's, or null when it follows the plan. */
+  photo_retention_override: string | null
+  /** `YYYY-MM-DD`, or null while the project is running. */
+  project_end_date: string | null
+  fastest_capture_minutes: number
 }
 
 export type SublocationStatus = 'pending' | 'approved' | 'rejected'
@@ -774,6 +812,8 @@ export interface OwnerSublocation {
   video_count: number
   /** The owning account (DAN-381); null on legacy admin-owned rows. */
   account_id?: number | null
+  /** The day the project here ends (DAN-586), `YYYY-MM-DD`, or null. */
+  project_end_date?: string | null
 }
 
 /** A camera's live state on the Overwatch wall (`GET /accounts/{id}/cameras/status`). */
