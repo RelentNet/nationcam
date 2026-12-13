@@ -16,6 +16,22 @@ type Config struct {
 	LogtoAPIResource string
 	CORSOrigins      []string
 
+	// Sign-in token checking (AUTH_*, all optional). Unset, they are what a
+	// Logto instance at LogtoEndpoint needs, so nothing changes until one is
+	// set. See AGENTS.md, "Sign-in provider settings".
+	//
+	// AuthIssuer is the exact `iss` expected; AuthJWKSURL where the signing
+	// keys are (empty only when AUTH_ISSUER is set without AUTH_JWKS_URL:
+	// the API then reads it from the issuer's openid-configuration);
+	// AuthAudience the expected `aud` (empty skips the check); AuthAdminClaim
+	// and AuthAdminValue the claim and the value in it that mean NationCam
+	// staff.
+	AuthIssuer     string
+	AuthJWKSURL    string
+	AuthAudience   string
+	AuthAdminClaim string
+	AuthAdminValue string
+
 	// Restreamer (optional — empty RestreamerURL disables stream management).
 	RestreamerURL  string
 	RestreamerUser string
@@ -85,13 +101,34 @@ func Load() (*Config, error) {
 		}
 	}
 
+	logtoEndpoint := envOr("LOGTO_ENDPOINT", "http://localhost:3301")
+	logtoAPIResource := os.Getenv("LOGTO_API_RESOURCE")
+	logtoBase := strings.TrimRight(logtoEndpoint, "/")
+
+	// The keys' address follows the issuer: with neither set it is Logto's;
+	// with only the issuer set it is left empty and discovered from it.
+	authIssuer := strings.TrimSpace(os.Getenv("AUTH_ISSUER"))
+	authJWKSURL := strings.TrimSpace(os.Getenv("AUTH_JWKS_URL"))
+	if authJWKSURL == "" && authIssuer == "" {
+		authJWKSURL = logtoBase + "/oidc/jwks"
+	}
+	if authIssuer == "" {
+		authIssuer = logtoBase + "/oidc"
+	}
+
 	return &Config{
 		Port:             envOr("PORT", "8080"),
 		DatabaseURL:      dbURL,
 		RedisURL:         envOr("REDIS_URL", "redis://localhost:6379/0"),
-		LogtoEndpoint:    envOr("LOGTO_ENDPOINT", "http://localhost:3301"),
-		LogtoAPIResource: os.Getenv("LOGTO_API_RESOURCE"),
+		LogtoEndpoint:    logtoEndpoint,
+		LogtoAPIResource: logtoAPIResource,
 		CORSOrigins:      corsList,
+
+		AuthIssuer:     authIssuer,
+		AuthJWKSURL:    authJWKSURL,
+		AuthAudience:   envOr("AUTH_AUDIENCE", logtoAPIResource),
+		AuthAdminClaim: envOr("AUTH_ADMIN_CLAIM", "scope"),
+		AuthAdminValue: envOr("AUTH_ADMIN_VALUE", "admin"),
 
 		RestreamerURL:  os.Getenv("RESTREAMER_URL"),
 		RestreamerUser: os.Getenv("RESTREAMER_USER"),

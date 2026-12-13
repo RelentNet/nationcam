@@ -79,7 +79,16 @@ func run() error {
 	slog.Info("redis connected")
 
 	// ── Auth middleware ─────────────────────────────────────────────
-	auth := middleware.NewAuth(cfg.LogtoEndpoint, cfg.LogtoAPIResource)
+	auth := middleware.NewAuthWithOptions(middleware.AuthOptions{
+		Issuer:     cfg.AuthIssuer,
+		JWKSURL:    cfg.AuthJWKSURL,
+		Audience:   cfg.AuthAudience,
+		AdminClaim: cfg.AuthAdminClaim,
+		AdminValue: cfg.AuthAdminValue,
+	})
+	slog.Info("sign-in token checking configured",
+		"issuer", cfg.AuthIssuer, "jwks_url", cfg.AuthJWKSURL, "audience", cfg.AuthAudience,
+		"admin_claim", cfg.AuthAdminClaim, "admin_value", cfg.AuthAdminValue)
 
 	// ── Restreamer client (optional) ───────────────────────────────
 	var rc *restreamer.Client
