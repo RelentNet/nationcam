@@ -126,6 +126,8 @@ SITE_API_KEY=<32+ random chars — web-next sends "Bearer nc_site_<key>" for /ap
 
 # Optional — the website's allowance per visitor on /api/v1/catalogue, api only
 SITE_RATE_LIMIT=1800            # requests a minute for one visitor; unset or 0 = 1800
+SITE_PROXY_HOPS=2               # web-next only: proxies of ours in front of it (nginx + Coolify's = 2).
+                                # Too low and every visitor looks like the outer proxy and shares one allowance
 
 # Optional — the deprecated unversioned JSON routes (DAN-584), api only
 LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, one log line a call

@@ -265,6 +265,25 @@ describe('the website credential', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('with two proxies in front, names what the outer one saw', () => {
+    // client-sent, real visitor (added by the outer proxy), outer proxy
+    // (added by the inner one).
+    const chain = new Headers({
+      'x-forwarded-for': '10.9.9.9, 203.0.113.7, 172.18.0.2',
+      'x-real-ip': '172.18.0.2',
+    })
+    expect(visitorFromHeaders(chain, 2)).toBe('203.0.113.7')
+    // One proxy configured: the nearest proxy's own header, as before.
+    expect(visitorFromHeaders(chain, 1)).toBe('172.18.0.2')
+    // Fewer hops than configured: the first one, never nothing.
+    expect(
+      visitorFromHeaders(new Headers({ 'x-forwarded-for': '203.0.113.7' }), 2),
+    ).toBe('203.0.113.7')
+    expect(
+      visitorFromHeaders(new Headers({ 'x-real-ip': '172.18.0.2' }), 2),
+    ).toBeNull()
+  })
+
   it('names the visitor the proxy in front saw, not one the client claims', () => {
     // The last hop is the one the proxy added; earlier ones can be forged.
     expect(

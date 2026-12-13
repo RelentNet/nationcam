@@ -105,17 +105,33 @@ export function siteUpstream(): { base: string; authorization: string | null } {
  * The Go API has no rule of its own to match: it reads no forwarded header
  * and takes the visitor only from `X-Site-Visitor`, which is this value.
  *
- * If a CDN is ever put in front of the proxy, both headers name the CDN's
- * edge and visitors behind one edge share an allowance. Read the CDN's own
- * client-address header here then, and only then.
+ * That is right with ONE proxy in front. With two (production: an nginx
+ * proxy, then Coolify's), the nearest proxy's `X-Real-IP` and the last hop
+ * both name the outer proxy, so every visitor would look like one address
+ * and share one allowance. `SITE_PROXY_HOPS` says how many proxies of ours a
+ * request passes through; with 2 or more, `X-Real-IP` is ignored and the
+ * visitor is the hop that many places from the end of `X-Forwarded-For`,
+ * which is what our outermost proxy saw. With fewer hops in the list than
+ * that, the first one is used.
+ *
+ * If a CDN is ever put in front, count it as one more hop.
  */
-export function visitorFromHeaders(headers: Headers): string | null {
-  const real = headers.get('x-real-ip')?.trim()
+export function proxyHops(): number {
+  const n = Number.parseInt(process.env.SITE_PROXY_HOPS ?? '', 10)
+  return Number.isFinite(n) && n >= 1 && n <= 10 ? n : 1
+}
+
+export function visitorFromHeaders(
+  headers: Headers,
+  trustedHops: number = proxyHops(),
+): string | null {
+  const real = trustedHops > 1 ? '' : headers.get('x-real-ip')?.trim()
   const hops = (headers.get('x-forwarded-for') ?? '')
     .split(',')
     .map((hop) => hop.trim())
     .filter(Boolean)
-  const visitor = real || hops[hops.length - 1] || ''
+  const visitor =
+    real || hops[Math.max(0, hops.length - Math.max(1, trustedHops))] || ''
   // The API keeps at most 64 characters; an address is never longer.
   return visitor ? visitor.slice(0, 64) : null
 }
