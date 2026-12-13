@@ -217,6 +217,7 @@
         <tr><td class="code">↳ P2.4</td><td>Customer storage area: each account’s photos in its own folder; disk use per account</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P2.5</td><td>Overwatch has its own address, overwatch.nationcam.com</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">BILL</td><td>Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">ADS</td><td>Google AdSense readiness review <em>(DAN-628 · ads.txt, site approval, privacy and consent, ad placement rules, page speed with ads on · can run at any time, needs the AdSense console)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P4</td><td>Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P5</td><td>Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -295,7 +296,7 @@
   <div class="card">
     <h2>Critical path from here</h2>
     <p class="path"><b>P1 API</b> → <b>Authentik</b> → <b>P2 Plans</b> → <b>Onboarding and billing</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
-    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
+    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3. The AdSense readiness review (DAN-628, filed 2026-12-13) depends on no other phase and is not on the line above: ads.txt, the site tag and the policy pages are already live; consent for European visitors and approval in the AdSense console are the open items.</p>
   </div>
 
   <div class="card">
@@ -522,6 +523,13 @@
       "code": "BILL",
       "label": "Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)<\/em>",
       "short": "Billing",
+      "status": "ahead",
+      "revisions": []
+    },
+    {
+      "code": "ADS",
+      "label": "Google AdSense readiness review <em>(DAN-628 · ads.txt, site approval, privacy and consent, ad placement rules, page speed with ads on · can run at any time, needs the AdSense console)<\/em>",
+      "short": "AdSense",
       "status": "ahead",
       "revisions": []
     },
@@ -875,7 +883,7 @@
         "label": "P9 Security"
       }
     ],
-    "note": "The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
+    "note": "The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3. The AdSense readiness review (DAN-628, filed 2026-12-13) depends on no other phase and is not on the line above: ads.txt, the site tag and the policy pages are already live; consent for European visitors and approval in the AdSense console are the open items."
   },
   "followUps": {
     "title": "Open follow-ups",
