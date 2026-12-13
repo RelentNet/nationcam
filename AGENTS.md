@@ -75,6 +75,55 @@ the API logs `WARN admin access denied` with the scopes it actually saw.
 
 Logto is a **separate Coolify service** (not part of this docker-compose stack). The Go API reaches Logto via the public URL (`https://auth.nationcam.com`), not an internal Docker network address.
 
+#### Sign-in provider settings
+
+How the API checks a sign-in token is configuration, not code (DAN-609, the
+first step of moving sign-in from Logto to Authentik). Five optional `AUTH_*`
+variables on the `api` service; unset, each takes the Logto value, so a deploy
+that sets none of them behaves exactly as before.
+
+| Variable | What it is | Default (Logto) | Authentik example |
+| --- | --- | --- | --- |
+| `AUTH_ISSUER` | The exact `iss` a token must carry (compared as written, trailing slash included) | `{LOGTO_ENDPOINT}/oidc` | `https://id.example.com/application/o/nationcam/` |
+| `AUTH_JWKS_URL` | Where the signing keys are | `{LOGTO_ENDPOINT}/oidc/jwks`; with `AUTH_ISSUER` set and this unset, the `jwks_uri` in `{AUTH_ISSUER}/.well-known/openid-configuration` | leave unset, or `https://id.example.com/application/o/nationcam/jwks/` |
+| `AUTH_AUDIENCE` | The expected `aud` | `LOGTO_API_RESOURCE` | the provider's client id |
+| `AUTH_ADMIN_CLAIM` | The claim that carries the NationCam staff permission | `scope` | `groups` |
+| `AUTH_ADMIN_VALUE` | The value in that claim that means staff | `admin` | `NationCam Staff` (the group's name) |
+
+- **One staff decision.** `validateToken` in `middleware/auth.go` applies
+  `claimHasValue(configured claim, configured value)` once and puts the answer
+  in the request context; `IsAdmin` reads it. `RequireAdmin`,
+  `RequireAPIKeyOrAdmin`, `GET /me`'s `is_admin` and the v1 principal's `admin`
+  scope (`apiv1/principal.go`) all call `IsAdmin`, so the two API surfaces
+  cannot disagree. Add no second check of a claim anywhere.
+- **Claim shapes.** Any claim may be a space-delimited string (`scope`) or a
+  JSON array of strings (`groups`). A string matches when one of its
+  space-separated words, or the whole string, is the value; an array matches
+  when one element equals the value exactly, so a group name may contain
+  spaces. Anything else (missing, a number, an object) grants nothing.
+- **Discovery** happens on the first token, not at boot, and makes no call
+  when `AUTH_JWKS_URL` is set or nothing is. The document must name the same
+  issuer (a trailing slash aside). If it cannot be read, the API still starts
+  and every sign-in token is refused (requests are treated as signed out: 401
+  on user routes, 403 on admin ones) until it can; account API tokens, the
+  website's key and the API keys are not affected.
+- The API logs one `sign-in token checking configured` line at boot with the
+  five resolved values (none is a secret).
+- **Not done yet for the move.** These settings only change how the API
+  checks a token. Still Logto-only, each a later step:
+  - the web sign-in (`@logto/react`, `LogtoProvider.tsx`, `/callback`, the
+    `VITE_LOGTO_*` build args): the site cannot sign anyone in through
+    another provider yet;
+  - stored user ids: `owner_id`, `created_by`, `account_members.user_id`,
+    `accounts.personal_owner_id` and the invite columns hold Logto `sub`
+    values, and the same person has a different `sub` at another provider, so
+    memberships and ownership need a mapping or a migration;
+  - the admin Users panel (`logtoadmin`, `/admin/users`, `/admin/roles`),
+    which reads Logto's Management API;
+  - moving the existing users themselves into the new provider.
+  Do not point production at another provider until those exist: every
+  current user would lose their cameras and accounts.
+
 ### Deployment (Coolify)
 
 **Domains** — set in Coolify's general tab per service (NOT env vars):
@@ -95,6 +144,13 @@ LOGTO_ENDPOINT=https://auth.nationcam.com
 LOGTO_APP_ID=<from Logto admin console>
 LOGTO_API_RESOURCE=https://api.nationcam.com
 API_URL=http://api:8080   # internal Go API address for SSR; web-next 500s without it in production
+
+# Optional — how the API checks sign-in tokens (see "Sign-in provider settings"); unset = Logto as above
+AUTH_ISSUER=         # exact `iss` expected; default {LOGTO_ENDPOINT}/oidc
+AUTH_JWKS_URL=       # signing keys; default {LOGTO_ENDPOINT}/oidc/jwks, or discovered from AUTH_ISSUER when that is set
+AUTH_AUDIENCE=       # expected `aud`; default LOGTO_API_RESOURCE
+AUTH_ADMIN_CLAIM=    # claim carrying the staff permission (string or array); default scope
+AUTH_ADMIN_VALUE=    # value in that claim meaning NationCam staff; default admin
 
 # Optional — enable RTSP-to-HLS stream management
 RESTREAMER_URL=https://streamer.nationcam.com
@@ -143,7 +199,7 @@ LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, 
 7. Copy the App ID → set `LOGTO_APP_ID` in Coolify env vars → redeploy the main stack
 
 **Technical notes:**
-- **Go API LOGTO_ENDPOINT**: Points to the public Logto URL (`https://auth.nationcam.com`). The API fetches JWKS from `{LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration` to validate JWTs.
+- **Go API LOGTO_ENDPOINT**: Points to the public Logto URL (`https://auth.nationcam.com`). Unless `AUTH_ISSUER`/`AUTH_JWKS_URL` say otherwise, the API fetches the signing keys from `{LOGTO_ENDPOINT}/oidc/jwks` and expects the issuer `{LOGTO_ENDPOINT}/oidc`.
 - **Go API DATABASE_URL**: Uses pgx key-value DSN format (`host=... password=...`) instead of URL format to avoid issues with special characters in passwords.
 - **Web Dockerfile build args**: `VITE_LOGTO_ENDPOINT`, `VITE_LOGTO_APP_ID`, and `VITE_LOGTO_API_RESOURCE` are passed as build args and baked into the client bundle at build time — for both `web` and `web-next`.
 - **web-next API_URL**: read at *runtime*, not baked in, so one image works anywhere. It has no production fallback on purpose: a deploy that forgot it would otherwise silently round-trip every server render out to the public internet, so `web-next` returns 500 with `API_URL is not set...` instead.

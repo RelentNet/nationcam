@@ -44,6 +44,13 @@ services:
       REDIS_URL: redis://redis:6379/0
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-https://auth.nationcam.com}
       LOGTO_API_RESOURCE: ${LOGTO_API_RESOURCE:-https://api.nationcam.com}
+      # Sign-in token checking (optional — leave all empty for Logto at
+      # LOGTO_ENDPOINT; see AGENTS.md "Sign-in provider settings")
+      AUTH_ISSUER: ${AUTH_ISSUER:-}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      AUTH_ADMIN_CLAIM: ${AUTH_ADMIN_CLAIM:-}
+      AUTH_ADMIN_VALUE: ${AUTH_ADMIN_VALUE:-}
       CORS_ORIGINS: ${SERVICE_URL_WEB:-http://localhost:3000}
       # Restreamer (optional — leave empty to disable stream management)
       RESTREAMER_URL: ${RESTREAMER_URL:-}
