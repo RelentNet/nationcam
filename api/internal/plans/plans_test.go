@@ -1,0 +1,103 @@
+package plans
+
+import (
+	"testing"
+	"time"
+)
+
+func ptr(s string) *string { return &s }
+
+func TestFor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hasAccount bool
+		plan       *string
+		override   *string
+		want       Spec
+	}{
+		"no account":                      {false, nil, nil, Spec{"", RetentionStandard, 15, false}},
+		"no account ignores a plan":       {false, ptr(Premium), ptr(RetentionPermanent), Spec{"", RetentionStandard, 15, false}},
+		"account, no plan":                {true, nil, nil, Spec{"", RetentionStandard, 15, false}},
+		"account, empty plan":             {true, ptr(""), ptr(""), Spec{"", RetentionStandard, 15, false}},
+		"essential":                       {true, ptr(Essential), nil, Spec{Essential, RetentionProjectPlus1Y, 15, true}},
+		"pro":                             {true, ptr(Pro), nil, Spec{Pro, Retention3Y, 1, true}},
+		"premium":                         {true, ptr(Premium), nil, Spec{Premium, RetentionPermanent, 1, true}},
+		"override wins over the plan":     {true, ptr(Essential), ptr(RetentionPermanent), Spec{Essential, RetentionPermanent, 15, true}},
+		"override can shorten":            {true, ptr(Premium), ptr(RetentionStandard), Spec{Premium, RetentionStandard, 1, true}},
+		"override with no plan":           {true, nil, ptr(Retention3Y), Spec{"", Retention3Y, 15, false}},
+		"a plan this build does not know": {true, ptr("enterprise"), nil, Spec{"enterprise", RetentionUnknown, 15, false}},
+		"an unknown override":             {true, ptr(Pro), ptr("10y"), Spec{Pro, RetentionUnknown, 1, true}},
+	} {
+		if got := For(tc.hasAccount, tc.plan, tc.override); got != tc.want {
+			t.Errorf("%s: For = %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// The table is the price list: one row per plan, in order.
+func TestTable(t *testing.T) {
+	want := []Plan{
+		{Essential, "Essential", RetentionProjectPlus1Y, 15},
+		{Pro, "Pro", Retention3Y, 1},
+		{Premium, "Premium", RetentionPermanent, 1},
+	}
+	got := All()
+	if len(got) != len(want) {
+		t.Fatalf("All = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("plan %d = %+v, want %+v", i, got[i], want[i])
+		}
+		if p, ok := Lookup(want[i].ID); !ok || p != want[i] {
+			t.Errorf("Lookup(%q) = %+v, %v", want[i].ID, p, ok)
+		}
+		if !ValidRetention(want[i].PhotoRetention) {
+			t.Errorf("%s has a retention rule that is not valid", want[i].ID)
+		}
+	}
+	if _, ok := Lookup("free"); ok {
+		t.Error("Lookup found a plan that does not exist")
+	}
+	got[0].Name = "changed"
+	if All()[0].Name != "Essential" {
+		t.Error("All hands out the table itself")
+	}
+}
+
+func TestShorter(t *testing.T) {
+	d := func(s string) *time.Time {
+		v, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &v
+	}
+	for name, tc := range map[string]struct {
+		oldRule string
+		oldEnd  *time.Time
+		newRule string
+		newEnd  *time.Time
+		want    bool
+	}{
+		"nothing changes":                    {Retention3Y, nil, Retention3Y, nil, false},
+		"standard to essential":              {RetentionStandard, nil, RetentionProjectPlus1Y, d("2020-01-01"), false},
+		"standard to 3y":                     {RetentionStandard, nil, Retention3Y, nil, false},
+		"anything to permanent":              {Retention3Y, nil, RetentionPermanent, nil, false},
+		"permanent to 3y":                    {RetentionPermanent, nil, Retention3Y, nil, true},
+		"plan removed":                       {RetentionPermanent, nil, RetentionStandard, nil, true},
+		"3y to standard":                     {Retention3Y, nil, RetentionStandard, nil, true},
+		"pro to essential":                   {Retention3Y, nil, RetentionProjectPlus1Y, nil, true},
+		"essential to pro":                   {RetentionProjectPlus1Y, nil, Retention3Y, nil, true},
+		"end date set where there was none":  {RetentionProjectPlus1Y, nil, RetentionProjectPlus1Y, d("2026-06-01"), true},
+		"end date moved earlier":             {RetentionProjectPlus1Y, d("2026-06-01"), RetentionProjectPlus1Y, d("2026-05-31"), true},
+		"end date moved later":               {RetentionProjectPlus1Y, d("2026-06-01"), RetentionProjectPlus1Y, d("2026-06-02"), false},
+		"end date unchanged":                 {RetentionProjectPlus1Y, d("2026-06-01"), RetentionProjectPlus1Y, d("2026-06-01"), false},
+		"end date cleared":                   {RetentionProjectPlus1Y, d("2026-06-01"), RetentionProjectPlus1Y, nil, false},
+		"end date on a rule that ignores it": {Retention3Y, d("2026-06-01"), Retention3Y, d("2020-01-01"), false},
+		"standard never gets shorter":        {RetentionStandard, d("2026-06-01"), RetentionStandard, nil, false},
+	} {
+		if got := Shorter(tc.oldRule, tc.oldEnd, tc.newRule, tc.newEnd); got != tc.want {
+			t.Errorf("%s: Shorter = %v, want %v", name, got, tc.want)
+		}
+	}
+}

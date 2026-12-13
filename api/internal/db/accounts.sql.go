@@ -267,10 +267,20 @@ SELECT account_id, name, personal_owner_id, created_by, created_at, updated_at, 
 FROM accounts WHERE account_id = $1
 `
 
+type GetAccountRow struct {
+	AccountID       int32       `json:"account_id"`
+	Name            string      `json:"name"`
+	PersonalOwnerID pgtype.Text `json:"personal_owner_id"`
+	CreatedBy       string      `json:"created_by"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	ApiAccess       bool        `json:"api_access"`
+}
+
 // Accounts, members and invites (DAN-381). Nothing here is Redis-cached.
-func (q *Queries) GetAccount(ctx context.Context, accountID int32) (Account, error) {
+func (q *Queries) GetAccount(ctx context.Context, accountID int32) (GetAccountRow, error) {
 	row := q.db.QueryRow(ctx, getAccount, accountID)
-	var i Account
+	var i GetAccountRow
 	err := row.Scan(
 		&i.AccountID,
 		&i.Name,
@@ -304,6 +314,25 @@ func (q *Queries) GetAccountMember(ctx context.Context, arg GetAccountMemberPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getAccountPlan = `-- name: GetAccountPlan :one
+
+SELECT plan, photo_retention, project_end_date FROM accounts WHERE account_id = $1
+`
+
+type GetAccountPlanRow struct {
+	Plan           pgtype.Text `json:"plan"`
+	PhotoRetention pgtype.Text `json:"photo_retention"`
+	ProjectEndDate pgtype.Date `json:"project_end_date"`
+}
+
+// ── Plans and photo retention (DAN-586) ──────────────────────
+func (q *Queries) GetAccountPlan(ctx context.Context, accountID int32) (GetAccountPlanRow, error) {
+	row := q.db.QueryRow(ctx, getAccountPlan, accountID)
+	var i GetAccountPlanRow
+	err := row.Scan(&i.Plan, &i.PhotoRetention, &i.ProjectEndDate)
 	return i, err
 }
 
@@ -567,6 +596,51 @@ type RenameAccountParams struct {
 
 func (q *Queries) RenameAccount(ctx context.Context, arg RenameAccountParams) (int64, error) {
 	result, err := q.db.Exec(ctx, renameAccount, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAccountPlan = `-- name: SetAccountPlan :execrows
+UPDATE accounts
+SET plan = $2, photo_retention = $3, project_end_date = $4, updated_at = now()
+WHERE account_id = $1
+`
+
+type SetAccountPlanParams struct {
+	AccountID      int32       `json:"account_id"`
+	Plan           pgtype.Text `json:"plan"`
+	PhotoRetention pgtype.Text `json:"photo_retention"`
+	ProjectEndDate pgtype.Date `json:"project_end_date"`
+}
+
+// SetAccountPlan writes all three; the caller reads them first and passes
+// back what it does not change.
+func (q *Queries) SetAccountPlan(ctx context.Context, arg SetAccountPlanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAccountPlan,
+		arg.AccountID,
+		arg.Plan,
+		arg.PhotoRetention,
+		arg.ProjectEndDate,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSublocationProjectEnd = `-- name: SetSublocationProjectEnd :execrows
+UPDATE sublocations SET project_end_date = $2, updated_at = now() WHERE sublocation_id = $1
+`
+
+type SetSublocationProjectEndParams struct {
+	SublocationID  int32       `json:"sublocation_id"`
+	ProjectEndDate pgtype.Date `json:"project_end_date"`
+}
+
+func (q *Queries) SetSublocationProjectEnd(ctx context.Context, arg SetSublocationProjectEndParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSublocationProjectEnd, arg.SublocationID, arg.ProjectEndDate)
 	if err != nil {
 		return 0, err
 	}

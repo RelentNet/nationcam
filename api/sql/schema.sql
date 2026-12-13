@@ -736,3 +736,24 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_due ON webhook_deliveries(next_attempt_at)
   WHERE delivered_at IS NULL AND failed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook ON webhook_deliveries(webhook_id, delivery_id DESC);
+
+-- ── Plans and photo retention (DAN-586) ─────────────────────
+-- What a customer's plan gives lives in api/internal/plans; these columns
+-- only say which plan an account is on. Every column is nullable, and NULL
+-- means what the previous image did, so that image runs unchanged against
+-- this schema.
+--   plan              NULL = no plan (today's 14-day / noon-to-365-day rule).
+--   photo_retention   an override, normally NULL = what the plan says.
+--   project_end_date  NULL = the project is still running. On a location it
+--                     wins over the account's date for the cameras there.
+ALTER TABLE accounts     ADD COLUMN IF NOT EXISTS plan             TEXT;
+ALTER TABLE accounts     ADD COLUMN IF NOT EXISTS photo_retention  TEXT;
+ALTER TABLE accounts     ADD COLUMN IF NOT EXISTS project_end_date DATE;
+ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS project_end_date DATE;
+
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_plan_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_plan_check
+  CHECK (plan IN ('essential', 'pro', 'premium'));
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_photo_retention_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_photo_retention_check
+  CHECK (photo_retention IN ('standard', 'project_plus_1y', '3y', 'permanent'));

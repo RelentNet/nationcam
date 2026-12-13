@@ -13,12 +13,12 @@ import (
 // The account half of the in-memory ownerStore (DAN-381): the same row
 // types and not-found errors as the generated queries.
 
-func (f *fakeStore) GetAccount(_ context.Context, id int32) (db.Account, error) {
+func (f *fakeStore) GetAccount(_ context.Context, id int32) (db.GetAccountRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a, ok := f.accounts[id]
 	if !ok {
-		return db.Account{}, pgx.ErrNoRows
+		return db.GetAccountRow{}, pgx.ErrNoRows
 	}
 	return a, nil
 }
@@ -67,7 +67,7 @@ func (f *fakeStore) CreateAccount(_ context.Context, arg db.CreateAccountParams)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextAcct++
-	f.accounts[f.nextAcct] = db.Account{AccountID: f.nextAcct, Name: arg.Name, CreatedBy: arg.CreatedBy}
+	f.accounts[f.nextAcct] = db.GetAccountRow{AccountID: f.nextAcct, Name: arg.Name, CreatedBy: arg.CreatedBy}
 	return f.nextAcct, nil
 }
 
@@ -150,7 +150,7 @@ func (f *fakeStore) CreatePersonalAccount(_ context.Context, user string) (int32
 		}
 	}
 	f.nextAcct++
-	f.accounts[f.nextAcct] = db.Account{AccountID: f.nextAcct, Name: "Personal account", PersonalOwnerID: pgtype.Text{String: user, Valid: true}, CreatedBy: user}
+	f.accounts[f.nextAcct] = db.GetAccountRow{AccountID: f.nextAcct, Name: "Personal account", PersonalOwnerID: pgtype.Text{String: user, Valid: true}, CreatedBy: user}
 	return f.nextAcct, nil
 }
 

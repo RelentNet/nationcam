@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 // The staff side of the catalogue: every camera, location and state, whatever
@@ -144,6 +145,9 @@ type updateStaffLocationInput struct {
 		Branding      optional[Branding]    `json:"branding,omitempty" doc:"Replaces all the branding; null clears it"`
 		NOAAStationID *string               `json:"noaa_station_id,omitempty" maxLength:"60" doc:"An empty string goes back to the nearest station"`
 		USGSSiteID    *string               `json:"usgs_site_id,omitempty" maxLength:"60" doc:"An empty string goes back to the nearest gauge"`
+
+		ProjectEndDate          optional[string] `json:"project_end_date,omitempty" format:"date" doc:"The day the project at this location ends, as YYYY-MM-DD; null clears it, and the account's own date is used" example:"2027-03-31"`
+		ConfirmShorterRetention bool             `json:"confirm_shorter_retention,omitempty" doc:"Needed when the new project end date would keep this location's photos for less time than now: photos that no longer fit are deleted for good within the hour"`
 	}
 }
 
@@ -428,7 +432,8 @@ func registerStaffCatalog(api huma.API, d Deps) {
 
 	huma.Register(api, staffOp("update-location-as-staff", http.MethodPatch, "/staff/locations/{location_id}", "Edit any field of a location",
 		"Changes the fields given; a field left out is left alone. `coordinates`, `host` and `branding` are each replaced whole, and null clears them. "+
-			"Unlike the account's own edit this reaches the editorial copy, the branding and the weather-station settings. The account's webhooks get `location.updated`."),
+			"Unlike the account's own edit this reaches the editorial copy, the branding, the weather-station settings and `project_end_date` (the day the project here ends, which decides how long photos are kept on a plan that counts from it). "+
+			"A date that would keep photos for less time than now is refused with 422 unless `confirm_shorter_retention` is true. The account's webhooks get `location.updated`."),
 		func(ctx context.Context, in *updateStaffLocationInput) (*staffLocationOutput, error) {
 			row, err := locationRow(ctx, store, in.LocationID)
 			if err != nil {
@@ -436,8 +441,31 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			}
 			b := in.Body
 			if b.Name == nil && b.StateID == nil && b.Description == nil && b.About == nil && b.Address == nil &&
-				!b.Coordinates.Sent && !b.Host.Sent && !b.Branding.Sent && b.NOAAStationID == nil && b.USGSSiteID == nil {
+				!b.Coordinates.Sent && !b.Host.Sent && !b.Branding.Sent && b.NOAAStationID == nil && b.USGSSiteID == nil && !b.ProjectEndDate.Sent {
 				return nil, invalid(ctx, "body", "give at least one field to change")
+			}
+			projectEnd, err := parseDate(ctx, "body.project_end_date", b.ProjectEndDate)
+			if err != nil {
+				return nil, err
+			}
+			// The date only decides anything for an account's cameras; there
+			// it must not shorten how long photos are kept without a yes.
+			if b.ProjectEndDate.Sent && row.AccountID != nil && !b.ConfirmShorterRetention {
+				acct, err := store.GetAccountPlan(ctx, *row.AccountID)
+				if err != nil {
+					return nil, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
+				}
+				rule := plans.For(true, textPtr(acct.Plan), textPtr(acct.PhotoRetention)).Retention
+				was, now := datePtr(row.ProjectEndDate), datePtr(projectEnd)
+				if was == nil {
+					was = datePtr(acct.ProjectEndDate)
+				}
+				if now == nil {
+					now = datePtr(acct.ProjectEndDate)
+				}
+				if plans.Shorter(rule, was, rule, now) {
+					return nil, shorterRetention(ctx, "an earlier project end date")
+				}
 			}
 			arg := db.UpdateSublocationParams{
 				SublocationID: row.SublocationID, Name: row.Name, Description: row.Description, StateID: row.StateID,
@@ -502,6 +530,11 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			}
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "location update failed", err)
+			}
+			if b.ProjectEndDate.Sent {
+				if _, err := store.SetSublocationProjectEnd(ctx, db.SetSublocationProjectEndParams{SublocationID: row.SublocationID, ProjectEndDate: projectEnd}); err != nil {
+					return nil, fail(ctx, http.StatusInternalServerError, "location update failed", err)
+				}
 			}
 			d.catalogChanged(ctx)
 			return d.locationChanged(ctx, row.SublocationID)

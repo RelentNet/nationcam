@@ -174,7 +174,7 @@ func run() error {
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes, plus hourly
-	// retention. Runs on the server's root context, so cancelling it below is
+	// retention by each camera's plan. Runs on the server's root context, so cancelling it below is
 	// what stops the job; jobDone lets shutdown wait for in-flight captures.
 	snapshotClient := handler.NewSnapshotClient()
 	job := &archive.Job{
@@ -194,6 +194,16 @@ func run() error {
 		},
 		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
 			return handler.SnapshotForSource(ctx, snapshotClient, s.Src, s.Projection)
+		},
+		// How long each account-owned camera's photos are kept (DAN-586).
+		// Read before every retention pass; if it fails, the job deletes
+		// nothing of theirs in that pass.
+		Policies: func(ctx context.Context) (map[int32]archive.Policy, error) {
+			rows, err := db.New(pool).ListCameraRetention(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return retentionPolicies(rows), nil
 		},
 	}
 	jobDone := make(chan struct{})

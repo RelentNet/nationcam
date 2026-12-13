@@ -146,3 +146,18 @@ UPDATE videos SET account_id = $2 WHERE sublocation_id = $1;
 DELETE FROM account_member_videos mv
 USING videos v
 WHERE v.video_id = mv.video_id AND v.account_id IS DISTINCT FROM mv.account_id;
+
+-- ── Plans and photo retention (DAN-586) ──────────────────────
+
+-- name: GetAccountPlan :one
+SELECT plan, photo_retention, project_end_date FROM accounts WHERE account_id = $1;
+
+-- SetAccountPlan writes all three; the caller reads them first and passes
+-- back what it does not change.
+-- name: SetAccountPlan :execrows
+UPDATE accounts
+SET plan = $2, photo_retention = $3, project_end_date = $4, updated_at = now()
+WHERE account_id = $1;
+
+-- name: SetSublocationProjectEnd :execrows
+UPDATE sublocations SET project_end_date = $2, updated_at = now() WHERE sublocation_id = $1;

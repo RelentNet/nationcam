@@ -342,6 +342,54 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 	return items, nil
 }
 
+const listCameraRetention = `-- name: ListCameraRetention :many
+SELECT v.video_id, a.account_id, a.plan, a.photo_retention,
+       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date
+FROM videos v
+JOIN accounts a ON a.account_id = v.account_id
+LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+ORDER BY v.video_id
+`
+
+type ListCameraRetentionRow struct {
+	VideoID        int32       `json:"video_id"`
+	AccountID      int32       `json:"account_id"`
+	Plan           pgtype.Text `json:"plan"`
+	PhotoRetention pgtype.Text `json:"photo_retention"`
+	ProjectEndDate pgtype.Date `json:"project_end_date"`
+}
+
+// ListCameraRetention is what the snapshot archive's retention pass needs to
+// know about every camera that belongs to an account, whatever its status:
+// the account's plan and override, and the camera's project end date (its
+// location's, else its account's). A camera with no account is not listed and
+// keeps the standard rule (DAN-586).
+func (q *Queries) ListCameraRetention(ctx context.Context) ([]ListCameraRetentionRow, error) {
+	rows, err := q.db.Query(ctx, listCameraRetention)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCameraRetentionRow{}
+	for rows.Next() {
+		var i ListCameraRetentionRow
+		if err := rows.Scan(
+			&i.VideoID,
+			&i.AccountID,
+			&i.Plan,
+			&i.PhotoRetention,
+			&i.ProjectEndDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRelatedVideos = `-- name: ListRelatedVideos :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
        v.status, v.about, v.created_by, v.created_at, v.updated_at,

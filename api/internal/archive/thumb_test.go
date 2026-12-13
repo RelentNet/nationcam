@@ -24,7 +24,7 @@ func TestPruneRemovesThumbs(t *testing.T) {
 	touch(t, dir, "2", day(400), "1200.jpg")
 	touch(t, dir, "2", day(400), "thumbs/1200.w640.jpg") // whole day removed
 
-	s.Prune(now)
+	s.Prune(now, Policies{})
 
 	want := []string{
 		"1/" + day(0) + "/0900.jpg",

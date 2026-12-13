@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -151,6 +152,8 @@ func (f *fakeStore) ListAccountsStaffV1(_ context.Context, arg db.ListAccountsSt
 		if f.personal[id] {
 			r.PersonalOwnerID = pgtype.Text{String: "someone", Valid: true}
 		}
+		p := f.plans[id]
+		r.Plan, r.PhotoRetention, r.ProjectEndDate = p.Plan, p.PhotoRetention, p.ProjectEndDate
 		for _, c := range f.cameras {
 			if c.AccountID != nil && *c.AccountID == id {
 				r.VideoCount++
@@ -193,6 +196,39 @@ func (f *fakeStore) RenameAccount(_ context.Context, arg db.RenameAccountParams)
 		f.names = map[int32]string{}
 	}
 	f.names[arg.AccountID] = arg.Name
+	return 1, nil
+}
+
+func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPlanRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.apiAccess[id]; !ok {
+		return db.GetAccountPlanRow{}, pgx.ErrNoRows
+	}
+	return f.plans[id], nil
+}
+
+func (f *fakeStore) SetAccountPlan(_ context.Context, arg db.SetAccountPlanParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.apiAccess[arg.AccountID]; !ok {
+		return 0, nil
+	}
+	if f.plans == nil {
+		f.plans = map[int32]db.GetAccountPlanRow{}
+	}
+	f.plans[arg.AccountID] = db.GetAccountPlanRow{Plan: arg.Plan, PhotoRetention: arg.PhotoRetention, ProjectEndDate: arg.ProjectEndDate}
+	return 1, nil
+}
+
+func (f *fakeStore) SetSublocationProjectEnd(_ context.Context, arg db.SetSublocationProjectEndParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	l := f.loc(arg.SublocationID)
+	if l == nil {
+		return 0, nil
+	}
+	l.ProjectEndDate = arg.ProjectEndDate
 	return 1, nil
 }
 

@@ -228,3 +228,16 @@ UPDATE videos SET visibility = $2 WHERE video_id = $1;
 -- (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
 -- name: SetVideoProjection :execrows
 UPDATE videos SET projection = $2 WHERE video_id = $1;
+
+-- ListCameraRetention is what the snapshot archive's retention pass needs to
+-- know about every camera that belongs to an account, whatever its status:
+-- the account's plan and override, and the camera's project end date (its
+-- location's, else its account's). A camera with no account is not listed and
+-- keeps the standard rule (DAN-586).
+-- name: ListCameraRetention :many
+SELECT v.video_id, a.account_id, a.plan, a.photo_retention,
+       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date
+FROM videos v
+JOIN accounts a ON a.account_id = v.account_id
+LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+ORDER BY v.video_id;

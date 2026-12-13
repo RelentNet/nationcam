@@ -40,6 +40,7 @@ type Store interface {
 	LockSublocation(ctx context.Context, sublocationID int32) (int32, error)
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
+	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
 	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)
 	ListAccountMembers(ctx context.Context, accountID int32) ([]db.ListAccountMembersRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
@@ -76,6 +77,8 @@ type Store interface {
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)
 	RenameAccount(ctx context.Context, arg db.RenameAccountParams) (int64, error)
 	DeleteAccount(ctx context.Context, accountID int32) (int64, error)
+	SetAccountPlan(ctx context.Context, arg db.SetAccountPlanParams) (int64, error)
+	SetSublocationProjectEnd(ctx context.Context, arg db.SetSublocationProjectEndParams) (int64, error)
 	CreateVideo(ctx context.Context, arg db.CreateVideoParams) (db.CreateVideoRow, error)
 	UpdateVideo(ctx context.Context, arg db.UpdateVideoParams) error
 	CreateSublocation(ctx context.Context, arg db.CreateSublocationParams) (db.CreateSublocationRow, error)

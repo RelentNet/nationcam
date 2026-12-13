@@ -38,8 +38,10 @@ type Location struct {
 	Coordinates *Coordinates `json:"coordinates,omitempty" doc:"Where it is on the map; these also turn on the weather panel. Absent if not set"`
 	Host        *Host        `json:"host,omitempty" doc:"Who hosts the cameras here. Absent if not set"`
 	CameraCount int32        `json:"camera_count" doc:"How many cameras are at the location, in any status"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	// Read-only for the account: only staff set it.
+	ProjectEndDate string    `json:"project_end_date,omitempty" format:"date" doc:"The day the project at this location ends, as YYYY-MM-DD; it decides how long photos are kept on a plan that counts from the end of the project. Absent if not set: the account's own date is used. Only NationCam staff set it" example:"2027-03-31"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Coordinates is a point on the map.
@@ -67,7 +69,7 @@ func location(r db.ListLocationsV1Row) Location {
 		ID: r.SublocationID, AccountID: r.AccountID, Name: r.Name, Slug: r.Slug, Description: r.Description,
 		Status: r.Status, ReviewNote: r.ReviewNote, Visibility: r.Visibility,
 		State:   CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
-		Address: r.Address, CameraCount: r.CameraCount,
+		Address: r.Address, CameraCount: r.CameraCount, ProjectEndDate: dateString(r.ProjectEndDate),
 		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 	if r.Lat.Valid && r.Lng.Valid {
