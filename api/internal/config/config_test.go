@@ -94,3 +94,17 @@ func TestAuthOverrides(t *testing.T) {
 		t.Errorf("jwks only: issuer %q jwks %q", cfg.AuthIssuer, cfg.AuthJWKSURL)
 	}
 }
+
+func TestAuthUserIDClaim(t *testing.T) {
+	t.Setenv("DATABASE_URL", "host=x")
+	for env, want := range map[string]string{"": "sub", "  ": "sub", "nc_uid": "nc_uid", " nc_uid ": "nc_uid"} {
+		t.Setenv("AUTH_USER_ID_CLAIM", env)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AuthUserIDClaim != want {
+			t.Errorf("AUTH_USER_ID_CLAIM=%q: got %q, want %q", env, cfg.AuthUserIDClaim, want)
+		}
+	}
+}

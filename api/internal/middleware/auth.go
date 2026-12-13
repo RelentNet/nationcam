@@ -42,6 +42,10 @@ const (
 	DefaultAdminValue = "admin"
 )
 
+// DefaultUserIDClaim is the claim the authenticated user id is read from
+// unless AUTH_USER_ID_CLAIM names another.
+const DefaultUserIDClaim = "sub"
+
 // AuthOptions says how sign-in tokens are checked. Nothing in it is specific
 // to one sign-in provider.
 type AuthOptions struct {
@@ -57,6 +61,14 @@ type AuthOptions struct {
 	// defaults above.
 	AdminClaim string
 	AdminValue string
+	// UserIDClaim is the claim whose string value is the authenticated user
+	// id. Empty means `sub`. A token in which it is missing, empty or not a
+	// string is identified by its `sub` instead.
+	//
+	// SECURITY: the claim named here MUST be one users cannot edit
+	// themselves (written only by the sign-in provider, from a value only
+	// staff can set). Whoever can choose its value can become any user.
+	UserIDClaim string
 }
 
 // Auth validates sign-in JWTs against the provider's published signing keys.
@@ -66,6 +78,7 @@ type Auth struct {
 	audience   string // expected aud; empty disables the aud check
 	adminClaim string
 	adminValue string
+	userClaim  string
 	mu         sync.RWMutex
 	keySet     *jose.JSONWebKeySet
 	fetched    time.Time
@@ -95,6 +108,10 @@ func NewAuthWithOptions(o AuthOptions) *Auth {
 		audience:   o.Audience,
 		adminClaim: strings.TrimSpace(o.AdminClaim),
 		adminValue: strings.TrimSpace(o.AdminValue),
+		userClaim:  strings.TrimSpace(o.UserIDClaim),
+	}
+	if a.userClaim == "" {
+		a.userClaim = DefaultUserIDClaim
 	}
 	if a.adminClaim == "" {
 		a.adminClaim = DefaultAdminClaim
@@ -123,6 +140,21 @@ func claimHasValue(raw json.RawMessage, want string) bool {
 		return slices.Contains(many, want)
 	}
 	return false
+}
+
+// userIDFromClaims is the one place the authenticated user id is decided: the
+// configured claim when it is a non-empty string, else `sub`. With neither
+// the id is empty, which RequireUser refuses, exactly as a token without
+// `sub` always was.
+func userIDFromClaims(all map[string]json.RawMessage, claim, sub string) string {
+	if claim == "" || claim == DefaultUserIDClaim {
+		return sub
+	}
+	var id string
+	if err := json.Unmarshal(all[claim], &id); err == nil && id != "" {
+		return id
+	}
+	return sub
 }
 
 // claimText renders a string or string-array claim as text, for the log.
@@ -158,7 +190,7 @@ func (a *Auth) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), UserIDKey, claims.Subject)
+		ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
 		ctx = context.WithValue(ctx, scopesKey, claims.Scope)
 		ctx = context.WithValue(ctx, adminKey, claims.Admin)
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -239,6 +271,9 @@ type tokenClaims struct {
 	Expiry    int64    `json:"exp"`
 	NotBefore int64    `json:"nbf"`
 
+	// UserID is the authenticated user id: the configured claim
+	// (AUTH_USER_ID_CLAIM), else Subject.
+	UserID string `json:"-"`
 	// Scope is the token's `scope` claim as text (the permissions the
 	// provider granted), kept for the denied-admin log line.
 	Scope string `json:"-"`
@@ -300,6 +335,7 @@ func (a *Auth) validateToken(ctx context.Context, rawToken string) (*tokenClaims
 	}
 	claims.Scope = claimText(all["scope"])
 	claims.Admin = claimHasValue(all[a.adminClaim], a.adminValue)
+	claims.UserID = userIDFromClaims(all, a.userClaim, claims.Subject)
 
 	now := time.Now()
 	if claims.Expiry == 0 {

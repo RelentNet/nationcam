@@ -411,3 +411,70 @@ func TestWithScopesUsesDefaultRule(t *testing.T) {
 		}
 	}
 }
+
+// The user id comes from the configured claim when the token carries it as a
+// non-empty string, and from `sub` otherwise. Under the default settings the
+// claim is ignored.
+func TestUserIDFromConfiguredClaim(t *testing.T) {
+	p := newTestProvider(t)
+	opts := AuthOptions{Issuer: p.issuer, JWKSURL: p.srv.URL + appJWKSPath, Audience: appClientID}
+
+	byDefault := NewAuthWithOptions(opts)
+	opts.UserIDClaim = "nc_uid"
+	byClaim := NewAuthWithOptions(opts)
+	opts.UserIDClaim = "sub"
+	bySub := NewAuthWithOptions(opts)
+
+	if byDefault.userClaim != "sub" || byClaim.userClaim != "nc_uid" {
+		t.Fatalf("userClaim = %q / %q, want sub / nc_uid", byDefault.userClaim, byClaim.userClaim)
+	}
+
+	cases := []struct {
+		name  string
+		auth  *Auth
+		extra map[string]any
+		want  string
+	}{
+		{"default ignores the claim", byDefault, map[string]any{"nc_uid": "legacy-1"}, "user-1"},
+		{"sub named explicitly", bySub, map[string]any{"nc_uid": "legacy-1"}, "user-1"},
+		{"claim present", byClaim, map[string]any{"nc_uid": "legacy-1"}, "legacy-1"},
+		{"claim not trimmed", byClaim, map[string]any{"nc_uid": " legacy 1 "}, " legacy 1 "},
+		{"claim absent", byClaim, nil, "user-1"},
+		{"claim empty", byClaim, map[string]any{"nc_uid": ""}, "user-1"},
+		{"claim a number", byClaim, map[string]any{"nc_uid": 42}, "user-1"},
+		{"claim an array", byClaim, map[string]any{"nc_uid": []string{"legacy-1"}}, "user-1"},
+		{"claim an object", byClaim, map[string]any{"nc_uid": map[string]any{"id": "legacy-1"}}, "user-1"},
+		{"claim present, no sub", byClaim, map[string]any{"nc_uid": "legacy-1", "sub": nil}, "legacy-1"},
+		{"neither", byClaim, map[string]any{"sub": nil}, ""},
+		{"default, no sub", byDefault, map[string]any{"nc_uid": "legacy-1", "sub": nil}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if user, _ := probe(tc.auth, p.token(t, tc.extra)); user != tc.want {
+				t.Fatalf("user = %q, want %q", user, tc.want)
+			}
+		})
+	}
+
+	// A token with neither claim is refused by RequireUser, as one without
+	// `sub` always was; one identified by the claim alone gets through.
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	for token, want := range map[string]int{
+		p.token(t, map[string]any{"sub": nil}):                       http.StatusUnauthorized,
+		p.token(t, map[string]any{"sub": nil, "nc_uid": "legacy-1"}): http.StatusOK,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		byClaim.Authenticate(RequireUser(ok)).ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("RequireUser: status %d, want %d", rec.Code, want)
+		}
+	}
+
+	// The claim is only read from a token that verified.
+	bad := p.token(t, map[string]any{"nc_uid": "legacy-1", "aud": "someone-else"})
+	if user, _ := probe(byClaim, bad); user != "" {
+		t.Errorf("wrong audience: user = %q, want none", user)
+	}
+}

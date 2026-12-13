@@ -51,6 +51,7 @@ services:
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
       AUTH_ADMIN_CLAIM: ${AUTH_ADMIN_CLAIM:-}
       AUTH_ADMIN_VALUE: ${AUTH_ADMIN_VALUE:-}
+      AUTH_USER_ID_CLAIM: ${AUTH_USER_ID_CLAIM:-}
       CORS_ORIGINS: ${SERVICE_URL_WEB:-http://localhost:3000}
       # Restreamer (optional — leave empty to disable stream management)
       RESTREAMER_URL: ${RESTREAMER_URL:-}

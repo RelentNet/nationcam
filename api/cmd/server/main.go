@@ -80,15 +80,17 @@ func run() error {
 
 	// ── Auth middleware ─────────────────────────────────────────────
 	auth := middleware.NewAuthWithOptions(middleware.AuthOptions{
-		Issuer:     cfg.AuthIssuer,
-		JWKSURL:    cfg.AuthJWKSURL,
-		Audience:   cfg.AuthAudience,
-		AdminClaim: cfg.AuthAdminClaim,
-		AdminValue: cfg.AuthAdminValue,
+		Issuer:      cfg.AuthIssuer,
+		JWKSURL:     cfg.AuthJWKSURL,
+		Audience:    cfg.AuthAudience,
+		AdminClaim:  cfg.AuthAdminClaim,
+		AdminValue:  cfg.AuthAdminValue,
+		UserIDClaim: cfg.AuthUserIDClaim,
 	})
 	slog.Info("sign-in token checking configured",
 		"issuer", cfg.AuthIssuer, "jwks_url", cfg.AuthJWKSURL, "audience", cfg.AuthAudience,
-		"admin_claim", cfg.AuthAdminClaim, "admin_value", cfg.AuthAdminValue)
+		"admin_claim", cfg.AuthAdminClaim, "admin_value", cfg.AuthAdminValue,
+		"user_id_claim", cfg.AuthUserIDClaim)
 
 	// ── Restreamer client (optional) ───────────────────────────────
 	var rc *restreamer.Client

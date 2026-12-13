@@ -78,17 +78,18 @@ Logto is a **separate Coolify service** (not part of this docker-compose stack).
 #### Sign-in provider settings
 
 How the API checks a sign-in token is configuration, not code (DAN-609, the
-first step of moving sign-in from Logto to Authentik). Five optional `AUTH_*`
+first step of moving sign-in from Logto to Authentik). Six optional `AUTH_*`
 variables on the `api` service; unset, each takes the Logto value, so a deploy
 that sets none of them behaves exactly as before.
 
 | Variable | What it is | Default (Logto) | Authentik example |
 | --- | --- | --- | --- |
-| `AUTH_ISSUER` | The exact `iss` a token must carry (compared as written, trailing slash included) | `{LOGTO_ENDPOINT}/oidc` | `https://id.example.com/application/o/nationcam/` |
-| `AUTH_JWKS_URL` | Where the signing keys are | `{LOGTO_ENDPOINT}/oidc/jwks`; with `AUTH_ISSUER` set and this unset, the `jwks_uri` in `{AUTH_ISSUER}/.well-known/openid-configuration` | leave unset, or `https://id.example.com/application/o/nationcam/jwks/` |
-| `AUTH_AUDIENCE` | The expected `aud` | `LOGTO_API_RESOURCE` | the provider's client id |
+| `AUTH_ISSUER` | The exact `iss` a token must carry (compared as written, trailing slash included) | `{LOGTO_ENDPOINT}/oidc` | `https://id.nationcam.com/application/o/nationcam/` |
+| `AUTH_JWKS_URL` | Where the signing keys are | `{LOGTO_ENDPOINT}/oidc/jwks`; with `AUTH_ISSUER` set and this unset, the `jwks_uri` in `{AUTH_ISSUER}/.well-known/openid-configuration` | leave unset: it is discovered from the issuer |
+| `AUTH_AUDIENCE` | The expected `aud` | `LOGTO_API_RESOURCE` | the Authentik client id |
 | `AUTH_ADMIN_CLAIM` | The claim that carries the NationCam staff permission | `scope` | `groups` |
-| `AUTH_ADMIN_VALUE` | The value in that claim that means staff | `admin` | `NationCam Staff` (the group's name) |
+| `AUTH_ADMIN_VALUE` | The value in that claim that means staff | `admin` | `nationcam-staff` (the group's name) |
+| `AUTH_USER_ID_CLAIM` | The claim whose string value is the user id | `sub` | `nc_uid` |
 
 - **One staff decision.** `validateToken` in `middleware/auth.go` applies
   `claimHasValue(configured claim, configured value)` once and puts the answer
@@ -96,6 +97,21 @@ that sets none of them behaves exactly as before.
   `RequireAPIKeyOrAdmin`, `GET /me`'s `is_admin` and the v1 principal's `admin`
   scope (`apiv1/principal.go`) all call `IsAdmin`, so the two API surfaces
   cannot disagree. Add no second check of a claim anywhere.
+- **User id claim.** Every stored user id (`owner_id`, `created_by`,
+  `account_members.user_id`, `accounts.personal_owner_id`, the invite
+  columns, API tokens) is a Logto `sub`. Authentik's `sub` is a new UUID, so
+  its tokens carry a custom claim `nc_uid`: the user's old Logto id when they
+  were migrated, else the same UUID as `sub`. With `AUTH_USER_ID_CLAIM=nc_uid`
+  the API takes the user id from it and stored ids stay valid with no
+  database migration. `userIDFromClaims` in `middleware/auth.go` is the one
+  place this is decided: the configured claim when it is a non-empty string,
+  else `sub` (claim missing, empty or not a string); a token with neither has
+  no user id and is refused by `RequireUser` as a token without `sub` always
+  was. **The claim named here MUST be one users cannot edit themselves**
+  (written only by the identity provider, from an attribute only staff can
+  set): whoever can choose its value can become any user. In Authentik that
+  means the attribute behind `nc_uid` must not be writable through any
+  user-facing settings or enrollment flow.
 - **Claim shapes.** Any claim may be a space-delimited string (`scope`) or a
   JSON array of strings (`groups`). A string matches when one of its
   space-separated words, or the whole string, is the value; an array matches
@@ -108,16 +124,14 @@ that sets none of them behaves exactly as before.
   on user routes, 403 on admin ones) until it can; account API tokens, the
   website's key and the API keys are not affected.
 - The API logs one `sign-in token checking configured` line at boot with the
-  five resolved values (none is a secret).
+  six resolved values (none is a secret).
 - **Not done yet for the move.** These settings only change how the API
   checks a token. Still Logto-only, each a later step:
   - the web sign-in (`@logto/react`, `LogtoProvider.tsx`, `/callback`, the
     `VITE_LOGTO_*` build args): the site cannot sign anyone in through
     another provider yet;
-  - stored user ids: `owner_id`, `created_by`, `account_members.user_id`,
-    `accounts.personal_owner_id` and the invite columns hold Logto `sub`
-    values, and the same person has a different `sub` at another provider, so
-    memberships and ownership need a mapping or a migration;
+  - stored user ids are covered by `AUTH_USER_ID_CLAIM` (above) only for
+    users whose old Logto id was copied into the provider's claim;
   - the admin Users panel (`logtoadmin`, `/admin/users`, `/admin/roles`),
     which reads Logto's Management API;
   - moving the existing users themselves into the new provider.
@@ -151,6 +165,7 @@ AUTH_JWKS_URL=       # signing keys; default {LOGTO_ENDPOINT}/oidc/jwks, or disc
 AUTH_AUDIENCE=       # expected `aud`; default LOGTO_API_RESOURCE
 AUTH_ADMIN_CLAIM=    # claim carrying the staff permission (string or array); default scope
 AUTH_ADMIN_VALUE=    # value in that claim meaning NationCam staff; default admin
+AUTH_USER_ID_CLAIM=  # claim holding the user id; default sub (falls back to sub); MUST NOT be user-editable
 
 # Optional — enable RTSP-to-HLS stream management
 RESTREAMER_URL=https://streamer.nationcam.com

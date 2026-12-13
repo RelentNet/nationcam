@@ -25,12 +25,17 @@ type Config struct {
 	// the API then reads it from the issuer's openid-configuration);
 	// AuthAudience the expected `aud` (empty skips the check); AuthAdminClaim
 	// and AuthAdminValue the claim and the value in it that mean NationCam
-	// staff.
+	// staff; AuthUserIDClaim the claim whose string value is the user id
+	// (default `sub`; a token without it falls back to `sub`). The claim
+	// named there MUST be one users cannot edit themselves: whoever can
+	// choose its value can become any user.
 	AuthIssuer     string
 	AuthJWKSURL    string
 	AuthAudience   string
 	AuthAdminClaim string
 	AuthAdminValue string
+
+	AuthUserIDClaim string
 
 	// Restreamer (optional — empty RestreamerURL disables stream management).
 	RestreamerURL  string
@@ -116,6 +121,11 @@ func Load() (*Config, error) {
 		authIssuer = logtoBase + "/oidc"
 	}
 
+	authUserIDClaim := strings.TrimSpace(os.Getenv("AUTH_USER_ID_CLAIM"))
+	if authUserIDClaim == "" {
+		authUserIDClaim = "sub"
+	}
+
 	return &Config{
 		Port:             envOr("PORT", "8080"),
 		DatabaseURL:      dbURL,
@@ -129,6 +139,8 @@ func Load() (*Config, error) {
 		AuthAudience:   envOr("AUTH_AUDIENCE", logtoAPIResource),
 		AuthAdminClaim: envOr("AUTH_ADMIN_CLAIM", "scope"),
 		AuthAdminValue: envOr("AUTH_ADMIN_VALUE", "admin"),
+
+		AuthUserIDClaim: authUserIDClaim,
 
 		RestreamerURL:  os.Getenv("RESTREAMER_URL"),
 		RestreamerUser: os.Getenv("RESTREAMER_USER"),
