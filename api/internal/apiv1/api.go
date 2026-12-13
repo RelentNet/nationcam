@@ -160,7 +160,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Cameras", Description: "An account's cameras: list, read, add, edit, pause, resume, delete, and whether each is sending video."},
 		{Name: "Locations", Description: "The places cameras are grouped under, and the states they are in."},
 		{Name: "Archive", Description: "Stills: the latest frame of a camera and the frames kept from earlier."},
-		{Name: "Accounts", Description: "The accounts a credential can reach."},
+		{Name: "Accounts", Description: "The accounts a credential can reach, and the plans an account can be on."},
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
 		{Name: "Tokens", Description: "An account's API tokens. Creating and revoking is done by a signed-in admin."},
 		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
@@ -189,6 +189,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerCameraWrites(api, d)
 	registerLocations(api, d)
 	registerMembers(api, d)
+	registerPlans(api)
 	registerArchive(api, d)
 	registerWebhooks(api, d)
 	registerStaff(api, d)

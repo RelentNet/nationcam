@@ -39,6 +39,7 @@ type Account struct {
 	// Limits are the same for every account today; they are on the account
 	// so that a plan can change them without changing this shape.
 	Limits *AccountLimits `json:"limits,omitempty" doc:"How many cameras the account may hold and add; absent when it has no bound"`
+	Plan   *AccountPlan   `json:"plan,omitempty" doc:"The plan the account is on and what it gives; absent with no plan. Only NationCam staff change it"`
 }
 
 // AccountLimits bounds an account's cameras. Past either, adding a camera
@@ -267,7 +268,7 @@ func registerMembers(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/accounts",
 		Summary:     "List the accounts this credential can use",
-		Description: "For a signed-in person: every account they are a member of, their own first. For a token: its one account. Needs a credential but no particular scope.",
+		Description: "For a signed-in person: every account they are a member of, their own first. For a token: its one account. Each says which plan it is on, if any. Needs a credential but no particular scope.",
 		Tags:        []string{"Accounts"},
 		Security:    requires(),
 	}, func(ctx context.Context, _ *struct{}) (*listAccountsOutput, error) {
@@ -279,8 +280,12 @@ func registerMembers(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "account lookup failed", err)
 			}
+			plan, err := planOf(ctx, store, a.AccountID)
+			if err != nil {
+				return nil, err
+			}
 			out.Body.Data = append(out.Body.Data, Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal,
-				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits()})
+				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits(), Plan: plan})
 			return out, nil
 		}
 		rows, err := store.ListMyAccounts(ctx, p.UserID)
@@ -288,7 +293,11 @@ func registerMembers(api huma.API, d Deps) {
 			return nil, fail(ctx, http.StatusInternalServerError, "account list failed", err)
 		}
 		for _, a := range rows {
-			out.Body.Data = append(out.Body.Data, d.memberAccount(a))
+			acct := d.memberAccount(a)
+			if acct.Plan, err = planOf(ctx, store, a.AccountID); err != nil {
+				return nil, err
+			}
+			out.Body.Data = append(out.Body.Data, acct)
 		}
 		return out, nil
 	})
@@ -321,7 +330,11 @@ func registerMembers(api huma.API, d Deps) {
 		}
 		for _, a := range rows {
 			if a.AccountID == id {
-				return &accountOutput{Body: d.memberAccount(a)}, nil
+				acct := d.memberAccount(a)
+				if acct.Plan, err = planOf(ctx, store, id); err != nil {
+					return nil, err
+				}
+				return &accountOutput{Body: acct}, nil
 			}
 		}
 		// The account exists but the person is no longer a member of it

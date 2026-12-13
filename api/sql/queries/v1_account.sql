@@ -21,7 +21,8 @@ SELECT sub.sublocation_id, sub.name, sub.slug, sub.description, sub.status,
        sub.hero_url, sub.hero_kind, sub.logo_url, sub.sponsor_url, sub.sponsor_link,
        sub.title_url, sub.tourism_name, sub.tourism_url,
        COALESCE(sub.noaa_station_id, '') AS noaa_station_id,
-       COALESCE(sub.usgs_site_id, '') AS usgs_site_id
+       COALESCE(sub.usgs_site_id, '') AS usgs_site_id,
+       sub.project_end_date
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 WHERE (sqlc.narg(account_id)::int IS NULL OR sub.account_id = sqlc.narg(account_id)::int)

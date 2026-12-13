@@ -168,6 +168,9 @@ Changing cameras needs `write:cameras`:
 - A location with cameras cannot be deleted (409).
 - Review, visibility, branding, the weather-station ids and moving a location
   to another account are staff operations (below).
+- `project_end_date` (`YYYY-MM-DD`, absent when not set) is the day the project
+  at the location ends. An account reads it; only staff set it (see "Plans and
+  photo retention").
 
 ## Catalogue
 
@@ -295,7 +298,8 @@ token, answers 403.
 | Set or clear a camera's dewarp | `PUT /cameras/{camera_id}/projection` |
 | Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
 | Every account | `GET /staff/accounts` |
-| Create, rename, delete an account | `POST /staff/accounts`, `PATCH`/`DELETE /staff/accounts/{account_id}` |
+| Create, delete an account | `POST /staff/accounts`, `DELETE /staff/accounts/{account_id}` |
+| Rename an account, set its plan, photo retention and project end date | `PATCH /staff/accounts/{account_id}` |
 | Turn an account's API access on or off | `PUT /accounts/{account_id}/api-access` |
 | Every camera, every location | `GET /staff/cameras`, `GET /staff/locations` (`?status=`) |
 | Add, edit, delete a camera | `POST /staff/cameras`, `PATCH`/`DELETE /staff/cameras/{camera_id}` |
@@ -326,10 +330,15 @@ token, answers 403.
   their picks of the moved cameras.
 - **Accounts.** Delete answers 409 while the account still owns a location or a
   camera, and for a personal account; a personal account cannot be renamed
-  either. A new account's first admin is `admin_user_id`, or the caller.
+  either (409 only when `name` is sent; its plan can be set). A new account's
+  first admin is `admin_user_id`, or the caller. The staff account shape adds
+  `plan`, `photo_retention` (the effective rule), `photo_retention_override`,
+  `project_end_date` and `fastest_capture_minutes`; see "Plans and photo
+  retention".
 - **Staff edits** reach what an account cannot change: a camera's source, media
   type, state, location and status (set directly; the stream is not started or
-  stopped), and a location's editorial copy, branding and weather stations.
+  stopped), and a location's editorial copy, branding, weather stations and
+  `project_end_date`.
   `branding` follows the optional-object rule: replaced whole, `null` clears it.
   A branding address must be http(s) or a local `/api/uploads`, `/videos`,
   `/logos` or `/buttons` path.
@@ -417,6 +426,7 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 | Operation | Path | Scope |
 | --- | --- | --- |
 | The accounts this credential reaches | `GET /accounts` | any credential |
+| The plans an account can be on | `GET /plans` | any credential |
 | Your own account, made if needed | `POST /accounts/personal` | sign-in only |
 | List members | `GET /accounts/{account_id}/members` | `read:members` |
 | Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
@@ -432,6 +442,9 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 - Each account carries `limits` (`max_cameras`, `cameras_per_day`): the bounds
   that make adding a camera answer 429. They are the same for every account
   today.
+- Each account carries `plan` when it is on one: `{ id, name, photo_retention,
+  project_end_date, fastest_capture_minutes }`, absent with no plan. It is
+  read-only here; see "Plans and photo retention".
 - A person's own account does not exist until they need it.
   `POST /accounts/personal` returns it, creating it the first time, with the
   caller as its admin; repeating the call changes nothing. A token gets 403
@@ -439,6 +452,52 @@ is not staff and for any token. The public side of the same rows is the Catalogu
   account gets 409, not a new one.
 - Not in v1: sending the invitation by mail (planned, phase 5), and member
   names (a member is shown by user id; names live with the sign-in provider).
+
+## Plans and photo retention
+
+What a plan gives is one table in the API (`api/internal/plans`), served by
+`GET /plans`. Nothing else decides it: the retention job, the account shapes
+and (later) the capture job all ask the same function.
+
+| Plan | `photo_retention` | `fastest_capture_minutes` |
+| --- | --- | --- |
+| none, and every camera with no account | `standard` | 15 |
+| `essential` | `project_plus_1y` | 15 |
+| `pro` | `3y` | 1 |
+| `premium` | `permanent` | 1 |
+
+| Rule | What is kept |
+| --- | --- |
+| `standard` | Every photo for 14 days, then the one nearest noon each day until the day is 365 days old. What every camera had before plans. |
+| `project_plus_1y` | Every photo until one year after the project's end date. A photo taken after the end date is kept one year from its own day. With no end date the project is running and everything is kept. |
+| `3y` | Every photo for three years. No thinning. |
+| `permanent` | Every photo. |
+
+- **Who sets it.** Staff only, with `PATCH /staff/accounts/{account_id}`. Every
+  field is optional and a field left out is left alone: `name`, `plan` (`null`:
+  no plan), `photo_retention` (an override in place of the plan's rule; `null`:
+  follow the plan), `project_end_date` (`YYYY-MM-DD`; `null`: still running).
+  At least one must be sent (422). The operation id is still `rename-account`:
+  the AI connector's tool name comes from it.
+- **The effective rule** is the override if set, else the plan's, else
+  `standard`. The staff account shape shows it as `photo_retention` and the
+  override as `photo_retention_override`.
+- **The project end date** of a camera is its location's `project_end_date`
+  (`PATCH /staff/locations/{location_id}`), else its account's. Only
+  `project_plus_1y` reads it.
+- **A shorter rule needs a yes.** A change that could delete photos the current
+  rule keeps (plan removed, a downgrade, a shorter override, a first or earlier
+  end date on `project_plus_1y`, on the account or on a location) answers 422
+  with field `body.confirm_shorter_retention` unless the body carries
+  `"confirm_shorter_retention": true`. Retention runs hourly and deletes for
+  good; there is no grace period. The check errs towards asking.
+- **What a customer sees.** `plan` on each account in `GET /accounts`, and
+  `project_end_date` on a location. Both read-only.
+- **Not here.** `GET /credential` names a token's account only by `account_id`;
+  it has no account object, so the plan is read from `GET /accounts`. A plan
+  does not switch `api_access` on. Changing a plan sends no webhook. The
+  capture interval, and refusing what a plan does not cover, come with the
+  next unit; `fastest_capture_minutes` only reports the plan's figure for now.
 
 ## Archive
 

@@ -42,8 +42,9 @@ type fakeStore struct {
 
 	invites []*db.AccountInvite
 
-	personal    map[int32]bool   // accounts that are someone's personal account
-	names       map[int32]string // accounts renamed or created by staff
+	personal    map[int32]bool                 // accounts that are someone's personal account
+	names       map[int32]string               // accounts renamed or created by staff
+	plans       map[int32]db.GetAccountPlanRow // accounts given a plan, an override or an end date
 	staffStates []db.ListStatesStaffV1Row
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go

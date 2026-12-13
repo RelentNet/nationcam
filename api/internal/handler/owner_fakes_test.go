@@ -36,7 +36,7 @@ type fakeStore struct {
 	nextSub int32
 	nextVid int32
 	// Accounts (DAN-381).
-	accounts   map[int32]db.Account
+	accounts   map[int32]db.GetAccountRow
 	members    map[memberKey]db.AccountMember
 	picks      map[memberKey]map[int32]bool
 	invites    map[int32]db.AccountInvite
@@ -53,7 +53,7 @@ func newFakeStore() *fakeStore {
 		subs:   map[int32]db.GetSublocationForOwnerRow{},
 		vids:   map[int32]db.GetVideoForOwnerRow{},
 
-		accounts: map[int32]db.Account{},
+		accounts: map[int32]db.GetAccountRow{},
 		members:  map[memberKey]db.AccountMember{},
 		picks:    map[memberKey]map[int32]bool{},
 		invites:  map[int32]db.AccountInvite{},
@@ -80,7 +80,7 @@ func (f *fakeStore) personalLocked(owner string) *int32 {
 	}
 	f.nextAcct++
 	id := f.nextAcct
-	f.accounts[id] = db.Account{AccountID: id, Name: "Personal account", PersonalOwnerID: pgtype.Text{String: owner, Valid: true}, CreatedBy: owner}
+	f.accounts[id] = db.GetAccountRow{AccountID: id, Name: "Personal account", PersonalOwnerID: pgtype.Text{String: owner, Valid: true}, CreatedBy: owner}
 	f.members[memberKey{id, owner}] = db.AccountMember{AccountID: id, UserID: owner, Role: roleAdmin, AllCameras: true, CreatedAt: f.tickLocked()}
 	return &id
 }
@@ -104,7 +104,7 @@ func (f *fakeStore) addAccount(name, admin string) int32 {
 	defer f.mu.Unlock()
 	f.nextAcct++
 	id := f.nextAcct
-	f.accounts[id] = db.Account{AccountID: id, Name: name, CreatedBy: admin}
+	f.accounts[id] = db.GetAccountRow{AccountID: id, Name: name, CreatedBy: admin}
 	f.members[memberKey{id, admin}] = db.AccountMember{AccountID: id, UserID: admin, Role: roleAdmin, AllCameras: true, CreatedAt: f.tickLocked()}
 	return id
 }

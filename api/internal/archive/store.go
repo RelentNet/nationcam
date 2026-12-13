@@ -201,7 +201,12 @@ func (s *Store) Frames(videoID int32, day string) ([]Frame, error) {
 // frameNames returns the sorted frame file names ("HHMM.jpg") for one day,
 // ignoring anything that is not a frame (temp files, stray entries).
 func (s *Store) frameNames(videoID int32, day string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(s.Dir, strconv.Itoa(int(videoID)), day))
+	return frameNamesIn(filepath.Join(s.Dir, strconv.Itoa(int(videoID)), day))
+}
+
+// frameNamesIn is frameNames for a day directory.
+func frameNamesIn(dayDir string) ([]string, error) {
+	entries, err := os.ReadDir(dayDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []string{}, nil

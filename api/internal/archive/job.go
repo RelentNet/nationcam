@@ -42,6 +42,15 @@ type Job struct {
 	Timeout time.Duration
 	// PruneInterval is how often retention runs. Default 1h.
 	PruneInterval time.Duration
+
+	// Policies returns the retention policy of every camera that belongs to
+	// an account, by video id (DAN-586). It is read before each retention
+	// pass. nil means no camera has one: everything gets RuleStandard.
+	Policies func(ctx context.Context) (map[int32]Policy, error)
+
+	// owned is the set of account-owned cameras as of the last Policies read
+	// that worked; nil until one has. Only the prune loop touches it.
+	owned map[int32]bool
 }
 
 func (j *Job) defaults() {
@@ -102,10 +111,46 @@ func (j *Job) pruneLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		res := j.Store.Prune(time.Now())
-		slog.Info("snapshot archive pruned", "frames_deleted", res.FramesDeleted, "days_deleted", res.DaysDeleted)
+		j.PruneOnce(ctx, time.Now())
 		timer.Reset(j.PruneInterval)
 	}
+}
+
+// PruneOnce runs one retention pass as of now and logs one line for it.
+//
+// The policies are read first. If that read fails, nothing is deleted on
+// missing data: the cameras that belonged to an account at the last read that
+// worked are left untouched and the rest are pruned under RuleStandard as
+// always; if no read has worked since this process started, it is not known
+// which cameras belong to an account and the whole pass is skipped.
+func (j *Job) PruneOnce(ctx context.Context, now time.Time) PruneResult {
+	var p Policies
+	if j.Policies != nil {
+		cams, err := j.Policies(ctx)
+		switch {
+		case err == nil:
+			p.Cameras = cams
+			j.owned = make(map[int32]bool, len(cams))
+			for id := range cams {
+				j.owned[id] = true
+			}
+		case j.owned == nil:
+			p.HoldAll = true
+			slog.Warn("snapshot archive: retention policies could not be read and none were read before; nothing is pruned in this pass", "error", err)
+		default:
+			p.Hold = j.owned
+			slog.Warn("snapshot archive: retention policies could not be read; cameras that belong to an account are not pruned in this pass",
+				"error", err, "cameras_held", len(j.owned))
+		}
+	}
+	res := j.Store.Prune(now, p)
+	if res.UnknownRules > 0 {
+		slog.Warn("snapshot archive: cameras with a retention rule this build does not know; all their frames are kept", "cameras", res.UnknownRules)
+	}
+	slog.Info("snapshot archive pruned",
+		"days_kept", res.DaysKept, "days_thinned", res.DaysThinned, "days_deleted", res.DaysDeleted,
+		"frames_deleted", res.FramesDeleted, "cameras_skipped", res.CamerasSkipped)
+	return res
 }
 
 // NextTick is the first multiple of interval strictly after now. Because

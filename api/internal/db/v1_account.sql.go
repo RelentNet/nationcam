@@ -54,7 +54,8 @@ SELECT sub.sublocation_id, sub.name, sub.slug, sub.description, sub.status,
        sub.hero_url, sub.hero_kind, sub.logo_url, sub.sponsor_url, sub.sponsor_link,
        sub.title_url, sub.tourism_name, sub.tourism_url,
        COALESCE(sub.noaa_station_id, '') AS noaa_station_id,
-       COALESCE(sub.usgs_site_id, '') AS usgs_site_id
+       COALESCE(sub.usgs_site_id, '') AS usgs_site_id,
+       sub.project_end_date
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 WHERE ($1::int IS NULL OR sub.account_id = $1::int)
@@ -81,38 +82,39 @@ type ListLocationsV1Params struct {
 }
 
 type ListLocationsV1Row struct {
-	SublocationID int32         `json:"sublocation_id"`
-	Name          string        `json:"name"`
-	Slug          string        `json:"slug"`
-	Description   string        `json:"description"`
-	Status        string        `json:"status"`
-	AccountID     *int32        `json:"account_id"`
-	ReviewNote    string        `json:"review_note"`
-	Visibility    string        `json:"visibility"`
-	Address       string        `json:"address"`
-	Lat           pgtype.Float8 `json:"lat"`
-	Lng           pgtype.Float8 `json:"lng"`
-	HostName      string        `json:"host_name"`
-	HostUrl       string        `json:"host_url"`
-	HostSince     pgtype.Date   `json:"host_since"`
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
-	StateID       int32         `json:"state_id"`
-	StateName     string        `json:"state_name"`
-	StateSlug     string        `json:"state_slug"`
-	CameraCount   int32         `json:"camera_count"`
-	OwnerID       string        `json:"owner_id"`
-	About         string        `json:"about"`
-	HeroUrl       string        `json:"hero_url"`
-	HeroKind      string        `json:"hero_kind"`
-	LogoUrl       string        `json:"logo_url"`
-	SponsorUrl    string        `json:"sponsor_url"`
-	SponsorLink   string        `json:"sponsor_link"`
-	TitleUrl      string        `json:"title_url"`
-	TourismName   string        `json:"tourism_name"`
-	TourismUrl    string        `json:"tourism_url"`
-	NoaaStationID string        `json:"noaa_station_id"`
-	UsgsSiteID    string        `json:"usgs_site_id"`
+	SublocationID  int32         `json:"sublocation_id"`
+	Name           string        `json:"name"`
+	Slug           string        `json:"slug"`
+	Description    string        `json:"description"`
+	Status         string        `json:"status"`
+	AccountID      *int32        `json:"account_id"`
+	ReviewNote     string        `json:"review_note"`
+	Visibility     string        `json:"visibility"`
+	Address        string        `json:"address"`
+	Lat            pgtype.Float8 `json:"lat"`
+	Lng            pgtype.Float8 `json:"lng"`
+	HostName       string        `json:"host_name"`
+	HostUrl        string        `json:"host_url"`
+	HostSince      pgtype.Date   `json:"host_since"`
+	CreatedAt      time.Time     `json:"created_at"`
+	UpdatedAt      time.Time     `json:"updated_at"`
+	StateID        int32         `json:"state_id"`
+	StateName      string        `json:"state_name"`
+	StateSlug      string        `json:"state_slug"`
+	CameraCount    int32         `json:"camera_count"`
+	OwnerID        string        `json:"owner_id"`
+	About          string        `json:"about"`
+	HeroUrl        string        `json:"hero_url"`
+	HeroKind       string        `json:"hero_kind"`
+	LogoUrl        string        `json:"logo_url"`
+	SponsorUrl     string        `json:"sponsor_url"`
+	SponsorLink    string        `json:"sponsor_link"`
+	TitleUrl       string        `json:"title_url"`
+	TourismName    string        `json:"tourism_name"`
+	TourismUrl     string        `json:"tourism_url"`
+	NoaaStationID  string        `json:"noaa_station_id"`
+	UsgsSiteID     string        `json:"usgs_site_id"`
+	ProjectEndDate pgtype.Date   `json:"project_end_date"`
 }
 
 // Locations as /api/v1 serves them (DAN-584); the same pattern as
@@ -178,6 +180,7 @@ func (q *Queries) ListLocationsV1(ctx context.Context, arg ListLocationsV1Params
 			&i.TourismUrl,
 			&i.NoaaStationID,
 			&i.UsgsSiteID,
+			&i.ProjectEndDate,
 		); err != nil {
 			return nil, err
 		}

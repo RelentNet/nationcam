@@ -28,6 +28,7 @@ const listAccountsStaffV1 = `-- name: ListAccountsStaffV1 :many
 
 SELECT a.account_id, a.name, a.personal_owner_id, a.api_access,
        a.created_by, a.created_at, a.updated_at,
+       a.plan, a.photo_retention, a.project_end_date,
        (SELECT COUNT(*) FROM account_members m WHERE m.account_id = a.account_id)::int AS member_count,
        (SELECT COUNT(*) FROM sublocations sub WHERE sub.account_id = a.account_id)::int AS sublocation_count,
        (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS video_count
@@ -52,6 +53,9 @@ type ListAccountsStaffV1Row struct {
 	CreatedBy        string      `json:"created_by"`
 	CreatedAt        time.Time   `json:"created_at"`
 	UpdatedAt        time.Time   `json:"updated_at"`
+	Plan             pgtype.Text `json:"plan"`
+	PhotoRetention   pgtype.Text `json:"photo_retention"`
+	ProjectEndDate   pgtype.Date `json:"project_end_date"`
 	MemberCount      int32       `json:"member_count"`
 	SublocationCount int32       `json:"sublocation_count"`
 	VideoCount       int32       `json:"video_count"`
@@ -78,6 +82,9 @@ func (q *Queries) ListAccountsStaffV1(ctx context.Context, arg ListAccountsStaff
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Plan,
+			&i.PhotoRetention,
+			&i.ProjectEndDate,
 			&i.MemberCount,
 			&i.SublocationCount,
 			&i.VideoCount,

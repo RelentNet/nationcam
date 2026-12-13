@@ -93,7 +93,7 @@ func TestPrune(t *testing.T) {
 	touch(t, dir, "1", day(15), ".tmp-abc")
 	touch(t, dir, "notacam", day(400), "1200.jpg")
 
-	res := s.Prune(now)
+	res := s.Prune(now, Policies{})
 
 	want := []string{
 		"1/" + day(0) + "/0900.jpg",
@@ -119,14 +119,14 @@ func TestPrune(t *testing.T) {
 		t.Errorf("emptied camera dir 3 should be removed, stat err = %v", err)
 	}
 	// A second pass is a no-op.
-	if res := s.Prune(now); res.FramesDeleted != 0 || res.DaysDeleted != 0 {
+	if res := s.Prune(now, Policies{}); res.FramesDeleted != 0 || res.DaysDeleted != 0 {
 		t.Errorf("second prune removed %+v", res)
 	}
 }
 
 func TestPruneMissingRoot(t *testing.T) {
 	s := &Store{Dir: filepath.Join(t.TempDir(), "nope")}
-	if res := s.Prune(time.Now()); res != (PruneResult{}) {
+	if res := s.Prune(time.Now(), Policies{}); res != (PruneResult{}) {
 		t.Errorf("prune of missing root = %+v", res)
 	}
 }

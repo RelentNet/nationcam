@@ -39,7 +39,7 @@ type ownerQueries interface {
 	RejectPendingVideosInSublocation(ctx context.Context, arg db.RejectPendingVideosInSublocationParams) ([]db.RejectPendingVideosInSublocationRow, error)
 
 	// Accounts, members and invites (DAN-381).
-	GetAccount(ctx context.Context, accountID int32) (db.Account, error)
+	GetAccount(ctx context.Context, accountID int32) (db.GetAccountRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
 	ListAccounts(ctx context.Context) ([]db.ListAccountsRow, error)
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)

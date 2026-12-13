@@ -458,7 +458,7 @@ new-nationcam/                        # Repo root
 Tables (no users table — Logto handles authentication; accounts reference Logto `sub`s):
 
 - **states**: `state_id`, `name`, `description`, `slug`, `created_at`, `updated_at`
-- **sublocations**: `sublocation_id`, `name`, `description`, `state_id` (FK), `slug`, `lat`/`lng` (nullable, unlock the weather panel), `host_name`, `host_url`, `host_since` (nullable date), `address`, `noaa_station_id`/`usgs_site_id` (nullable, pin or disable the conditions page's tide station / river gauge — see API Endpoints), `status` (`pending` | `approved` | `rejected`, default `approved`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`; NULL = admin-owned), `review_note`, `visibility` (`public` | `private`, default `public` — a private location hides itself and every camera in it, DAN-205), `created_at`, `updated_at`
+- **sublocations**: `sublocation_id`, `name`, `description`, `state_id` (FK), `slug`, `lat`/`lng` (nullable, unlock the weather panel), `host_name`, `host_url`, `host_since` (nullable date), `address`, `noaa_station_id`/`usgs_site_id` (nullable, pin or disable the conditions page's tide station / river gauge — see API Endpoints), `status` (`pending` | `approved` | `rejected`, default `approved`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`; NULL = admin-owned), `review_note`, `visibility` (`public` | `private`, default `public` — a private location hides itself and every camera in it, DAN-205), `project_end_date` (nullable `DATE` — the day the project here ends; wins over the account's for this location's cameras, DAN-586), `created_at`, `updated_at`
 - **videos**: `video_id`, `title`, `src`, `type`, `state_id` (FK), `sublocation_id` (nullable FK), `status` (`pending` | `active` | `inactive` | `paused` | `rejected`), `owner_id` (Logto `sub` of the creator; `''` = admin-owned), `account_id` (nullable FK → accounts, `ON DELETE SET NULL`), `stream_id` (nullable — the Restreamer process UUID when the API created the ingest), `review_note`, `visibility` (`public` | `private`, default `public`; see "Private cameras"), `projection` (nullable `JSONB` — how a multi-sensor camera's frame is dewarped, NULL = no dewarp; see "Camera projection (dewarp)"), `created_by`, `created_at`, `updated_at`
 - **ads**: `ad_id`, `name`, `video_url`, `click_url`, `weight`, `starts_at`, `ends_at`, `enabled`, `state_id` / `sublocation_id` / `video_id` (all nullable FKs — at most one set, this is the targeting scope), `created_by`, `created_at`, `updated_at`
 - **ad_impressions**: `impression_id`, `ad_id` (FK), `video_id` (nullable FK), `kind` (`impression` | `click`), `created_at`
@@ -467,7 +467,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **events**: `event_id`, `title`, `description_md`, `starts_at` (`TIMESTAMPTZ NOT NULL`), `ends_at` (nullable), `url` (nullable), `sublocation_id` (FK, `NOT NULL ON DELETE CASCADE` — an event always belongs to one place), `video_id` (nullable FK, `ON DELETE SET NULL` — an optional "watch here" pointer to a camera in that sublocation), `created_by`, `created_at`, `updated_at`
 - **audio_stations**: `audio_station_id`, `name`, `stream_url` (https only), `enabled`, `sort_order`, `state_id` / `sublocation_id` (both nullable FKs, `ON DELETE CASCADE` — at most one set, optional single-level scope; no per-camera scope), `created_at`, `updated_at`
 
-- **accounts** (DAN-381): `account_id`, `name`, `personal_owner_id` (nullable, unique — the Logto `sub` whose personal account this is; NULL = shared account), `created_by`, `created_at`, `updated_at`
+- **accounts** (DAN-381): `account_id`, `name`, `personal_owner_id` (nullable, unique — the Logto `sub` whose personal account this is; NULL = shared account), `api_access`, `plan` (nullable: `essential` | `pro` | `premium`; NULL = no plan), `photo_retention` (nullable override: `standard` | `project_plus_1y` | `3y` | `permanent`; NULL = what the plan says), `project_end_date` (nullable `DATE`; NULL = project still running) — the last three are DAN-586, see "Plans and retention" — `created_by`, `created_at`, `updated_at`
 - **account_members**: (`account_id` FK `ON DELETE CASCADE`, `user_id` Logto `sub`) primary key, `role` (`admin` | `viewer`), `all_cameras` (an admin is always TRUE — CHECK), `created_at`, `updated_at`
 - **account_member_videos**: (`account_id`, `user_id`, `video_id`) — a restricted viewer's picked cameras; cascades from the member and the video
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
@@ -1433,9 +1433,16 @@ from `main.go` runs on the server's root context and stops with it:
   `{video_id}/{YYYY-MM-DD}/{HHMM}.jpg` with day and time in **America/Chicago**,
   atomically (temp file + rename). Four captures run at once, each with a 20s
   timeout; one camera failing is logged and never stops the rest.
-- **Retention** runs hourly: frames older than 14 days are deleted except the
-  frame closest to 12:00 local per day, which is kept for 365 days. Empty day and
-  camera directories are removed.
+- **Retention** runs hourly (and one minute after boot), camera by camera,
+  under the rule of the camera's plan (see "Plans and retention" below). A
+  camera with no account, and an account with no plan, get the `standard`
+  rule, which is what every camera had before plans: frames older than 14
+  days are deleted except the frame closest to 12:00 local per day, which is
+  kept for 365 days. Empty day and camera directories are removed. The rule
+  per day is the pure `archive.Decide(rule, day, today, projectEnd)`;
+  `Store.Prune(now, policies)` walks the tree with it. Each pass logs one
+  `snapshot archive pruned` line: `days_kept`, `days_thinned`, `days_deleted`,
+  `frames_deleted`, `cameras_skipped`.
 - **Reads**: the directory tree is the only index — no table backs it. The two
   `/frames` listings are cached under `videos:*` (today's frame list for 60s,
   everything else the usual 5 min); frame URLs in the JSON are `/api/snapshots/...`,
@@ -1445,6 +1452,70 @@ from `main.go` runs on the server's root context and stops with it:
 - **Private cameras** (DAN-205) are captured like any other active camera,
   but `/snapshots/*` 404s for them; members read them through
   `/private/videos/{id}/frames…` (see "Private cameras").
+
+### Plans and retention
+
+DAN-586: how long a camera's archived photos are kept follows its account's
+plan. The storage layout is unchanged (flat, by camera id); the policy is
+looked up by camera id before each pass.
+
+- **The one rule**: `api/internal/plans` (pure, no database). `plans.For(
+  hasAccount, plan, retentionOverride)` returns `{Plan, Retention,
+  FastestCaptureMinutes, Paid}`; the retention job and the API both call it,
+  and nothing else decides what a plan gives. `GET /api/v1/plans` serves the
+  table. Plan ids match `web-next/src/lib/constructionPricing.ts` and the
+  CHECK on `accounts.plan`: add a plan in all three.
+
+  | Plan | Retention | Fastest capture |
+  | --- | --- | --- |
+  | none, or no account | `standard` (14 days whole, noon frame to 365 days) | 15 min |
+  | `essential` | `project_plus_1y` (everything until 1 year after the project end; no end date = keep everything) | 15 min |
+  | `pro` | `3y` (everything for 3 years, no thinning) | 1 min |
+  | `premium` | `permanent` | 1 min |
+
+- **Effective rule** = `accounts.photo_retention` if set (an override for a
+  custom deal), else the plan's, else `standard`. **Project end date** of a
+  camera = `COALESCE(sublocations.project_end_date,
+  accounts.project_end_date)`. A photo taken after the end date is kept one
+  year from its own day.
+- **The job** (`archive.Job.Policies`, wired in `cmd/server/main.go` from
+  `ListCameraRetention` through `retentionPolicies`): one query before each
+  pass lists every camera that has an account with its plan, override and
+  end date. A camera not in the list is pruned under `standard`.
+- **Never delete on missing data.** If that query fails, the cameras that
+  belonged to an account at the last read that worked are not touched in that
+  pass and the rest are pruned under `standard` as always; if no read has
+  worked since the process started, the whole pass is skipped. One WARN
+  either way. A plan or rule this build does not know (one a newer image
+  stored, after a rollback) keeps everything, with one WARN per pass.
+- **Staff set it** with `PATCH /api/v1/staff/accounts/{account_id}` (`plan`,
+  `photo_retention`, `project_end_date`, beside `name`; operation id still
+  `rename-account`) and `project_end_date` on `PATCH
+  /api/v1/staff/locations/{location_id}`. A change that could delete photos
+  the current rule keeps answers 422 unless the body has
+  `confirm_shorter_retention: true` (`plans.Shorter`, which errs towards
+  asking): the next hourly pass deletes for good, with no grace period.
+  Customers read `plan` on `GET /api/v1/accounts` and `project_end_date` on a
+  location; they cannot change either.
+- **Rollback**: the columns are nullable and added idempotently at the end of
+  `schema.sql`; the previous image ignores them. But the previous image prunes
+  every camera under `standard`, so a rollback of more than an hour thins a
+  paying customer's frames older than 14 days. Roll forward, or stop the
+  `api` service, rather than leave the old image running.
+- **Known limits on the flat layout**: a camera row that is deleted leaves its
+  directory behind with no account to look up, so its frames fall to
+  `standard`. The customer storage area (the next units) fixes that by
+  putting the account in the path. The capture interval is not built yet:
+  `FastestCaptureMinutes` is reported but every camera is still captured
+  every 15 minutes.
+- **Tests**: `plans/plans_test.go` (the table, `For`, `Shorter`),
+  `archive/retention_test.go` (`Decide` at every boundary day; `Prune` per
+  plan on one tree; a no-account camera and a no-plan account leave a tree
+  identical to the pre-plans pass, which is kept there as `legacyPrune`; the
+  failed policy read), `cmd/server/retention_test.go`,
+  `apiv1/plans_test.go` (the PATCH, the confirm guard, the account and
+  location shapes) and `sql/plans_test.go` (CHECKs, the retention query, the
+  schema applied twice; `TEST_DATABASE_URL`).
 
 ### Camera projection (dewarp)
 

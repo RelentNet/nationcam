@@ -19,6 +19,9 @@ type Account struct {
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
 	ApiAccess       bool        `json:"api_access"`
+	Plan            pgtype.Text `json:"plan"`
+	PhotoRetention  pgtype.Text `json:"photo_retention"`
+	ProjectEndDate  pgtype.Date `json:"project_end_date"`
 }
 
 type AccountInvite struct {
@@ -157,35 +160,36 @@ type State struct {
 }
 
 type Sublocation struct {
-	SublocationID int32         `json:"sublocation_id"`
-	Name          string        `json:"name"`
-	Description   string        `json:"description"`
-	StateID       int32         `json:"state_id"`
-	Slug          string        `json:"slug"`
-	CreatedAt     time.Time     `json:"created_at"`
-	UpdatedAt     time.Time     `json:"updated_at"`
-	HeroUrl       string        `json:"hero_url"`
-	HeroKind      string        `json:"hero_kind"`
-	LogoUrl       string        `json:"logo_url"`
-	SponsorUrl    string        `json:"sponsor_url"`
-	SponsorLink   string        `json:"sponsor_link"`
-	About         string        `json:"about"`
-	TitleUrl      string        `json:"title_url"`
-	TourismName   string        `json:"tourism_name"`
-	TourismUrl    string        `json:"tourism_url"`
-	Lat           pgtype.Float8 `json:"lat"`
-	Lng           pgtype.Float8 `json:"lng"`
-	HostName      string        `json:"host_name"`
-	HostUrl       string        `json:"host_url"`
-	HostSince     pgtype.Date   `json:"host_since"`
-	Address       string        `json:"address"`
-	NoaaStationID pgtype.Text   `json:"noaa_station_id"`
-	UsgsSiteID    pgtype.Text   `json:"usgs_site_id"`
-	Status        string        `json:"status"`
-	OwnerID       string        `json:"owner_id"`
-	ReviewNote    string        `json:"review_note"`
-	Visibility    string        `json:"visibility"`
-	AccountID     *int32        `json:"account_id"`
+	SublocationID  int32         `json:"sublocation_id"`
+	Name           string        `json:"name"`
+	Description    string        `json:"description"`
+	StateID        int32         `json:"state_id"`
+	Slug           string        `json:"slug"`
+	CreatedAt      time.Time     `json:"created_at"`
+	UpdatedAt      time.Time     `json:"updated_at"`
+	HeroUrl        string        `json:"hero_url"`
+	HeroKind       string        `json:"hero_kind"`
+	LogoUrl        string        `json:"logo_url"`
+	SponsorUrl     string        `json:"sponsor_url"`
+	SponsorLink    string        `json:"sponsor_link"`
+	About          string        `json:"about"`
+	TitleUrl       string        `json:"title_url"`
+	TourismName    string        `json:"tourism_name"`
+	TourismUrl     string        `json:"tourism_url"`
+	Lat            pgtype.Float8 `json:"lat"`
+	Lng            pgtype.Float8 `json:"lng"`
+	HostName       string        `json:"host_name"`
+	HostUrl        string        `json:"host_url"`
+	HostSince      pgtype.Date   `json:"host_since"`
+	Address        string        `json:"address"`
+	NoaaStationID  pgtype.Text   `json:"noaa_station_id"`
+	UsgsSiteID     pgtype.Text   `json:"usgs_site_id"`
+	Status         string        `json:"status"`
+	OwnerID        string        `json:"owner_id"`
+	ReviewNote     string        `json:"review_note"`
+	Visibility     string        `json:"visibility"`
+	AccountID      *int32        `json:"account_id"`
+	ProjectEndDate pgtype.Date   `json:"project_end_date"`
 }
 
 type Submission struct {
