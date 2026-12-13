@@ -204,7 +204,8 @@
         <tr><td class="code">↳ P1.16</td><td>The web app makes only <code>/api/v1</code> calls</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.17</td><td>Old unversioned routes marked deprecated and logged, with a switch to turn them off</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.18</td><td>Switch the old routes off, once the log shows nothing calls them</td><td><span class="badge b-todo">Not started</span></td></tr>
-        <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-partial">Started — 1 step live, waiting on owner decisions</span></td></tr>
+        <tr><td class="code">↳ AUTH.1</td><td>API accepts sign-ins from a configurable provider; no change under Logto</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">BILL</td><td>Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -260,9 +261,10 @@
         <tr><td class="code">#140</td><td>P1.17</td><td>Old routes marked deprecated and logged; website limit of 1800 requests a minute per visitor</td></tr>
         <tr><td class="code">#141</td><td>P1.13–16</td><td>Four fixes from an independent review of the six changes</td></tr>
         <tr><td class="code">#144</td><td>P1.14</td><td>Website tells visitors apart when two proxies sit in front of it</td></tr>
+        <tr><td class="code">#143</td><td>AUTH.1</td><td>Sign-in checking configurable by provider (issuer, keys, audience, staff claim)</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: a real sign-in after #143 (it changed the code that checks sign-ins; only refusals were checked), the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
   </div>
 
   <div class="card">
@@ -286,6 +288,7 @@
       <li>Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
       <li>Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.</li>
       <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
+      <li>Authentik move, owner to decide before the next step: where Authentik runs; whether the user list stays in the admin console; how existing users move across and what happens to their passwords.</li>
       <li>Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.</li>
       <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
       <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
@@ -444,7 +447,13 @@
       "label": "Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)<\/em>",
       "short": "Authentik",
       "status": "ahead",
-      "revisions": []
+      "statusLabel": "Started — 1 step live, waiting on owner decisions",
+      "revisions": [
+        {
+          "code": "AUTH.1",
+          "label": "API accepts sign-ins from a configurable provider; no change under Logto"
+        }
+      ]
     },
     {
       "code": "P2",
@@ -710,9 +719,14 @@
         "pr": "#144",
         "step": "P1.14",
         "what": "Website tells visitors apart when two proxies sit in front of it"
+      },
+      {
+        "pr": "#143",
+        "step": "AUTH.1",
+        "what": "Sign-in checking configurable by provider (issuer, keys, audience, staff claim)"
       }
     ],
-    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
+    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: a real sign-in after #143 (it changed the code that checks sign-ins; only refusals were checked), the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
@@ -779,6 +793,7 @@
       "Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
       "Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.",
       "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
+      "Authentik move, owner to decide before the next step: where Authentik runs; whether the user list stays in the admin console; how existing users move across and what happens to their passwords.",
       "Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.",
       "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
       "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
