@@ -73,10 +73,10 @@
 <div class="wrap">
   <header class="doc">
     <h1>NationCam Overwatch — Build Roadmap</h1>
-    <p class="sub">Snapshot <strong>2026-12-13</strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1</code>, and the web app calls nothing else. The last five steps were merged on 2026-12-10 and wait for a redeploy. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.</p>
+    <p class="sub">Snapshot <strong>2026-12-13</strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1</code>, and the web app calls nothing else. All of it went live on 2026-12-13. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.</p>
     <div class="chips">
-      <span class="chip">0 / 9 phases shipped · P1 built, awaiting redeploy</span>
-      <span class="chip">110 operations on /api/v1 · 37 live, the rest awaiting redeploy</span>
+      <span class="chip">0 / 9 phases shipped · P1 live, one step left</span>
+      <span class="chip">110 operations live on /api/v1</span>
       <span class="chip">Benchmark: EarthCam Control Center</span>
       <span class="chip">Rule: every feature ships with its documented API</span>
     </div>
@@ -86,12 +86,12 @@
   <div class="card viz">
     <svg viewBox="0 0 768 410" xmlns="http://www.w3.org/2000/svg" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
     <title>NationCam Overwatch — Build Roadmap</title>
-    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, the last steps awaiting a redeploy; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
+    <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
-    <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security</text>
-    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~18%</text>
+    <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~20%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
-    <rect x="24" y="84" width="129.6" height="6" rx="3" fill="#2f9e6b"/>
+    <rect x="24" y="84" width="144" height="6" rx="3" fill="#2f9e6b"/>
     <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
     <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
     <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
@@ -119,48 +119,51 @@
     <text x="70" y="313.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">P1</text>
     <rect x="52" y="266" width="36" height="17" rx="8.5" fill="#e08a2b"/>
     <text x="70" y="278.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">NEXT</text>
-    <circle cx="115" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="160" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="205" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="250" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="295" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="340" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="385" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="430" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="475" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="520" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="565" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="610" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="655" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="112" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="154" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="196" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="238" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="280" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="322" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="364" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="406" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="448" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="490" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="532" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="574" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="616" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="658" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
     <circle cx="700" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <text x="115" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">AUTH</text>
-    <text x="160" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P2</text>
-    <text x="205" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P3</text>
-    <text x="250" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P4</text>
-    <text x="295" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P5</text>
-    <text x="340" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P6</text>
-    <text x="385" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P7</text>
-    <text x="430" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P8</text>
-    <text x="475" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P9</text>
-    <text x="520" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">SSO</text>
-    <text x="565" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">ING</text>
-    <text x="610" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">INT</text>
-    <text x="655" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">AI</text>
+    <text x="112" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">AUTH</text>
+    <text x="154" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P2</text>
+    <text x="196" y="313.5" font-size="8" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">BILL</text>
+    <text x="238" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P3</text>
+    <text x="280" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P4</text>
+    <text x="322" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P5</text>
+    <text x="364" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P6</text>
+    <text x="406" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P7</text>
+    <text x="448" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P8</text>
+    <text x="490" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P9</text>
+    <text x="532" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">SSO</text>
+    <text x="574" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">ING</text>
+    <text x="616" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">INT</text>
+    <text x="658" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">AI</text>
     <text x="700" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">REQ</text>
     <text x="70" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">API</text>
-    <text x="115" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Authentik</text>
-    <text x="160" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">Plans</text>
-    <text x="205" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Weather</text>
-    <text x="250" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Archive</text>
-    <text x="295" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Mail</text>
-    <text x="340" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Outputs</text>
-    <text x="385" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Sharing</text>
-    <text x="430" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Camera</text>
-    <text x="475" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Security</text>
-    <text x="520" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">SSO</text>
-    <text x="565" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Ingest</text>
-    <text x="610" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Integr.</text>
-    <text x="655" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">AI</text>
+    <text x="112" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Authentik</text>
+    <text x="154" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">Plans</text>
+    <text x="196" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Billing</text>
+    <text x="238" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Weather</text>
+    <text x="280" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Archive</text>
+    <text x="322" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Mail</text>
+    <text x="364" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Outputs</text>
+    <text x="406" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Sharing</text>
+    <text x="448" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Camera</text>
+    <text x="490" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Security</text>
+    <text x="532" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">SSO</text>
+    <text x="574" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Ingest</text>
+    <text x="616" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Integr.</text>
+    <text x="658" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">AI</text>
     <text x="700" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">On request</text>
     <g font-size="11" fill="var(--color-text-secondary)">
     <circle cx="110" cy="388" r="6" fill="#2f9e6b"/><text x="122" y="392">Shipped &amp; live</text>
@@ -182,7 +185,7 @@
         <tr><td class="code">↳ DW.2</td><td>Colour and exposure matching between sensors</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">PLAN</td><td>Overwatch plan <em>(EarthCam teardown · 32 feature decisions · filed as DAN-575 to DAN-608 · shared at command.nationcam.com/roadmap)</em></td><td><span class="badge b-done">Filed in Linear</span></td></tr>
         <tr><td class="code">SEC</td><td>Admin-only stream and user-directory endpoints <em>(found by the API audit)</em></td><td><span class="badge b-done">Shipped and deployed</span></td></tr>
-        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">Built — 12 of 18 steps live, 5 awaiting redeploy, 1 left</span></td></tr>
+        <tr><td class="code">P1</td><td><strong>API foundation</strong> <em>(DAN-575 · versioned <code>/api/v1</code>, generated spec, per-account tokens and scopes, developers page)</em></td><td><span class="badge b-now">Live — 17 of 18 steps shipped, 1 left</span></td></tr>
         <tr><td class="code">↳ P1.1</td><td>Request ids on every response; no internal error text in failures</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.2</td><td><code>/api/v1</code> skeleton: generated spec, one error shape, credential check</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.3</td><td>Per-account API tokens with scopes; API access as a paid switch</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
@@ -195,14 +198,15 @@
         <tr><td class="code">↳ P1.10</td><td>Webhooks: signed deliveries with retries, a test send and a delivery log</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.11</td><td>AI connector at <code>/api/v1/mcp</code>: every operation as a tool, limited to the token's scopes</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.12</td><td>Developers page at nationcam.com/developers, drawn from the API's own spec</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
-        <tr><td class="code">↳ P1.13</td><td>Staff operations: review, visibility, dewarp setting, moves between accounts, account create/rename/delete, staff edits, users</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
-        <tr><td class="code">↳ P1.14</td><td>Public catalogue reads, called by the website with its own credential and limited per visitor</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
-        <tr><td class="code">↳ P1.15</td><td>Content admin: ads, field notes, events, audio stations, submissions inbox, streams</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
-        <tr><td class="code">↳ P1.16</td><td>The web app makes only <code>/api/v1</code> calls</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
-        <tr><td class="code">↳ P1.17</td><td>Old unversioned routes marked deprecated and logged, with a switch to turn them off</td><td><span class="badge b-done">Revision — merged, awaiting redeploy</span></td></tr>
+        <tr><td class="code">↳ P1.13</td><td>Staff operations: review, visibility, dewarp setting, moves between accounts, account create/rename/delete, staff edits, users</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.14</td><td>Public catalogue reads, called by the website with its own credential and limited per visitor</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.15</td><td>Content admin: ads, field notes, events, audio stations, submissions inbox, streams</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.16</td><td>The web app makes only <code>/api/v1</code> calls</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P1.17</td><td>Old unversioned routes marked deprecated and logged, with a switch to turn them off</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ P1.18</td><td>Switch the old routes off, once the log shows nothing calls them</td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">BILL</td><td>Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P4</td><td>Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P5</td><td>Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -217,7 +221,7 @@
         <tr><td class="code">REQ</td><td>On-request solutions <em>(DAN-572 gigapixel · DAN-573 BIM/4D, 360° tours, drone)</em></td><td><span class="badge b-addon">Build when a customer asks</span></td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: redeploy, then switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:14px 0 0;">Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.</p>
   </div>
 
   <div class="card">
@@ -255,9 +259,10 @@
         <tr><td class="code">#139</td><td>P1.16</td><td>Web app runs on <code>/api/v1</code>; anonymous browser calls go through the web server</td></tr>
         <tr><td class="code">#140</td><td>P1.17</td><td>Old routes marked deprecated and logged; website limit of 1800 requests a minute per visitor</td></tr>
         <tr><td class="code">#141</td><td>P1.13–16</td><td>Four fixes from an independent review of the six changes</td></tr>
+        <tr><td class="code">#144</td><td>P1.14</td><td>Website tells visitors apart when two proxies sit in front of it</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything up to #134 is deployed. #136 to #141 are merged and not deployed (checked 2026-12-13: the live spec still lists 37 operations). They were run locally as a whole, with a database and seeded data: public pages render and hidden cameras stay hidden. Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, playback through the moved web app, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
   </div>
 
   <div class="card">
@@ -271,17 +276,17 @@
 
   <div class="card">
     <h2>Critical path from here</h2>
-    <p class="path"><b>P1 API</b> → <b>Authentik</b> → <b>P2 Plans</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
-    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
+    <p class="path"><b>P1 API</b> → <b>Authentik</b> → <b>P2 Plans</b> → <b>Onboarding and billing</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
+    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
   </div>
 
   <div class="card">
     <h2>Open follow-ups</h2>
     <ul>
-      <li>Before the redeploy: set SITE_API_KEY to the same value on the API and the website. Without it the website answers 500 on every page, on purpose. API first, then the website.</li>
-      <li>After the redeploy: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
+      <li>Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
       <li>Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.</li>
       <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
+      <li>Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.</li>
       <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
       <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
       <li>The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.</li>
@@ -300,14 +305,14 @@
   "meta": {
     "title": "NationCam Overwatch — Build Roadmap",
     "svgTitle": "NationCam Overwatch — Build Roadmap",
-    "svgSubtitle": "API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security",
-    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, the last steps awaiting a redeploy; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
+    "svgSubtitle": "API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security",
+    "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
     "snapshot": "2026-12-13",
-    "progress": 18,
-    "subtitle": "Snapshot <strong>2026-12-13<\/strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1<\/code>, and the web app calls nothing else. The last five steps were merged on 2026-12-10 and wait for a redeploy. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.",
+    "progress": 20,
+    "subtitle": "Snapshot <strong>2026-12-13<\/strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1<\/code>, and the web app calls nothing else. All of it went live on 2026-12-13. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.",
     "chips": [
-      "0 / 9 phases shipped · P1 built, awaiting redeploy",
-      "110 operations on /api/v1 · 37 live, the rest awaiting redeploy",
+      "0 / 9 phases shipped · P1 live, one step left",
+      "110 operations live on /api/v1",
       "Benchmark: EarthCam Control Center",
       "Rule: every feature ships with its documented API"
     ],
@@ -352,7 +357,7 @@
       "label": "<strong>API foundation<\/strong> <em>(DAN-575 · versioned <code>/api/v1<\/code>, generated spec, per-account tokens and scopes, developers page)<\/em>",
       "short": "API",
       "status": "next",
-      "statusLabel": "Built — 12 of 18 steps live, 5 awaiting redeploy, 1 left",
+      "statusLabel": "Live — 17 of 18 steps shipped, 1 left",
       "revisions": [
         {
           "code": "P1.1",
@@ -405,27 +410,27 @@
         {
           "code": "P1.13",
           "label": "Staff operations: review, visibility, dewarp setting, moves between accounts, account create/rename/delete, staff edits, users",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "statusLabel": "Revision — shipped"
         },
         {
           "code": "P1.14",
           "label": "Public catalogue reads, called by the website with its own credential and limited per visitor",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "statusLabel": "Revision — shipped"
         },
         {
           "code": "P1.15",
           "label": "Content admin: ads, field notes, events, audio stations, submissions inbox, streams",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "statusLabel": "Revision — shipped"
         },
         {
           "code": "P1.16",
           "label": "The web app makes only <code>/api/v1<\/code> calls",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "statusLabel": "Revision — shipped"
         },
         {
           "code": "P1.17",
           "label": "Old unversioned routes marked deprecated and logged, with a switch to turn them off",
-          "statusLabel": "Revision — merged, awaiting redeploy"
+          "statusLabel": "Revision — shipped"
         },
         {
           "code": "P1.18",
@@ -447,6 +452,13 @@
       "short": "Plans",
       "status": "ahead",
       "emphasis": true,
+      "revisions": []
+    },
+    {
+      "code": "BILL",
+      "label": "Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)<\/em>",
+      "short": "Billing",
+      "status": "ahead",
       "revisions": []
     },
     {
@@ -540,7 +552,7 @@
     }
   ],
   "buildPackagesTitle": "Phases",
-  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: redeploy, then switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.",
+  "tableNote": "Order is the filing order agreed on 2026-12-03; the Authentik move was slotted after P1 on 2026-12-04. P1 comes first so everything after it is built API-first. The only size estimate so far is for P1: 6 to 9 weeks, plus 2 to 3 for webhooks and the AI endpoint. That figure comes from the API audit and is an estimate, not a measurement. No other phase has been sized. Still to do inside P1: switch the old unversioned routes off once the log shows nothing still calls them. Stream playback, stills and uploads keep their current addresses on purpose.",
   "buildLog": {
     "title": "Build log — to 2026-12-13",
     "rows": [
@@ -693,9 +705,14 @@
         "pr": "#141",
         "step": "P1.13–16",
         "what": "Four fixes from an independent review of the six changes"
+      },
+      {
+        "pr": "#144",
+        "step": "P1.14",
+        "what": "Website tells visitors apart when two proxies sit in front of it"
       }
     ],
-    "note": "Everything up to #134 is deployed. #136 to #141 are merged and not deployed (checked 2026-12-13: the live spec still lists 37 operations). They were run locally as a whole, with a database and seeded data: public pages render and hidden cameras stay hidden. Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, playback through the moved web app, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
+    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 110 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Not yet tried for real: the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
@@ -730,6 +747,9 @@
         "label": "P2 Plans"
       },
       {
+        "label": "Onboarding and billing"
+      },
+      {
         "label": "P3 Weather"
       },
       {
@@ -751,15 +771,15 @@
         "label": "P9 Security"
       }
     ],
-    "note": "The Authentik move sits after P1 and must land before P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
+    "note": "The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
   },
   "followUps": {
     "title": "Open follow-ups",
     "items": [
-      "Before the redeploy: set SITE_API_KEY to the same value on the API and the website. Without it the website answers 500 on every page, on purpose. API first, then the website.",
-      "After the redeploy: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
+      "Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
       "Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.",
       "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
+      "Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.",
       "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
       "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
       "The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.",
