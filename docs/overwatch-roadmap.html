@@ -88,7 +88,7 @@
     <title>NationCam Overwatch — Build Roadmap</title>
     <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
-    <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security</text>
+    <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security</text>
     <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~20%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
     <rect x="24" y="84" width="144" height="6" rx="3" fill="#2f9e6b"/>
@@ -119,48 +119,51 @@
     <text x="70" y="313.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">P1</text>
     <rect x="52" y="266" width="36" height="17" rx="8.5" fill="#e08a2b"/>
     <text x="70" y="278.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">NEXT</text>
-    <circle cx="115" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="160" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="205" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="250" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="295" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="340" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="385" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="430" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="475" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
-    <circle cx="520" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="565" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="610" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <circle cx="655" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="112" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="154" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="196" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="238" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="280" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="322" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="364" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="406" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="448" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="490" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="532" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="574" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="616" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
+    <circle cx="658" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
     <circle cx="700" cy="310" r="13" fill="var(--color-background-primary)" stroke="#6b6fe0" stroke-width="2.5"/>
-    <text x="115" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">AUTH</text>
-    <text x="160" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P2</text>
-    <text x="205" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P3</text>
-    <text x="250" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P4</text>
-    <text x="295" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P5</text>
-    <text x="340" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P6</text>
-    <text x="385" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P7</text>
-    <text x="430" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P8</text>
-    <text x="475" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P9</text>
-    <text x="520" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">SSO</text>
-    <text x="565" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">ING</text>
-    <text x="610" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">INT</text>
-    <text x="655" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">AI</text>
+    <text x="112" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">AUTH</text>
+    <text x="154" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P2</text>
+    <text x="196" y="313.5" font-size="8" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">BILL</text>
+    <text x="238" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P3</text>
+    <text x="280" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P4</text>
+    <text x="322" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P5</text>
+    <text x="364" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P6</text>
+    <text x="406" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P7</text>
+    <text x="448" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P8</text>
+    <text x="490" y="313.5" font-size="9" font-weight="700" fill="var(--color-text-secondary)" text-anchor="middle">P9</text>
+    <text x="532" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">SSO</text>
+    <text x="574" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">ING</text>
+    <text x="616" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">INT</text>
+    <text x="658" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">AI</text>
     <text x="700" y="313.5" font-size="9" font-weight="700" fill="#6b6fe0" text-anchor="middle">REQ</text>
     <text x="70" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">API</text>
-    <text x="115" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Authentik</text>
-    <text x="160" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">Plans</text>
-    <text x="205" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Weather</text>
-    <text x="250" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Archive</text>
-    <text x="295" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Mail</text>
-    <text x="340" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Outputs</text>
-    <text x="385" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Sharing</text>
-    <text x="430" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Camera</text>
-    <text x="475" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Security</text>
-    <text x="520" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">SSO</text>
-    <text x="565" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Ingest</text>
-    <text x="610" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Integr.</text>
-    <text x="655" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">AI</text>
+    <text x="112" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Authentik</text>
+    <text x="154" y="335" font-size="10.5" fill="var(--color-text-primary)" font-weight="600" text-anchor="middle">Plans</text>
+    <text x="196" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Billing</text>
+    <text x="238" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Weather</text>
+    <text x="280" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Archive</text>
+    <text x="322" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Mail</text>
+    <text x="364" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Outputs</text>
+    <text x="406" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Sharing</text>
+    <text x="448" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Camera</text>
+    <text x="490" y="335" font-size="10.5" fill="var(--color-text-secondary)" text-anchor="middle">Security</text>
+    <text x="532" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">SSO</text>
+    <text x="574" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Ingest</text>
+    <text x="616" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">Integr.</text>
+    <text x="658" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">AI</text>
     <text x="700" y="335" font-size="10.5" fill="#6b6fe0" font-weight="600" text-anchor="middle">On request</text>
     <g font-size="11" fill="var(--color-text-secondary)">
     <circle cx="110" cy="388" r="6" fill="#2f9e6b"/><text x="122" y="392">Shipped &amp; live</text>
@@ -203,6 +206,7 @@
         <tr><td class="code">↳ P1.18</td><td>Switch the old routes off, once the log shows nothing calls them</td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">AUTH</td><td>Move login from Logto to Authentik <em>(DAN-609 · after P1, before P5, so invitations and member names are built once)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P2</td><td>Plans and retention <em>(DAN-576 · Overwatch front door, retention per plan, capture interval)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">BILL</td><td>Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P4</td><td>Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P5</td><td>Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -272,8 +276,8 @@
 
   <div class="card">
     <h2>Critical path from here</h2>
-    <p class="path"><b>P1 API</b> → <b>Authentik</b> → <b>P2 Plans</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
-    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
+    <p class="path"><b>P1 API</b> → <b>Authentik</b> → <b>P2 Plans</b> → <b>Onboarding and billing</b> → <b>P3 Weather</b> → <b>P4 Archive</b> → <b>P5 Mail</b> → <b>P6 Outputs</b> → <b>P7 Sharing</b> → <b>P8 Camera</b> → <b>P9 Security</b></p>
+    <p style="font-size:13.5px;color:var(--color-text-secondary);margin:6px 0 0;">The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3.</p>
   </div>
 
   <div class="card">
@@ -282,6 +286,7 @@
       <li>Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.</li>
       <li>Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.</li>
       <li>Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.</li>
+      <li>Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.</li>
       <li>The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.</li>
       <li>Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.</li>
       <li>The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.</li>
@@ -300,7 +305,7 @@
   "meta": {
     "title": "NationCam Overwatch — Build Roadmap",
     "svgTitle": "NationCam Overwatch — Build Roadmap",
-    "svgSubtitle": "API foundation → Authentik → plans → weather → archive → mail → outputs → sharing → camera → security",
+    "svgSubtitle": "API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security",
     "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
     "snapshot": "2026-12-13",
     "progress": 20,
@@ -447,6 +452,13 @@
       "short": "Plans",
       "status": "ahead",
       "emphasis": true,
+      "revisions": []
+    },
+    {
+      "code": "BILL",
+      "label": "Customer onboarding and billing <em>(DAN-627 · sign-up to first camera without staff, a plan on each account, subscriptions · after Authentik and P2)<\/em>",
+      "short": "Billing",
+      "status": "ahead",
       "revisions": []
     },
     {
@@ -735,6 +747,9 @@
         "label": "P2 Plans"
       },
       {
+        "label": "Onboarding and billing"
+      },
+      {
         "label": "P3 Weather"
       },
       {
@@ -756,7 +771,7 @@
         "label": "P9 Security"
       }
     ],
-    "note": "The Authentik move sits after P1 and must land before P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
+    "note": "The Authentik move sits after P1 and must land before P5. Onboarding and billing (DAN-627, filed 2026-12-13) follows P2 because payment needs plans to exist and sign-up touches the login system; its welcome and receipt emails wait for P5. P9 builds on P8 (camera events travel through ncstreamer and command) and on knowing which monitoring software DSI uses. Alerts in P5 need the weather data from P3."
   },
   "followUps": {
     "title": "Open follow-ups",
@@ -764,6 +779,7 @@
       "Still to do by hand: click through the dashboard, Overwatch, a member camera page, the invite flow, the admin console and playback. These were covered by tests only, not opened in a browser.",
       "Before switching the old routes off: anything calling /streams with the API key has no v1 replacement yet, and the legacy rollback site stops working.",
       "Owner to decide: which plans include API access; whether the rate limits (120 a minute for a token, 600 for a session, 1800 for a website visitor) and the first 11 webhook events are right, since both are first guesses; how a token holder watches a private camera outside a browser.",
+      "Owner to decide for onboarding and billing: self-serve sign-up or sales-led; Stripe (recommended) or Square; whether camera hardware is sold in the same checkout. Until then customers are set up by staff and invoiced by hand.",
       "The AI connector takes an account token only. Adding it inside claude.ai with a sign-in button needs OAuth, which waits for the Authentik move.",
       "Webhooks fire only for changes made through /api/v1; changes made in the web app start firing them once it moves onto v1.",
       "The account limit of 10 cameras also applies to API tokens; decide whether Overwatch plans raise it.",
