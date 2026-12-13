@@ -34,6 +34,9 @@ export class ApiV1Error extends Error {
   requestId: string | null
   /** Seconds to wait, from `Retry-After` (a 429 carries one); else null. */
   retryAfter: number | null
+  /** The first field a validation failure names, as the API wrote it
+   *  (`body.name`); else null. */
+  field: string | null
 
   constructor(
     status: number,
@@ -41,6 +44,7 @@ export class ApiV1Error extends Error {
     message: string,
     requestId: string | null,
     retryAfter: number | null = null,
+    field: string | null = null,
   ) {
     super(message)
     this.name = 'ApiV1Error'
@@ -48,6 +52,7 @@ export class ApiV1Error extends Error {
     this.code = code
     this.requestId = requestId
     this.retryAfter = retryAfter
+    this.field = field
   }
 }
 
@@ -73,6 +78,7 @@ export async function v1Error(res: Response): Promise<ApiV1Error> {
   const requestId = res.headers.get('X-Request-Id')
   let code = 'unknown'
   let message = res.statusText || `Request failed (${res.status})`
+  let field: string | null = null
   try {
     const body = (await res.json()) as ErrorEnvelope
     if (typeof body.error === 'string') {
@@ -81,6 +87,7 @@ export async function v1Error(res: Response): Promise<ApiV1Error> {
       code = body.error.code ?? code
       message = body.error.message ?? message
       const first = body.error.fields?.[0]
+      field = first?.field ?? null
       if (first?.message) {
         const where = first.field?.replace(/^body\.?/, '')
         message = where ? `${where}: ${first.message}` : first.message
@@ -94,7 +101,7 @@ export async function v1Error(res: Response): Promise<ApiV1Error> {
   }
   const wait = Number(res.headers.get('Retry-After'))
   const retryAfter = Number.isFinite(wait) && wait > 0 ? wait : null
-  return new ApiV1Error(res.status, code, message, requestId, retryAfter)
+  return new ApiV1Error(res.status, code, message, requestId, retryAfter, field)
 }
 
 /**

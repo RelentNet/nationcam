@@ -1,4 +1,5 @@
 import type { Projection } from '@/lib/dewarp/projection'
+import type { AccountPlanChange } from '@/lib/plans'
 import type {
   AccountMember,
   Ad,
@@ -29,6 +30,7 @@ import type {
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
+  Plan,
   Post,
   PostInput,
   PostsListResponse,
@@ -62,6 +64,7 @@ import type {
   V1Location,
   V1Member,
   V1Page,
+  V1Plan,
   V1Post,
   V1PublicCamera,
   V1PublicCameraWithRelated,
@@ -122,6 +125,7 @@ import {
   toMyAccount,
   toOwnerSublocation,
   toOwnerVideo,
+  toPlan,
   toPost,
   toRelatedPost,
   toServedAd,
@@ -1444,6 +1448,32 @@ export async function renameAccount(
   return toAdminAccount(
     await v1<V1StaffAccount>('PATCH', `/staff/accounts/${accountId}`, token, {
       name,
+    }),
+  )
+}
+
+/** `GET /plans` — the plans an account can be on, and what each gives. */
+export async function fetchPlans(token?: string | null): Promise<Array<Plan>> {
+  const res = await v1<V1List<V1Plan>>('GET', '/plans', token)
+  return (res.data ?? []).map(toPlan)
+}
+
+/**
+ * Sets an account's plan, photo retention override and project end date
+ * (staff). Only the fields in `change` are sent; `null` clears one. A change
+ * that would keep photos for less time is refused with 422 (see
+ * `needsRetentionConfirm` in lib/plans.ts) until `confirmShorter` is true.
+ */
+export async function updateAccountPlan(
+  accountId: number,
+  change: AccountPlanChange,
+  confirmShorter: boolean,
+  token?: string | null,
+): Promise<AdminAccount> {
+  return toAdminAccount(
+    await v1<V1StaffAccount>('PATCH', `/staff/accounts/${accountId}`, token, {
+      ...change,
+      ...(confirmShorter ? { confirm_shorter_retention: true } : {}),
     }),
   )
 }

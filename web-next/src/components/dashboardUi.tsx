@@ -467,6 +467,116 @@ export function FormField({
   )
 }
 
+/** A date input with a "Clear" button, for a date that may be unset. */
+export function ClearableDateField({
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  label: string
+  /** `YYYY-MM-DD`, or '' when not set. */
+  value: string
+  onChange: (v: string) => void
+  hint?: string
+}) {
+  const id = useId()
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          type="date"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          disabled={!value}
+          className="shrink-0 rounded-md px-2.5 py-2 text-sm font-medium text-subtext1 transition-colors duration-150 hover:bg-surface1 hover:text-text disabled:opacity-40 disabled:hover:bg-transparent"
+        >
+          Clear
+        </button>
+      </div>
+    </Field>
+  )
+}
+
+/**
+ * The step shown when the API refuses a change because it would keep photos
+ * for less time (DAN-586): says what is lost, and only "Delete older photos"
+ * sends the change again with the confirmation.
+ */
+export function ShorterRetentionConfirm({
+  reason,
+  busy,
+  error,
+  onBack,
+  onConfirm,
+}: {
+  /** The API's own message for the refusal. */
+  reason: string
+  busy: boolean
+  /** A failure of the confirmed attempt, if any. */
+  error?: string | null
+  onBack: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <div
+      className="space-y-4"
+      role="alertdialog"
+      aria-label="Confirm shorter photo retention"
+    >
+      <div className="flex gap-3 rounded-lg border border-live/40 bg-live/10 px-3.5 py-3">
+        <AlertCircle size={18} className="mt-0.5 shrink-0 text-live" />
+        <div className="space-y-1.5">
+          <p className="mb-0 text-sm font-semibold text-text">
+            This keeps photos for less time than now.
+          </p>
+          <p className="mb-0 text-sm text-subtext1">
+            Photos older than the new rule will be deleted within the hour and
+            cannot be recovered.
+          </p>
+        </div>
+      </div>
+      <p className="mb-0 text-xs text-subtext1">{reason}</p>
+      {error && (
+        <p
+          role="alert"
+          className="mb-0 rounded-lg bg-live/10 px-3.5 py-2.5 text-sm text-live"
+        >
+          {error}
+        </p>
+      )}
+      <div className="flex gap-3">
+        <Button
+          variant="secondary"
+          onClick={onBack}
+          disabled={busy}
+          className="flex-1"
+        >
+          Go back
+        </Button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={busy}
+          className={buttonClasses({
+            variant: 'primary',
+            className:
+              'flex-1 border-live! bg-live! text-white! hover:bg-live/90!',
+          })}
+        >
+          {busy && <Loader2 size={14} className="animate-spin" />}
+          {busy ? 'Saving...' : 'Delete older photos'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function FormFooter({
   msg,
   submitting,

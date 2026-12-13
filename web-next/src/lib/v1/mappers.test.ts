@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type {
   V1Camera,
   V1PublicCamera,
+  V1StaffAccount,
   V1StaffCamera,
   V1StaffLocation,
 } from '@/lib/v1/shapes'
@@ -17,7 +18,9 @@ import {
   staffToSublocation,
   staffToVideo,
   toAccountMember,
+  toAccountPlan,
   toAd,
+  toAdminAccount,
   toAdminUser,
   toCamera,
   toConditions,
@@ -28,6 +31,7 @@ import {
   toMyAccount,
   toOwnerSublocation,
   toOwnerVideo,
+  toPlan,
   toPost,
   toServedAd,
   toState,
@@ -321,6 +325,41 @@ describe('states and locations', () => {
     expect(staff.noaa_station_id).toBe('')
     expect(staff.branding).toEqual({ hero_kind: 'video' })
   })
+
+  it('maps the project end date of a location, null when not set', () => {
+    expect(staffToSublocation(staffLocation).project_end_date).toBeNull()
+    expect(toOwnerSublocation(staffLocation).project_end_date).toBeNull()
+    const dated = { ...staffLocation, project_end_date: '2027-03-31' }
+    expect(staffToSublocation(dated).project_end_date).toBe('2027-03-31')
+    expect(toOwnerSublocation(dated).project_end_date).toBe('2027-03-31')
+  })
+
+  it('sends the project end date only in an edit that holds it', () => {
+    const input = { name: 'Yard', state_id: 3 }
+    expect(staffLocationBody(input, true)).not.toHaveProperty(
+      'project_end_date',
+    )
+    expect(
+      staffLocationBody({ ...input, project_end_date: '2027-03-31' }, true),
+    ).toMatchObject({ project_end_date: '2027-03-31' })
+    // An emptied date clears it; the confirmation goes only when given.
+    const cleared = staffLocationBody(
+      { ...input, project_end_date: '', confirm_shorter_retention: false },
+      true,
+    )
+    expect(cleared).toMatchObject({ project_end_date: null })
+    expect(cleared).not.toHaveProperty('confirm_shorter_retention')
+    expect(
+      staffLocationBody(
+        { ...input, project_end_date: null, confirm_shorter_retention: true },
+        true,
+      ),
+    ).toMatchObject({ project_end_date: null, confirm_shorter_retention: true })
+    // A create never carries it: the API takes it on the edit only.
+    expect(
+      staffLocationBody({ ...input, project_end_date: '2027-03-31' }, false),
+    ).not.toHaveProperty('project_end_date')
+  })
 })
 
 describe('accounts', () => {
@@ -368,6 +407,118 @@ describe('accounts', () => {
         expires_at: T,
       }),
     ).toMatchObject({ invite_id: 9, account_id: 5, video_ids: [1, 2] })
+  })
+
+  const account = {
+    id: 5,
+    name: 'Acme',
+    personal: false,
+    role: 'admin' as const,
+    all_cameras: true,
+    location_count: 2,
+    camera_count: 3,
+  }
+
+  it('maps the plan on an account, and none when it has no plan', () => {
+    expect(toMyAccount(account).plan).toBeUndefined()
+    expect(
+      toMyAccount({
+        ...account,
+        plan: {
+          id: 'essential',
+          name: 'Essential',
+          photo_retention: 'project_plus_1y',
+          project_end_date: '2027-03-31',
+          fastest_capture_minutes: 15,
+        },
+      }).plan,
+    ).toEqual({
+      id: 'essential',
+      name: 'Essential',
+      photo_retention: 'project_plus_1y',
+      project_end_date: '2027-03-31',
+      fastest_capture_minutes: 15,
+    })
+    // The date is absent while the project is running.
+    expect(
+      toAccountPlan({
+        id: 'pro',
+        name: 'Pro',
+        photo_retention: '3y',
+        fastest_capture_minutes: 1,
+      }),
+    ).toMatchObject({ id: 'pro', project_end_date: null })
+    expect(
+      toPlan({
+        id: 'premium',
+        name: 'Premium',
+        photo_retention: 'permanent',
+        fastest_capture_minutes: 1,
+      }),
+    ).toEqual({
+      id: 'premium',
+      name: 'Premium',
+      photo_retention: 'permanent',
+      fastest_capture_minutes: 1,
+    })
+  })
+
+  const staffAccount: V1StaffAccount = {
+    id: 5,
+    name: 'Acme',
+    personal: false,
+    api_access: false,
+    photo_retention: 'standard',
+    fastest_capture_minutes: 15,
+    member_count: 1,
+    location_count: 2,
+    camera_count: 3,
+    created_by: 'u',
+    created_at: T,
+    updated_at: T,
+  }
+
+  it('maps a staff account with no plan to nulls and the standard rule', () => {
+    expect(toAdminAccount(staffAccount)).toMatchObject({
+      account_id: 5,
+      sublocation_count: 2,
+      video_count: 3,
+      plan: null,
+      photo_retention: 'standard',
+      photo_retention_override: null,
+      project_end_date: null,
+      fastest_capture_minutes: 15,
+    })
+  })
+
+  it('maps a staff account with a plan, an override and an end date', () => {
+    expect(
+      toAdminAccount({
+        ...staffAccount,
+        plan: 'pro',
+        photo_retention: 'permanent',
+        photo_retention_override: 'permanent',
+        project_end_date: '2027-03-31',
+        fastest_capture_minutes: 1,
+      }),
+    ).toMatchObject({
+      plan: 'pro',
+      photo_retention: 'permanent',
+      photo_retention_override: 'permanent',
+      project_end_date: '2027-03-31',
+      fastest_capture_minutes: 1,
+    })
+  })
+
+  it('reads a staff account from an API older than plans', () => {
+    const { photo_retention, fastest_capture_minutes, ...old } = staffAccount
+    void photo_retention
+    void fastest_capture_minutes
+    expect(toAdminAccount(old as V1StaffAccount)).toMatchObject({
+      plan: null,
+      photo_retention: 'standard',
+      fastest_capture_minutes: 15,
+    })
   })
 })
 

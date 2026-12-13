@@ -1,5 +1,6 @@
 import type {
   V1Account,
+  V1AccountPlan,
   V1Branding,
   V1Camera,
   V1CreatedInvite,
@@ -7,6 +8,7 @@ import type {
   V1FrameList,
   V1Location,
   V1Member,
+  V1Plan,
   V1Post,
   V1PublicCamera,
   V1PublicLocation,
@@ -25,6 +27,7 @@ import type {
 } from '@/lib/v1/shapes'
 import type {
   AccountMember,
+  AccountPlan,
   Ad,
   AdInput,
   AdPlacement,
@@ -39,7 +42,6 @@ import type {
   Camera,
   Conditions,
   ConditionsOverride,
-  CreateSublocationInput,
   CreateVideoInput,
   CreatedInvite,
   EventInput,
@@ -52,6 +54,7 @@ import type {
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
+  Plan,
   Post,
   PostInput,
   RelatedPost,
@@ -60,6 +63,7 @@ import type {
   StreamDetail,
   Sublocation,
   Submission,
+  UpdateSublocationInput,
   Video,
   Weather,
 } from '@/lib/types'
@@ -165,6 +169,7 @@ export function staffToSublocation(l: V1StaffLocation): Sublocation {
     usgs_site_id: l.usgs_site_id || null,
     visibility: l.visibility,
     status: l.status,
+    project_end_date: l.project_end_date || null,
     created_at: l.created_at,
     updated_at: l.updated_at,
     ...branding(l.branding),
@@ -194,6 +199,7 @@ export function toOwnerSublocation(
     address: l.address,
     video_count: l.camera_count,
     account_id: l.account_id ?? null,
+    project_end_date: l.project_end_date || null,
     created_at: l.created_at,
     updated_at: l.updated_at,
   }
@@ -317,7 +323,21 @@ export function toMyAccount(a: V1Account): MyAccount {
           per_day: a.limits.cameras_per_day,
         }
       : undefined,
+    plan: a.plan ? toAccountPlan(a.plan) : undefined,
   }
+}
+
+export function toPlan(p: V1Plan): Plan {
+  return {
+    id: p.id,
+    name: p.name,
+    photo_retention: p.photo_retention,
+    fastest_capture_minutes: p.fastest_capture_minutes,
+  }
+}
+
+export function toAccountPlan(p: V1AccountPlan): AccountPlan {
+  return { ...toPlan(p), project_end_date: p.project_end_date || null }
 }
 
 export function toAdminAccount(a: V1StaffAccount): AdminAccount {
@@ -332,6 +352,13 @@ export function toAdminAccount(a: V1StaffAccount): AdminAccount {
     member_count: a.member_count,
     sublocation_count: a.location_count,
     video_count: a.camera_count,
+    plan: a.plan || null,
+    // An API older than plans sends none of these: the rule then is the one
+    // every camera had.
+    photo_retention: a.photo_retention || 'standard',
+    photo_retention_override: a.photo_retention_override || null,
+    project_end_date: a.project_end_date || null,
+    fastest_capture_minutes: a.fastest_capture_minutes || 15,
   }
 }
 
@@ -630,7 +657,7 @@ export function ownerLocationBody(input: OwnerSublocationInput, edit: boolean) {
 
 /** The staff location form as a v1 body; see `ownerLocationBody` for `edit`. */
 export function staffLocationBody(
-  input: CreateSublocationInput & Partial<ConditionsOverride>,
+  input: UpdateSublocationInput & Partial<ConditionsOverride>,
   edit: boolean,
 ) {
   const body = {
@@ -645,7 +672,17 @@ export function staffLocationBody(
     noaa_station_id: input.noaa_station_id || '',
     usgs_site_id: input.usgs_site_id || '',
   }
-  return edit ? body : withoutNulls(body)
+  if (!edit) return withoutNulls(body)
+  // Only an edit takes the project end date (DAN-586): sent when the form
+  // holds it, null to clear, with the confirmation only once it was given.
+  if (input.project_end_date === undefined) return body
+  return {
+    ...body,
+    project_end_date: input.project_end_date || null,
+    ...(input.confirm_shorter_retention
+      ? { confirm_shorter_retention: true }
+      : {}),
+  }
 }
 
 /** The staff camera form as a v1 body; see `ownerLocationBody` for `edit`. */

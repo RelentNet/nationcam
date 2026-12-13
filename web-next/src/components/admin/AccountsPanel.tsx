@@ -2,16 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRightLeft,
   Building2,
+  Images,
   KeyRound,
   Loader2,
   Pencil,
   Trash2,
 } from 'lucide-react'
-import type { AdminAccount, Sublocation, Video } from '@/lib/types'
+import type { AdminAccount, Plan, Sublocation, Video } from '@/lib/types'
+import type { PlanDraft } from '@/lib/plans'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
 import {
   ActionBtn,
+  ClearableDateField,
   CreatePanel,
   DataList,
   FormField,
@@ -19,6 +22,7 @@ import {
   ModalShell,
   PanelHeader,
   SelectField,
+  ShorterRetentionConfirm,
   StatusBanner,
   ToggleRow,
   staggerStyle,
@@ -30,10 +34,22 @@ import {
   createAccount,
   deleteAccount,
   fetchAllAccounts,
+  fetchPlans,
   moveSublocationToAccount,
   moveVideoToAccount,
   renameAccount,
+  updateAccountPlan,
 } from '@/lib/api'
+import {
+  RETENTION_RULES,
+  effectiveRetention,
+  needsRetentionConfirm,
+  planChanges,
+  planName,
+  retentionLabel,
+  retentionSentence,
+} from '@/lib/plans'
+import { errorText } from '@/lib/v1/http'
 import { fetchApiAccess, setApiAccess as putApiAccess } from '@/lib/apiV1'
 import { useAuth } from '@/hooks/useAuth'
 
@@ -49,7 +65,10 @@ import { useAuth } from '@/hooks/useAuth'
    Personal accounts get neither rename nor delete:
    the API refuses both. API access (DAN-584), the paid
    switch that lets an account hold API tokens, is set
-   here through /api/v1 for any account.
+   here through /api/v1 for any account. So are the plan,
+   the photo retention override and the project end date
+   (DAN-586): each row shows the plan, and "Plan and
+   photos" edits the three through the same PATCH.
    ════════════════════════════════════════════════ */
 
 export default function AccountsPanel({
@@ -79,9 +98,21 @@ export default function AccountsPanel({
     }
   }
 
+  // What each plan gives, for the Plan column's names and the dialog's
+  // options. If it cannot be read the column shows the plan ids and the
+  // dialog says why it has no options.
+  const [plans, setPlans] = useState<Array<Plan>>([])
+  const [plansError, setPlansError] = useState<string | null>(null)
+
   // Fetch once on mount (see useAuth.ts on the isLoading-flicker loop).
   useEffect(() => {
     load()
+    getToken()
+      .then(fetchPlans)
+      .then(setPlans)
+      .catch((err: unknown) =>
+        setPlansError(errorText(err, 'Failed to load the plans.')),
+      )
   }, [])
 
   const [showCreate, setShowCreate] = useState(false)
@@ -125,6 +156,7 @@ export default function AccountsPanel({
 
   const [renaming, setRenaming] = useState<AdminAccount | null>(null)
   const [apiAccess, setApiAccess] = useState<AdminAccount | null>(null)
+  const [planning, setPlanning] = useState<AdminAccount | null>(null)
   const [removing, setRemoving] = useState<AdminAccount | null>(null)
 
   const sorted = useMemo(
@@ -212,7 +244,26 @@ export default function AccountsPanel({
                   {a.video_count} camera{a.video_count === 1 ? '' : 's'}
                 </p>
               </div>
+              <div
+                className="w-28 shrink-0 sm:w-40"
+                title={retentionSentence(a.photo_retention, a.project_end_date)}
+              >
+                <p
+                  className={`mb-0 truncate text-sm font-medium ${a.plan ? 'text-text' : 'text-subtext0'}`}
+                >
+                  {planName(a.plan, plans)}
+                </p>
+                <p className="mb-0 mt-0.5 truncate text-xs text-subtext0">
+                  {a.photo_retention_override ? 'Custom: ' : ''}
+                  {retentionLabel(a.photo_retention)}
+                </p>
+              </div>
               <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                <ActionBtn
+                  icon={Images}
+                  onClick={() => setPlanning(a)}
+                  label={`Plan and photos for ${a.personal ? 'this personal account' : a.name}`}
+                />
                 <ActionBtn
                   icon={KeyRound}
                   onClick={() => setApiAccess(a)}
@@ -254,6 +305,19 @@ export default function AccountsPanel({
         <ApiAccessModal
           account={apiAccess}
           onClose={() => setApiAccess(null)}
+        />
+      )}
+      {planning && (
+        <PlanModal
+          account={planning}
+          plans={plans}
+          plansError={plansError}
+          onClose={() => setPlanning(null)}
+          onDone={async () => {
+            setPlanning(null)
+            setMsg({ text: 'Plan and photo settings saved.', ok: true })
+            await load()
+          }}
         />
       )}
       {removing && (
@@ -361,6 +425,171 @@ function ApiAccessModal({
           Done
         </Button>
       </div>
+    </ModalShell>
+  )
+}
+
+/* ──── Plan and photos (DAN-586) ──── */
+
+/**
+ * The account's plan, an optional photo retention rule in place of the
+ * plan's, and the project end date, with one sentence saying what the draft
+ * does. A change that keeps photos for less time is refused by the API
+ * until confirmed; the confirm step then replaces the form.
+ */
+function PlanModal({
+  account,
+  plans,
+  plansError,
+  onClose,
+  onDone,
+}: {
+  account: AdminAccount
+  plans: Array<Plan>
+  plansError: string | null
+  onClose: () => void
+  onDone: () => Promise<void>
+}) {
+  const { getToken } = useAuth()
+  const [draft, setDraft] = useState<PlanDraft>({
+    plan: account.plan,
+    photo_retention_override: account.photo_retention_override,
+    project_end_date: account.project_end_date,
+  })
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<FormMsg>(null)
+  const [confirmReason, setConfirmReason] = useState<string | null>(null)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
+
+  const name = account.personal ? 'this personal account' : account.name
+
+  // The account's own plan stays an option even if the list did not load
+  // or no longer has it.
+  const planOptions = [
+    { value: '', label: 'No plan' },
+    ...plans.map((p) => ({ value: p.id, label: p.name })),
+  ]
+  if (account.plan && !plans.some((p) => p.id === account.plan)) {
+    planOptions.push({
+      value: account.plan,
+      label: planName(account.plan, plans),
+    })
+  }
+
+  const planRule = effectiveRetention(draft.plan, null, plans)
+  const retentionOptions = [
+    {
+      value: '',
+      label:
+        planRule === 'unknown'
+          ? 'Follow the plan'
+          : `Follow the plan (${retentionLabel(planRule).toLowerCase()})`,
+    },
+    ...RETENTION_RULES.map((r) => ({ value: r, label: retentionLabel(r) })),
+  ]
+
+  const rule = effectiveRetention(
+    draft.plan,
+    draft.photo_retention_override,
+    plans,
+  )
+
+  const save = async (confirmShorter: boolean) => {
+    const change = planChanges(account, draft)
+    if (Object.keys(change).length === 0) {
+      onClose()
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    setConfirmError(null)
+    try {
+      await updateAccountPlan(
+        account.account_id,
+        change,
+        confirmShorter,
+        await getToken(),
+      )
+      await onDone()
+    } catch (err) {
+      const text = errorText(err, 'Failed to save.')
+      if (!confirmShorter && needsRetentionConfirm(err)) {
+        setConfirmReason(text)
+      } else if (confirmShorter) {
+        setConfirmError(text)
+      } else {
+        setMsg({ text, ok: false })
+      }
+      setBusy(false)
+    }
+  }
+
+  if (confirmReason !== null) {
+    return (
+      <ModalShell title="Plan and photos" onClose={onClose}>
+        <ShorterRetentionConfirm
+          reason={confirmReason}
+          busy={busy}
+          error={confirmError}
+          onBack={() => {
+            setConfirmReason(null)
+            setConfirmError(null)
+          }}
+          onConfirm={() => void save(true)}
+        />
+      </ModalShell>
+    )
+  }
+
+  return (
+    <ModalShell title="Plan and photos" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save(false)
+        }}
+        className="space-y-4"
+      >
+        <p className="mb-0 text-sm text-subtext1">
+          The plan of <span className="font-semibold text-text">{name}</span>{' '}
+          decides how long its cameras' photos are kept.
+        </p>
+        {plansError && (
+          <p
+            role="alert"
+            className="mb-0 rounded-lg bg-live/10 px-3.5 py-2.5 text-sm text-live"
+          >
+            {plansError}
+          </p>
+        )}
+        <SelectField
+          label="Plan"
+          options={planOptions}
+          selectedValue={draft.plan ?? ''}
+          onSelect={(v) => setDraft({ ...draft, plan: String(v) || null })}
+        />
+        <SelectField
+          label="Photo retention"
+          options={retentionOptions}
+          selectedValue={draft.photo_retention_override ?? ''}
+          onSelect={(v) =>
+            setDraft({ ...draft, photo_retention_override: String(v) || null })
+          }
+        />
+        <ClearableDateField
+          label="Project end date"
+          value={draft.project_end_date ?? ''}
+          onChange={(v) => setDraft({ ...draft, project_end_date: v || null })}
+          hint="Empty while the project is running. A location's own end date wins for its cameras."
+        />
+        <p
+          className="mb-0 rounded-lg bg-surface1/60 px-3.5 py-2.5 text-sm text-text"
+          data-testid="retention-effect"
+        >
+          {retentionSentence(rule, draft.project_end_date)}
+        </p>
+        <FormFooter msg={msg} submitting={busy} label="Save" />
+      </form>
     </ModalShell>
   )
 }

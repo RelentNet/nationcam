@@ -776,8 +776,11 @@ v1's `camera`/`location` shapes become them.
   "Personal" section whose first location creates the personal account. Each
   section has a header (name — "Personal" for the personal account — the
   caller's role pill, "View only" for viewers, a limits line "3 of 10 cameras
-  · 2 locations" using the account's `limits.max_cameras`, and "Leave account"
-  for non-personal accounts), then **Locations**
+  · 2 locations" using the account's `limits.max_cameras`, a read-only plan
+  line when the account is on a plan — "Pro plan · Photos kept 3 years ·
+  Project ends Mar 31, 2027", from `plan` on `GET /accounts`, nothing with no
+  plan and no control: only NationCam staff change it (DAN-586) — and "Leave
+  account" for non-personal accounts), then **Locations**
   (`components/owner/MyLocationsPanel.tsx` — `POST /accounts/{id}/locations`,
   `PATCH`/`DELETE /locations/{id}`, creates under the section's `account_id`
   (a user with no account yet gets one from `POST /accounts/personal` first), status pill +
@@ -835,10 +838,36 @@ v1's `camera`/`location` shapes become them.
   dialog says what goes (members, unused invite links; no camera or
   location), explains up front when the listed counts show the account
   still owns locations or cameras, and shows the API's 409 reason
-  otherwise — and two move forms: camera → account (`PUT /cameras/{id}/account`) and
+  otherwise — a **Plan** column on every row (the plan's name from
+  `GET /plans`, or "No plan", and the photo retention rule in force, marked
+  "Custom:" when it is an override) with a per-row **Plan and photos** dialog,
+  below — and two move forms: camera → account (`PUT /cameras/{id}/account`) and
   location with its cameras → account (`PUT /locations/{id}/account`); the
   pickers list the console's shared camera/location lists, which since
   DAN-383 are the admin lists, so private and still-pending ones are offered).
+- **Plan and photos** (DAN-586, API in "Plans and photo retention"): the
+  dialog in `AccountsPanel.tsx`, for any account, personal ones included. It
+  holds the plan (the options are `GET /plans` plus "No plan"), photo
+  retention ("Follow the plan" or one of the four rules as an override) and
+  the project end date (`ClearableDateField` in `dashboardUi.tsx`), and one
+  sentence saying what the draft does ("Photos are kept 3 years."). It sends
+  only the fields that changed (`planChanges`) through `updateAccountPlan`
+  (`PATCH /staff/accounts/{id}`). When the API refuses the change with 422 on
+  `body.confirm_shorter_retention` (`needsRetentionConfirm`; `ApiV1Error`
+  carries the first field as `field`), the form is replaced by
+  `ShorterRetentionConfirm` (`dashboardUi.tsx`): photos older than the new
+  rule are deleted within the hour and cannot be recovered; only its "Delete
+  older photos" button resends with `confirm_shorter_retention: true`. The
+  page never decides by itself that a change is shorter: the API does. Every
+  other error shows the API's message. Edit Sublocation has the location's
+  own **Project end date** (clearable; sent as `project_end_date` on `PATCH
+  /staff/locations/{id}`, never on a create) with the same confirm step, and
+  now shows the API's own message when a save fails. The words live in
+  `lib/plans.ts` (`retentionSentence`, `retentionShort`, `retentionLabel`,
+  `effectiveRetention`, `planChanges`; unit tested): it describes rules, it
+  does not decide them, and `effectiveRetention` there only previews an
+  unsaved draft in the API's order (override, else the plan's, else
+  `standard`).
 - **Private cameras UI** (DAN-383, API in "Private cameras"):
   - **Admin lists**: `routes/admin.tsx` loads cameras with `GET
     /staff/cameras`, locations with `GET /staff/locations` and states with
@@ -925,6 +954,7 @@ v1's `camera`/`location` shapes become them.
   `fetchAdminUsers`/`fetchAdminUserStats`/`fetchAdminRoles`,
   `fetchMyAccounts`, `fetch/update/removeAccountMember`,
   `createAccountInvite`, `acceptInvite`, `fetchAllAccounts`, `createAccount`,
+  `fetchPlans`, `updateAccountPlan`,
   `moveVideoToAccount`/`moveSublocationToAccount`) throw `ApiV1Error` (`lib/v1/http.ts`) carrying the API's own
   `error.message` (for a 422 the first field problem, for a 5xx with the
   request id to quote) rather than a generic "request failed" string, so a
