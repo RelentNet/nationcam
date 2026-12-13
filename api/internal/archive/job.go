@@ -231,21 +231,33 @@ func (j *Job) readPolicies(ctx context.Context) (p Policies, ok bool, err error)
 // ReconcileOnce reads who owns each camera and moves frames that are in the
 // wrong area (Store.Reconcile). If the read fails it does nothing: without
 // the owners there is nothing safe to move.
-func (j *Job) ReconcileOnce(ctx context.Context) MoveResult {
-	p, ok, err := j.readPolicies(ctx)
-	if err != nil {
-		slog.Warn("snapshot archive: camera owners could not be read; no frames are moved between areas in this pass", "error", err)
-	}
-	if !ok {
-		return MoveResult{}
-	}
-	return j.reconcile(p)
+//
+// The owners are read while the archive is held (Store.Exclusive), so a staff
+// move cannot land between the read and the reconcile and be undone by it.
+func (j *Job) ReconcileOnce(ctx context.Context) (res MoveResult) {
+	j.Store.Exclusive(func(x Exclusive) {
+		rctx, cancel := context.WithTimeout(ctx, policyReadTimeout)
+		p, ok, err := j.readPolicies(rctx)
+		cancel()
+		if err != nil {
+			slog.Warn("snapshot archive: camera owners could not be read; no frames are moved between areas in this pass", "error", err)
+		}
+		if ok {
+			res = j.reconcile(x, p)
+		}
+	})
+	return res
 }
 
-// reconcile runs Store.Reconcile for policies that were read, and logs one
-// line for it.
-func (j *Job) reconcile(p Policies) MoveResult {
-	res := j.Store.Reconcile(p.Owners())
+// policyReadTimeout bounds the read of the policies, which is made while the
+// archive is held: a database that does not answer must not keep a staff
+// move's rename waiting for long.
+const policyReadTimeout = 30 * time.Second
+
+// reconcile runs the reconcile for policies that were read while x was held,
+// and logs one line for it.
+func (j *Job) reconcile(x Exclusive, p Policies) MoveResult {
+	res := x.Reconcile(p.Owners())
 	slog.Info("snapshot archive reconciled",
 		"cameras_moved", res.Cameras, "days_moved", res.DaysMoved, "days_merged", res.DaysMerged,
 		"frames_moved", res.FramesMoved, "collisions", res.Collisions, "failed", res.Failed)
@@ -266,10 +278,23 @@ func (j *Job) reconcile(p Policies) MoveResult {
 // pruned under RuleStandard as always. If no read has worked since this
 // process started, it is not known which cameras belong to an account and the
 // whole pass is skipped.
-func (j *Job) PruneOnce(ctx context.Context, now time.Time) PruneResult {
+//
+// The read, the reconcile and the retention pass are one Store.Exclusive
+// call. A staff move's Relocate therefore runs wholly before the read (and
+// the read sees the camera's new account) or wholly after the pass: the
+// reconcile never moves frames back to where an older read says they belong,
+// and retention never applies a rule read before the frames changed area.
+func (j *Job) PruneOnce(ctx context.Context, now time.Time) (res PruneResult) {
+	j.Store.Exclusive(func(x Exclusive) { res = j.pruneOnce(ctx, x, now) })
+	return res
+}
+
+func (j *Job) pruneOnce(ctx context.Context, x Exclusive, now time.Time) PruneResult {
 	var p Policies
 	if j.Policies != nil {
-		read, err := j.Policies(ctx)
+		rctx, cancel := context.WithTimeout(ctx, policyReadTimeout)
+		read, err := j.Policies(rctx)
+		cancel()
 		switch {
 		case err == nil:
 			p = read
@@ -278,7 +303,7 @@ func (j *Job) PruneOnce(ctx context.Context, now time.Time) PruneResult {
 			for id := range p.Cameras {
 				j.owned[id] = true
 			}
-			j.reconcile(p)
+			j.reconcile(x, p)
 		case j.owned == nil:
 			p.HoldAll = true
 			slog.Warn("snapshot archive: retention policies could not be read and none were read before; nothing is pruned in this pass", "error", err)
@@ -288,7 +313,7 @@ func (j *Job) PruneOnce(ctx context.Context, now time.Time) PruneResult {
 				"error", err, "cameras_held", len(j.owned))
 		}
 	}
-	res := j.Store.Prune(now, p)
+	res := x.Prune(now, p)
 	if res.UnknownRules > 0 {
 		slog.Warn("snapshot archive: accounts with a retention rule this build does not know; all their frames are kept", "accounts", res.UnknownRules)
 	}

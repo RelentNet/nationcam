@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Moving a camera's frames between areas (DAN-585).
@@ -56,6 +57,9 @@ func (r MoveResult) moved() bool { return r.DaysMoved+r.DaysMerged+r.FramesMoved
 // camera with nothing in `from` is not an error. The error, if any, is the
 // first thing that could not be moved; what did move stays moved, and the
 // next Reconcile finishes the rest.
+//
+// It waits for a reconcile or retention pass that is running (the area
+// lock), so neither can undo it or remove a directory it has just made.
 func (s *Store) Relocate(videoID, from, to int32) (MoveResult, error) {
 	src, dst := Key{VideoID: videoID, AccountID: from}, Key{VideoID: videoID, AccountID: to}
 	if !src.valid() || !dst.valid() {
@@ -64,9 +68,63 @@ func (s *Store) Relocate(videoID, from, to int32) (MoveResult, error) {
 	if from == to {
 		return MoveResult{}, nil
 	}
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
-	return moveCamera(s.camDir(src), s.camDir(dst))
+	s.area.Lock()
+	defer s.area.Unlock()
+	return s.moveCam(videoID, from, to)
+}
+
+// moveCam moves one camera between two areas, holding the camera's lock so
+// that no capture of it puts a frame in place meanwhile, and records the move
+// for captures that still carry the old account. The caller holds area.
+func (s *Store) moveCam(videoID, from, to int32) (MoveResult, error) {
+	l := s.camLock(videoID)
+	l.Lock()
+	defer l.Unlock()
+	s.noteMove(videoID, from, to)
+	return moveCamera(s.camDir(Key{VideoID: videoID, AccountID: from}), s.camDir(Key{VideoID: videoID, AccountID: to}))
+}
+
+// MoveCamera is what a handler calls once it has committed a camera's change
+// of account: the camera's frames go to account `to`'s area, from its old
+// account's (`from`, the row's account_id before the change) or from the
+// public area when it had none. The database change stands whatever happens
+// here: a move that could not be finished is logged and finished by the next
+// reconcile, which runs before every retention pass. A nil Store does
+// nothing.
+func (s *Store) MoveCamera(videoID int32, from *int32, to int32) {
+	if s == nil {
+		return
+	}
+	old := KeyOf(videoID, from).AccountID
+	res, err := s.Relocate(videoID, old, to)
+	if err != nil {
+		slog.Warn("archive: a moved camera's frames could not all be moved to its new account's area; the next archive reconcile finishes it",
+			"camera_id", videoID, "from_account", old, "to_account", to, "error", err)
+	}
+	if res.Collisions > 0 {
+		slog.Warn("archive: a moved camera has frames in both its old and its new account's area; the new area's are served, the old ones were left where they are",
+			"camera_id", videoID, "from_account", old, "to_account", to, "collisions", res.Collisions)
+	}
+}
+
+// Exclusive is the archive while nothing else can move or delete its
+// directories: Store.Exclusive hands one to its function.
+type Exclusive struct{ s *Store }
+
+// Exclusive runs fn while holding the area lock: no Relocate, Reconcile or
+// Prune of another caller runs until fn returns.
+//
+// The job reads who owns each camera inside fn and then reconciles and prunes
+// with what it read. A Relocate follows the commit of the change it is for, so
+// one that finished before fn began is already in what fn reads, and one that
+// comes later waits until fn is done: a reconcile can never put frames back
+// where an owner map from before a move says they belong, and retention never
+// judges frames by a policy from before they were moved. Capture does not
+// take this lock.
+func (s *Store) Exclusive(fn func(Exclusive)) {
+	s.area.Lock()
+	defer s.area.Unlock()
+	fn(Exclusive{s})
 }
 
 // Reconcile puts every camera's frames where its owner says they belong.
@@ -84,13 +142,14 @@ func (s *Store) Relocate(videoID, from, to int32) (MoveResult, error) {
 //
 // Nothing is deleted. It is cheap when there is nothing to do: one directory
 // read of the root and one of each account's area.
-func (s *Store) Reconcile(owners map[int32]int32) MoveResult {
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
-
+//
+// owners must have been read while the area lock was held (inside the same
+// Exclusive call), or a Relocate may have run since and this would undo it.
+func (x Exclusive) Reconcile(owners map[int32]int32) MoveResult {
+	s := x.s
 	var res MoveResult
 	move := func(id int32, from, to int32) {
-		r, err := moveCamera(s.camDir(Key{VideoID: id, AccountID: from}), s.camDir(Key{VideoID: id, AccountID: to}))
+		r, err := s.moveCam(id, from, to)
 		if err != nil {
 			slog.Warn("archive reconcile: move camera", "video_id", id, "from_account", from, "to_account", to, "error", err)
 		}
@@ -110,6 +169,14 @@ func (s *Store) Reconcile(owners map[int32]int32) MoveResult {
 			}
 		}
 	}
+	return res
+}
+
+// Reconcile is Exclusive.Reconcile on its own. owners must be current: no
+// camera may have changed account since they were read. The job, which
+// cannot promise that, reads them inside Exclusive instead.
+func (s *Store) Reconcile(owners map[int32]int32) (res MoveResult) {
+	s.Exclusive(func(x Exclusive) { res = x.Reconcile(owners) })
 	return res
 }
 
@@ -181,13 +248,37 @@ func moveDay(src, dst string, res *MoveResult) error {
 		// Rename refuses to replace a directory that has anything in it, so
 		// a day a capture has just started on the other side is never lost:
 		// the rename fails and the day is merged below.
-		if err := os.Rename(src, dst); err == nil {
+		err := os.Rename(src, dst)
+		if errors.Is(err, os.ErrNotExist) {
+			// Either the day is gone (an earlier pass moved it) or the
+			// destination's camera directory is (something tidied it away
+			// as empty after it was made). Only the first is "nothing to
+			// do"; for the second the directory is made again and the
+			// rename tried once more.
+			if _, serr := os.Lstat(src); errors.Is(serr, os.ErrNotExist) {
+				return nil
+			}
+			if merr := os.MkdirAll(filepath.Dir(dst), 0o755); merr != nil {
+				res.Failed++
+				return merr
+			}
+			if err = os.Rename(src, dst); errors.Is(err, os.ErrNotExist) {
+				res.Failed++
+				return err
+			}
+		}
+		if err == nil {
 			res.DaysMoved++
 			return nil
-		} else if errors.Is(err, os.ErrNotExist) {
-			return nil // already moved by an earlier pass
 		}
+		// Anything else: the day appeared on the other side; merge it.
 	}
+
+	// Temp files a dead process left next to the frames would keep the
+	// emptied day directory from being removed.
+	now := time.Now()
+	cleanStaleTemps(src, now)
+	cleanStaleTemps(filepath.Join(src, ThumbsDir), now)
 
 	names, err := frameNamesIn(src)
 	if err != nil {

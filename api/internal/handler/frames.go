@@ -197,7 +197,7 @@ func serveArchiveFile(w http.ResponseWriter, r *http.Request, store *archive.Sto
 				http.Error(w, "could not resize", http.StatusInternalServerError)
 				return
 			}
-			if err := archive.WriteAtomic(tp, b); err != nil {
+			if err := store.WriteThumb(tp, b); err != nil {
 				slog.Warn("write thumb failed", "path", tp, "error", err)
 				serveFrame(w, r, cacheControl, "thumb.jpg", time.Now(), bytes.NewReader(b))
 				return

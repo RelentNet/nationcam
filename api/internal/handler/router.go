@@ -266,14 +266,14 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// not configured): creating a camera then answers 503, and pause/resume/
 	// delete on a camera that has a stream id do too.
 	owners := newOwnerStore(pool)
-	mountOwnerRoutes(r, owners, c, rc)
+	mountOwnerRoutes(r, owners, c, rc, snapshots)
 
 	return r
 }
 
 // mountOwnerRoutes wires the /me and review endpoints; split out so the
 // handler tests can mount them on a fake store without the rest of NewRouter.
-func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client) {
+func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store) {
 	r.Route("/me", func(r chi.Router) {
 		r.Use(mw.RequireUser)
 		r.Get("/", GetMe(owners))
@@ -305,8 +305,8 @@ func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restr
 	r.With(mw.RequireAdmin).Post("/accounts", CreateAccount(owners))
 	r.With(mw.RequireAdmin).Put("/accounts/{id}", RenameAccount(owners))
 	r.With(mw.RequireAdmin).Delete("/accounts/{id}", DeleteAccount(owners))
-	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c, snapshots))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c, snapshots))
 
 	r.With(mw.RequireAdmin).Get("/review", ReviewQueue(owners))
 	r.With(mw.RequireAdmin).Post("/videos/{id}/approve", ApproveVideo(owners, c))

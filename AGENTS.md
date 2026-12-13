@@ -1513,7 +1513,9 @@ from `main.go` runs on the server's root context and stops with it:
   video via the same `SnapshotForSource` pipeline as `snapshot.jpg` (Restreamer
   `memfs/{id}.jpg` + watermark; non-Restreamer sources are skipped). Written to
   `{video_id}/{YYYY-MM-DD}/{HHMM}.jpg` with day and time in **America/Chicago**,
-  atomically (temp file + rename). Four captures run at once, each with a 20s
+  atomically (temp file in `{SNAPSHOTS_DIR}/.tmp`, then a rename into the
+  day; thumbnails the same way through `Store.WriteThumb`, so no temp file is
+  ever made beside the frames). Four captures run at once, each with a 20s
   timeout; one camera failing is logged and never stops the rest. A camera
   that belongs to an account is written to its account's area instead (see
   "Two areas" below).
@@ -1559,14 +1561,15 @@ from `main.go` runs on the server's root context and stops with it:
   is, and it is counted as a collision and logged (WARN). The only things
   removed are directories the move emptied. A move cut short is safe to run
   again.
-  - `Store.Relocate(videoID, from, to)`: the two staff move operations
-    (`move-camera`, `move-location`) call it right after the database change,
-    from the old account's area, or from the public area when the camera had
-    no account. If it fails the move still stands, one WARN is logged, and
-    the next reconcile finishes it. The frames then follow the **new**
-    account's retention rule. The unversioned `PUT /videos/{id}/account` and
-    `/sublocations/{id}/account` do not call it: after one of those the
-    frames are not served until the next reconcile (within the hour).
+  - `Store.Relocate(videoID, from, to)`: every route that moves a camera
+    calls it right after the database change, through the one helper
+    `Store.MoveCamera(videoID, row.AccountID before, to)`: the two v1 staff
+    operations (`move-camera`, `move-location`) and the unversioned
+    `PUT /videos/{id}/account` and `/sublocations/{id}/account`. It moves from
+    the old account's area, or from the public area when the camera had no
+    account. If it fails the move still stands, one WARN is logged, and the
+    next reconcile finishes it. The frames then follow the **new** account's
+    retention rule.
   - `Store.Reconcile(owners)`: runs when the job starts, before anything is
     captured or pruned, and before every retention pass (hourly). It moves a
     camera in the public area that has an account to its account's area (the
@@ -1575,6 +1578,46 @@ from `main.go` runs on the server's root context and stops with it:
     another. One `snapshot archive reconciled` info line per pass:
     `cameras_moved`, `days_moved`, `days_merged`, `frames_moved`,
     `collisions`, `failed`. If the owners cannot be read it does nothing.
+  - **Locks** (`Store`, comment at the top of `archive/store.go`). The
+    **area lock** is held by `Relocate`, `Reconcile` and `Prune`, and the job
+    takes it once (`Store.Exclusive`) around "read the policies, reconcile,
+    prune" and around the boot "read, reconcile". A `Relocate` follows the
+    commit of its database change, so it runs either wholly before that read
+    (which then sees the new account) or wholly after the pass: a reconcile
+    can never move frames back to where an older read says they belong,
+    retention never judges frames by a policy read before they moved, and
+    retention's tidying of empty directories never removes one a move has
+    just made. The policy read made under the lock is limited to 30 s. A
+    staff move therefore waits for a running retention pass. A **per-camera
+    lock** is held while that camera's directory is moved and while a capture
+    renames its finished frame into place. Capture never takes the area lock,
+    so a long reconcile or retention pass does not delay it; it waits only
+    for a move of its own camera.
+  - **A capture in flight during a move** loses nothing. Each move records
+    the camera's new area for an hour (`Store.current`), so a capture that
+    was started with the old account files its frame in the new area. If its
+    day directory is removed under it anyway (retention tidying, another
+    process), `Store.Write` makes it again and places the frame once more:
+    one retry, then the error, and the staged temp file is removed either
+    way. `moveDay` treats a "not found" from the rename as "already moved"
+    only when the source day itself is gone; otherwise it makes the
+    destination's camera directory again, retries once, and counts a failure
+    if that fails too.
+  - **Temp files** (`.tmp-*`) are never frames: every listing, move and
+    retention rule ignores them. Ones older than 10 minutes (left by a
+    process that died, or by a build that wrote them beside the frames) are
+    removed by retention from the staging directory, from thinned days and
+    from the last two days of every camera, and by a move from a day it
+    merges.
+  - **Known, not fixable in code: a deploy overlap.** While an old and a new
+    container both run, both capture. If the old one is a build from before
+    the areas (or has not seen a move yet), it writes an account camera's
+    frame to the public area while the new one writes the same minute to the
+    account's area. The account-area copy is the one served. The next
+    reconcile finds the public-area copy, leaves it where it is, and reports
+    it as a collision on every hourly pass (`collisions` on the info line and
+    one WARN) until someone removes it by hand; retention never thins it
+    there. Nothing is lost.
   - **A camera that loses its account** (only through `ON DELETE SET NULL`)
     and **a deleted camera or account**: the directory stays in the old
     account's area and is not served; new captures of a camera with no

@@ -189,9 +189,24 @@ type PruneResult struct {
 // A day is left whole, thinned to the frame closest to 12:00 local, or
 // removed, as Decide says. Empty day and camera directories are removed.
 // Errors on one entry are logged and never stop the pass.
-func (s *Store) Prune(now time.Time, p Policies) PruneResult {
+//
+// It holds the area lock, so it never runs while a Relocate or a Reconcile
+// does: its tidying of empty directories cannot remove one a move has just
+// made. p must be current, as for Reconcile; the job reads it inside
+// Exclusive.
+func (s *Store) Prune(now time.Time, p Policies) (res PruneResult) {
+	s.Exclusive(func(x Exclusive) { res = x.Prune(now, p) })
+	return res
+}
+
+// Prune is Store.Prune for a caller that already holds the area lock.
+func (x Exclusive) Prune(now time.Time, p Policies) PruneResult {
+	s := x.s
 	var res PruneResult
 	today := now.In(Location)
+
+	// Temp files left in the staging directory by a process that died.
+	cleanStaleTemps(filepath.Join(s.Dir, StagingDir), time.Now())
 
 	cams, err := os.ReadDir(s.Dir)
 	if err != nil {
@@ -261,6 +276,10 @@ func (s *Store) pruneCamera(camDir string, rule Rule, projectEnd *time.Time, tod
 		slog.Warn("archive prune: read camera", "dir", camDir, "error", err)
 		return
 	}
+	// Temp files are judged by the real clock (their modification time),
+	// whatever "today" the pass was asked to prune as of.
+	wall := time.Now()
+	recent := today.AddDate(0, 0, -1).Format(DayLayout)
 	for _, day := range days {
 		if !day.IsDir() || !dayName.MatchString(day.Name()) {
 			continue
@@ -269,6 +288,13 @@ func (s *Store) pruneCamera(camDir string, rule Rule, projectEnd *time.Time, tod
 		switch decide(rule, day.Name(), today, projectEnd) {
 		case KeepAll:
 			res.DaysKept++
+			// Only the last two days are looked into: an older day is not
+			// being written to, and reading every kept day of every camera
+			// each hour would cost far more than a stray temp file does.
+			if day.Name() >= recent {
+				cleanStaleTemps(dayDir, wall)
+				cleanStaleTemps(filepath.Join(dayDir, ThumbsDir), wall)
+			}
 		case DeleteDay:
 			n, err := removeDay(dayDir)
 			res.FramesDeleted += n
@@ -278,6 +304,8 @@ func (s *Store) pruneCamera(camDir string, rule Rule, projectEnd *time.Time, tod
 			}
 			res.DaysDeleted++
 		case KeepNoon:
+			cleanStaleTemps(dayDir, wall)
+			cleanStaleTemps(filepath.Join(dayDir, ThumbsDir), wall)
 			names, err := frameNamesIn(dayDir)
 			if err != nil {
 				slog.Warn("archive prune: read day", "dir", dayDir, "error", err)

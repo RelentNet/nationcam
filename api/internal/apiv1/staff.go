@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
@@ -604,23 +603,8 @@ func registerStaff(api huma.API, d Deps) {
 }
 
 // relocateFrames moves a camera's archived frames to the area of the account
-// it has just been given (DAN-585): from its old account's area, or from the
-// public area when it had none. The database change has already been made
-// and stands whatever happens here; a move that could not be finished is
-// logged once and finished by the archive's next reconcile, which runs
-// before every retention pass.
+// it has just been given (DAN-585). The unversioned move routes call the same
+// archive.Store.MoveCamera; see there for what a failure means.
 func (d Deps) relocateFrames(videoID int32, from *int32, to int32) {
-	if d.Snapshots == nil {
-		return
-	}
-	old := archive.KeyOf(videoID, from).AccountID
-	res, err := d.Snapshots.Relocate(videoID, old, to)
-	if err != nil {
-		slog.Warn("v1 staff: a moved camera's archived frames could not all be moved to its new account's area; the next archive reconcile finishes it",
-			"camera_id", videoID, "from_account", old, "to_account", to, "error", err)
-	}
-	if res.Collisions > 0 {
-		slog.Warn("v1 staff: a moved camera has frames in both its old and its new account's area; the new area's are served, the old ones were left where they are",
-			"camera_id", videoID, "from_account", old, "to_account", to, "collisions", res.Collisions)
-	}
+	d.Snapshots.MoveCamera(videoID, from, to)
 }

@@ -189,7 +189,7 @@ func registerArchive(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "frame resize failed", err)
 			}
-			if err := archive.WriteAtomic(thumb, b); err != nil {
+			if err := d.Snapshots.WriteThumb(thumb, b); err != nil {
 				slog.Warn("v1 archive: write thumb failed", "path", thumb, "error", err)
 			}
 			return jpeg(b, cache), nil

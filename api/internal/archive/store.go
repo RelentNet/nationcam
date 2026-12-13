@@ -80,12 +80,87 @@ type Frame struct {
 }
 
 // Store is a root directory of archived frames.
+//
+// Two kinds of lock keep moves, retention and capture apart (DAN-585):
+//
+//   - area is held by everything that moves or deletes directories: Relocate,
+//     Reconcile and Prune, and by the job across "read who owns what, then
+//     reconcile, then prune" (Exclusive). So a reconcile never acts on owners
+//     read before a Relocate that has since run, and retention never removes
+//     a directory a move has just made.
+//   - one small lock per camera is held while that camera's directory is
+//     moved and while a capture puts its finished frame in place. Capture
+//     never takes area, so a long reconcile or retention pass does not hold
+//     it up: it waits only for a move of its own camera, which is a few
+//     renames.
 type Store struct {
 	Dir string
 
-	// moveMu lets one Relocate or Reconcile run at a time, so two of them
-	// never work on the same directory.
-	moveMu sync.Mutex
+	area sync.Mutex
+
+	// mu guards cams and moved.
+	mu sync.Mutex
+	// cams holds the per-camera locks. Entries are never removed: there are
+	// only as many as there are cameras.
+	cams map[int32]*sync.Mutex
+	// moved is the last move of each camera in this process, so a capture
+	// that was started with the camera's old account files its frame in the
+	// new area (current).
+	moved map[int32]redirect
+
+	// beforePlace, in tests, runs between making a frame's day directory and
+	// renaming the frame into it.
+	beforePlace func()
+}
+
+// redirect is one camera's last move.
+type redirect struct {
+	from, to int32
+	at       time.Time
+}
+
+// redirectFor is how long a move redirects captures keyed by the old
+// account. A capture's key is as old as its lane's source list, which is read
+// again on every tick, so an hour is far more than is needed; the bound only
+// stops a very old move from misdirecting a frame after the camera's account
+// was changed by another process.
+const redirectFor = time.Hour
+
+// camLock is the lock of one camera's directories.
+func (s *Store) camLock(videoID int32) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cams == nil {
+		s.cams = map[int32]*sync.Mutex{}
+	}
+	l := s.cams[videoID]
+	if l == nil {
+		l = &sync.Mutex{}
+		s.cams[videoID] = l
+	}
+	return l
+}
+
+// noteMove records that a camera's frames were moved from one area to
+// another. The caller holds the camera's lock.
+func (s *Store) noteMove(videoID, from, to int32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.moved == nil {
+		s.moved = map[int32]redirect{}
+	}
+	s.moved[videoID] = redirect{from: from, to: to, at: time.Now()}
+}
+
+// current is where camera k's frames are written now: k itself, unless this
+// process has since moved the camera out of k's area.
+func (s *Store) current(k Key) Key {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.moved[k.VideoID]; ok && r.from == k.AccountID && time.Since(r.at) < redirectFor {
+		k.AccountID = r.to
+	}
+	return k
 }
 
 // Key names one camera's frames: the camera, and the account whose area they
@@ -155,41 +230,123 @@ func (s *Store) FramePath(k Key, t time.Time) string {
 
 // Write stores a still for camera k at t and returns its path. The write is
 // atomic (temp file + rename) so a reader never sees a half-written JPEG.
+//
+// The temp file is made in the staging directory, never in the day directory,
+// so a day that is moved while the frame is being written cannot carry a
+// half-written file away with it. Putting the frame in place takes the
+// camera's lock, which every move of that camera takes too: the frame lands
+// either before the move (and is moved with its day) or after it, in the
+// camera's new area even though k still names the old one. If the directory
+// is removed under it all the same (retention tidying an empty directory,
+// another process), it is made again and the frame placed once more: one
+// retry, then the error. No temp file is left behind either way.
 func (s *Store) Write(k Key, t time.Time, jpeg []byte) (string, error) {
 	if !k.valid() {
 		return "", ErrBadPath
 	}
-	path := s.FramePath(k, t)
-	if err := WriteAtomic(path, jpeg); err != nil {
+	tmp, err := s.stage(jpeg)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp) // gone already once it is renamed into place
+	path, err := s.place(tmp, k, t)
+	if errors.Is(err, os.ErrNotExist) {
+		path, err = s.place(tmp, k, t)
+	}
+	if err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-// WriteAtomic writes data to path via a temp file in the same directory and a
-// rename, creating parent directories as needed.
-func WriteAtomic(path string, data []byte) error {
+// place renames a staged frame to where camera k's frame for t belongs now.
+func (s *Store) place(tmp string, k Key, t time.Time) (string, error) {
+	l := s.camLock(k.VideoID)
+	l.Lock()
+	defer l.Unlock()
+	path := s.FramePath(s.current(k), t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return "", err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if s.beforePlace != nil {
+		s.beforePlace()
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// StagingDir is the directory, under the root, where files are written
+// before they are renamed into place. Its name is not a number, so no walk
+// of the archive (this build's or an older one's) takes it for a camera.
+const StagingDir = ".tmp"
+
+// tempPrefix starts the name of every temp file the archive makes.
+const tempPrefix = ".tmp-"
+
+// staleTemp is how old a temp file must be before a move or a retention pass
+// removes it. A write takes well under a second; a temp file this old was
+// left by a process that died.
+const staleTemp = 10 * time.Minute
+
+// stage writes data to a new temp file in the staging directory and returns
+// its path. On any failure the temp file is removed.
+func (s *Store) stage(data []byte) (string, error) {
+	dir := filepath.Join(s.Dir, StagingDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, tempPrefix+"*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		_ = os.Remove(tmp.Name())
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
+}
+
+// WriteThumb stores a resized copy at path (ThumbPath of a frame), atomically.
+// It is staged like a frame, so no temp file is ever left in a day directory.
+// It makes the thumbs directory but never the day: if the day has been moved
+// away in the meantime the write fails, and the copy is made again the next
+// time it is asked for.
+func (s *Store) WriteThumb(path string, data []byte) error {
+	tmp, err := s.stage(data)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
+	defer os.Remove(tmp)
+	if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	return nil
+	return os.Rename(tmp, path)
+}
+
+// cleanStaleTemps removes the temp files in dir that are older than
+// staleTemp as of now: what a process that died mid-write left behind (a
+// build from before the staging directory wrote them next to the frames). It
+// touches nothing else; a temp file is never a frame.
+func cleanStaleTemps(dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasPrefix(e.Name(), tempPrefix) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > staleTemp {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // ThumbsDir is the per-day directory holding resized copies of that day's

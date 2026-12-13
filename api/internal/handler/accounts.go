@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
@@ -792,15 +793,17 @@ func readAssignTarget(w http.ResponseWriter, r *http.Request, store ownerStore) 
 // AssignVideoAccount handles PUT /videos/{id}/account — `{ account_id }`
 // (NationCam admin): an existing camera (admin-owned or another account's)
 // now belongs to that account. owner_id is left as it was. Picks of the
-// camera by viewers of its old account are dropped.
-func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
+// camera by viewers of its old account are dropped. Its archived frames are
+// moved to the account's area (snapshots may be nil: no archive).
+func AssignVideoAccount(store ownerStore, c *cache.Cache, snapshots *archive.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := reviewID(w, r, "video")
 		if !ok {
 			return
 		}
 		ctx := r.Context()
-		if _, err := store.GetVideoForOwner(ctx, id); err != nil {
+		before, err := store.GetVideoForOwner(ctx, id)
+		if err != nil {
 			writeReviewError(w, r, err, "camera")
 			return
 		}
@@ -808,7 +811,7 @@ func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		err := store.Tx(ctx, func(q ownerQueries) error {
+		err = store.Tx(ctx, func(q ownerQueries) error {
 			if err := q.AssignVideoAccount(ctx, db.AssignVideoAccountParams{VideoID: id, AccountID: &accountID}); err != nil {
 				return err
 			}
@@ -818,6 +821,9 @@ func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			writeInternalError(w, r, err)
 			return
 		}
+		// The move stands whatever the archive does: a failure is logged
+		// there and the next reconcile finishes it.
+		snapshots.MoveCamera(id, before.AccountID, accountID)
 		row, err := store.GetVideoForOwner(ctx, id)
 		if err != nil {
 			writeInternalError(w, r, err)
@@ -830,8 +836,9 @@ func AssignVideoAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
 
 // AssignSublocationAccount handles PUT /sublocations/{id}/account —
 // `{ account_id }` (NationCam admin): the location and every camera in it
-// now belong to that account, in one transaction.
-func AssignSublocationAccount(store ownerStore, c *cache.Cache) http.HandlerFunc {
+// now belong to that account, in one transaction. Each camera's archived
+// frames are then moved to the account's area (snapshots may be nil).
+func AssignSublocationAccount(store ownerStore, c *cache.Cache, snapshots *archive.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := reviewID(w, r, "sublocation")
 		if !ok {
@@ -846,11 +853,17 @@ func AssignSublocationAccount(store ownerStore, c *cache.Cache) http.HandlerFunc
 		if !ok {
 			return
 		}
-		err := store.Tx(ctx, func(q ownerQueries) error {
+		// Who each camera belongs to now: where its frames are moved from.
+		sid := id
+		cams, err := store.ListSublocationVideoOwners(ctx, &sid)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		err = store.Tx(ctx, func(q ownerQueries) error {
 			if err := q.AssignSublocationAccount(ctx, db.AssignSublocationAccountParams{SublocationID: id, AccountID: &accountID}); err != nil {
 				return err
 			}
-			sid := id
 			if err := q.AssignSublocationVideosAccount(ctx, db.AssignSublocationVideosAccountParams{SublocationID: &sid, AccountID: &accountID}); err != nil {
 				return err
 			}
@@ -859,6 +872,9 @@ func AssignSublocationAccount(store ownerStore, c *cache.Cache) http.HandlerFunc
 		if err != nil {
 			writeInternalError(w, r, err)
 			return
+		}
+		for _, cam := range cams {
+			snapshots.MoveCamera(cam.VideoID, cam.AccountID, accountID)
 		}
 		row, err := store.GetSublocationForOwner(ctx, id)
 		if err != nil {
