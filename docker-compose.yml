@@ -123,6 +123,11 @@ services:
       # public catalogue at /api/v1/catalogue. Read at runtime, server-side
       # only; it must never reach the browser bundle.
       SITE_API_KEY: ${SITE_API_KEY:-}
+      # How many of our proxies a request passes before reaching this service.
+      # Production has two (nginx, then Coolify's), so 2 is the default here:
+      # with 1, every visitor would look like the outer proxy and share one
+      # rate-limit allowance.
+      SITE_PROXY_HOPS: ${SITE_PROXY_HOPS:-2}
     depends_on:
       - api
 

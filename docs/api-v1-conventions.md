@@ -263,6 +263,10 @@ same queries, caches and visibility rule, with v1 names.
   (`visitorFromHeaders` in `web-next/src/lib/v1/siteServer.ts`). If a CDN is
   put in front of that proxy, this must read the CDN's client-address header
   instead, or everyone behind one CDN edge shares an allowance.
+  With more than one of our proxies in front (production has two), set
+  `SITE_PROXY_HOPS` on web-next to that number: the visitor is then the hop
+  that many places from the end of `X-Forwarded-For`. Set too low, every
+  visitor looks like the outer proxy and shares one allowance.
 - It never reaches a browser.
 - **When a catalogue call fails, the page says so.** A page's primary data
   (the camera, the location, the list the page shows) is read through
