@@ -31,8 +31,10 @@ import {
   updateVideo,
 } from '@/lib/api'
 import { SITE_URL, streamPoster } from '@/lib/seo'
+import { photoEvery } from '@/lib/capture'
 import EmbedSnippet from '@/components/EmbedSnippet'
 import ProjectionEditor from '@/components/admin/ProjectionEditor'
+import CaptureIntervalEditor from '@/components/admin/CaptureIntervalEditor'
 
 /* ════════════════════════════════════════════════
    Cameras Panel — moved from routes/dashboard.tsx
@@ -448,6 +450,14 @@ function VideoRow({
             <span className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0">
               {typeLabel}
             </span>
+            {(video.capture_interval_minutes ?? 15) < 15 && (
+              <span
+                className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0"
+                title="How often this camera is photographed for its archive"
+              >
+                {photoEvery(video.capture_interval_minutes)}
+              </span>
+            )}
             {video.projection && (
               <span
                 className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
@@ -527,7 +537,8 @@ function EditVideoModal({
   sublocations: Array<Sublocation>
   getToken: () => Promise<string | null>
   onSuccess: () => void
-  /** The dewarp setting saved; the list reloads but the dialog stays open. */
+  /** The dewarp setting or the photo interval saved; the list reloads but
+   *  the dialog stays open. */
   onProjectionSaved: () => void
   onClose: () => void
 }) {
@@ -632,6 +643,11 @@ function EditVideoModal({
         <AboutField value={about} onChange={setAbout} />
         <FormFooter msg={msg} submitting={submitting} label="Save Changes" />
       </form>
+      <CaptureIntervalEditor
+        video={video}
+        getToken={getToken}
+        onSaved={onProjectionSaved}
+      />
       <ProjectionEditor
         video={video}
         getToken={getToken}

@@ -324,6 +324,9 @@ export interface V1Camera {
   projection: Projection | null
   review_note?: string
   account_id?: number
+  /** How often the camera is really photographed (DAN-208): 1, 5 or 15.
+   *  Absent from an API older than capture intervals. */
+  capture_interval_minutes?: number
   created_at: string
   updated_at: string
 }
@@ -334,6 +337,39 @@ export interface V1StaffCamera extends V1Camera {
   camera_visibility: Visibility
   location_visibility?: Visibility
   owner_id?: string
+  /** The interval as set; `capture_interval_minutes` is the effective one. */
+  capture_interval_set_minutes?: number
+}
+
+/** `PUT /cameras/{id}/capture-interval`. */
+export interface V1CaptureInterval {
+  camera_id: number
+  /** What is set for the camera. */
+  capture_interval_minutes: number
+  /** How often it is really photographed. */
+  effective_minutes: number
+}
+
+/** One camera of `GET /staff/archive/stats`. */
+export interface V1ArchiveCameraStats {
+  camera_id: number
+  interval_minutes: number
+  frames: number
+  bytes: number
+  avg_bytes: number
+  max_bytes: number
+  avg_ms: number
+  max_ms: number
+  failed: number
+  late: number
+  unchanged: number
+  last_capture_at?: string
+}
+
+/** `GET /staff/archive/stats`. */
+export interface V1ArchiveStats {
+  since: string
+  data: Array<V1ArchiveCameraStats> | null
 }
 
 export interface V1Location {

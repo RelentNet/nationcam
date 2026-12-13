@@ -12,6 +12,7 @@ import {
 import type { OwnerSublocation, OwnerVideo } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
+import { photoEvery } from '@/lib/capture'
 import {
   AboutField,
   ActionBtn,
@@ -359,6 +360,8 @@ function CameraRow({
           <p className="mb-0 mt-0.5 truncate text-xs text-subtext0">
             {video.state_name}
             {video.sublocation_name ? ` · ${video.sublocation_name}` : ''}
+            {' · '}
+            {photoEvery(video.capture_interval_minutes)}
           </p>
           <ReviewNote note={video.review_note} />
           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">

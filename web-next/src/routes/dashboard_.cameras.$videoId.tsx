@@ -12,6 +12,7 @@ import {
 import type { Frame, OwnerVideoStatus, Visibility } from '@/lib/types'
 import type { Projection } from '@/lib/dewarp/projection'
 import { isPrivateCamera } from '@/lib/types'
+import { photoEvery } from '@/lib/capture'
 import { useAuth } from '@/hooks/useAuth'
 import { usePrivateImage } from '@/hooks/usePrivateImage'
 import Button, { buttonClasses } from '@/components/Button'
@@ -58,6 +59,7 @@ interface WatchCamera {
   visibility?: Visibility
   sublocation_visibility?: Visibility | ''
   projection?: Projection | null
+  capture_interval_minutes?: number
 }
 
 /** "2026-09-26" → "Sat, Sep 26" (UTC so the calendar date never shifts). */
@@ -221,6 +223,8 @@ function PrivateCameraPage({ id }: { id: number }) {
               <p className="mono-label mb-0">
                 {camera.state_name}
                 {camera.sublocation_name ? ` · ${camera.sublocation_name}` : ''}
+                {' · '}
+                {photoEvery(camera.capture_interval_minutes)}
               </p>
               <StatusPill status={camera.status} />
               <VisibilityPill isPrivate={isPrivateCamera(camera)} />

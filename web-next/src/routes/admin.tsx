@@ -44,6 +44,7 @@ import CamerasPanel from '@/components/admin/CamerasPanel'
 import StatesPanel from '@/components/admin/StatesPanel'
 import SublocationsPanel from '@/components/admin/SublocationsPanel'
 import StreamsPanel from '@/components/admin/StreamsPanel'
+import CaptureHealthPanel from '@/components/admin/CaptureHealthPanel'
 import AdsPanel from '@/components/admin/AdsPanel'
 import NotesPanel from '@/components/admin/NotesPanel'
 import EventsPanel from '@/components/admin/EventsPanel'
@@ -452,12 +453,15 @@ function AdminConsole({ userName }: { userName: string | null }) {
           />
         )}
         {activeTab === 'streams' && (
-          <StreamsPanel
-            streams={allStreams}
-            getToken={getToken}
-            onSuccess={refreshAll}
-            loading={dataLoading}
-          />
+          <div className="space-y-10">
+            <StreamsPanel
+              streams={allStreams}
+              getToken={getToken}
+              onSuccess={refreshAll}
+              loading={dataLoading}
+            />
+            <CaptureHealthPanel videos={allVideos} getToken={getToken} />
+          </div>
         )}
         {activeTab === 'ads' && (
           <AdsPanel
