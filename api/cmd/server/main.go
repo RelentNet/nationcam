@@ -22,6 +22,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 	dbschema "github.com/brandon-relentnet/nationcam/api/sql"
+	"github.com/getsentry/sentry-go"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
@@ -186,6 +187,19 @@ func run() error {
 	// nil unless STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_PRICES
 	// are all set: the server then runs exactly as it does without them.
 	payments := newPayments(cfg)
+
+	if cfg.SentryDSN != "" {
+		if err := sentry.Init(sentry.ClientOptions{
+			Dsn:            cfg.SentryDSN,
+			SendDefaultPII: false,
+			EnableTracing:  false,
+		}); err != nil {
+			// A parse error can contain the DSN. Keep the API available.
+			slog.Warn("could not initialize Sentry, error reporting disabled")
+		} else {
+			defer sentry.Flush(2 * time.Second)
+		}
+	}
 
 	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin))
 

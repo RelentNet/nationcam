@@ -40,6 +40,7 @@ services:
         condition: service_healthy
     environment:
       PORT: "8080"
+      SENTRY_DSN: ${SENTRY_DSN:-}
       DATABASE_URL: "host=postgres port=5432 user=nationcam password=${POSTGRES_PASSWORD} dbname=nationcam sslmode=disable"
       REDIS_URL: redis://redis:6379/0
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-https://auth.nationcam.com}
@@ -130,6 +131,7 @@ services:
     build:
       context: ./web-next
       args:
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
         # Sign-in provider, baked into the client bundle (see AGENTS.md
         # "Sign-in provider settings"). Leave AUTH_AUTHORITY empty to sign in
         # through Logto from the three LOGTO_* values below. The admin claim
