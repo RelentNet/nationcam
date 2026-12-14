@@ -182,7 +182,12 @@ func run() error {
 		slog.Info("snapshot archive: last disk-use measurement loaded")
 	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage)
+	// ── Card payments (DAN-627, optional) ──────────────────────────
+	// nil unless STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_PRICES
+	// are all set: the server then runs exactly as it does without them.
+	payments := newPayments(cfg)
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin))
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes (every 1 or 5
@@ -251,6 +256,19 @@ func run() error {
 		Streams:  billingStreams(rc),
 		Notifier: billing.LogNotifier{Q: db.New(pool)},
 	}).Run(ctx)
+
+	// With a payment provider: check its prices against the plan table (which
+	// is what turns self-serve on), then re-read every card account once, so
+	// events missed while the server was down are caught up with.
+	if payments.Configured() {
+		go startPayments(ctx, payments, billing.Reconciler{
+			Store:    db.New(pool),
+			Tx:       reconcileTx(pool),
+			Provider: payments.Provider,
+			Streams:  billingStreams(rc),
+			Notifier: billing.LogNotifier{Q: db.New(pool)},
+		}, 5*time.Minute)
+	}
 
 	// ── Lightning job (DAN-34) ─────────────────────────────────────
 	// Every minute: list the current GLM hour prefix on NOAA's public S3

@@ -47,6 +47,13 @@ type Store interface {
 	InsertBillingEvent(ctx context.Context, arg db.InsertBillingEventParams) (int64, error)
 	ListBillingEvents(ctx context.Context, arg db.ListBillingEventsParams) ([]db.BillingEvent, error)
 	ListAccountStreams(ctx context.Context, accountID int32) ([]db.ListAccountStreamsRow, error)
+	// Card payments (DAN-627, the payment step): billing.ReconcileStore.
+	GetAccountByStripeCustomer(ctx context.Context, customer string) (int32, error)
+	SetAccountStripeCustomer(ctx context.Context, arg db.SetAccountStripeCustomerParams) (int64, error)
+	ListStripeAccounts(ctx context.Context) ([]int32, error)
+	ApplyAccountSubscription(ctx context.Context, arg db.ApplyAccountSubscriptionParams) (int64, error)
+	BillingEventSeen(ctx context.Context, arg db.BillingEventSeenParams) (bool, error)
+	CountBillingEventsSince(ctx context.Context, arg db.CountBillingEventsSinceParams) (int32, error)
 	// What billing.Syncer reads and writes to stop and start one camera's stream.
 	GetCameraStream(ctx context.Context, videoID int32) (db.GetCameraStreamRow, error)
 	ListStoppedStreams(ctx context.Context) ([]int32, error)

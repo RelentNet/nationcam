@@ -2,8 +2,9 @@
    What the web server's `/_site/*` route will forward
    to the API with the website's credential (DAN-584).
 
-   An explicit list: the Catalogue reads and its two
-   public writes, nothing else. The credential itself
+   An explicit list: the Catalogue reads, its two
+   public writes and the one-line billing config,
+   nothing else. The credential itself
    could call no more than the catalogue anyway; the
    list keeps the forwarder from being a general way
    into the API, and from ever passing on a path it
@@ -31,6 +32,9 @@ const ALLOWED: Record<string, Array<string>> = {
     '/catalogue/audio-stations',
     '/catalogue/ads/next',
     '/catalogue/ads/banner',
+    // Whether card payment is on (DAN-627): one boolean and four constants,
+    // so a signed-out marketing page can decide to show "Start now".
+    '/billing/config',
   ],
   POST: ['/catalogue/ads/:id/impression', '/catalogue/submissions'],
 }

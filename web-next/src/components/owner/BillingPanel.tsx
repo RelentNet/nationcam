@@ -1,5 +1,7 @@
 import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import type { AccountBilling, MyAccount } from '@/lib/types'
+import Button, { buttonClasses } from '@/components/Button'
 import Panel from '@/components/ui/Panel'
 import { BillingStatePill } from '@/components/owner/ownerUi'
 import {
@@ -10,23 +12,48 @@ import {
   stateSentence,
 } from '@/lib/billing'
 import { planName } from '@/lib/plans'
+import { errorText } from '@/lib/v1/http'
 
 /**
- * An account's billing as its members read it (DAN-627). Read-only: where
- * the account stands in plain words and, for an account admin, the plan, the
- * cameras used of those paid for and the dates. A viewer gets the state
- * only. There is nothing to pay or change here yet; an account billed by
- * invoice is told to contact NationCam.
+ * An account's billing as its members read it (DAN-627): where the account
+ * stands in plain words and, for an account admin, the plan, the cameras
+ * used of those paid for and the dates. A viewer gets the state only.
+ *
+ * What can be clicked is what the API says can be (`can_checkout`,
+ * `can_manage`): "Choose a plan" leads to the plan step of
+ * /dashboard/start, "Manage payment, invoices and plan" opens the payment
+ * provider's own page. With card payment off both are false, and an account
+ * that still needs a plan is told to talk to us; one billed by invoice is
+ * told to contact NationCam, as before.
  */
 export default function BillingPanel({
   billing,
   account,
+  accountId,
+  onManage,
 }: {
   billing: AccountBilling
   /** The account as the caller's own list has it; null for NationCam staff
    *  who are not a member. */
   account: MyAccount | null
+  /** Needed for the two actions; without it the panel is read-only. */
+  accountId?: number
+  /** Opens the payment provider's page. Rejects with the API's message. */
+  onManage?: () => Promise<void>
 }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const manage = async () => {
+    if (!onManage) return
+    setBusy(true)
+    setError(null)
+    try {
+      await onManage()
+    } catch (err) {
+      setError(errorText(err, 'Could not open the payment page.'))
+      setBusy(false)
+    }
+  }
   const plan = billing.plan
     ? (account?.plan?.name ?? planName(billing.plan, []))
     : 'No plan'
@@ -43,6 +70,9 @@ export default function BillingPanel({
         'Paid through',
         formatInstantDay(billing.paid_through) || 'Open-ended',
       ])
+    }
+    if (billing.cancel_at_period_end && billing.paid_through) {
+      facts.push(['Plan ends', formatInstantDay(billing.paid_through)])
     }
   }
   // The two dates below reach every member, a viewer included: they are
@@ -102,9 +132,59 @@ export default function BillingPanel({
             to change your plan.
           </p>
         )}
-        {billing.full && billing.source === 'stripe' && (
+        {billing.full && billing.source === 'stripe' && !billing.can_manage && (
           <p className="mb-0 border-t border-border pt-4 text-sm text-subtext1">
             Billed by card.
+          </p>
+        )}
+        {billing.can_manage && onManage && (
+          <div className="space-y-3 border-t border-border pt-4">
+            <p className="mb-0 text-sm text-subtext1">
+              Billed by card. Your card, invoices, plan and camera count are
+              changed on our payment provider's page.
+            </p>
+            <Button
+              onClick={manage}
+              disabled={busy}
+              data-testid="billing-manage"
+            >
+              {busy ? 'Opening...' : 'Manage payment, invoices and plan'}
+            </Button>
+          </div>
+        )}
+        {billing.can_checkout && accountId !== undefined && (
+          <div className="space-y-3 border-t border-border pt-4">
+            <p className="mb-0 text-sm text-subtext1">
+              Pick a plan and pay by card to make this account's cameras private
+              to your team.
+            </p>
+            <Link
+              to="/dashboard/start"
+              search={{ account: accountId }}
+              className={buttonClasses({ variant: 'primary' })}
+              data-testid="billing-choose-plan"
+            >
+              Choose a plan
+            </Link>
+          </div>
+        )}
+        {billing.full &&
+          billing.state === 'unpaid' &&
+          !billing.can_checkout &&
+          !billing.can_manage && (
+            <p className="mb-0 border-t border-border pt-4 text-sm text-subtext1">
+              <Link to="/contact" className="font-medium text-accent-ink">
+                Talk to us
+              </Link>{' '}
+              to put this account on a plan.
+            </p>
+          )}
+        {error && (
+          <p
+            role="alert"
+            className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
+          >
+            {error}
           </p>
         )}
         {!billing.full && (

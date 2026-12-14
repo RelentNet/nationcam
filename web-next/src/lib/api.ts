@@ -15,6 +15,7 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
+  BillingConfig,
   BillingEvent,
   CameraDetail,
   CaptureHealth,
@@ -66,6 +67,7 @@ import type {
   V1AccountBilling,
   V1AccountStorage,
   V1ArchiveStats,
+  V1BillingConfig,
   V1BillingEvent,
   V1Camera,
   V1CameraStatus,
@@ -85,6 +87,7 @@ import type {
   V1PublicCameraWithRelated,
   V1PublicLocation,
   V1PublicState,
+  V1Redirect,
   V1ReviewQueue,
   V1ServedAd,
   V1StaffAccount,
@@ -135,6 +138,7 @@ import {
   toAdminUser,
   toAlert,
   toAudioStation,
+  toBillingConfig,
   toBillingEvent,
   toCamera,
   toCaptureHealth,
@@ -1579,6 +1583,86 @@ export async function fetchAccountBilling(
 ): Promise<AccountBilling> {
   return toAccountBilling(
     await v1<V1AccountBilling>('GET', `/accounts/${accountId}/billing`, token),
+  )
+}
+
+/* ──── Card payments (DAN-627) ──── */
+
+/** Whether card payment is on (`GET /billing/config`), for a signed-in
+ *  page. Any failure reads as off: the page then offers "Talk to us". */
+export async function fetchBillingConfig(
+  token?: string | null,
+): Promise<BillingConfig> {
+  try {
+    return toBillingConfig(
+      await v1<V1BillingConfig>('GET', '/billing/config', token),
+    )
+  } catch {
+    return toBillingConfig(null)
+  }
+}
+
+/**
+ * The same question from a public page, asked as the website itself (the
+ * visitor may be signed out). False on any failure, so a marketing page
+ * stays exactly as it is unless the API plainly says card payment is on.
+ */
+export async function fetchSelfServe(): Promise<boolean> {
+  try {
+    const res = await catalogueFetch('/billing/config')
+    if (!res.ok) return false
+    return toBillingConfig((await res.json()) as V1BillingConfig).self_serve
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Starts a card payment for a plan and a number of cameras and answers the
+ * payment provider's page to send the browser to. The API builds the
+ * addresses the customer comes back to; nothing here names one.
+ */
+export async function startAccountCheckout(
+  accountId: number,
+  plan: string,
+  cameras: number,
+  token?: string | null,
+): Promise<string> {
+  const res = await v1<V1Redirect>(
+    'POST',
+    `/accounts/${accountId}/billing/checkout`,
+    token,
+    { plan, cameras },
+  )
+  return res.url
+}
+
+/** The payment provider's own page for the account: card, invoices, plan
+ *  and camera count, cancelling. */
+export async function openBillingPortal(
+  accountId: number,
+  token?: string | null,
+): Promise<string> {
+  const res = await v1<V1Redirect>(
+    'POST',
+    `/accounts/${accountId}/billing/portal`,
+    token,
+  )
+  return res.url
+}
+
+/** Asks the payment provider where the account stands now and answers its
+ *  billing: what the page calls when a customer comes back from paying. */
+export async function syncAccountBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<AccountBilling> {
+  return toAccountBilling(
+    await v1<V1AccountBilling>(
+      'POST',
+      `/accounts/${accountId}/billing/sync`,
+      token,
+    ),
   )
 }
 

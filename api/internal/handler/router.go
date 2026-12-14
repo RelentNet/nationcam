@@ -38,7 +38,10 @@ var v1StillClient = NewSnapshotClient()
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
 // archiveStats is the capture job's per-camera counters, read by the staff
 // API; nil (tests) reads as empty.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker) *chi.Mux {
+// payments is the card-payment seam (DAN-627); nil means card payment is not
+// set up, the state the server ships in. billingReturnOrigin is the website's
+// origin the payment provider sends customers back to ("" for the default).
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -77,10 +80,12 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			StreamState: streamStateProber(rc, time.Now),
 			Streams:     v1Streams(rc),
 			Limits:      ownerLimits,
-			// Off until card payment exists (DAN-627, the payment step): a
-			// company account a customer makes is then not billed, like one
-			// staff make. On, it starts unpaid.
-			SelfServe:      false,
+			// Card payment (DAN-627, the payment step). nil until the
+			// STRIPE_* settings are all there: a company account a customer
+			// makes is then not billed, like one staff make. With a provider
+			// whose prices were checked, it starts unpaid and pays by card.
+			Payments:       payments,
+			ReturnOrigin:   billingReturnOrigin,
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
 			Notifier:       billing.LogNotifier{Q: db.New(pool)},

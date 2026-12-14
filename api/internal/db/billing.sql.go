@@ -13,6 +13,66 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const applyAccountSubscription = `-- name: ApplyAccountSubscription :execrows
+UPDATE accounts
+SET grace_ends_at = CASE WHEN billing_status = 'past_due' AND $1::text = 'past_due'
+                         THEN GREATEST(grace_ends_at, $2::timestamptz)
+                         ELSE $2::timestamptz END,
+    hold_ends_at = CASE WHEN billing_status = 'frozen' AND $1::text = 'frozen'
+                        THEN GREATEST(hold_ends_at, $3::timestamptz)
+                        ELSE $3::timestamptz END,
+    frozen_at = $4,
+    billing_status = $1::text, billing_source = $5,
+    camera_seats = $6, paid_through = $7,
+    cancel_at_period_end = $8,
+    stripe_subscription_id = $9,
+    plan = $10, photo_retention = $11,
+    updated_at = now()
+WHERE account_id = $12
+  AND ($1::text <> 'ended' OR billing_status = 'ended')
+`
+
+type ApplyAccountSubscriptionParams struct {
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+	FrozenAt             pgtype.Timestamptz `json:"frozen_at"`
+	BillingSource        pgtype.Text        `json:"billing_source"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	PaidThrough          pgtype.Timestamptz `json:"paid_through"`
+	CancelAtPeriodEnd    bool               `json:"cancel_at_period_end"`
+	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	AccountID            int32              `json:"account_id"`
+}
+
+// ApplyAccountSubscription writes what billing.Apply worked out from a
+// subscription, under LockAccount. The rules Apply keeps are repeated here so
+// that no caller can break them: it matches nothing when asked to write
+// 'ended' (only BillingToEnded does that), and a grace or a hold the account
+// is already on is never moved earlier.
+func (q *Queries) ApplyAccountSubscription(ctx context.Context, arg ApplyAccountSubscriptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyAccountSubscription,
+		arg.BillingStatus,
+		arg.GraceEndsAt,
+		arg.HoldEndsAt,
+		arg.FrozenAt,
+		arg.BillingSource,
+		arg.CameraSeats,
+		arg.PaidThrough,
+		arg.CancelAtPeriodEnd,
+		arg.StripeSubscriptionID,
+		arg.Plan,
+		arg.PhotoRetention,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const billingEndOverride = `-- name: BillingEndOverride :execrows
 UPDATE accounts
 SET grace_ends_at = CASE WHEN billing_status = 'past_due'
@@ -55,6 +115,25 @@ func (q *Queries) BillingEndOverride(ctx context.Context, arg BillingEndOverride
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const billingEventSeen = `-- name: BillingEventSeen :one
+SELECT EXISTS (SELECT 1 FROM billing_events
+               WHERE provider = $1::text AND provider_event_id = $2::text)::bool AS seen
+`
+
+type BillingEventSeenParams struct {
+	Provider        string `json:"provider"`
+	ProviderEventID string `json:"provider_event_id"`
+}
+
+// Whether a provider's event was recorded before (InsertBillingEvent is what
+// decides; this only saves the work of a repeat).
+func (q *Queries) BillingEventSeen(ctx context.Context, arg BillingEventSeenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, billingEventSeen, arg.Provider, arg.ProviderEventID)
+	var seen bool
+	err := row.Scan(&seen)
+	return seen, err
 }
 
 const billingToEnded = `-- name: BillingToEnded :execrows
@@ -126,6 +205,27 @@ func (q *Queries) BillingToPastDue(ctx context.Context, arg BillingToPastDuePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const countBillingEventsSince = `-- name: CountBillingEventsSince :one
+SELECT COUNT(*)::int FROM billing_events
+WHERE account_id = $1::int AND kind = $2::text
+  AND created_at > $3::timestamptz
+`
+
+type CountBillingEventsSinceParams struct {
+	AccountID int32     `json:"account_id"`
+	Kind      string    `json:"kind"`
+	Since     time.Time `json:"since"`
+}
+
+// How many ledger rows of one kind an account got since a time: the limit on
+// starting checkouts.
+func (q *Queries) CountBillingEventsSince(ctx context.Context, arg CountBillingEventsSinceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countBillingEventsSince, arg.AccountID, arg.Kind, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const getAccountBilling = `-- name: GetAccountBilling :one
@@ -200,6 +300,22 @@ func (q *Queries) GetAccountBilling(ctx context.Context, accountID int32) (GetAc
 		&i.LocationsUsed,
 	)
 	return i, err
+}
+
+const getAccountByStripeCustomer = `-- name: GetAccountByStripeCustomer :one
+
+SELECT account_id FROM accounts WHERE stripe_customer_id = $1::text
+`
+
+// ── Card payments (DAN-627, the payment step) ────────────────
+// The payment provider's customer is the link between its events and an
+// account. billing.Apply decides what a subscription does to an account;
+// these only read and write.
+func (q *Queries) GetAccountByStripeCustomer(ctx context.Context, customer string) (int32, error) {
+	row := q.db.QueryRow(ctx, getAccountByStripeCustomer, customer)
+	var account_id int32
+	err := row.Scan(&account_id)
+	return account_id, err
 }
 
 const getCameraStream = `-- name: GetCameraStream :one
@@ -555,6 +671,32 @@ func (q *Queries) ListStoppedStreams(ctx context.Context) ([]int32, error) {
 	return items, nil
 }
 
+const listStripeAccounts = `-- name: ListStripeAccounts :many
+SELECT account_id FROM accounts WHERE stripe_customer_id IS NOT NULL ORDER BY account_id
+`
+
+// Every account that has a customer at the payment provider: what the boot
+// pass re-reads.
+func (q *Queries) ListStripeAccounts(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listStripeAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var account_id int32
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setAccountBilling = `-- name: SetAccountBilling :execrows
 UPDATE accounts
 SET billing_status = $1, billing_source = $2,
@@ -598,6 +740,26 @@ func (q *Queries) SetAccountBilling(ctx context.Context, arg SetAccountBillingPa
 		arg.ServiceOverrideNote,
 		arg.AccountID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAccountStripeCustomer = `-- name: SetAccountStripeCustomer :execrows
+UPDATE accounts SET stripe_customer_id = $1::text, updated_at = now()
+WHERE account_id = $2 AND stripe_customer_id IS NULL
+`
+
+type SetAccountStripeCustomerParams struct {
+	Customer  string `json:"customer"`
+	AccountID int32  `json:"account_id"`
+}
+
+// Records the provider's customer on an account that has none. An account's
+// customer is never replaced: events are matched to accounts by it.
+func (q *Queries) SetAccountStripeCustomer(ctx context.Context, arg SetAccountStripeCustomerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAccountStripeCustomer, arg.Customer, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}

@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, Circle, Loader2, LogIn } from 'lucide-react'
-import type { MyAccount, OwnerSublocation, OwnerVideo } from '@/lib/types'
+import type { MyAccount, OwnerSublocation, OwnerVideo, Plan } from '@/lib/types'
 import type { StartPlan, StartStep, StartStepId } from '@/lib/onboarding'
 import { useAuth } from '@/hooks/useAuth'
 import Button, { buttonClasses } from '@/components/Button'
@@ -13,11 +13,26 @@ import MyCamerasPanel from '@/components/owner/MyCamerasPanel'
 import MembersPanel from '@/components/owner/MembersPanel'
 import {
   createCompanyAccount,
+  fetchAccountBilling,
   fetchAccountMembers,
+  fetchBillingConfig,
   fetchMe,
   fetchMySublocations,
   fetchMyVideos,
+  fetchPlans,
+  startAccountCheckout,
 } from '@/lib/api'
+import {
+  MAX_CHECKOUT_CAMERAS,
+  MIN_CHECKOUT_CAMERAS,
+  clampCheckoutCameras,
+  formatCents,
+  initialPlan,
+  monthlyTotalCents,
+  sellablePlans,
+} from '@/lib/checkout'
+import { retentionShort } from '@/lib/plans'
+import { errorText } from '@/lib/v1/http'
 import {
   clearParkedPlan,
   isPayingAccount,
@@ -37,9 +52,11 @@ import {
  * (`startSteps` in lib/onboarding.ts), so leaving and coming back resumes
  * where things stand, and `?account=` only says which account to show.
  *
- * Card payment is not built yet, so the plan step is "Talk to us": it links
- * the contact form, and the step ticks itself once NationCam has put the
- * account on a plan.
+ * The plan step pays by card when card payment is on and the account can
+ * pay (plan cards, a camera count, the monthly total, then the payment
+ * provider's page; the customer comes back to the account's billing page).
+ * Otherwise it is "Talk to us": it links the contact form, and the step
+ * ticks itself once NationCam has put the account on a plan.
  *
  * `?plan=` (from a marketing page) is parked in sessionStorage and taken out
  * of the address, so it survives the sign-in round trip the way an invite
@@ -298,7 +315,9 @@ function StartContent({
           />
         )
       case 'plan':
-        return <PlanStep parked={parked} />
+        return account ? (
+          <PlanStep parked={parked} accountId={account.account_id} />
+        ) : null
       case 'location':
         return (
           <MyLocationsPanel
@@ -511,9 +530,172 @@ function CompanyForm({ onCreated }: { onCreated: (a: MyAccount) => void }) {
   )
 }
 
-/* ──── Step 2: plan and payment, by hand for now ──── */
+/* ──── Step 2: plan and payment ──── */
 
-function PlanStep({ parked }: { parked: StartPlan | null }) {
+type PlanOffer =
+  { kind: 'loading' } | { kind: 'talk' } | { kind: 'pay'; plans: Array<Plan> }
+
+/**
+ * With card payment on and this account able to pay (the API says both):
+ * pick a plan and a camera count, see the monthly total, and go to the
+ * payment provider's page. In every other case, and whenever anything here
+ * fails to load, "Talk to us", as before card payment existed.
+ */
+function PlanStep({
+  parked,
+  accountId,
+}: {
+  parked: StartPlan | null
+  accountId: number
+}) {
+  const { getToken } = useAuth()
+  const [offer, setOffer] = useState<PlanOffer>({ kind: 'loading' })
+  const [planId, setPlanId] = useState('')
+  const [cameras, setCameras] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const run = { cancelled: false }
+    ;(async () => {
+      try {
+        const token = await getToken()
+        const config = await fetchBillingConfig(token)
+        if (!config.self_serve) throw new Error('off')
+        const [billing, all] = await Promise.all([
+          fetchAccountBilling(accountId, token),
+          fetchPlans(token),
+        ])
+        const plans = sellablePlans(all)
+        if (!billing.can_checkout || plans.length === 0) throw new Error('off')
+        if (run.cancelled) return
+        setPlanId(initialPlan(plans, parked))
+        setOffer({ kind: 'pay', plans })
+      } catch {
+        if (!run.cancelled) setOffer({ kind: 'talk' })
+      }
+    })()
+    return () => {
+      run.cancelled = true
+    }
+  }, [accountId])
+
+  if (offer.kind === 'loading') {
+    return <Loader2 size={18} className="animate-spin text-subtext0" />
+  }
+  if (offer.kind === 'talk') return <TalkToUs parked={parked} />
+
+  const plan = offer.plans.find((p) => p.id === planId)
+  const total = monthlyTotalCents(plan, cameras)
+
+  const pay = async () => {
+    if (!plan) return
+    setBusy(true)
+    setError(null)
+    try {
+      const token = await getToken()
+      const url = await startAccountCheckout(
+        accountId,
+        plan.id,
+        clampCheckoutCameras(cameras),
+        token,
+      )
+      // The payment provider's page; the customer comes back to this
+      // account's billing page.
+      window.location.assign(url)
+    } catch (err) {
+      setError(errorText(err, 'Could not start the payment.'))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-5" data-testid="plan-checkout">
+      <fieldset className="m-0 min-w-0 border-0 p-0">
+        <legend className="mono-label mb-2 p-0">Plan</legend>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {offer.plans.map((p) => (
+            <label
+              key={p.id}
+              className={`flex cursor-pointer flex-col rounded-md border p-3 transition-colors ${
+                p.id === planId
+                  ? 'border-accent bg-accent-glow'
+                  : 'border-border hover:border-overlay1'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="plan"
+                  value={p.id}
+                  checked={p.id === planId}
+                  onChange={() => setPlanId(p.id)}
+                  className="accent-[var(--color-accent)]"
+                />
+                <span className="font-display text-body font-semibold text-text">
+                  {p.name}
+                </span>
+              </span>
+              <span className="mt-2 font-mono text-[13px] text-text">
+                {formatCents(p.monthly_cents)} / camera / month
+              </span>
+              <span className="mt-1 text-xs text-subtext1">
+                Photo every{' '}
+                {p.fastest_capture_minutes === 1
+                  ? 'minute'
+                  : `${p.fastest_capture_minutes} minutes`}
+                . {retentionShort(p.photo_retention)}.
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <label className="block max-w-[12rem]">
+        <span className="mono-label mb-2 block">Cameras</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={MIN_CHECKOUT_CAMERAS}
+          max={MAX_CHECKOUT_CAMERAS}
+          value={cameras}
+          onChange={(e) =>
+            setCameras(clampCheckoutCameras(Number(e.target.value)))
+          }
+          className="w-full rounded-md border border-border bg-base px-3 py-2 text-body text-text"
+        />
+      </label>
+
+      <p className="mb-0 text-body text-text" data-testid="plan-total">
+        <span className="font-semibold">{formatCents(total)} a month</span>{' '}
+        <span className="text-subtext1">
+          for {cameras} camera{cameras === 1 ? '' : 's'} on {plan?.name}. Tax,
+          if any, is added at payment. Change or cancel any time.
+        </span>
+      </p>
+
+      {error && (
+        <p
+          role="alert"
+          className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
+        >
+          {error}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={pay} disabled={busy || !plan}>
+          {busy ? 'Opening payment...' : 'Continue to payment'}
+        </Button>
+        <Link to="/contact" className="text-sm font-medium text-accent-ink">
+          Or talk to us
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+function TalkToUs({ parked }: { parked: StartPlan | null }) {
   return (
     <div className="space-y-3">
       <p className="mb-0 text-sm text-subtext1">

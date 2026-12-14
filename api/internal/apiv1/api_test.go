@@ -17,7 +17,11 @@ import (
 
 // openOperations are the only v1 operations that may be called without a
 // credential. Adding to this list is a decision, not a convenience.
-var openOperations = map[string]bool{}
+var openOperations = map[string]bool{
+	// Stripe cannot hold a credential of ours: the signature on the body is
+	// the check, made before anything is read (payments.go).
+	"receive-stripe-webhook": true,
+}
 
 // testRouter mounts v1 the way the server does, with a stand-in for the
 // Authenticate middleware: X-Test-User signs a person in, X-Test-Scopes sets

@@ -88,6 +88,27 @@ type Config struct {
 	// (LEGACY_ROUTES, default on). Off makes them answer 410; media and
 	// /api/v1 are not affected.
 	LegacyRoutes bool
+
+	// Card payments (DAN-627), all optional. Card payment exists only when
+	// the first three are all set; with any of them empty the server runs
+	// exactly as it does without them ("card payment is not set up").
+	//
+	// StripeSecretKey is the API key (STRIPE_SECRET_KEY; a restricted key is
+	// enough), StripeWebhookSecret the signing secret of the webhook endpoint
+	// (STRIPE_WEBHOOK_SECRET), StripePrices which Stripe price is which plan
+	// (STRIPE_PRICES, "essential=price_…,pro=price_…,premium=price_…").
+	// None of the three is ever logged.
+	StripeSecretKey     string
+	StripeWebhookSecret string
+	StripePrices        string
+	// StripeAutomaticTax has Stripe work out tax at checkout
+	// (STRIPE_AUTOMATIC_TAX, default false).
+	StripeAutomaticTax bool
+	// BillingReturnOrigin is the website's origin Stripe sends a customer
+	// back to (BILLING_RETURN_ORIGIN, default https://nationcam.com). The
+	// paths are the server's own; nothing of a return address comes from a
+	// request.
+	BillingReturnOrigin string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -160,6 +181,12 @@ func Load() (*Config, error) {
 
 		SiteRateLimit: envPositiveInt("SITE_RATE_LIMIT"),
 		LegacyRoutes:  envBool("LEGACY_ROUTES", true),
+
+		StripeSecretKey:     strings.TrimSpace(os.Getenv("STRIPE_SECRET_KEY")),
+		StripeWebhookSecret: strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET")),
+		StripePrices:        strings.TrimSpace(os.Getenv("STRIPE_PRICES")),
+		StripeAutomaticTax:  envBool("STRIPE_AUTOMATIC_TAX", false),
+		BillingReturnOrigin: strings.TrimSpace(os.Getenv("BILLING_RETURN_ORIGIN")),
 	}, nil
 }
 

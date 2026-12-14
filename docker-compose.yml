@@ -93,6 +93,15 @@ services:
       # before, marked deprecated, one "deprecated route called" log line a
       # call. off: they answer 410. Media and /api/v1 are not affected.
       LEGACY_ROUTES: ${LEGACY_ROUTES:-on}
+      # Card payments through Stripe (DAN-627). All three of the first must
+      # be set or card payment is not set up: self-serve stays off, plans are
+      # arranged with NationCam, and nothing else changes. See AGENTS.md,
+      # "Card payments", for the owner's checklist.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICES: ${STRIPE_PRICES:-}
+      STRIPE_AUTOMATIC_TAX: ${STRIPE_AUTOMATIC_TAX:-false}
+      BILLING_RETURN_ORIGIN: ${BILLING_RETURN_ORIGIN:-https://nationcam.com}
     volumes:
       - uploads:/app/data/uploads
       - snapshots:/app/data/snapshots

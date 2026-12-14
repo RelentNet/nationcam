@@ -177,3 +177,58 @@ WHERE v.video_id = $1;
 
 -- name: SetCameraStreamStopped :exec
 UPDATE videos SET billing_stopped_at = sqlc.narg(stopped_at) WHERE video_id = sqlc.arg(video_id);
+
+-- ── Card payments (DAN-627, the payment step) ────────────────
+-- The payment provider's customer is the link between its events and an
+-- account. billing.Apply decides what a subscription does to an account;
+-- these only read and write.
+
+-- name: GetAccountByStripeCustomer :one
+SELECT account_id FROM accounts WHERE stripe_customer_id = sqlc.arg(customer)::text;
+
+-- Records the provider's customer on an account that has none. An account's
+-- customer is never replaced: events are matched to accounts by it.
+-- name: SetAccountStripeCustomer :execrows
+UPDATE accounts SET stripe_customer_id = sqlc.arg(customer)::text, updated_at = now()
+WHERE account_id = sqlc.arg(account_id) AND stripe_customer_id IS NULL;
+
+-- Every account that has a customer at the payment provider: what the boot
+-- pass re-reads.
+-- name: ListStripeAccounts :many
+SELECT account_id FROM accounts WHERE stripe_customer_id IS NOT NULL ORDER BY account_id;
+
+-- ApplyAccountSubscription writes what billing.Apply worked out from a
+-- subscription, under LockAccount. The rules Apply keeps are repeated here so
+-- that no caller can break them: it matches nothing when asked to write
+-- 'ended' (only BillingToEnded does that), and a grace or a hold the account
+-- is already on is never moved earlier.
+-- name: ApplyAccountSubscription :execrows
+UPDATE accounts
+SET grace_ends_at = CASE WHEN billing_status = 'past_due' AND sqlc.arg(billing_status)::text = 'past_due'
+                         THEN GREATEST(grace_ends_at, sqlc.narg(grace_ends_at)::timestamptz)
+                         ELSE sqlc.narg(grace_ends_at)::timestamptz END,
+    hold_ends_at = CASE WHEN billing_status = 'frozen' AND sqlc.arg(billing_status)::text = 'frozen'
+                        THEN GREATEST(hold_ends_at, sqlc.narg(hold_ends_at)::timestamptz)
+                        ELSE sqlc.narg(hold_ends_at)::timestamptz END,
+    frozen_at = sqlc.narg(frozen_at),
+    billing_status = sqlc.arg(billing_status)::text, billing_source = sqlc.narg(billing_source),
+    camera_seats = sqlc.narg(camera_seats), paid_through = sqlc.narg(paid_through),
+    cancel_at_period_end = sqlc.arg(cancel_at_period_end),
+    stripe_subscription_id = sqlc.narg(stripe_subscription_id),
+    plan = sqlc.narg(plan), photo_retention = sqlc.narg(photo_retention),
+    updated_at = now()
+WHERE account_id = sqlc.arg(account_id)
+  AND (sqlc.arg(billing_status)::text <> 'ended' OR billing_status = 'ended');
+
+-- Whether a provider's event was recorded before (InsertBillingEvent is what
+-- decides; this only saves the work of a repeat).
+-- name: BillingEventSeen :one
+SELECT EXISTS (SELECT 1 FROM billing_events
+               WHERE provider = sqlc.arg(provider)::text AND provider_event_id = sqlc.arg(provider_event_id)::text)::bool AS seen;
+
+-- How many ledger rows of one kind an account got since a time: the limit on
+-- starting checkouts.
+-- name: CountBillingEventsSince :one
+SELECT COUNT(*)::int FROM billing_events
+WHERE account_id = sqlc.arg(account_id)::int AND kind = sqlc.arg(kind)::text
+  AND created_at > sqlc.arg(since)::timestamptz;

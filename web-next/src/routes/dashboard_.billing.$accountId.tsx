@@ -1,27 +1,51 @@
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Loader2, LogIn } from 'lucide-react'
 import type { AccountBilling, MyAccount } from '@/lib/types'
+import type { CheckoutReturn, ReturnPhase } from '@/lib/checkout'
 import { useAuth } from '@/hooks/useAuth'
 import Button, { buttonClasses } from '@/components/Button'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
 import BillingPanel from '@/components/owner/BillingPanel'
-import { fetchAccountBilling, fetchMyAccounts } from '@/lib/api'
+import {
+  fetchAccountBilling,
+  fetchMyAccounts,
+  openBillingPortal,
+  syncAccountBilling,
+} from '@/lib/api'
+import {
+  CHECKOUT_POLL_LIMIT,
+  CHECKOUT_POLL_MS,
+  parseCheckoutReturn,
+  returnPhase,
+} from '@/lib/checkout'
 import { ApiV1Error, errorText } from '@/lib/v1/http'
 
 /**
- * An account's billing page for its members (DAN-627), read-only: the plan,
- * cameras used of those paid for, the paid-through date and where the
- * account stands in plain words (`GET /accounts/{id}/billing`). A viewer
- * sees the state only. Linked from the account's section on /dashboard and
- * from the billing banner.
+ * An account's billing page for its members (DAN-627): the plan, cameras
+ * used of those paid for, the paid-through date and where the account
+ * stands in plain words (`GET /accounts/{id}/billing`). A viewer sees the
+ * state only. Linked from the account's section on /dashboard and from the
+ * billing banner.
+ *
+ * It is also where a customer lands after the payment provider's page.
+ * `?checkout=done`: ask the API to read the subscription once
+ * (`sync-account-billing`), then read the billing every two seconds until
+ * the account is active, for up to a minute. `?checkout=cancelled`: say
+ * nothing was charged. Either marker is taken out of the address once read.
  *
  * `/dashboard_` (trailing underscore) keeps this route out of the
  * dashboard's layout, same as the camera page and Overwatch.
  */
 export const Route = createFileRoute('/dashboard_/billing/$accountId')({
   ssr: false,
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { checkout?: CheckoutReturn } => {
+    const checkout = parseCheckoutReturn(search.checkout)
+    return checkout ? { checkout } : {}
+  },
   component: BillingRoute,
 })
 
@@ -31,7 +55,23 @@ export const Route = createFileRoute('/dashboard_/billing/$accountId')({
 
 function BillingRoute() {
   const { accountId } = Route.useParams()
+  const { checkout } = Route.useSearch()
+  const navigate = useNavigate()
   const { isAuthenticated, isLoading, login } = useAuth()
+
+  // Where the customer came back from, kept for this visit; the marker
+  // itself leaves the address so a reload does not replay it.
+  const [returned, setReturned] = useState<CheckoutReturn | null>(null)
+  useEffect(() => {
+    if (!checkout) return
+    setReturned(checkout)
+    navigate({
+      to: '/dashboard/billing/$accountId',
+      params: { accountId },
+      search: {},
+      replace: true,
+    })
+  }, [checkout, accountId, navigate])
 
   // The auth state may report loading more than once; once the first
   // check settles, never unmount the page for it (see routes/dashboard.tsx).
@@ -67,14 +107,20 @@ function BillingRoute() {
     )
   }
 
-  return <BillingPage id={Number(accountId)} />
+  return <BillingPage id={Number(accountId)} returned={returned} />
 }
 
 /* ════════════════════════════════════════════════
    Page
    ════════════════════════════════════════════════ */
 
-function BillingPage({ id }: { id: number }) {
+function BillingPage({
+  id,
+  returned,
+}: {
+  id: number
+  returned: CheckoutReturn | null
+}) {
   const { getToken } = useAuth()
   const [billing, setBilling] = useState<AccountBilling | null>(null)
   const [account, setAccount] = useState<MyAccount | null>(null)
@@ -119,6 +165,47 @@ function BillingPage({ id }: { id: number }) {
       run.cancelled = true
     }
   }, [id])
+
+  // Back from paying: one sync, then read until the payment shows.
+  const [phase, setPhase] = useState<ReturnPhase | null>(null)
+  const ready = state === 'ready'
+  useEffect(() => {
+    if (returned !== 'done' || !ready) return
+    const run = { cancelled: false }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const step = async (tries: number) => {
+      let next: ReturnPhase = 'waiting'
+      try {
+        const token = await getToken()
+        const b =
+          tries === 0
+            ? await syncAccountBilling(id, token)
+            : await fetchAccountBilling(id, token)
+        if (run.cancelled) return
+        setBilling(b)
+        next = returnPhase(b, tries + 1)
+      } catch {
+        // A failed read is one try used; the next may work.
+        next = tries + 1 >= CHECKOUT_POLL_LIMIT ? 'slow' : 'waiting'
+      }
+      if (run.cancelled) return
+      setPhase(next)
+      if (next === 'waiting') {
+        timer = setTimeout(() => step(tries + 1), CHECKOUT_POLL_MS)
+      }
+    }
+    setPhase('waiting')
+    step(0)
+    return () => {
+      run.cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [returned, ready, id])
+
+  const manage = async () => {
+    const token = await getToken()
+    window.location.assign(await openBillingPortal(id, token))
+  }
 
   const back = (
     <Link
@@ -179,8 +266,48 @@ function BillingPage({ id }: { id: number }) {
         {back}
         <SectionHead as="h1" eyebrow="Billing" title={name} className="mb-0" />
       </div>
-      <div className="max-w-2xl">
-        <BillingPanel billing={billing} account={account} />
+      <div className="max-w-2xl space-y-4">
+        {returned === 'cancelled' && (
+          <p
+            className="mb-0 rounded-r-md border-l-2 border-border bg-surface0 px-3 py-2 text-sm text-text"
+            data-testid="checkout-cancelled"
+          >
+            The payment was not completed, and nothing was charged. You can
+            choose a plan again whenever you are ready.
+          </p>
+        )}
+        {phase && (
+          <p
+            role="status"
+            className="mb-0 flex items-center gap-2 rounded-r-md border-l-2 border-accent bg-accent-glow px-3 py-2 text-sm font-medium text-text"
+            data-testid="checkout-return"
+            data-phase={phase}
+          >
+            {phase === 'waiting' && (
+              <Loader2 size={14} className="shrink-0 animate-spin" />
+            )}
+            {phase === 'waiting' && 'Thank you. Confirming your payment...'}
+            {phase === 'active' &&
+              'Payment received. Your account is active, and its cameras can be private to your team.'}
+            {phase === 'slow' &&
+              'Your payment is taking longer than usual to show here. Nothing more is needed from you: reload this page in a few minutes, and contact us if it still says unpaid.'}
+          </p>
+        )}
+        <BillingPanel
+          billing={billing}
+          account={account}
+          accountId={id}
+          onManage={manage}
+        />
+        {phase === 'active' && (
+          <Link
+            to="/dashboard/start"
+            search={{ account: id }}
+            className={buttonClasses({ variant: 'primary' })}
+          >
+            Add your first location
+          </Link>
+        )}
       </div>
     </div>
   )

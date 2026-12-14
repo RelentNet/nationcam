@@ -26,6 +26,7 @@ import {
   toAd,
   toAdminAccount,
   toAdminUser,
+  toBillingConfig,
   toBillingEvent,
   toBillingSummary,
   toCamera,
@@ -566,6 +567,7 @@ describe('accounts', () => {
       photo_retention: 'project_plus_1y',
       project_end_date: '2027-03-31',
       fastest_capture_minutes: 15,
+      monthly_cents: 0,
     })
     // The date is absent while the project is running.
     expect(
@@ -588,6 +590,7 @@ describe('accounts', () => {
       name: 'Premium',
       photo_retention: 'permanent',
       fastest_capture_minutes: 1,
+      monthly_cents: 0,
     })
   })
 
@@ -989,6 +992,9 @@ describe('billing', () => {
       frozen_at: null,
       hold_ends_at: null,
       override: { mode: 'frozen', until: T, note: '' },
+      can_checkout: false,
+      can_manage: false,
+      cancel_at_period_end: false,
     })
   })
 
@@ -1015,7 +1021,54 @@ describe('billing', () => {
       frozen_at: null,
       hold_ends_at: null,
       override: null,
+      can_checkout: false,
+      can_manage: false,
+      cancel_at_period_end: false,
     })
+  })
+
+  it('maps the payment flags and the plan price', () => {
+    expect(
+      toAccountBilling({
+        ...full,
+        can_checkout: true,
+        can_manage: true,
+        cancel_at_period_end: true,
+      }),
+    ).toMatchObject({
+      can_checkout: true,
+      can_manage: true,
+      cancel_at_period_end: true,
+    })
+    expect(
+      toPlan({
+        id: 'pro',
+        name: 'Pro',
+        photo_retention: '3y',
+        fastest_capture_minutes: 1,
+        monthly_cents: 22900,
+      }).monthly_cents,
+    ).toBe(22900)
+    expect(
+      toBillingConfig({
+        self_serve: true,
+        provider: 'stripe',
+        currency: 'usd',
+        grace_days: 14,
+        hold_days: 90,
+      }),
+    ).toEqual({
+      self_serve: true,
+      currency: 'usd',
+      grace_days: 14,
+      hold_days: 90,
+    })
+    // Anything but a plain true is off.
+    expect(toBillingConfig(null).self_serve).toBe(false)
+    expect(toBillingConfig({}).self_serve).toBe(false)
+    expect(toBillingConfig({ self_serve: 'yes' } as never).self_serve).toBe(
+      false,
+    )
   })
 
   it('maps the staff billing with the override note and the stream mark', () => {

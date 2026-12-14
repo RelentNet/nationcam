@@ -110,9 +110,13 @@ func (f *fakeStore) InsertBillingEvent(_ context.Context, arg db.InsertBillingEv
 		}
 	}
 	id := int64(len(f.ledger) + 1)
+	at := testNow
+	if f.clock != nil {
+		at = f.clock()
+	}
 	f.ledger = append(f.ledger, db.BillingEvent{EventID: id, AccountID: arg.AccountID, Provider: arg.Provider,
 		ProviderEventID: arg.ProviderEventID, Kind: arg.Kind, FromStatus: arg.FromStatus, ToStatus: arg.ToStatus,
-		Detail: arg.Detail, Actor: arg.Actor, CreatedAt: testNow})
+		Detail: arg.Detail, Actor: arg.Actor, CreatedAt: at})
 	return id, nil
 }
 
@@ -184,6 +188,123 @@ func (f *fakeStore) SetCameraStreamStopped(_ context.Context, arg db.SetCameraSt
 	}
 	f.stopped[arg.VideoID] = arg.StoppedAt
 	return nil
+}
+
+// ── Card payments ────────────────────────────────────────────────────
+
+func (f *fakeStore) GetAccountByStripeCustomer(_ context.Context, customer string) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, b := range f.billing {
+		if _, ok := f.apiAccess[id]; ok && b.StripeCustomerID.Valid && b.StripeCustomerID.String == customer {
+			return id, nil
+		}
+	}
+	return 0, pgx.ErrNoRows
+}
+
+func (f *fakeStore) SetAccountStripeCustomer(_ context.Context, arg db.SetAccountStripeCustomerParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.apiAccess[arg.AccountID]; !ok {
+		return 0, nil
+	}
+	b := f.billingLocked(arg.AccountID)
+	if b.StripeCustomerID.Valid {
+		return 0, nil
+	}
+	b.StripeCustomerID = pgtype.Text{String: arg.Customer, Valid: true}
+	if f.billing == nil {
+		f.billing = map[int32]*db.GetAccountBillingRow{}
+	}
+	f.billing[arg.AccountID] = &b
+	return 1, nil
+}
+
+func (f *fakeStore) ListStripeAccounts(context.Context) ([]int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := []int32{}
+	for id, b := range f.billing {
+		if b.StripeCustomerID.Valid {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
+}
+
+// ApplyAccountSubscription keeps the guards of the SQL (and the table's
+// CHECKs): it never writes ended, and never moves a running grace or hold
+// earlier.
+func (f *fakeStore) ApplyAccountSubscription(_ context.Context, arg db.ApplyAccountSubscriptionParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.apiAccess[arg.AccountID]; !ok {
+		return 0, nil
+	}
+	b := f.billingLocked(arg.AccountID)
+	if arg.BillingStatus == plans.StatusEnded && b.BillingStatus != plans.StatusEnded {
+		return 0, nil
+	}
+	switch {
+	case !plans.ValidStatus(arg.BillingStatus),
+		arg.BillingStatus != plans.StatusExempt && arg.BillingStatus != plans.StatusUnpaid && !arg.BillingSource.Valid,
+		arg.BillingStatus == plans.StatusPastDue && !arg.GraceEndsAt.Valid,
+		arg.BillingStatus == plans.StatusFrozen && !arg.HoldEndsAt.Valid,
+		arg.CameraSeats != nil && (*arg.CameraSeats < 1 || *arg.CameraSeats > 500):
+		return 0, checkViolation()
+	}
+	later := func(cur, next pgtype.Timestamptz) pgtype.Timestamptz {
+		if cur.Valid && (!next.Valid || cur.Time.After(next.Time)) {
+			return cur
+		}
+		return next
+	}
+	if b.BillingStatus == plans.StatusPastDue && arg.BillingStatus == plans.StatusPastDue {
+		arg.GraceEndsAt = later(b.GraceEndsAt, arg.GraceEndsAt)
+	}
+	if b.BillingStatus == plans.StatusFrozen && arg.BillingStatus == plans.StatusFrozen {
+		arg.HoldEndsAt = later(b.HoldEndsAt, arg.HoldEndsAt)
+	}
+	b.BillingStatus, b.BillingSource, b.CameraSeats, b.PaidThrough = arg.BillingStatus, arg.BillingSource, arg.CameraSeats, arg.PaidThrough
+	b.GraceEndsAt, b.FrozenAt, b.HoldEndsAt = arg.GraceEndsAt, arg.FrozenAt, arg.HoldEndsAt
+	b.CancelAtPeriodEnd, b.StripeSubscriptionID = arg.CancelAtPeriodEnd, arg.StripeSubscriptionID
+	if f.billing == nil {
+		f.billing = map[int32]*db.GetAccountBillingRow{}
+	}
+	f.billing[arg.AccountID] = &b
+	if f.plans == nil {
+		f.plans = map[int32]db.GetAccountPlanRow{}
+	}
+	p := f.plans[arg.AccountID]
+	p.Plan, p.PhotoRetention = arg.Plan, arg.PhotoRetention
+	f.plans[arg.AccountID] = p
+	return 1, nil
+}
+
+func (f *fakeStore) BillingEventSeen(_ context.Context, arg db.BillingEventSeenParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.eventLookups++
+	for _, e := range f.ledger {
+		if e.Provider == arg.Provider && e.ProviderEventID.Valid && e.ProviderEventID.String == arg.ProviderEventID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeStore) CountBillingEventsSince(_ context.Context, arg db.CountBillingEventsSinceParams) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int32
+	for _, e := range f.ledger {
+		if e.AccountID != nil && *e.AccountID == arg.AccountID && e.Kind == arg.Kind && e.CreatedAt.After(arg.Since) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // testNow is the clock of the billing tests.

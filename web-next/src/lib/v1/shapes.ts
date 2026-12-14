@@ -361,6 +361,23 @@ export interface V1Plan {
   name: string
   photo_retention: string
   fastest_capture_minutes: number
+  /** US cents per camera per month. Absent from an API older than card
+   *  payment, and then nothing is sold. */
+  monthly_cents?: number
+}
+
+/** `GET /billing/config`: whether card payment is on. */
+export interface V1BillingConfig {
+  self_serve: boolean
+  provider?: string
+  currency: string
+  grace_days: number
+  hold_days: number
+}
+
+/** `POST /accounts/{id}/billing/checkout` and `/portal`. */
+export interface V1Redirect {
+  url: string
 }
 
 /** The plan an account is on, as its members see it. */

@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
@@ -34,8 +35,14 @@ func newSelfServe(t *testing.T, on bool) *selfServe {
 	now := time.Now()
 	store.clock = func() time.Time { return now }
 	s := &selfServe{store: store, now: &now}
+	// Self-serve is on exactly when there is a payment provider whose prices
+	// were checked.
+	var payments *billing.Payments
+	if on {
+		payments = billing.ReadyFake(billing.NewFake("whsec_test_not_a_real_secret"))
+	}
 	s.h = routerFor(t, Deps{
-		Store: store, Streams: store.fs, SelfServe: on,
+		Store: store, Streams: store.fs, Payments: payments,
 		PlaybackURL:    testPlaybackURL,
 		Limits:         Limits{MaxCameras: 10, CamerasPerDay: 5},
 		Still:          func(context.Context, int32, int) ([]byte, error) { return []byte("still"), nil },

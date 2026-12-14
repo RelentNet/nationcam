@@ -259,6 +259,17 @@ SITE_PROXY_HOPS=2               # web-next only: proxies of ours in front of it 
 # Optional — the deprecated unversioned JSON routes (DAN-584), api only
 LEGACY_ROUTES=on                # on (default): they answer, marked deprecated, one log line a call
                                 # off: they answer 410; media and /api/v1 are not affected
+
+# Optional — card payments through Stripe (DAN-627), api only. Shipped unset.
+# Any of the first three unset: card payment is not set up (one info line at boot,
+# self_serve false, checkout/portal/sync/webhook answer 503, nothing else changes).
+STRIPE_SECRET_KEY=<restricted key rk_live_... (rk_test_... in test mode)>
+STRIPE_WEBHOOK_SECRET=<whsec_... of the endpoint /api/v1/billing/stripe/webhook>
+STRIPE_PRICES=essential=price_...,pro=price_...,premium=price_...
+                                # checked against the plan table at boot; a mismatch keeps self-serve off
+STRIPE_AUTOMATIC_TAX=false      # true adds Stripe Tax to checkout
+BILLING_RETURN_ORIGIN=https://nationcam.com
+                                # where a customer returns after paying; an https origin, never from the request
 ```
 
 **First deploy steps:**
@@ -372,6 +383,12 @@ new-nationcam/                        # Repo root
       logtoadmin/
         client.go                     # Logto Management API client (M2M token lifecycle)
       billing/                        # Billing state (DAN-627): columns → plans.Resolve, the hourly job, stream stop/start, Notifier
+        provider.go                   # Card payments: the Provider interface, Subscription, Event, Payments (configured / ready)
+        stripe.go                     # The only Stripe code: hand-written net/http client + webhook signature check (no SDK)
+        apply.go                      # Apply: what a subscription does to an account (pure, the one place)
+        sync.go                       # Reconciler: event / re-read → lock → fetch → Apply → ledger → streams
+        fake.go                       # In-memory Provider for tests
+        testdata/                     # Recorded-shape Stripe events (fake ids), signed in the tests
       lightning/                      # NOAA GOES GLM satellite lightning (DAN-34)
         lightning.go                  # Flash/Site types, haversine, the 10 mi/30 mi/30 min policy
         reader.go                     # Pure-Go NetCDF4 parser for GLM LCFA files
@@ -1964,9 +1981,9 @@ prunes by that account's rule.
 DAN-627: an account has a billing state, one function says what that state
 entitles it to, and an account that stops paying is **frozen**: its private
 cameras cannot be watched and are not photographed, and nothing is deleted.
-This step has no payment provider in it; staff move an account by hand and an
-hourly job moves invoice accounts by date. Card payments (Stripe), checkout
-and self-service sign-up are later steps of the same issue.
+Staff move an account by hand and an hourly job moves invoice accounts by
+date; card accounts are moved by the payment provider's events ("Card
+payments" below), through the same guarded paths.
 
 - **Columns** on `accounts` (last section of `schema.sql`, all
   `ADD COLUMN IF NOT EXISTS`, every one nullable or defaulted):
@@ -2155,8 +2172,9 @@ and self-service sign-up are later steps of the same issue.
   the three new fields the operation is unchanged
   (`TestCreateAccountUnchangedWithoutTheNewFields`). The screens are in
   "Owner dashboard and admin console", "Billing screens".
-- **Not here yet**: Stripe (checkout, portal, webhook, sync), company sign-up,
-  `camera_seats` as a limit, auto-approval of private cameras.
+- **Card payments** (checkout, portal, webhook, sync) are "Card payments"
+  below; company sign-up and the review rule are "Self-serve accounts and the
+  review rule".
 - **Tests**: `apiv1/staff_customer_test.go` (one call makes account, plan,
   active invoice billing, ledger row and invite; accepting it makes the first
   admin; refusals name the field and write nothing; unchanged without the new
@@ -2217,10 +2235,10 @@ account that pays, private cameras skip review.
   `GET /staff/cameras?unreviewed=true`; rows carry `unreviewed`.
 - **Company accounts.** `POST /v1/accounts` (`create-company-account`,
   sign-in only, a token gets 403) makes a company account with the caller as
-  its admin. `Deps.SelfServe` (false in `handler/router.go` until card payment
-  exists) is the one switch: off, the account is `exempt` with no plan, the
-  same as one staff make (public, reviewed cameras only); on, it starts
-  `unpaid`.
+  its admin. `Deps.selfServe()` (card payment configured **and** its prices
+  verified, see "Card payments"; false as shipped) is the one switch: off,
+  the account is `exempt` with no plan, the same as one staff make (public,
+  reviewed cameras only); on, it starts `unpaid`.
 - **An unpaid account is a shell.** It holds members and invitations (at most
   20 waiting) and nothing else: adding a location or a camera is 403
   (`plans.RefuseUnpaid`), for staff too, and **no stream is started**: the
@@ -2233,13 +2251,14 @@ account that pays, private cameras skip review.
   set may hold that many cameras and add `max(5, seats)` a day; exempt and
   personal accounts keep 10 and 5. `limits` on an account says which
   (`from_plan`). Both are checked before the stream is created.
-- **Paying, for now, is by invoice**: staff put the account on a plan and
-  mark it active (`PATCH /staff/accounts/{id}` and `.../billing`). Card
-  payment is the next step.
+- **Paying** is by card when card payment is on ("Card payments" below),
+  and otherwise by invoice: staff put the account on a plan and mark it
+  active (`PATCH /staff/accounts/{id}` and `.../billing`).
 - **Web.** `/dashboard` has "Create a company account"; `/dashboard/start`
   (`routes/dashboard_.start.tsx`, `ssr:false`) is the checklist: company
-  name, plan ("Talk to us", linking `/contact`, until card payment), a
-  private location, a camera, a teammate. It keeps no state: `startSteps` in
+  name, plan (plan cards and checkout when card payment is on and the
+  account can pay, else "Talk to us" linking `/contact`), a private
+  location, a camera, a teammate. It keeps no state: `startSteps` in
   `lib/onboarding.ts` (unit tested) works every step out from the API's
   answers, so it resumes anywhere; `?account=` only picks the account and
   `?fresh=true` starts another. `?plan=` from a marketing page is parked in
@@ -2261,6 +2280,185 @@ account that pays, private cameras skip review.
   by invoice, member plays / non-member 404, confirm, unchanged old
   accounts), `handler/selfserve_test.go` (the `/me` paths and the
   unversioned switch), `sql/selfserve_test.go` (`TEST_DATABASE_URL`).
+
+### Card payments
+
+DAN-627, step 4: a company account pays by card through Stripe Checkout,
+manages itself in Stripe's Customer Portal, and Stripe's webhook moves its
+billing state. **It ships switched off, and no Stripe account existed when it
+was written**: everything below is verified against `httptest` servers,
+recorded-shape events and a fake provider, never the real API. What can only
+be checked against real Stripe is listed at the end.
+
+- **The seam.** `billing.Provider` (`api/internal/billing/provider.go`):
+  `Customer`, `Checkout`, `Portal`, `Subscription`, `ParseEvent`,
+  `VerifyPrices`. `stripe.go` is the only file that knows Stripe: a
+  hand-written `net/http` client (no SDK), its own `http.Client` (10 s
+  timeout, no redirects followed), talking only to `https://api.stripe.com`
+  (the base is an unexported field a test in the package may point at an
+  `httptest` server; no setting reaches it). It is not the webhook sender's
+  client. `fake.go` is the in-memory provider the tests use. Nothing outside
+  `stripe.go` may import a Stripe type or build a Stripe URL.
+- **Off is the shipped state.** With any of `STRIPE_SECRET_KEY`,
+  `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICES` unset `newPayments`
+  (`cmd/server/billing.go`) returns nil after one info line naming what is
+  unset (never a value). Then `self_serve` is false, `start-account-checkout`,
+  `open-account-billing-portal`, `sync-account-billing` and the webhook answer
+  503 `card payment is not set up; contact NationCam`, a new company account
+  is `exempt`, and sales-led billing, the hourly job and the freeze work as
+  they did. `billing.Payments` is nil-safe: `Configured()` (a provider
+  exists: webhook, portal and sync work) and `Ready()` (its prices were
+  verified too: checkout works and `self_serve` is true).
+- **The boot price check** (`startPayments`). Each price in `STRIPE_PRICES`
+  must be active, recurring monthly (`interval_count` 1), licensed, per unit,
+  in USD and equal to the plan table's `MonthlyCents`
+  (`plans.go`: 7900 / 22900 / 34900), and all three plans must have one.
+  Match: self-serve on. Mismatch: one ERROR line and self-serve stays off
+  until the settings are fixed and the server restarted (events, portal and
+  sync still work, so existing customers are followed). Stripe unreachable:
+  one WARN, retried every 5 minutes. The same pass re-reads every account
+  that has a Stripe customer once (`Reconciler.All`), which catches events
+  missed while the server was down.
+- **Three copies of a price** are held together: `plans.MonthlyCents` is
+  served as `monthly_cents` by `list-plans`; `web-next/src/lib/checkout.test.ts`
+  reads `plans.go` and fails unless `constructionPricing.ts` shows the same
+  dollars; the boot check holds Stripe to the table.
+- **Fetch, then apply.** An event is never trusted for what it says, only for
+  which customer it is about. `Reconciler` (`billing/sync.go`) finds the
+  account by `stripe_customer_id` (the checkout's `account_id` metadata is
+  used only for an account that has no customer recorded, never to point an
+  event at an account with another customer), locks it (`LockAccount`), asks
+  the provider for the customer's subscription **inside the lock**, runs
+  `billing.Apply`, writes the ledger row and the columns
+  (`ApplyAccountSubscription`) in that transaction, and after commit settles
+  the streams through the same `Syncer` every other path uses, queues
+  `account.billing_changed` and sends the notice. So a late, repeated or
+  out-of-order event does what any other would. `sync-account-billing` and
+  the boot pass are the same code with no event.
+- **Idempotency** is the ledger: `billing_events` is unique on
+  `(provider, provider_event_id)`. A repeat is answered 200 without asking
+  Stripe; two deliveries racing are settled by the insert. An event that
+  cannot be applied (Stripe or the database down) is **not** recorded and
+  answers 500, so Stripe sends it again. An event about a customer no account
+  has is recorded with no account and answers 200.
+- **`billing.Apply`** (`apply.go`, pure, the one place; `apply_test.go` runs
+  every subscription status against every account status):
+  `active`/`trialing` → `active` (clocks cleared, `paid_through`, seats, plan,
+  subscription id); `past_due`/`unpaid` → `past_due` with a 14-day grace
+  **only from `active`** (a repeat never moves it); `canceled`/`paused` →
+  `frozen` with the 90-day hold only from `active`; anything else changes
+  nothing. Guards, repeated in the SQL so no caller can break them: **never
+  `ended`** (only the hourly job writes it), a running grace or hold is never
+  moved earlier, an account billed by invoice and a personal account are not
+  moved at all, a plan is never taken away. Reactivation from `past_due`,
+  `frozen` or `ended` clears the clocks and the `Syncer` starts the streams a
+  freeze stopped.
+- **Under a staff `active` override** the status and its clock are recorded
+  as Stripe has them, but `plans.Resolve` keeps the account in full service
+  while the override applies, the hourly job leaves it alone, and
+  `billing.OverrideEnded` restarts the grace or hold in full when it ends. A
+  webhook cannot take service from an account staff are holding active.
+- **Downgrade never shortens retention by itself.** When the new plan keeps
+  photos for less time than the old one and no rule is pinned, Apply pins the
+  old rule in `photo_retention` (`plans.Shorter`), flagged `retention_kept`.
+  Staff shorten it deliberately with the existing confirm. A subscription on
+  a price not in `STRIPE_PRICES` moves the status but sets no plan
+  (`price_not_in_map`); the flags show in the staff ledger view.
+- **Operations** (`apiv1/payments.go`, tag Billing):
+  - `GET /v1/billing/config` (`get-billing-config`, any credential, also
+    tagged Catalogue so the website credential may read it): `{ self_serve,
+    provider?, currency, grace_days, hold_days }`.
+  - `POST /v1/accounts/{id}/billing/checkout` (`start-account-checkout`,
+    sign-in only, account admin): `{ plan, cameras 1..100 }` → `{ url }`.
+    Creates the Stripe customer first and stores it, so sync works before
+    any event arrives. 409 for a personal account, one billed by invoice, one
+    staff put on a plan, or one with a subscription (Stripe is asked too);
+    429 past 10 a day per account (counted from `checkout.started` ledger
+    rows); 502 when Stripe fails (the cause is logged, never returned).
+  - `POST .../billing/portal` (`open-account-billing-portal`, account admin
+    or staff) → `{ url }`; 409 with no customer.
+  - `POST .../billing/sync` (`sync-account-billing`) → the account's billing
+    after a re-read; 6 a minute per account.
+  - `POST /v1/billing/stripe/webhook` (`receive-stripe-webhook`): **the only
+    operation with no credential** (the one entry in `openOperations`). The
+    raw body (1 MB cap, not schema-validated) and `Stripe-Signature` are
+    checked first: HMAC-SHA256 of `t.body`, any `v1` may match, 5 minutes'
+    tolerance. Before that passes there is no database read, and no answer
+    or log line ever carries a word of the body. 400 bad signature or not an
+    event, 413 too big, 429 past 600 signed events a minute (unsigned calls
+    are not counted, so a flood cannot use up Stripe's allowance), 500 not
+    applied, 503 not set up. It is never an AI-connector tool (`mcp.go` skips
+    operations with no security) and never forwarded by `/_site`.
+  - `list-plans` rows carry `monthly_cents`; `get-account-billing` fills
+    `can_checkout` and `can_manage` (account admins only).
+- **Return addresses** are built by the server from `BILLING_RETURN_ORIGIN`
+  (`{origin}/dashboard/billing/{id}?checkout=done|cancelled`), never from the
+  request; anything that is not an https origin (http for localhost) is
+  refused with a WARN and the default used. The checkout body has no URL
+  field.
+- **Secrets and the ledger.** The key, the webhook secret, a signature and a
+  payload are never logged; `StripeError` carries Stripe's status, type, code,
+  param and request id, never its message. A ledger `detail` holds ids, the
+  plan, the quantity, cents, the subscription's status word, the dates set
+  and the flags. Nothing else.
+- **The web proxy** passes the webhook through untouched: `routes/api.$.ts`
+  copies every request header except `host`, `content-length` and
+  `accept-encoding` and streams `request.body` as it arrived
+  (`duplex: 'half'`), so the bytes Stripe signed and `Stripe-Signature` reach
+  the API unchanged. There is no test harness for that route; this is from
+  reading it, and the first real event proves it (a re-encoded body would
+  fail the signature with 400).
+- **Web.** `fetchBillingConfig` / `fetchSelfServe` treat any failure as off.
+  `/dashboard/start`'s plan step shows plan cards, a camera count and the
+  monthly total and goes to checkout when `self_serve` and `can_checkout`
+  are both true, else "Talk to us". `/dashboard/billing/$accountId` has
+  "Choose a plan" and "Manage payment, invoices and plan" on the same two
+  flags; with `?checkout=done` it calls sync once and then reads the billing
+  every 2 s (30 tries) until `active`, with `?checkout=cancelled` it says
+  nothing was charged; the marker is taken out of the address. `/construction`
+  and `/free-camera` render `components/billing/StartNow.tsx`, which renders
+  nothing on the server and nothing unless the API says `self_serve: true`,
+  so with card payment off both pages are exactly as before. Rules in
+  `lib/checkout.ts` (unit tested).
+- **Owner's Stripe checklist** (do it in test mode first, with `rk_test_`):
+  1. Products: three recurring prices, **monthly, per unit, USD**: Essential
+     $79, Pro $229, Premium $349. Put their ids in `STRIPE_PRICES`.
+  2. A **restricted key** with: Customers write, Checkout Sessions write,
+     Customer portal sessions write, Subscriptions read, Prices read.
+     Nothing else. → `STRIPE_SECRET_KEY`.
+  3. Webhook endpoint `https://nationcam.com/api/v1/billing/stripe/webhook`
+     with `checkout.session.completed`, `customer.subscription.created`,
+     `customer.subscription.updated`, `customer.subscription.deleted`,
+     `invoice.paid`, `invoice.payment_failed`. Its signing secret →
+     `STRIPE_WEBHOOK_SECRET`.
+  4. Billing → Subscriptions and emails: when all retries fail, **mark the
+     subscription unpaid** (not cancel). NationCam's own 14-day grace and
+     90-day hold then run; a cancel would freeze a paid-up-until-now account
+     with no grace.
+  5. Customer portal: allow updating the payment method, viewing invoices,
+     changing quantity, switching between the three prices, and cancelling
+     **at period end**.
+  6. Optional: Stripe Tax, then `STRIPE_AUTOMATIC_TAX=true`.
+  7. Set the three variables (and `BILLING_RETURN_ORIGIN` if not
+     `https://nationcam.com`) in Coolify on the `api` service, redeploy, and
+     read the log: `card payment is on: ...` or the ERROR naming the price
+     that differs.
+- **Only real Stripe can show**: that the restricted key's permissions are
+  enough; that the field names read here (`current_period_end` on the
+  subscription or its item, `cancel_at`, the price fields) are what the
+  account's API version sends; that events arrive through Coolify's proxy
+  with the body intact; the portal's behaviour on plan and quantity changes
+  (proration); Stripe Tax; and the emails Stripe sends itself.
+- **Tests**: `billing/stripe_test.go` (request method, path, form, auth
+  header, idempotency key, error mapping, timeout, no redirects, price check,
+  signatures: good, tampered, stale, wrong secret, two `v1`),
+  `billing/apply_test.go`, `billing/sync_test.go` (the whole lifecycle with
+  the hourly job on a clock, duplicate, out of order, unknown customer, price
+  not in the map, override), `apiv1/payments_test.go` (not set up; unsigned
+  calls change nothing and read nothing; return addresses; limits; the spec),
+  `cmd/server/payments_test.go` (boot: unset, mismatch, retry; no secret in a
+  log), `handler/legacy_test.go` (`TestRouterBootsWithCardPaymentNotSetUp`),
+  `sql/payments_test.go` (`TEST_DATABASE_URL`).
 
 ### Camera projection (dewarp)
 
@@ -2549,6 +2747,12 @@ Rules learned while running Home sessions on this repo; every worker reads them.
   `limits` on each account of `GET /v1/accounts` (from `Deps.Limits`), and
   `location_status` and `projection` on every v1 `Camera` (they were
   staff-only). Tests: `apiv1/webgaps_test.go`.
+- **Card payments (DAN-627).** Stripe is behind `billing.Provider`; only
+  `billing/stripe.go` knows it, and nothing reads a webhook payload for
+  anything but which customer it names. What a subscription does to an
+  account is `billing.Apply` and nowhere else; it never writes `ended` and
+  never shortens a grace, a hold or a retention rule. The webhook is the one
+  open v1 operation: do not add another. See "Card payments".
 - **Request ids and 500s (DAN-584).** `mw.RequestID` is the first middleware: every
   response carries `X-Request-Id` and the request log line has the same `request_id`.
   A handler that fails for a reason the caller did not cause calls

@@ -4,6 +4,7 @@ import type {
   V1AccountPlan,
   V1AccountStorage,
   V1ArchiveStats,
+  V1BillingConfig,
   V1BillingEvent,
   V1BillingSummary,
   V1Branding,
@@ -48,6 +49,7 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
+  BillingConfig,
   BillingEvent,
   BillingState,
   BillingSummary,
@@ -463,6 +465,21 @@ export function toAccountBilling(b: V1AccountBilling): AccountBilling {
           note: b.override.note ?? '',
         }
       : null,
+    can_checkout: b.can_checkout === true,
+    can_manage: b.can_manage === true,
+    cancel_at_period_end: b.cancel_at_period_end === true,
+  }
+}
+
+/** Anything short of a plain `self_serve: true` is off. */
+export function toBillingConfig(
+  c: Partial<V1BillingConfig> | null | undefined,
+): BillingConfig {
+  return {
+    self_serve: c?.self_serve === true,
+    currency: c?.currency || 'usd',
+    grace_days: c?.grace_days ?? 14,
+    hold_days: c?.hold_days ?? 90,
   }
 }
 
@@ -534,6 +551,7 @@ export function toPlan(p: V1Plan): Plan {
     name: p.name,
     photo_retention: p.photo_retention,
     fastest_capture_minutes: p.fastest_capture_minutes,
+    monthly_cents: p.monthly_cents && p.monthly_cents > 0 ? p.monthly_cents : 0,
   }
 }
 

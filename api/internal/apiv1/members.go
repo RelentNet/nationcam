@@ -391,7 +391,7 @@ func registerMembers(api huma.API, d Deps) {
 			return nil, invalid(ctx, "body.name", "must not be blank")
 		}
 		status := plans.StatusExempt
-		if d.SelfServe {
+		if d.selfServe() {
 			status = plans.StatusUnpaid
 		}
 		var id int32

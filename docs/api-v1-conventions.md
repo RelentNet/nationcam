@@ -26,6 +26,11 @@ Background: `docs/api-audit.md`. Tracking: DAN-575, DAN-584.
   visitor. Visitors' browsers never hold a token.
 - This stops anonymous use of the documented API. It does not stop someone reading
   what the public website shows; rate limits are what bound that.
+- **One operation takes no credential**: `POST /billing/stripe/webhook`,
+  where the payment provider sends its events. The provider's signature on
+  the exact body is the check, made before anything is read (see "Card
+  payments"). It is the only entry in the code's `openOperations` list, and a
+  test fails if another operation is open.
 - The web app has moved to v1. The older unversioned JSON routes still answer
   but are deprecated and can be switched off; media keeps its unversioned
   addresses (see "The older unversioned routes").
@@ -655,8 +660,8 @@ from the moment its grace runs out, and a staff override reads as `active` or
 - **`GET /accounts/{account_id}/billing`** (`get-account-billing`, sign-in
   only; a token reads the same state and dates from `Account.billing`). Any
   member gets `state`, `plan`, `message`, `grace_ends_at` and `hold_ends_at`
-  (as above), `can_checkout` and `can_manage` (both false until card payments
-  exist). An admin of the account and staff also get `status`, `source`,
+  (as above), `can_checkout` and `can_manage` (false for a viewer and whenever
+  card payment is off; see "Card payments"). An admin of the account and staff also get `status`, `source`,
   `camera_seats`, `cameras_used`, `paid_through`, `frozen_at`,
   `cancel_at_period_end` and `override` (`{ mode, until? }`, never the note),
   and the two dates as stored (an ended account keeps the dates of its
@@ -755,8 +760,89 @@ from the moment its grace runs out, and a staff override reads as `active` or
   `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
   sent by the staff operation when the state or the stored status changed,
   and by the hourly job that moves invoice accounts by date.
-- **Not here yet.** Card payments, checkout and the customer portal.
-  `GET /credential` still names a token's account only by `account_id`.
+- Card payments, checkout and the customer portal are "Card payments"
+  below. `GET /credential` still names a token's account only by `account_id`.
+
+## Card payments
+
+Card payment is optional server configuration and **ships switched off**.
+`GET /billing/config` says which: build a client so that everything about
+paying is hidden unless `self_serve` is true.
+
+- **`GET /billing/config`** (`get-billing-config`, tags Billing and
+  Catalogue, any credential including the website's): `{ self_serve,
+  provider?, currency, grace_days, hold_days }`. `self_serve` is true only
+  when a payment provider is configured **and** its prices were checked
+  against the plan table at boot. `provider` (`stripe`) is present whenever
+  one is configured.
+- **`monthly_cents`** on each `list-plans` row: US cents for one camera for
+  one month. A subscription is plan × cameras.
+- **`POST /accounts/{account_id}/billing/checkout`**
+  (`start-account-checkout`, sign-in only, an admin of the account).
+  `{ plan: essential|pro|premium, cameras: 1..100 }` → `{ url }`, the payment
+  provider's page; send the browser there. The body takes no address: the
+  customer comes back to `{BILLING_RETURN_ORIGIN}/dashboard/billing/{id}`
+  with `?checkout=done` or `?checkout=cancelled`, built by the server. 409
+  when the account does not pay by card here (personal; billed by invoice;
+  on a plan arranged with NationCam; already subscribed). 422 for an unknown
+  plan or a camera count out of range. 429 past 10 checkouts a day for one
+  account. 502 when the provider fails. 503 when `self_serve` is false.
+- **`POST /accounts/{account_id}/billing/portal`**
+  (`open-account-billing-portal`, sign-in only, an account admin or staff) →
+  `{ url }`: the provider's own page for the card, invoices, plan, camera
+  count and cancelling. 409 when the account has no customer at the provider.
+- **`POST /accounts/{account_id}/billing/sync`** (`sync-account-billing`,
+  sign-in only, an account admin or staff) → the same body as
+  `get-account-billing`, after asking the provider where the subscription
+  stands now. Call it once when the customer returns from checkout, then
+  read `get-account-billing` until `state` is `active`. 429 past 6 a minute
+  for one account.
+- **`can_checkout` / `can_manage`** on `get-account-billing` say which of the
+  two a caller may do right now; show a button only for a true one.
+- **`POST /billing/stripe/webhook`** (`receive-stripe-webhook`). For the
+  payment provider only, and the one operation with no credential. The
+  request must carry the provider's signature of its exact body
+  (`Stripe-Signature`: `t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`, any `v1`
+  may match, at most 5 minutes old). 200 `{ "received": true }`: dealt with,
+  including a repeat and an event about a customer no account has. 400: no
+  signature, a wrong or stale one, or a body that is not an event; the answer
+  never repeats anything that was sent. 413: over 1 MB. 429: over 600 signed
+  events a minute. 500: could not be applied (not recorded, so the provider
+  sends it again). 503: not set up. The spec marks it `x-session-only`, the
+  AI connector never offers it, and the website's `/_site` forwarder never
+  passes it.
+- **What an event does.** It only names a customer. The server then reads
+  that customer's subscription from the provider and applies what it is now,
+  so a late, repeated or out-of-order event has the same effect as any
+  other. Each event id is recorded and acted on once.
+
+  | Subscription | Account before | Account after |
+  | --- | --- | --- |
+  | `active`, `trialing` | any billed by card, or not yet billed | `active`; plan, `camera_seats`, `paid_through` follow |
+  | `past_due`, `unpaid` | `active` | `past_due`, `grace_ends_at` = now + 14 days |
+  | `past_due`, `unpaid` | anything else | unchanged (a running grace is never moved) |
+  | `canceled`, `paused` | `active` | `frozen`, `hold_ends_at` = now + 90 days |
+  | `canceled`, `paused` | anything else | unchanged |
+  | `incomplete`, `incomplete_expired`, unknown | any | unchanged |
+
+  An event never puts an account into `ended` (only the hourly job does,
+  when a hold runs out), never moves an account billed by invoice or a
+  personal account, and never takes service from an account staff are
+  holding `active`. Going back to `active` from `past_due`, `frozen` or
+  `ended` restarts the private streams a freeze stopped.
+- **A downgrade keeps the photos.** Moving to a plan with a shorter photo
+  rule pins the old rule on the account (`photo_retention`); only staff
+  shorten it, with `confirm_shorter_retention`.
+- **The ledger** (`list-account-billing-events`) gains provider `stripe`
+  rows: `kind` is the provider's event type, or `checkout.started` and
+  `subscription.synced` for the two things the API does itself. `detail`
+  holds `customer`, `subscription`, `subscription_status`, `price`, `plan`,
+  `quantity`, `monthly_cents`, `cancel_at_period_end`, the dates set and
+  `flags` (`price_not_in_map`, `retention_kept`, `plan_not_applied`,
+  `quantity_capped`, `not_billed_by_card`, `customer_mismatch`,
+  `overdue_before_first_payment`, `unknown_subscription_status`). Never a
+  card, an address, an email or a payload.
+- **`account.billing_changed`** is sent for these moves as for any other.
 
 ## Self-serve accounts and the review rule
 
@@ -765,8 +851,9 @@ from the moment its grace runs out, and a staff override reads as `active` or
   with the account as `GET /accounts` lists it, the caller its `admin`.
   429 when the caller already has 3 company accounts they made that are not
   on a plan, or has made 3 in the last 24 hours; staff are not bound.
-  One switch in the server (`Deps.SelfServe`, off today) decides how it
-  starts: off, `exempt` with no plan, exactly like an account staff make;
+  One switch in the server (card payment configured and its prices
+  verified, `self_serve` in `get-billing-config`; off as shipped) decides how
+  it starts: off, `exempt` with no plan, exactly like an account staff make;
   on, `unpaid`.
 - **An unpaid account holds people and invitations only.**
   `create-account-location` and `create-account-camera` answer 403 with
@@ -932,6 +1019,10 @@ A token's scopes can never exceed what its creator could do.
   `x-session-uncounted: true`. In the code this is the operation's
   `Metadata` (`session_uncounted`, read by the rate-limit step), not a path
   match; a new image operation opts in the same way.
+- The payment provider's webhook has no credential to count by: it allows 600
+  signed events a minute in all, and a request whose signature fails is
+  refused before it is counted. `start-account-checkout` (10 a day) and
+  `sync-account-billing` (6 a minute) are also limited per account.
 - The website credential is counted per visitor, not per credential (see
   Catalogue); its requests that name no visitor share one allowance of ten
   times the per-visitor number. Public form submissions also share the unversioned route's

@@ -22,7 +22,7 @@ func TestListPlans(t *testing.T) {
 		t.Fatalf("plans = %+v", got)
 	}
 	for i, p := range all {
-		if got[i] != (Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes}) {
+		if got[i] != (Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes, MonthlyCents: p.MonthlyCents}) || got[i].MonthlyCents <= 0 {
 			t.Errorf("plan %d = %+v, want %+v", i, got[i], p)
 		}
 	}

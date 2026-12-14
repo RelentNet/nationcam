@@ -170,9 +170,10 @@ type AccountBilling struct {
 	State   string `json:"state" enum:"exempt,unpaid,active,past_due,frozen,ended,unknown" doc:"What the account gets right now: its status, or what a lapsed grace or a staff override makes of it. See the account's billing.state"`
 	Plan    string `json:"plan,omitempty" enum:"essential,pro,premium" doc:"The plan the account is on; absent with none. A lapse does not take the plan away"`
 	Message string `json:"message" doc:"The state in a sentence, for showing to a person"`
-	// CanCheckout and CanManage are false until self-serve payment exists.
-	CanCheckout bool `json:"can_checkout" doc:"Whether the caller can start a payment for this account here. Always false today"`
-	CanManage   bool `json:"can_manage" doc:"Whether the caller can open the payment provider's own page for this account. Always false today"`
+	// CanCheckout and CanManage are false for everyone while card payment is
+	// not set up, and for anyone but the account's admins and staff.
+	CanCheckout bool `json:"can_checkout" doc:"Whether the caller can start a card payment for this account (start-account-checkout): the server takes cards, the caller is an admin of the account, and the account is a company account that is not billed by invoice and has no subscription"`
+	CanManage   bool `json:"can_manage" doc:"Whether the caller can open the payment provider's own page for this account (open-account-billing-portal): the server takes cards, the caller is an admin of the account, and the account has paid by card before"`
 
 	Status            string           `json:"status,omitempty" enum:"exempt,unpaid,active,past_due,frozen,ended" doc:"The stored status. Differs from state when the grace has run out but the hourly job has not recorded the freeze yet, or under a staff override. Account admins and staff only"`
 	Source            string           `json:"source,omitempty" enum:"stripe,invoice" doc:"Who moves the status: a card subscription, or NationCam by invoice. Absent when no one does. Account admins and staff only"`
@@ -199,11 +200,11 @@ type StaffBilling struct {
 type BillingEvent struct {
 	ID         int64           `json:"id"`
 	Provider   string          `json:"provider" enum:"stripe,staff,job" doc:"Who wrote it: the payment provider, a member of staff, or the hourly job"`
-	Kind       string          `json:"kind" doc:"What happened: state.changed, override.set, billing.updated, or notice.<kind> for something the account was told" example:"state.changed"`
+	Kind       string          `json:"kind" doc:"What happened: state.changed, override.set, override.ended, billing.updated, notice.<kind> for something the account was told, checkout.started, subscription.synced, or the payment provider's own name for one of its events (invoice.payment_failed, ...)" example:"state.changed"`
 	FromStatus string          `json:"from_status,omitempty" doc:"The status before a state.changed"`
 	ToStatus   string          `json:"to_status,omitempty" doc:"The status after a state.changed"`
-	Detail     json.RawMessage `json:"detail" doc:"The dates and values that go with it, as an object"`
-	Actor      string          `json:"actor,omitempty" doc:"The member of staff, or billing-job"`
+	Detail     json.RawMessage `json:"detail" doc:"The dates and values that go with it, as an object. For a row from the payment provider: its customer, subscription and price ids, the subscription's status, the plan, the camera count (quantity), the monthly total in cents, and flags for anything staff should look at (price_not_in_map, retention_kept, ...). Never a card, a person or the event's body"`
+	Actor      string          `json:"actor,omitempty" doc:"The member of staff or account admin, billing-job, stripe, or boot"`
 	CreatedAt  time.Time       `json:"created_at"`
 }
 
@@ -286,6 +287,8 @@ func (d Deps) accountBilling(r db.GetAccountBillingRow, full bool) AccountBillin
 	if r.ServiceOverride.Valid {
 		out.Override = &BillingOverride{Mode: r.ServiceOverride.String, Until: timePtr(r.ServiceOverrideUntil)}
 	}
+	out.CanCheckout = d.selfServe() && checkoutRefusal(r) == ""
+	out.CanManage = d.Payments.Configured() && r.StripeCustomerID.Valid
 	return out
 }
 

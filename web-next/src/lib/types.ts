@@ -782,6 +782,21 @@ export interface AccountBilling {
   frozen_at: string | null
   hold_ends_at: string | null
   override: BillingOverride | null
+  /** The caller may start a card payment for this account now. */
+  can_checkout: boolean
+  /** The caller may open the payment provider's own page for it. */
+  can_manage: boolean
+  /** The subscription ends when the paid period does. */
+  cancel_at_period_end: boolean
+}
+
+/** `GET /billing/config`. `self_serve` false: plans are arranged with
+ *  NationCam and nothing on the site offers a card payment. */
+export interface BillingConfig {
+  self_serve: boolean
+  currency: string
+  grace_days: number
+  hold_days: number
 }
 
 /** Staff holding an account active or frozen whatever its status. */
@@ -848,6 +863,8 @@ export interface Plan {
   name: string
   photo_retention: string
   fastest_capture_minutes: number
+  /** US cents per camera per month; 0 when the API did not say. */
+  monthly_cents: number
 }
 
 /** The plan on one of the caller's accounts, with the rule in force. */
