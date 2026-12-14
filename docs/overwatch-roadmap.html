@@ -76,7 +76,7 @@
     <p class="sub">Snapshot <strong>2026-12-13</strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1</code>, and the web app calls nothing else. All of it went live on 2026-12-13. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.</p>
     <div class="chips">
       <span class="chip">0 / 9 phases shipped · P1 live, one step left</span>
-      <span class="chip">124 operations live on /api/v1</span>
+      <span class="chip">138 operations live on /api/v1</span>
       <span class="chip">Benchmark: EarthCam Control Center</span>
       <span class="chip">Rule: every feature ships with its documented API</span>
     </div>
@@ -89,9 +89,9 @@
     <desc>Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.</desc>
     <text x="24" y="34" font-size="22" font-weight="700" fill="var(--color-text-primary)">NationCam Overwatch — Build Roadmap</text>
     <text x="24" y="57" font-size="13" fill="var(--color-text-secondary)">API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security</text>
-    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~37%</text>
+    <text x="744" y="78" font-size="11" text-anchor="end" fill="var(--color-text-secondary)">~46%</text>
     <rect x="24" y="84" width="720" height="6" rx="3" fill="var(--color-border-secondary)" opacity="0.5"/>
-    <rect x="24" y="84" width="266.4" height="6" rx="3" fill="#2f9e6b"/>
+    <rect x="24" y="84" width="331.2" height="6" rx="3" fill="#2f9e6b"/>
     <line x1="64" y1="180" x2="730" y2="180" stroke="#2f9e6b" stroke-width="3"/>
     <path d="M730,180 C730,250 70,250 70,310" fill="none" stroke="var(--color-border-secondary)" stroke-width="2.5"/>
     <line x1="70" y1="310" x2="82" y2="310" stroke="#e08a2b" stroke-width="3"/>
@@ -122,7 +122,7 @@
     <circle cx="112" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
     <circle cx="154" cy="310" r="13" fill="var(--color-background-primary)" stroke="#2f9e6b" stroke-width="2.5"/>
     <circle cx="196" cy="310" r="13" fill="var(--color-background-primary)" stroke="#2f9e6b" stroke-width="2.5"/>
-    <circle cx="238" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
+    <circle cx="238" cy="310" r="13" fill="var(--color-background-primary)" stroke="#2f9e6b" stroke-width="2.5"/>
     <circle cx="280" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
     <circle cx="322" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
     <circle cx="364" cy="310" r="13" fill="var(--color-background-primary)" stroke="var(--color-border-secondary)" stroke-width="2"/>
@@ -223,7 +223,12 @@
         <tr><td class="code">↳ BILL.4</td><td>Card payment through Stripe (checkout, billing page, payment events), built and switched off</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">↳ BILL.5</td><td>Stripe live: open the account, set prices and keys, test, switch on</td><td><span class="badge b-todo">Not started — needs the Stripe account</span></td></tr>
         <tr><td class="code">ADS</td><td>Google AdSense readiness review <em>(DAN-628 · ads.txt, site approval, privacy and consent, ad placement rules, page speed with ads on · can run at any time, needs the AdSense console)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
-        <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
+        <tr><td class="code">P3</td><td>Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)</em></td><td><span class="badge b-partial">Built and deployed 2026-12-14 — in bug test</span></td></tr>
+        <tr><td class="code">↳ P3.1</td><td>Weather recorded every 15 minutes for paying accounts’ locations, each reading with its source</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P3.2</td><td>Site conditions for members of private locations: weather, forecast, lightning, alerts; badges on Overwatch</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P3.3</td><td>Conditions beside each photo in the viewer and in the API</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P3.4</td><td>A page per site: alert history and weather days against rules the account sets</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
+        <tr><td class="code">↳ P3.5</td><td>Gaps after an outage filled in later and labelled as such</td><td><span class="badge b-done">Revision — shipped</span></td></tr>
         <tr><td class="code">P4</td><td>Archive viewing <em>(DAN-578 · timeline, time lock, compare slider and x-ray, stamped downloads)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P5</td><td>Mail <em>(DAN-579 · JMAP sender on our Stalwart server, invites, alerts, digest)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
         <tr><td class="code">P6</td><td>Outputs and AI connector <em>(DAN-580 · time-lapse with limits, film request, reports, export, MCP endpoint)</em></td><td><span class="badge b-todo">Not started</span></td></tr>
@@ -286,9 +291,10 @@
         <tr><td class="code">#154</td><td>P2.5</td><td>Overwatch front door: own address, storage line in the admin console</td></tr>
         <tr><td class="code">#160</td><td>—</td><td>Thumbnails, stills and archive for cameras on an outside stream; 50 state road cameras added</td></tr>
         <tr><td class="code">#162</td><td>BILL.1–4</td><td>Customer onboarding and billing: billing state and freeze, sales-led setup, self-serve accounts, card payment switched off</td></tr>
+        <tr><td class="code">#165</td><td>P3.1–5</td><td>Weather recording, site conditions for members, conditions on photos, weather days, gap fill; public visibility figure corrected</td></tr>
       </tbody>
     </table>
-    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-13: the live spec lists 124 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
+    <p style="font-size:13px;color:var(--color-text-secondary);margin:12px 0 0;">Everything in this log is deployed (checked 2026-12-14: the live spec lists 138 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server.</p>
   </div>
 
   <div class="card">
@@ -335,11 +341,11 @@
     "svgSubtitle": "API foundation → Authentik → plans → billing → weather → archive → mail → outputs → sharing → camera → security",
     "desc": "Timeline of the NationCam Overwatch build: multi-sensor dewarp, the build plan and an admin-only security fix are done; the API foundation is built, with every operation the interface uses on /api/v1 and the web app moved onto it, all of it live; then the move from Logto to Authentik, plans and retention, weather, archive viewing, mail, outputs, sharing, camera-side features and monitored security with DSI; single sign-on, direct ingest, integrations, AI and on-request solutions are parked as add-ons.",
     "snapshot": "2026-12-13",
-    "progress": 37,
+    "progress": 46,
     "subtitle": "Snapshot <strong>2026-12-13<\/strong> — phase 1, the API foundation, is built. Everything the interface does is now an operation on <code>/api/v1<\/code>, and the web app calls nothing else. All of it went live on 2026-12-13. One step is left: switching the old routes off once nothing calls them. The progress bar is a rough judgement, not a measurement.",
     "chips": [
       "0 / 9 phases shipped · P1 live, one step left",
-      "124 operations live on /api/v1",
+      "138 operations live on /api/v1",
       "Benchmark: EarthCam Control Center",
       "Rule: every feature ships with its documented API"
     ],
@@ -568,7 +574,29 @@
       "label": "Weather and site conditions <em>(DAN-577 · weather stamped on each photo, site conditions page; station-ready)<\/em>",
       "short": "Weather",
       "status": "ahead",
-      "revisions": []
+      "statusLabel": "Built and deployed 2026-12-14 — in bug test",
+      "revisions": [
+        {
+          "code": "P3.1",
+          "label": "Weather recorded every 15 minutes for paying accounts’ locations, each reading with its source"
+        },
+        {
+          "code": "P3.2",
+          "label": "Site conditions for members of private locations: weather, forecast, lightning, alerts; badges on Overwatch"
+        },
+        {
+          "code": "P3.3",
+          "label": "Conditions beside each photo in the viewer and in the API"
+        },
+        {
+          "code": "P3.4",
+          "label": "A page per site: alert history and weather days against rules the account sets"
+        },
+        {
+          "code": "P3.5",
+          "label": "Gaps after an outage filled in later and labelled as such"
+        }
+      ]
     },
     {
       "code": "P4",
@@ -862,9 +890,14 @@
         "pr": "#162",
         "step": "BILL.1–4",
         "what": "Customer onboarding and billing: billing state and freeze, sales-led setup, self-serve accounts, card payment switched off"
+      },
+      {
+        "pr": "#165",
+        "step": "P3.1–5",
+        "what": "Weather recording, site conditions for members, conditions on photos, weather days, gap fill; public visibility figure corrected"
       }
     ],
-    "note": "Everything in this log is deployed (checked 2026-12-13: the live spec lists 124 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
+    "note": "Everything in this log is deployed (checked 2026-12-14: the live spec lists 138 operations; public pages, a camera page, its archive, a stream link and a poster all load; calls without a credential are refused; old routes answer with a deprecation mark). Sign-in through Authentik and staff access to the admin console were confirmed by the owner on 2026-12-13. Not yet tried for real: staying signed in past an hour, sign-out, sign-up as a normal user, the invite flow, the signed-in screens (dashboard, Overwatch, admin console) on the new calls, a webhook delivered to a customer's receiver, the connector used from an AI client, and camera writes against the real streaming server."
   },
   "addons": {
     "title": "Parked (filed, not scheduled)",
