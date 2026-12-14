@@ -1,7 +1,10 @@
 package middleware
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -28,14 +31,17 @@ func TestReportErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		status    int
-		panics    bool
+		panicWith any
 		wantEvent string
 	}{
-		{"success", 200, false, ""},
-		{"client error", 403, false, ""},
-		{"server error", 503, false, "HTTPError"},
-		{"panic", 0, true, "panic"},
-		{"panic after headers", 502, true, "panic"},
+		{"success", 200, nil, ""},
+		{"client error", 403, nil, ""},
+		{"server error", 503, nil, "HTTPError"},
+		{"panic", 0, "sensitive panic", "panic"},
+		{"panic after headers", 502, "sensitive panic", "panic"},
+		{"abort after server error", 502, http.ErrAbortHandler, "HTTPError"},
+		{"abort after success", 200, http.ErrAbortHandler, ""},
+		{"abort before headers", 0, http.ErrAbortHandler, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events = nil
@@ -47,8 +53,8 @@ func TestReportErrors(t *testing.T) {
 				if tc.status != 0 {
 					w.WriteHeader(tc.status)
 				}
-				if tc.panics {
-					panic("sensitive panic")
+				if tc.panicWith != nil {
+					panic(tc.panicWith)
 				}
 				_, _ = w.Write([]byte("sensitive response"))
 			})
@@ -61,17 +67,21 @@ func TestReportErrors(t *testing.T) {
 				router.ServeHTTP(rec, req)
 			}()
 			var wantAbort error
-			if tc.panics && tc.status != 0 {
+			if tc.panicWith == http.ErrAbortHandler || (tc.panicWith != nil && tc.status != 0) {
 				wantAbort = http.ErrAbortHandler
 			}
 			if aborted != wantAbort {
 				t.Fatalf("got panic %v, want %v", aborted, wantAbort)
 			}
-			if tc.status == 0 {
+			if tc.status == 0 && tc.panicWith == http.ErrAbortHandler {
+				if rec.Body.Len() != 0 || rec.Code != 200 {
+					t.Fatal("abort wrote an error response")
+				}
+			} else if tc.status == 0 {
 				if rec.Code != 500 || strings.Contains(rec.Body.String(), "sensitive") {
 					t.Fatalf("panic response: %d %s", rec.Code, rec.Body)
 				}
-			} else if rec.Code != tc.status || !tc.panics && rec.Body.String() != "sensitive response" {
+			} else if rec.Code != tc.status || tc.panicWith == nil && rec.Body.String() != "sensitive response" {
 				t.Fatalf("response changed: %d %s", rec.Code, rec.Body)
 			}
 			if tc.wantEvent == "" {
@@ -101,11 +111,71 @@ func TestReportErrors(t *testing.T) {
 }
 
 func TestReportErrorsDisabled(t *testing.T) {
-	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("unchanged") })
-	defer func() {
-		if recover() != "unchanged" {
-			t.Fatal("disabled middleware intercepted the panic")
-		}
-	}()
-	reportErrors(sentry.NewNoopClient(), next).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	next := http.NewServeMux()
+	if reportErrors(nil, next) != next {
+		t.Fatal("nil client wrapped the handler")
+	}
+	if reportErrors(sentry.NewNoopClient(), next) != next {
+		t.Fatal("disabled client wrapped the handler")
+	}
+}
+
+type streamRecorder struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (w *streamRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.hijacked = true
+	return nil, nil, http.ErrNotSupported
+}
+
+func (w *streamRecorder) ReadFrom(src io.Reader) (int64, error) {
+	return w.Body.ReadFrom(src)
+}
+
+func TestReportErrorsWriterInterfaces(t *testing.T) {
+	t.Setenv("SENTRY_DSN", "")
+	client, err := sentry.NewClient(sentry.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := sentry.CurrentHub()
+	previous := hub.Client()
+	t.Cleanup(func() { hub.BindClient(previous) })
+
+	for _, enabled := range []bool{false, true} {
+		t.Run("enabled="+strconv.FormatBool(enabled), func(t *testing.T) {
+			hub.BindClient(sentry.NewNoopClient())
+			if enabled {
+				hub.BindClient(client)
+			}
+			// Exercise the same outer wrappers as the production router.
+			rec := &streamRecorder{ResponseRecorder: httptest.NewRecorder()}
+			handler := RequestID(Logger(ReportErrors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.(http.Flusher).Flush()
+				if _, err := w.(io.ReaderFrom).ReadFrom(strings.NewReader("frame")); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := w.(http.Hijacker).Hijack(); err != http.ErrNotSupported {
+					t.Fatalf("unexpected hijack error: %v", err)
+				}
+			}))))
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+			if !rec.Flushed || rec.Body.String() != "frame" || !rec.hijacked {
+				t.Fatal("stream operations did not reach the underlying writer")
+			}
+
+			plain := struct{ http.ResponseWriter }{httptest.NewRecorder()}
+			handler = Logger(ReportErrors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, flush := w.(http.Flusher)
+				_, hijack := w.(http.Hijacker)
+				_, readFrom := w.(io.ReaderFrom)
+				if flush || hijack || readFrom {
+					t.Fatal("wrapper advertised unsupported interfaces")
+				}
+			})))
+			handler.ServeHTTP(plain, httptest.NewRequest("GET", "/", nil))
+		})
+	}
 }

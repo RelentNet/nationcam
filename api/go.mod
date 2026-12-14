@@ -5,6 +5,7 @@ go 1.26.10
 require (
 	github.com/batchatco/go-native-netcdf v0.0.0-20260314195334-c3bf89299976
 	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/felixge/httpsnoop v1.1.0
 	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-jose/go-jose/v4 v4.1.3

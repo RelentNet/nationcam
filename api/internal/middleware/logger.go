@@ -3,34 +3,23 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
-	"time"
+
+	"github.com/felixge/httpsnoop"
 )
 
 // Logger is HTTP middleware that logs each request using slog.
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-
-		next.ServeHTTP(sw, r)
+		// Preserve optional interfaces for streaming handlers inside Logger.
+		metrics := httpsnoop.CaptureMetrics(next, w, r)
 
 		slog.Info("request",
 			"method", r.Method,
 			"path", r.URL.Path,
-			"status", sw.status,
-			"duration", time.Since(start).String(),
+			"status", metrics.Code,
+			"duration", metrics.Duration.String(),
 			"remote", r.RemoteAddr,
 			"request_id", RequestIDFrom(r.Context()),
 		)
 	})
-}
-
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-}
-
-func (sw *statusWriter) WriteHeader(code int) {
-	sw.status = code
-	sw.ResponseWriter.WriteHeader(code)
 }
