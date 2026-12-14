@@ -204,7 +204,7 @@ func fetchForecast(ctx context.Context, lat, lng float64) ([]forecastDay, []hour
 		"daily":            {"temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset"},
 	}
 	var f openMeteoDailyResponse
-	if err := fetchJSON(ctx, "https://api.open-meteo.com/v1/forecast?"+q.Encode(), &f); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("api.open-meteo.com", "/v1/forecast", q), &f); err != nil {
 		return nil, nil, err
 	}
 

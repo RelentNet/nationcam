@@ -229,6 +229,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	}
 
 	api := humachi.New(r, cfg)
+	api.UseMiddleware(memberCache) // before authorize: a refusal is covered too
 	api.UseMiddleware(authorize(api, store, d.RateLimits, d.SiteKey))
 
 	registerCredential(api)

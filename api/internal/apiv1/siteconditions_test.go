@@ -570,7 +570,7 @@ func TestListAccountSiteConditions(t *testing.T) {
 	}
 
 	// Frozen: the private location says so and shows nothing; the public one
-	// is as before; staff see everything.
+	// is as before; staff see everything, and are told it is frozen.
 	s.store.setBilling(1, offStates()["frozen"])
 	frozen := s.list(t, as("alice"))
 	if p := frozen[7]; p.Service != "frozen" || p.Reading != nil || p.Lightning != nil || p.AlertsInForce != nil {
@@ -579,7 +579,8 @@ func TestListAccountSiteConditions(t *testing.T) {
 	if frozen[70].Service != "on" || frozen[70].Reading == nil {
 		t.Errorf("public location of a frozen account = %+v", frozen[70])
 	}
-	if p := s.list(t, staff())[7]; p.Service != "on" || p.Reading == nil {
+	// Staff may still read it, but the service field tells them the truth.
+	if p := s.list(t, staff())[7]; p.Service != "frozen" || p.Reading == nil {
 		t.Errorf("staff, frozen pier = %+v", p)
 	}
 }

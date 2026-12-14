@@ -1175,7 +1175,8 @@ and tokens.
 - **An account that is not in service.** A private location of an account
   whose private viewing is off (frozen, ended, never paid) answers 403 with
   the text the camera media operations use. Staff pass. In the account list
-  such a location is a row with `service: "frozen"` and no readings.
+  such a location is a row with `service: "frozen"` and no readings; staff
+  see `service: "frozen"` too, with its readings.
 - **No coordinates.** 404 `this location has no coordinates; set them on the
   location to turn its site conditions on`. It is checked after the two rules
   above, so only a caller already allowed to see the location learns it.
@@ -1200,8 +1201,9 @@ and tokens.
   minutes; a failed or skipped fetch leaves it absent). Absent means unknown, never "clear" and
   never zero. A location that is not recorded (no plan, no coordinates) has
   none of the three. At most 500 locations.
-- **Caching.** Every response is `Cache-Control: private, no-store`, or
-  `no-store` for lightning and strikes. Server-side, a location read this way
+- **Caching.** Every response, success or error (a 403, 404 or 503
+  included), is `Cache-Control: private, no-store`, or `no-store` for
+  lightning and strikes. Server-side, a location read this way
   is cached under its id (`conditions:loc:{id}`, `alerts:loc:{id}`), never its
   slug, and a slug cannot contain `:`, so no public route can read those keys.
   Current weather is cached by coordinates rounded to two decimals, as on the

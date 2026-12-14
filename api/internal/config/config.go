@@ -117,7 +117,9 @@ type Config struct {
 	WeatherRecorderEnabled bool
 	// OpenMeteoAPIKey is a commercial Open-Meteo key (OPEN_METEO_API_KEY).
 	// The recorder calls Open-Meteo only when it is set: the free API's terms
-	// do not allow commercial use. Never logged.
+	// do not allow commercial use. The same key moves the live weather,
+	// conditions, air-quality and marine fetches to the customer hosts
+	// (handler.SetOpenMeteoKey). Never logged.
 	OpenMeteoAPIKey string
 	// WeatherRecorderSources is the sources the recorder may use
 	// (WEATHER_RECORDER_SOURCES, default "open-meteo,nws,goes-glm").

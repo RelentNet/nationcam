@@ -449,16 +449,16 @@ func fetchJSON(ctx context.Context, rawURL string, out any) error {
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			return err
+			return redactErr(err, rawURL)
 		}
 		res, err := weatherClient.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = redactErr(err, rawURL)
 			continue
 		}
 		if res.StatusCode != http.StatusOK {
 			res.Body.Close()
-			lastErr = fmt.Errorf("%s: status %d", rawURL, res.StatusCode)
+			lastErr = fmt.Errorf("%s: status %d", redactURL(rawURL), res.StatusCode)
 			if res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
 				continue
 			}
@@ -481,7 +481,7 @@ func fetchAirQuality(ctx context.Context, lat, lng float64) (*aqiBlock, error) {
 		"current":   {"us_aqi"},
 	}
 	var resp airQualityResponse
-	if err := fetchJSON(ctx, "https://air-quality-api.open-meteo.com/v1/air-quality?"+q.Encode(), &resp); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("air-quality-api.open-meteo.com", "/v1/air-quality", q), &resp); err != nil {
 		return nil, err
 	}
 	if resp.Current.UsAqi == nil {
@@ -514,7 +514,7 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 	fq.Set("forecast_days", "2")
 	fq.Set("past_hours", "3")
 	var f forecastResponse
-	if err := fetchJSON(ctx, "https://api.open-meteo.com/v1/forecast?"+fq.Encode(), &f); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("api.open-meteo.com", "/v1/forecast", fq), &f); err != nil {
 		return nil, err
 	}
 
@@ -601,7 +601,7 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 	mq.Set("length_unit", "imperial")
 	mq.Set("temperature_unit", "fahrenheit")
 	var m marineResponse
-	if err := fetchJSON(ctx, "https://marine-api.open-meteo.com/v1/marine?"+mq.Encode(), &m); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("marine-api.open-meteo.com", "/v1/marine", mq), &m); err != nil {
 		slog.Warn("marine weather fetch failed", "error", err)
 	} else if m.Current.WaveHeight != nil && m.Current.WavePeriod != nil && m.Current.WaterTemp != nil {
 		out.Marine = &marineBlock{

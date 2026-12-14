@@ -291,7 +291,7 @@ type SiteLightning struct {
 type SiteConditions struct {
 	LocationID     int32          `json:"location_id"`
 	Name           string         `json:"name"`
-	Service        string         `json:"service" enum:"on,frozen" doc:"frozen: the location is private and its account is not in service, so nothing is shown for it"`
+	Service        string         `json:"service" enum:"on,frozen" doc:"frozen: the location is private and its account is not in service, so nothing is shown for it (NationCam staff still get its readings)"`
 	HasCoordinates bool           `json:"has_coordinates" doc:"false: nothing can be read for this location until its coordinates are set"`
 	Reading        *SiteReading   `json:"reading,omitempty" doc:"The latest stored weather reading, from the best source that has one. Absent when nothing was stored in the last 90 minutes (the location is not recorded, or its sources are down)"`
 	Lightning      *SiteLightning `json:"lightning,omitempty" doc:"The latest stored lightning status. Absent when none was stored in the last 20 minutes: treat that as unknown, never as clear"`
@@ -547,20 +547,26 @@ func registerSiteConditions(api huma.API, d Deps) {
 		out := &siteConditionsListOutput{CacheControl: sitePrivateCache}
 		out.Body.Data = make([]SiteConditions, 0, len(rows))
 		// Every row is this account's, so whether its private locations are
-		// in service is one lookup, made only if there is a private one and
-		// the caller is not staff (who are never refused).
+		// in service is one lookup, made only if there is a private one. The
+		// service field states it for everyone; staff (who are never
+		// refused) still get the readings of a frozen location.
 		frozenPrivate := false
-		if !staffCaller && slices.ContainsFunc(rows, func(r db.ListLocationsV1Row) bool { return r.Visibility == "private" }) {
+		if slices.ContainsFunc(rows, func(r db.ListLocationsV1Row) bool { return r.Visibility == "private" }) {
 			if frozenPrivate, err = d.privateOff(ctx, in.AccountID); err != nil {
 				return nil, err
 			}
 		}
 		var shown []int32
+		withheld := map[int32]bool{}
 		for _, r := range rows {
 			line := SiteConditions{LocationID: r.SublocationID, Name: r.Name, Service: "on", HasCoordinates: r.Lat.Valid && r.Lng.Valid}
 			if frozenPrivate && r.Visibility == "private" {
 				line.Service = "frozen"
-			} else if line.HasCoordinates {
+				if !staffCaller {
+					withheld[r.SublocationID] = true
+				}
+			}
+			if line.HasCoordinates && !withheld[r.SublocationID] {
 				shown = append(shown, r.SublocationID)
 			}
 			out.Body.Data = append(out.Body.Data, line)
@@ -580,7 +586,7 @@ func registerSiteConditions(api huma.API, d Deps) {
 		readings, strikes, inForce := siteSummaries(now, obs, alerts)
 		for i := range out.Body.Data {
 			line := &out.Body.Data[i]
-			if line.Service != "on" || !line.HasCoordinates {
+			if withheld[line.LocationID] || !line.HasCoordinates {
 				continue
 			}
 			line.Reading, line.Lightning, line.AlertsInForce = readings[line.LocationID], strikes[line.LocationID], inForce[line.LocationID]

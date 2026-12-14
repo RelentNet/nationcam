@@ -243,7 +243,9 @@ LIGHTNING_BUCKET=noaa-goes19    # GOES-East; noaa-goes18 (GOES-West) has the sam
 
 # Optional — weather recording (DAN-587, see "Weather recording")
 WEATHER_RECORDER_ENABLED=true   # false is the kill switch; nothing recorded is touched
-OPEN_METEO_API_KEY=             # a commercial Open-Meteo key. Unset: the recorder never calls Open-Meteo
+OPEN_METEO_API_KEY=             # a commercial Open-Meteo key; one key for the recorder AND the live
+                                # weather/conditions/air-quality/marine fetches (customer-* hosts, apikey=).
+                                # Unset: the recorder never calls Open-Meteo; live fetches use the free hosts
 WEATHER_RECORDER_SOURCES=open-meteo,nws,goes-glm   # which sources it may use
 NWS_USER_AGENT_CONTACT=         # who the recorder says it is to api.weather.gov; default nationcam.com.
                                 # A site or a shared mailbox, never a person's own address
@@ -1392,7 +1394,8 @@ never fails the response.
 - **Sources**: the same Open-Meteo forecast call's `current`/`hourly`/`daily`/
   `minutely_15` blocks, plus one extra call to the Air Quality API
   (`air-quality-api.open-meteo.com`) for `us_aqi` — the only new upstream
-  request DAN-32 adds.
+  request DAN-32 adds. With `OPEN_METEO_API_KEY` set these (and the marine
+  call) go to the `customer-` hosts with the key; see "Weather recording".
 - **Visibility unit**: Open-Meteo has no unit parameter for visibility; it
   follows `precipitation_unit`. This request asks for inches, so the reading
   comes in **feet** (`current_units.visibility` is `"ft"`; metres without
@@ -2068,8 +2071,18 @@ Recording ships first because a day not recorded cannot be got back.
   sources in use are `nws,goes-glm` whatever `WEATHER_RECORDER_SOURCES` says,
   and one INFO line at boot says so. The rule is held in two places, each with
   its own test: `siteweather.EffectiveSources` leaves the source out, and the
-  client itself makes no request without a key. The public weather and
-  conditions routes are not part of this and are unchanged.
+  client itself makes no request without a key.
+- **One key for both.** The same `OPEN_METEO_API_KEY` moves the live
+  weather, conditions, air-quality and marine fetches (`handler/weather.go`,
+  `conditions.go`, public and member routes alike) to Open-Meteo's customer
+  hosts: `customer-api.open-meteo.com`, `customer-air-quality-api.open-meteo.com`
+  and `customer-marine-api.open-meteo.com`, with `apikey=`
+  (`handler/openmeteo.go`: `SetOpenMeteoKey` at boot, `openMeteoURL` for every
+  call). Unset, those URLs are byte for byte what they were (the public
+  goldens pin the bodies). The key is only ever in the request URL: every
+  error `fetchJSON` returns names the URL with `apikey=REDACTED`, so it
+  reaches no log line, error body, cache key or response
+  (`handler/openmeteo_test.go`).
 - **The job** (`siteweather.Job`, started from `main.go` on the root context
   like the archive and billing jobs): one pass 60 s after boot, then one on
   every :00/:15/:30/:45. Per pass: Open-Meteo once for all locations, exactly
@@ -2245,7 +2258,7 @@ location; nothing about them changed.
   asking for an account that does not exist get 404. Without
   `OPEN_METEO_API_KEY` the reading is the nearest NWS station's, with its
   distance. A frozen location is a row with `service: "frozen"` and nothing
-  else, for everyone but staff.
+  else; staff get `service: "frozen"` too (the truth), with its readings.
 - **Web** (`web-next` only): `fetchSiteWeather`, `fetchSiteConditions`,
   `fetchSiteLightning`, `fetchSiteLightningStrikes`, `fetchSiteAlerts` and
   `fetchAccountSiteConditions` in `lib/api.ts` go to `/api/v1` with the

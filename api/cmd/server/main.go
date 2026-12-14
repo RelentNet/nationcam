@@ -154,6 +154,14 @@ func run() error {
 		slog.Warn("HLS_SIGNING_KEY is shorter than 32 characters; use 32+ random characters")
 	}
 
+	// ── Open-Meteo commercial key ─────────────────────────────────
+	// One key for the weather recorder and the live weather, conditions,
+	// air-quality and marine fetches: set, they all use Open-Meteo's
+	// customer hosts; unset, the live fetches use the free hosts as before.
+	// Never logs the key.
+	handler.SetOpenMeteoKey(cfg.OpenMeteoAPIKey)
+	slog.Info("open-meteo", "customer_hosts", cfg.OpenMeteoAPIKey != "")
+
 	// ── The website's own /api/v1 credential (DAN-584) ─────────────
 	// Never logs the key.
 	switch {

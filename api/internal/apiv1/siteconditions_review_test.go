@@ -61,7 +61,8 @@ func TestSiteAlertsAreUnknownUnlessFetchedLately(t *testing.T) {
 }
 
 // The list resolves the account's plan once, however many private locations
-// it has, and not at all when it has none or the caller is staff.
+// it has (staff included: the service field states it for them too), and
+// not at all when it has none.
 func TestSiteConditionsListLooksThePlanUpOnce(t *testing.T) {
 	s := newSiteHarness(t)
 	one := int32(1)
@@ -87,12 +88,12 @@ func TestSiteConditionsListLooksThePlanUpOnce(t *testing.T) {
 	if n := lookups(as("bob"), 2); n != 0 {
 		t.Errorf("an account with no private location cost %d plan lookups, want 0", n)
 	}
-	if n := lookups(staff(), 1); n != 0 {
-		t.Errorf("staff are never refused, yet %d plan lookups", n)
+	if n := lookups(staff(), 1); n != 1 {
+		t.Errorf("staff: nine private locations cost %d plan lookups, want 1", n)
 	}
 
 	// The answer is the same as before: every private location frozen, the
-	// public ones not, staff see all.
+	// public ones not; staff are told the same and still get the readings.
 	s.store.setBilling(1, offStates()["frozen"])
 	got := s.list(t, as("alice"))
 	for id, line := range got {
@@ -108,8 +109,12 @@ func TestSiteConditionsListLooksThePlanUpOnce(t *testing.T) {
 		t.Errorf("%d locations listed", len(got))
 	}
 	for id, line := range s.list(t, staff()) {
-		if line.Service != "on" {
-			t.Errorf("staff: location %d service = %q", id, line.Service)
+		want := "on"
+		if id == 7 || id >= 72 {
+			want = "frozen"
+		}
+		if line.Service != want {
+			t.Errorf("staff: location %d service = %q, want %q", id, line.Service, want)
 		}
 	}
 }
