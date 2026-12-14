@@ -1036,6 +1036,9 @@ CREATE TABLE IF NOT EXISTS camera_placements (
 -- One open row per camera at most: two servers running at once during a
 -- deploy cannot both open one.
 CREATE UNIQUE INDEX IF NOT EXISTS camera_placements_open ON camera_placements (video_id) WHERE to_at IS NULL;
+-- The gap fill (DAN-577 step 5) reads when a location was recorded from the
+-- stays of the cameras at it (ListLocationPlacements).
+CREATE INDEX IF NOT EXISTS camera_placements_location ON camera_placements (sublocation_id, from_at);
 
 -- One closed local day per location per source, written by the recorder's
 -- day-close pass (DAN-577 step 4); never deleted, never made poorer.

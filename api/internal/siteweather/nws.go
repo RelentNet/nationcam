@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -190,43 +192,13 @@ func (c *NWS) Latest(ctx context.Context, stationID string) (StationObs, error) 
 	if !validStationID(stationID) {
 		return StationObs{}, &UpstreamError{Reason: ReasonUpstreamError}
 	}
-	var obs struct {
-		Geometry struct {
-			Coordinates []float64 `json:"coordinates"`
-		} `json:"geometry"`
-		Properties struct {
-			Timestamp             string      `json:"timestamp"`
-			Temperature           nwsQuantity `json:"temperature"`
-			WindDirection         nwsQuantity `json:"windDirection"`
-			WindSpeed             nwsQuantity `json:"windSpeed"`
-			WindGust              nwsQuantity `json:"windGust"`
-			Visibility            nwsQuantity `json:"visibility"`
-			PrecipitationLastHour nwsQuantity `json:"precipitationLastHour"`
-			RelativeHumidity      nwsQuantity `json:"relativeHumidity"`
-			WindChill             nwsQuantity `json:"windChill"`
-			HeatIndex             nwsQuantity `json:"heatIndex"`
-		} `json:"properties"`
-	}
+	var obs nwsObservation
 	if err := c.getJSON(ctx, c.base()+"/stations/"+stationID+"/observations/latest", c.header(), &obs); err != nil {
 		return StationObs{}, err
 	}
-	p := obs.Properties
-	at, err := time.Parse(time.RFC3339, p.Timestamp)
-	if err != nil {
+	out, ok := obs.obs(stationID)
+	if !ok {
 		return StationObs{}, &UpstreamError{Reason: ReasonBadResponse}
-	}
-	out := StationObs{
-		StationID: stationID, ObservedAt: at.UTC(),
-		TempF: p.Temperature.in(toF), HumidityPct: p.RelativeHumidity.in(asIs),
-		WindMph: p.WindSpeed.in(toMph), GustMph: p.WindGust.in(toMph), WindDirDeg: p.WindDirection.in(asIs),
-		PrecipIn: p.PrecipitationLastHour.in(toInches), VisibilityMi: p.Visibility.in(toMiles),
-	}
-	// "Feels like" is whichever of the two the station worked out.
-	if out.FeelsF = p.HeatIndex.in(toF); out.FeelsF == nil {
-		out.FeelsF = p.WindChill.in(toF)
-	}
-	if len(obs.Geometry.Coordinates) >= 2 {
-		out.Lng, out.Lat, out.HasCoords = obs.Geometry.Coordinates[0], obs.Geometry.Coordinates[1], true
 	}
 	return out, nil
 }
@@ -269,4 +241,83 @@ func (c *NWS) Alerts(ctx context.Context, lat, lng float64) ([]Alert, error) {
 		out = append(out, Alert{ID: p.ID, Event: p.Event, Severity: p.Severity, Headline: p.Headline, Onset: at(p.Onset), Ends: at(ends)})
 	}
 	return out, nil
+}
+
+// HistoryLimit is the most observations one history request asks for: the
+// NWS's own cap. A station that reports every 5 minutes gives 288 a day, so
+// a request covers at most StationHistoryChunk.
+const HistoryLimit = 500
+
+// StationHistoryChunk is the longest span one history request covers.
+const StationHistoryChunk = 24 * time.Hour
+
+// nwsObservation is one observation as the NWS answers it, in /latest and in
+// the history list alike.
+type nwsObservation struct {
+	Geometry struct {
+		Coordinates []float64 `json:"coordinates"`
+	} `json:"geometry"`
+	Properties struct {
+		Timestamp             string      `json:"timestamp"`
+		Temperature           nwsQuantity `json:"temperature"`
+		WindDirection         nwsQuantity `json:"windDirection"`
+		WindSpeed             nwsQuantity `json:"windSpeed"`
+		WindGust              nwsQuantity `json:"windGust"`
+		Visibility            nwsQuantity `json:"visibility"`
+		PrecipitationLastHour nwsQuantity `json:"precipitationLastHour"`
+		RelativeHumidity      nwsQuantity `json:"relativeHumidity"`
+		WindChill             nwsQuantity `json:"windChill"`
+		HeatIndex             nwsQuantity `json:"heatIndex"`
+	} `json:"properties"`
+}
+
+// obs turns an answer into a StationObs; false when it has no readable time.
+func (o nwsObservation) obs(stationID string) (StationObs, bool) {
+	p := o.Properties
+	at, err := time.Parse(time.RFC3339, p.Timestamp)
+	if err != nil {
+		return StationObs{}, false
+	}
+	out := StationObs{
+		StationID: stationID, ObservedAt: at.UTC(),
+		TempF: p.Temperature.in(toF), HumidityPct: p.RelativeHumidity.in(asIs),
+		WindMph: p.WindSpeed.in(toMph), GustMph: p.WindGust.in(toMph), WindDirDeg: p.WindDirection.in(asIs),
+		PrecipIn: p.PrecipitationLastHour.in(toInches), VisibilityMi: p.Visibility.in(toMiles),
+	}
+	// "Feels like" is whichever of the two the station worked out.
+	if out.FeelsF = p.HeatIndex.in(toF); out.FeelsF == nil {
+		out.FeelsF = p.WindChill.in(toF)
+	}
+	if len(o.Geometry.Coordinates) >= 2 {
+		out.Lng, out.Lat, out.HasCoords = o.Geometry.Coordinates[0], o.Geometry.Coordinates[1], true
+	}
+	return out, true
+}
+
+// History is a station's observations in [start, end], oldest first: one
+// request (/stations/{id}/observations?start=&end=&limit=). The span is at
+// most StationHistoryChunk; full says the NWS gave HistoryLimit of them, so
+// the oldest of the span may be missing. An observation without a readable
+// time is left out.
+func (c *NWS) History(ctx context.Context, stationID string, start, end time.Time) (out []StationObs, full bool, err error) {
+	if !validStationID(stationID) || !end.After(start) || end.Sub(start) > StationHistoryChunk {
+		return nil, false, &UpstreamError{Reason: ReasonUpstreamError}
+	}
+	q := url.Values{}
+	q.Set("start", start.UTC().Format(time.RFC3339))
+	q.Set("end", end.UTC().Format(time.RFC3339))
+	q.Set("limit", strconv.Itoa(HistoryLimit))
+	var list struct {
+		Features []nwsObservation `json:"features"`
+	}
+	if err := c.getJSON(ctx, c.base()+"/stations/"+stationID+"/observations?"+q.Encode(), c.header(), &list); err != nil {
+		return nil, false, err
+	}
+	for _, f := range list.Features {
+		if o, ok := f.obs(stationID); ok {
+			out = append(out, o)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ObservedAt.Before(out[b].ObservedAt) })
+	return out, len(list.Features) >= HistoryLimit, nil
 }

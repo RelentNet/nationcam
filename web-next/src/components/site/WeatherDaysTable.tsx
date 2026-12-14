@@ -109,6 +109,14 @@ export default function WeatherDaysTable({ answer }: { answer: WeatherDays }) {
               {formatAt(day.from, zone)} – {formatAt(day.to, zone)}
             </span>
           )}
+          {p?.backfilled && (
+            <span
+              className="block font-mono text-[11px] font-normal text-label"
+              data-testid={`filled-in-${day.day}`}
+            >
+              Figures: {sourceLabel(p.source)}
+            </span>
+          )}
         </div>,
         <FlagCell key="f" day={day} />,
         p ? (
@@ -193,12 +201,13 @@ export default function WeatherDaysTable({ answer }: { answer: WeatherDays }) {
         rows={rows}
       />
       <p className="mb-0 font-mono text-[11px] leading-normal text-label">
-        Figures are from the first source listed under Coverage. A day with less
-        than {Math.round(answer.coverage_threshold * 100)}% of its samples that
-        met no rule is Unknown, never &quot;not a weather day&quot;. Days are
-        midnight to midnight on the location&apos;s own clock (23 or 25 hours
-        when the clocks change). Lightning: Satellite-detected (NOAA GOES).
-        Informational only — not a certified safety system.
+        Figures are from the first source listed under Coverage; one filled in
+        later was fetched after the fact, not recorded at the time. A day with
+        less than {Math.round(answer.coverage_threshold * 100)}% of its samples
+        that met no rule is Unknown, never &quot;not a weather day&quot;. Days
+        are midnight to midnight on the location&apos;s own clock (23 or 25
+        hours when the clocks change). Lightning: Satellite-detected (NOAA
+        GOES). Informational only — not a certified safety system.
         {usesOpenMeteo(answer.data) && ' Weather data by Open-Meteo.com'}
       </p>
     </div>

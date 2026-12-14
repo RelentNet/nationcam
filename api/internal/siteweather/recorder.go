@@ -90,7 +90,16 @@ type Job struct {
 	// WriteTimeout bounds each write; zero is the package's WriteTimeout.
 	WriteTimeout time.Duration
 
+	// The gap fill (fill.go): the upstreams' past and the two reads it makes.
+	// With Fills nil, or neither fetcher usable, nothing is filled. PastModel
+	// is only asked while open-meteo is among Sources, so never without a
+	// commercial key; StationHistory only while nws is.
+	PastModel      PastModelFetcher
+	StationHistory StationHistoryFetcher
+	Fills          FillStore
+
 	running sync.Mutex // one pass at a time
+	filling sync.Mutex // one gap fill at a time
 
 	mu           sync.Mutex
 	stats        stats
@@ -144,8 +153,8 @@ func (j *Job) now() time.Time {
 	return time.Now()
 }
 
-// Run takes one pass BootDelay after it starts and then one on every
-// Interval boundary, until ctx is done.
+// Run takes one pass BootDelay after it starts, then starts the gap fill,
+// and takes one pass on every Interval boundary, until ctx is done.
 func (j *Job) Run(ctx context.Context) {
 	j.mu.Lock()
 	j.stats.startedAt = j.now()
@@ -156,6 +165,9 @@ func (j *Job) Run(ctx context.Context) {
 		return
 	}
 	j.Tick(ctx, time.Now())
+	// The gap fill, once, after the first pass has recorded the present: on
+	// its own goroutine, so the next pass is never late for it.
+	go j.bootFill(ctx)
 	for {
 		tick := NextTick(time.Now(), Interval)
 		if !sleep(ctx, time.Until(tick)) {

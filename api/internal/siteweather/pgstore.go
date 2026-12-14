@@ -28,6 +28,8 @@ type Queries interface {
 	ListSiteObservationsPage(ctx context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error)
 	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
 	UpsertSiteDay(ctx context.Context, arg db.UpsertSiteDayParams) (int64, error)
+	ListLocationPlacements(ctx context.Context, locationID int32) ([]db.ListLocationPlacementsRow, error)
+	FirstSiteRecorded(ctx context.Context, locationID int32) (time.Time, error)
 }
 
 // Beginner starts a transaction. *pgxpool.Pool is the one in production; a
@@ -321,4 +323,29 @@ func (s PG) WriteDay(ctx context.Context, locationID int32, d Day) error {
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// ── Gap fill (step 5) ────────────────────────────────────────────────
+
+func (s PG) LocationStays(ctx context.Context, locationID int32) ([]Stay, error) {
+	rows, err := s.Q.ListLocationPlacements(ctx, locationID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Stay, len(rows))
+	for i, r := range rows {
+		out[i] = Stay{LocationID: locationID, From: r.FromAt, To: when(r.ToAt)}
+	}
+	return out, nil
+}
+
+func (s PG) FirstRecorded(ctx context.Context, locationID int32) (time.Time, bool, error) {
+	at, err := s.Q.FirstSiteRecorded(ctx, locationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return at, true, nil
 }

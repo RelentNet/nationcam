@@ -540,8 +540,8 @@ are not recorded. Like every other answer about a plan it comes from
 
 `list-account-site-conditions` (see "Site conditions") returns the latest
 stored reading of each location; conditions on a frame, a location's
-observations and weather days come in the next steps.
-The one operation here is for staff: `get-weather-recorder`, `GET
+observations and weather days are under "Site conditions".
+Two operations here are for staff. The first is `get-weather-recorder`, `GET
 /staff/weather/recorder` (admin, sign-in only). It answers `enabled`,
 `sources`, `open_meteo_commercial_key`, `last_tick_at`, `sites_recorded`,
 `cameras_recorded`, `per_source` (`ok`, `failed`, `last_ok_at`, `paused_until`,
@@ -550,6 +550,24 @@ with failed samples in the last 24 hours) and `locations_without_coordinates`.
 503 `unavailable` on a server with no recorder; 200 with `enabled: false` when
 it is switched off. A sample that could not be taken is stored as a gap with a
 fixed reason, never an upstream's text.
+
+The second is `backfill-location-weather`, `POST
+/staff/locations/{location_id}/weather/backfill` `{from, to}` (admin,
+sign-in only): fetch after the fact what the recorder missed at a recorded
+location, from a National Weather Service station's history (the last 7
+days, `backfill:nws:{station}`) and the weather model's past 15-minute steps
+(the last 92 days, `backfill:open-meteo`, only with a commercial Open-Meteo
+key). Only steps with no good sample are asked for and written, only for
+times the location was recorded, never before its first. It answers
+`{location_id, rows_written, requests, days_recomputed, sources: [{source,
+missing, rows_written, note?}]}`; a second call for the same span writes
+nothing. Filled-in rows carry `backfilled: true` and a `backfill:` source,
+never replace a recorded row and are never a frame's `primary`. 422 when
+`to` is not after `from`, `from` is more than 92 days ago or `to` is in the
+future; 404 unknown location; 409 the location is not recorded now; 429
+past 10 fills an hour; 503 while another fill runs or on a server that
+cannot fill. The same fill runs for every recorded location once after the
+server starts. Lightning is never filled.
 
 ### The gate for paid settings
 
@@ -1233,8 +1251,10 @@ is `Cache-Control: private, no-store`.
   false: worked out now by the same function from the samples),
   `primary_source`, `sources` (per source `rain_in`, `rain_hours`,
   `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `samples`,
-  `expected_samples`, `coverage`; a figure the source did not give is
-  absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
+  `expected_samples`, `coverage`, `backfilled` (true for a source fetched
+  after the fact, `backfill:…`: listed after the recorded ones, primary
+  only on a day no recorded source has a sample); a figure the source did
+  not give is absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
   (absent when no lightning status was stored), `lightning_samples`,
   `lightning_expected_samples`, `lightning_coverage`, `alerts`
   (`{event, severity, from, to}`, most severe first) and `weather_day`.

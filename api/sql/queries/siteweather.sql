@@ -349,3 +349,22 @@ SELECT weather_day_rules FROM accounts WHERE account_id = $1;
 -- the defaults. Returns the rows changed (0 for no such account).
 -- name: SetAccountWeatherDayRules :execrows
 UPDATE accounts SET weather_day_rules = sqlc.narg(rules)::jsonb, updated_at = now() WHERE account_id = sqlc.arg(account_id);
+
+-- Gap fill (DAN-577 step 5).
+
+-- ListLocationPlacements is every stay of a camera at a location, open and
+-- closed: the times the location was recorded for one of its cameras.
+-- name: ListLocationPlacements :many
+SELECT video_id, from_at, to_at
+FROM camera_placements
+WHERE sublocation_id = sqlc.arg(location_id)
+ORDER BY from_at;
+
+-- FirstSiteRecorded is when the recorder first stored anything for a
+-- location at the time (a sample or a gap row; nothing filled in later).
+-- name: FirstSiteRecorded :one
+SELECT observed_at
+FROM site_observations
+WHERE sublocation_id = sqlc.arg(location_id) AND NOT backfilled
+ORDER BY observed_at
+LIMIT 1;

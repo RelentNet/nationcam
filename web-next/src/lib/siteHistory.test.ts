@@ -134,6 +134,7 @@ function day(over: Partial<WeatherDay> = {}): WeatherDay {
         samples: 96,
         expected_samples: 96,
         coverage: 1,
+        backfilled: false,
       },
       {
         source: 'nws:KMSY',
@@ -147,6 +148,7 @@ function day(over: Partial<WeatherDay> = {}): WeatherDay {
         samples: 20,
         expected_samples: 24,
         coverage: 0.83,
+        backfilled: false,
       },
     ],
     lightning_alert_minutes: 0,
@@ -193,7 +195,10 @@ describe('a weather day', () => {
     expect(sourceLabel('open-meteo')).toBe('Weather model (Open-Meteo)')
     expect(sourceLabel('nws:KMSY')).toBe('NWS station KMSY')
     expect(sourceLabel('backfill:open-meteo')).toBe(
-      'Weather model (Open-Meteo), filled in later',
+      'Filled in later from Weather model (Open-Meteo)',
+    )
+    expect(sourceLabel('backfill:nws:KMSY')).toBe(
+      'Filled in later from NWS station KMSY',
     )
     expect(usesOpenMeteo([day()])).toBe(true)
     const nwsOnly = day({ sources: [day().sources[1]] })
@@ -239,6 +244,45 @@ describe('a weather day', () => {
     expect(d.lightning_alert_minutes).toBeNull()
     expect(d.alerts).toEqual([])
     expect(d.weather_day.reasons).toEqual([])
+    expect(d.sources[0].backfilled).toBe(false)
+  })
+
+  it('marks a filled-in source, from the flag or, from an older API, its id', () => {
+    const answer = (sources: Array<Record<string, unknown>>) =>
+      toWeatherDays({
+        location_id: 7,
+        timezone: 'America/Chicago',
+        timezone_known: true,
+        rules: {},
+        rules_default: true,
+        coverage_threshold: 0.75,
+        data: [
+          {
+            day: '2026-12-13',
+            from: 'a',
+            to: 'b',
+            complete: true,
+            closed: true,
+            primary_source: 'backfill:open-meteo',
+            sources: sources.map((s) => ({
+              kind: 'model' as const,
+              samples: 96,
+              expected_samples: 96,
+              coverage: 1,
+              source: 'backfill:open-meteo',
+              ...s,
+            })),
+            lightning_samples: 0,
+            lightning_expected_samples: 0,
+            lightning_coverage: 0,
+            alerts: null,
+            weather_day: { flag: 'unknown', reasons: null },
+          },
+        ],
+      }).data[0]
+    expect(answer([{ backfilled: true }]).sources[0].backfilled).toBe(true)
+    expect(answer([{}]).sources[0].backfilled).toBe(true)
+    expect(primarySource(answer([{ backfilled: true }]))?.backfilled).toBe(true)
   })
 })
 

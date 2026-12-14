@@ -223,6 +223,7 @@ type WeatherDaySource struct {
 	Samples         int      `json:"samples" doc:"How many of the day's steps have a good sample (a step is 15 minutes for the model, an hour for a station)"`
 	ExpectedSamples int      `json:"expected_samples" doc:"How many steps the day has: 96 or 24 on most days, fewer and more on the days the clocks change, and only the steps so far for a day that is not over"`
 	Coverage        float64  `json:"coverage" minimum:"0" maximum:"1" doc:"samples / expected_samples"`
+	Backfilled      bool     `json:"backfilled" doc:"true: the source's readings were fetched after the fact (its id starts backfill:), not recorded at the time. Such a source is listed after the recorded ones and is primary only on a day no recorded source has a sample"`
 }
 
 // WeatherDay is one local day at a location.
@@ -304,7 +305,8 @@ func weatherDay(d siteweather.Day, rules siteweather.Rules, complete, closed boo
 		out.Sources = append(out.Sources, WeatherDaySource{Source: s.Source, Kind: s.Kind,
 			RainIn: r2(s.RainIn), RainHours: r2(s.RainHours), MaxWindMph: r2(s.MaxWindMph), MaxGustMph: r2(s.MaxGustMph),
 			MinTempF: r2(s.MinTempF), MaxTempF: r2(s.MaxTempF),
-			Samples: s.Samples, ExpectedSamples: s.ExpectedSamples, Coverage: round2(s.Coverage())})
+			Samples: s.Samples, ExpectedSamples: s.ExpectedSamples, Coverage: round2(s.Coverage()),
+			Backfilled: strings.HasPrefix(s.Source, siteweather.PrefixBackfill)})
 	}
 	return out
 }

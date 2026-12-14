@@ -204,7 +204,9 @@ export function primarySource(day: WeatherDay): WeatherDaySource | null {
   return day.sources.find((s) => s.source === day.primary_source) ?? null
 }
 
-/** What a source id is, in words: a model is never "measured". */
+/** What a source id is, in words: a model is never "measured", and one
+ *  fetched after the fact says so first: "Filled in later from NWS station
+ *  KMSY". */
 export function sourceLabel(source: string): string {
   const s = source.startsWith('backfill:')
     ? source.slice('backfill:'.length)
@@ -215,7 +217,9 @@ export function sourceLabel(source: string): string {
   else if (s.startsWith('nws:')) label = `NWS station ${s.slice(4)}`
   else if (s.startsWith('station:')) label = 'Station on site'
   else if (s === 'goes-glm') label = 'Satellite lightning'
-  return source.startsWith('backfill:') ? `${label}, filled in later` : label
+  return source.startsWith('backfill:')
+    ? `Filled in later from ${label}`
+    : label
 }
 
 /** True when any figure on screen came from Open-Meteo, which must be

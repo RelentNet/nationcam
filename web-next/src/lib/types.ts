@@ -1380,6 +1380,9 @@ export interface WeatherDaySource {
   samples: number
   expected_samples: number
   coverage: number
+  /** Fetched after the fact, not recorded at the time: never shown as
+   *  recorded. */
+  backfilled: boolean
 }
 
 /** One local day at a location, from `list-location-weather-days`. */

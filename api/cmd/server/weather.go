@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -43,13 +44,17 @@ func newWeatherRecorder(cfg *config.Config, pool *pgxpool.Pool, lightningStore *
 			sites, uncovered := recorderSites(rows)
 			return sites, uncovered, nil
 		},
-		Stations:     nws,
-		Alerts:       nws.Alerts,
-		OpenMeteoKey: hasKey,
+		Stations:       nws,
+		Alerts:         nws.Alerts,
+		StationHistory: nws,
+		Fills:          siteweather.PG{Q: q, DB: pool},
+		OpenMeteoKey:   hasKey,
 	}
-	// Open-Meteo exists for the recorder only with a commercial key.
+	// Open-Meteo exists for the recorder, and for its gap fill, only with a
+	// commercial key.
 	if hasKey {
-		job.Model = &siteweather.OpenMeteo{APIKey: cfg.OpenMeteoAPIKey}
+		om := &siteweather.OpenMeteo{APIKey: cfg.OpenMeteoAPIKey}
+		job.Model, job.PastModel = om, om
 	}
 	// A nil *lightning.Store must stay a nil interface.
 	if lightningStore != nil {
@@ -65,4 +70,13 @@ func weatherRecorderHealth(job *siteweather.Job) func(context.Context) (siteweat
 		return func(context.Context) (siteweather.Health, error) { return siteweather.Health{}, nil }
 	}
 	return job.Health
+}
+
+// weatherBackfill is the staff gap fill of one location (DAN-577 step 5);
+// nil without a recorder, which the operation answers with 503.
+func weatherBackfill(job *siteweather.Job) func(ctx context.Context, locationID int32, from, to time.Time) (siteweather.FillResult, error) {
+	if job == nil || !job.CanFill() {
+		return nil
+	}
+	return job.Backfill
 }

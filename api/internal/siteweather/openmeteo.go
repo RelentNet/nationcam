@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -181,3 +182,109 @@ func roundTo(v float64, places int) float64 {
 }
 
 func f64(v float64) *float64 { return &v }
+
+// The past, for the gap fill: the forecast API's own record of the last
+// days, on its 15-minute steps.
+const (
+	// ModelPastDays is the furthest back the forecast API answers
+	// (past_days); older than that is the Historical API, not built.
+	ModelPastDays = 92
+	// openMeteoPast is the variables asked for: the ten of `current` less
+	// cloud cover, which the 15-minute series does not have.
+	openMeteoPast = "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code," +
+		"wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation,visibility"
+	// modelStepS is the length of one 15-minute step, which is also what its
+	// precipitation was summed over.
+	modelStepS = 900
+)
+
+type openMeteoPastResponse struct {
+	Timezone string `json:"timezone"`
+	Units    struct {
+		Visibility string `json:"visibility"`
+	} `json:"minutely_15_units"`
+	Series *struct {
+		Time          []int64    `json:"time"`
+		Temp          []*float64 `json:"temperature_2m"`
+		Feels         []*float64 `json:"apparent_temperature"`
+		Humidity      []*float64 `json:"relative_humidity_2m"`
+		WeatherCode   []*float64 `json:"weather_code"`
+		Wind          []*float64 `json:"wind_speed_10m"`
+		Gust          []*float64 `json:"wind_gusts_10m"`
+		WindDirection []*float64 `json:"wind_direction_10m"`
+		Precipitation []*float64 `json:"precipitation"`
+		Visibility    []*float64 `json:"visibility"`
+	} `json:"minutely_15"`
+}
+
+// Past reads the model's 15-minute steps at one point from pastDays days ago
+// (1 to ModelPastDays) to the end of today, oldest first: one request to the
+// paid host, `past_days` with `forecast_days=1`. What it answers for times
+// still to come is forecast, and is the caller's to leave out. Without a key
+// it makes no request.
+func (c *OpenMeteo) Past(ctx context.Context, pt Point, pastDays int) ([]ModelReading, error) {
+	if c.APIKey == "" {
+		return nil, ErrNoOpenMeteoKey
+	}
+	if pastDays < 1 || pastDays > ModelPastDays {
+		return nil, &UpstreamError{Reason: ReasonUpstreamError}
+	}
+	q := url.Values{}
+	q.Set("latitude", coord(pt.Lat))
+	q.Set("longitude", coord(pt.Lng))
+	q.Set("minutely_15", openMeteoPast)
+	q.Set("past_days", strconv.Itoa(pastDays))
+	q.Set("forecast_days", "1")
+	q.Set("temperature_unit", "fahrenheit")
+	q.Set("wind_speed_unit", "mph")
+	q.Set("precipitation_unit", "inch")
+	q.Set("timeformat", "unixtime")
+	q.Set("timezone", "auto")
+	q.Set("apikey", c.APIKey)
+	base := c.BaseURL
+	if base == "" {
+		base = OpenMeteoCustomerURL
+	}
+	var p openMeteoPastResponse
+	if err := c.getJSON(ctx, strings.TrimRight(base, "/")+"/v1/forecast?"+q.Encode(), nil, &p); err != nil {
+		return nil, err
+	}
+	s := p.Series
+	if s == nil {
+		return nil, &UpstreamError{Reason: ReasonBadResponse}
+	}
+	n := len(s.Time)
+	// Every series must be as long as the times, or none of it can be read.
+	for _, col := range [][]*float64{s.Temp, s.Feels, s.Humidity, s.WeatherCode, s.Wind, s.Gust, s.WindDirection, s.Precipitation, s.Visibility} {
+		if len(col) != n {
+			return nil, &UpstreamError{Reason: ReasonBadResponse}
+		}
+	}
+	out := make([]ModelReading, 0, n)
+	for i, t := range s.Time {
+		if t <= 0 {
+			return nil, &UpstreamError{Reason: ReasonBadResponse}
+		}
+		r := ModelReading{
+			ObservedAt: time.Unix(t, 0).UTC(), IntervalS: modelStepS, Timezone: p.Timezone,
+			TempF: s.Temp[i], FeelsF: s.Feels[i], HumidityPct: s.Humidity[i],
+			WindMph: s.Wind[i], GustMph: s.Gust[i], WindDirDeg: s.WindDirection[i],
+			PrecipIn: s.Precipitation[i],
+		}
+		if c := s.WeatherCode[i]; c != nil {
+			code := int16(*c)
+			r.WeatherCode = &code
+		}
+		if v := s.Visibility[i]; v != nil {
+			switch p.Units.Visibility {
+			case "ft":
+				r.VisibilityMi = f64(*v / feetPerMile)
+			case "m":
+				r.VisibilityMi = f64(*v / metersPerMile)
+			}
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ObservedAt.Before(out[b].ObservedAt) })
+	return out, nil
+}

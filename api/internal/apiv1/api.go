@@ -73,6 +73,10 @@ type Deps struct {
 	// nil when this server has none: 503.
 	WeatherRecorder func(ctx context.Context) (siteweather.Health, error)
 
+	// WeatherBackfill fills one recorded location's weather gaps in a span
+	// (DAN-577 step 5). nil when this server cannot: 503.
+	WeatherBackfill func(ctx context.Context, locationID int32, from, to time.Time) (siteweather.FillResult, error)
+
 	// Still returns a camera's latest still as a JPEG, width pixels wide (0
 	// for full size), or ErrNoStill. nil when stills are not available.
 	Still func(ctx context.Context, cameraID int32, width int) ([]byte, error)
@@ -240,6 +244,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerStaff(api, d)
 	registerCapture(api, d)
 	registerWeatherRecorder(api, d)
+	registerWeatherBackfill(api, d)
 	registerSiteConditions(api, d)
 	registerStaffAccounts(api, d)
 	registerBilling(api, d)

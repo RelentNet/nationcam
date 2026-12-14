@@ -117,6 +117,23 @@ func (q *Queries) CountSiteObservationGaps(ctx context.Context, observedAt time.
 	return items, nil
 }
 
+const firstSiteRecorded = `-- name: FirstSiteRecorded :one
+SELECT observed_at
+FROM site_observations
+WHERE sublocation_id = $1 AND NOT backfilled
+ORDER BY observed_at
+LIMIT 1
+`
+
+// FirstSiteRecorded is when the recorder first stored anything for a
+// location at the time (a sample or a gap row; nothing filled in later).
+func (q *Queries) FirstSiteRecorded(ctx context.Context, locationID int32) (time.Time, error) {
+	row := q.db.QueryRow(ctx, firstSiteRecorded, locationID)
+	var observed_at time.Time
+	err := row.Scan(&observed_at)
+	return observed_at, err
+}
+
 const getAccountWeatherDayRules = `-- name: GetAccountWeatherDayRules :one
 SELECT weather_day_rules FROM accounts WHERE account_id = $1
 `
@@ -426,6 +443,43 @@ func (q *Queries) ListLatestSiteObservations(ctx context.Context, arg ListLatest
 			&i.Strikes10mi,
 			&i.Strikes30mi,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLocationPlacements = `-- name: ListLocationPlacements :many
+
+SELECT video_id, from_at, to_at
+FROM camera_placements
+WHERE sublocation_id = $1
+ORDER BY from_at
+`
+
+type ListLocationPlacementsRow struct {
+	VideoID int32              `json:"video_id"`
+	FromAt  time.Time          `json:"from_at"`
+	ToAt    pgtype.Timestamptz `json:"to_at"`
+}
+
+// Gap fill (DAN-577 step 5).
+// ListLocationPlacements is every stay of a camera at a location, open and
+// closed: the times the location was recorded for one of its cameras.
+func (q *Queries) ListLocationPlacements(ctx context.Context, locationID int32) ([]ListLocationPlacementsRow, error) {
+	rows, err := q.db.Query(ctx, listLocationPlacements, locationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLocationPlacementsRow{}
+	for rows.Next() {
+		var i ListLocationPlacementsRow
+		if err := rows.Scan(&i.VideoID, &i.FromAt, &i.ToAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

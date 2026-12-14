@@ -772,6 +772,9 @@ export interface V1WeatherDaySource {
   samples: number
   expected_samples: number
   coverage: number
+  /** Readings fetched after the fact (a `backfill:` source). Absent from an
+   *  API older than the gap fill. */
+  backfilled?: boolean
 }
 
 export interface V1WeatherDay {

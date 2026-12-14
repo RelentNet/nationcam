@@ -401,8 +401,9 @@ new-nationcam/                        # Repo root
         model.go                      # Reading, sources, kinds, gap reasons, Precedence, EffectiveSources (the licence rule)
         link.go                       # Link: a photo's time → the stored conditions of where the camera stood (pure); LocalInstant
         recorder.go                   # Job: 15-minute passes, every source bounded, gap rows, placements
-        openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required
-        nws.go                        # NWS client: nearest station per point, a station's latest observation
+        fill.go                       # Gap fill after boot and for staff: NWS history (7 d), Open-Meteo past_days (92 d), backfill: rows (DAN-577 step 5)
+        openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required; Past (past_days)
+        nws.go                        # NWS client: nearest station per point, a station's latest observation, its history
         http.go                       # Shared fetch: 15 s, one retry on 5xx, a 429 is never retried
         stats.go                      # What staff see (get-weather-recorder)
         pgstore.go                    # The Store on Postgres (sqlc queries)
@@ -2148,7 +2149,7 @@ Recording ships first because a day not recorded cannot be got back.
   stops, which is a permanent gap for those hours (no rows). The schema is
   additive and idempotent: one nullable column (`accounts.weather_day_rules`)
   and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
-- **Not here yet** (later steps of phase 3): gap fill and backfill. Day
+- **Gap fill** is "Gap fill and staff backfill" below. Day
   summaries and weather days are "Site history and weather days". Site conditions for members are the next section,
   conditions on frames the one after.
 - **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
@@ -2401,8 +2402,9 @@ in memory, at read.
   not drawn (a station that reports no precipitation says nothing about
   rain).
 - **Not here**: the strip printed on a downloaded photo (phase 4.4, which
-  composes it in `handler/snapshot.go` from `Link`'s answer), day summaries,
-  backfill. No row is ever written by this step.
+  composes it in `handler/snapshot.go` from `Link`'s answer), day summaries.
+  No row is ever written by this step; rows filled in later come from "Gap
+  fill and staff backfill" and show as "Filled in later from …".
 - **Deploy order**: api first, then web-next. An older API ignores
   `include` and answers plain frames, and the viewer then draws no line.
 - **Tests**: `internal/siteweather/link_test.go` (tolerances to the second,
@@ -2493,8 +2495,13 @@ a weather table.
   flag and coverage wording, the rules form with the API's ranges. The
   lightning footnote and "Weather data by Open-Meteo.com" show where that
   data does. No CSV or PDF (DAN-598).
-- **Not here**: gap fill and staff backfill (step 5), CSV/PDF (6.3), the
-  download strip (4.4).
+- **Filled-in sources.** A day's `sources` carry `backfilled` (the source
+  id starts `backfill:`); such a source is listed after the recorded ones
+  and is primary only on a day no recorded source has a sample. The table
+  labels it "Filled in later from …" under Coverage, and under the day when
+  the figures are its ("Figures: Filled in later from …").
+- **Not here**: CSV/PDF (6.3), the download strip (4.4). Gap fill is the
+  next section.
 - **Deploy order**: api first, then web-next. An old API 404s the new calls
   and the site page then says "Site not found".
 - **Tests**: `internal/siteweather/days_test.go` (both clock-change days,
@@ -2510,6 +2517,72 @@ a weather table.
   column); `web-next/src/lib/siteHistory.test.ts` and the history cases in
   `lib/api.test.ts`.
 
+
+### Gap fill and staff backfill
+
+DAN-577 step 5: fetching after the fact what the recorder missed (the server
+was down, a source failed), from the two upstreams that keep a past.
+`internal/siteweather/fill.go`.
+
+- **Sources.** The NWS station history
+  (`/stations/{id}/observations?start=&end=&limit=500`, the last **7 days**,
+  one request per day of missing hours, at most 14 per location), written as
+  `backfill:nws:{station}`, `kind: observed`; and the Open-Meteo forecast
+  API's past 15-minute steps (`minutely_15` with `past_days` up to **92** and
+  `forecast_days=1`, one request per location, nine of the ten recorded
+  variables: the 15-minute series has no cloud cover), written as
+  `backfill:open-meteo`, `kind: model`, **only with `OPEN_METEO_API_KEY`**,
+  on the paid host. Without the key Open-Meteo is never asked: open-meteo is
+  not among the recorder's sources, `PastModel` is not set, and `Past` makes
+  no request without a key. No lightning backfill (the GLM files are not
+  replayed). Every row has `backfilled = true`.
+- **What is filled.** Only locations recorded now (the recorder's own
+  `ListSites`: coordinates, a plan that records, in service), only while the
+  location was recorded (its cameras' `camera_placements` stays, which close
+  when an account stops being recorded), never before the first stay nor
+  the first row the recorder stored for it (`FirstSiteRecorded`), never the
+  last 30 minutes (the recorder's next pass covers them). A step is missing
+  when its lane has no good sample in it: 15-minute steps `(t-15m, t]` over
+  `open-meteo` and `backfill:open-meteo`, clock hours over `nws:*` and
+  `backfill:nws:*`. A gap row is not a good sample, so a failed step is
+  filled too, and the gap row stays. Only missing steps are asked for and
+  written; a second run asks for nothing.
+- **Never presented as recorded.** A filled-in row has its own source, so it
+  can never replace or change a recorded row (and `InsertSiteObservation`
+  never replaces a value anyway); `Link` never makes it primary; day
+  summaries list it after the recorded sources. A failed fetch writes
+  nothing (no gap row under a `backfill:` source); a 429 pauses that source
+  for the recorder too, and a paused source is not asked.
+- **Days.** Every closed local day a fill wrote into (location timezone
+  known, at least 02:00 of the next day) is summarised again and offered to
+  `WriteDay`, which never makes a stored day poorer: the filled-in source is
+  a row of its own.
+- **When.** Once after the recorder's first pass (`bootFill`, its own
+  goroutine, 10-minute cap, every recorded location, two at a time), and
+  when staff ask: `backfill-location-weather`, `POST
+  /api/v1/staff/locations/{location_id}/weather/backfill` `{from, to}`
+  (admin, sign-in only) → `{location_id, rows_written, requests,
+  days_recomputed, sources: [{source, missing, rows_written, note?}]}`. 422
+  when `to` is not after `from`, `from` is more than 92 days ago or `to` is
+  in the future; 404 unknown location; 409 not recorded now; 429 past 10 an
+  hour (server-wide); 503 while another fill runs (one at a time) or with
+  no recorder. A staff fill is capped at 75 s, inside the server's 90 s
+  write timeout. One `weather gap fill` info line per fill (`trigger`,
+  `sites`, `missing`, `written`, `requests`, `failed`, `days`, `ms`).
+- **Known limits.** A station that reports more than 500 times in a day
+  (every 3 minutes) loses its oldest observations of that day (`note`
+  says so). Open-Meteo call units for a fill are not counted in the staff
+  view. The 92-day request is the model's own record; older is the
+  Historical API (ERA5, Professional plan), not built.
+- **Tests**: `internal/siteweather/fill_test.go` (fake clock, fake store,
+  fake fetchers: only gaps asked and written, the 7/92-day bounds, stays and
+  the first row, no key means no request, a paused source skipped, nothing
+  written on failure, never primary, days worked out again, the second run
+  writes nothing, the recorded-location rule; the two clients on
+  hand-written payloads in `testdata/` from the documented shapes),
+  `apiv1/weather_backfill_test.go` (validation, 404/409/429/503, staff only,
+  no error text in a 500), `cmd/server/weather_test.go` (no key, no
+  Open-Meteo), `sql/gapfill_test.go` (`TEST_DATABASE_URL`).
 ### Still source (cameras on an outside stream)
 
 A camera that is not on our streaming server (an outside HLS stream, such as a

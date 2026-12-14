@@ -1266,6 +1266,7 @@ export function toWeatherDay(d: V1WeatherDay): WeatherDay {
       samples: s.samples,
       expected_samples: s.expected_samples,
       coverage: s.coverage,
+      backfilled: s.backfilled ?? s.source.startsWith('backfill:'),
     })),
     lightning_alert_minutes: d.lightning_alert_minutes ?? null,
     lightning_caution_minutes: d.lightning_caution_minutes ?? null,
