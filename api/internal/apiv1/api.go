@@ -235,6 +235,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerMembers(api, d)
 	registerPlans(api)
 	registerArchive(api, d)
+	registerFrameConditions(api, d)
 	registerWebhooks(api, d)
 	registerStaff(api, d)
 	registerCapture(api, d)

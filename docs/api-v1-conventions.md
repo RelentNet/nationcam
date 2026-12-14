@@ -993,12 +993,89 @@ paying is hidden unless `self_serve` is true.
 | Operation | Path | Scope |
 | --- | --- | --- |
 | Days that have frames | `GET /cameras/{camera_id}/frames/days` | `read:archive` |
-| Frames of one day | `GET /cameras/{camera_id}/frames?day=` | `read:archive` |
+| Frames of one day | `GET /cameras/{camera_id}/frames?day=[&include=conditions]` | `read:archive` |
 | One frame (JPEG) | `GET /cameras/{camera_id}/frames/{day}/{file}` | `read:archive` |
+| One frame's conditions | `GET /cameras/{camera_id}/frames/{day}/{file}/conditions` | `read:archive` |
 | The latest still (JPEG) | `GET /cameras/{camera_id}/still.jpg` | `read:archive` |
 
 - The two JPEG operations are the only v1 operations that do not answer in JSON.
   Use the `url` a frame carries; do not build the address.
+
+### Conditions on frames
+
+What the weather recorder stored for the place and the time a photo was
+taken (DAN-577 step 3; see "Weather recording" for what is stored and what
+each source may be called). Nothing is stored with a photo: the link is made
+by time when the frame is read.
+
+- **Two ways to ask.** `list-camera-frames` with `include=conditions` adds
+  two fields to every frame; `get-camera-frame-conditions` answers one frame
+  (`taken_at`, `local_time`, `url` and the same two fields; 404 `frame not
+  found` for a frame the archive does not hold). Without `include` the frame
+  list is byte for byte what it was before the fields existed: neither is
+  present. The catalogue's frame lists never carry them.
+- **Who may read** is who may read the frame: the same checks, in the same
+  order, as the JPEG. Not allowed to see the camera: 404 `camera not found`.
+  A private camera of an account that is not in service: 403, staff excepted.
+- **The fields.**
+
+  ```
+  conditions: {
+    location_id,                       // where the camera stood then
+    primary: Reading | null,           // the reading to show
+    readings: [Reading],               // every source's, best first
+    lightning: { status, nearest_mi?, strikes_10mi, strikes_30mi,
+                 observed_at, offset_seconds, source } | null,
+    alerts: [{ event, severity }],     // NWS alerts in force, most severe first
+    unavailable: [{ source, observed_at, offset_seconds, reason }]
+  } | null
+  conditions_note: string              // absent when there is nothing to say
+
+  Reading = { source, kind, observed_at, offset_seconds, backfilled,
+              distance_mi?, temp_f?, feels_f?, humidity_pct?, wind_mph?,
+              gust_mph?, wind_dir_deg?, precip_in?, precip_rate_in_hr?,
+              visibility_mi?, weather_code?, condition? }
+  ```
+
+  Imperial units. A value the source did not give is absent, never zero.
+- **"At the time of the photo"** means, per source, the latest sample at or
+  before the photo and no more than 20 minutes before it (75 minutes for an
+  NWS station). `observed_at` is the sample's own time and `offset_seconds`
+  how long before the photo that was; it is never negative. Nothing is
+  interpolated, and a sample from after the photo is never used.
+- **Honest labels.** `kind: model` (`open-meteo`) is a weather model's value
+  for the location's coordinates, not a measurement. `kind: observed` from
+  `nws:{station}` was measured at a station `distance_mi` away. `lightning`
+  is satellite detection (NOAA GOES), informational only, not a safety
+  system; `null` means unknown, never clear. A client that shows these keeps
+  the labels, and shows "Weather data by Open-Meteo.com" with an Open-Meteo
+  reading.
+- **`primary`** is the reading of the best source that had one recorded at
+  the time: a station on the site, then the model for the site, then the
+  nearest NWS station. A reading with `backfilled: true` was fetched after
+  the fact; it is in `readings`, last, and is never `primary`.
+- **`unavailable`** lists sources that were asked at the time and did not
+  answer, with a fixed `reason` (`timeout`, `upstream 5xx`, `rate limited`,
+  `feed stale`, `station silent`, `upstream error`, `bad response`). Such a
+  source has no value anywhere in the response. This field is an addition to
+  the phase design, which had no place for a gap row.
+- **`conditions: null`** always comes with `conditions_note`, one of:
+  `weather was not being recorded yet`, `weather was not being recorded at
+  this time`, `weather is not recorded for this camera's account`, `location
+  has no coordinates`, `camera has no location`. Conditions in which every
+  source was unavailable are an object with `primary: null` and the note
+  `weather service unavailable at this time`. Weather is only recorded for
+  cameras of an account on a plan, and only from when it was; a camera that
+  was never recorded has no conditions whatever is stored for its location.
+- **A moved camera** keeps the conditions of where it stood: `location_id`
+  is the location at the time of the photo, which may not be the camera's
+  location now.
+- **Clock changes.** Frame names are wall-clock times in America/Chicago. In
+  the hour the clock is set back each name happens twice and the stored
+  photo is the later one's, so conditions are linked to the later moment;
+  `taken_at` in that hour is the earlier one, as it always was.
+- **Cost.** A whole day is linked from three reads however many frames it
+  has; `get-camera-frame-conditions` is `Cache-Control: private, no-store`.
 
 ## Site conditions
 
@@ -1069,7 +1146,8 @@ and tokens.
   stored reading whose `source` is `open-meteo`, shows "Weather data by
   Open-Meteo.com".
 - **Not here yet.** Alert history, a location's observations and weather
-  days.
+  days. The conditions of a single photo are under "Archive", "Conditions on
+  frames".
 
 ## Webhooks
 

@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 )
 
 const scopeReadArchive = "read:archive"
@@ -26,11 +27,33 @@ type Frame struct {
 	TakenAt   time.Time `json:"taken_at" doc:"When it was captured"`
 	LocalTime string    `json:"local_time" doc:"The same moment on the archive's clock, HH:MM" example:"14:30"`
 	URL       string    `json:"url" doc:"Where to get the JPEG: a path on this API, fetched with the same credential. Add ?w=320 or ?w=640 for a smaller copy"`
+	// The two below are only ever set when conditions were asked for; a
+	// frame without them marshals exactly as it did before they existed.
+	Conditions     frameConditionsField `json:"conditions,omitzero"`
+	ConditionsNote string               `json:"conditions_note,omitempty" doc:"With include=conditions: why conditions is null, or that every source was unavailable. Absent when there is nothing to say"`
+}
+
+// frameOf builds the frame taken at a wall-clock time (HH:MM) of an archive
+// day. at is the moment to link conditions by: the same as TakenAt except in
+// the one hour a year the archive's clock is set back, where a wall time
+// happens twice and the stored photo is the later one's (see
+// siteweather.LocalInstant); TakenAt is left as it always was.
+func frameOf(cameraID int32, day, clock, file string) (f Frame, at time.Time, ok bool) {
+	taken, err := time.ParseInLocation("2006-01-02 15:04", day+" "+clock, archive.Location)
+	if err != nil {
+		return Frame{}, time.Time{}, false
+	}
+	if at, ok = siteweather.LocalInstant(day, clock, archive.Location); !ok {
+		return Frame{}, time.Time{}, false
+	}
+	return Frame{TakenAt: taken.UTC(), LocalTime: clock,
+		URL: fmt.Sprintf("%s/cameras/%d/frames/%s/%s", PublicPath, cameraID, day, file)}, at, true
 }
 
 type cameraFramesInput struct {
 	CameraID int32  `path:"camera_id" minimum:"1" doc:"The camera"`
 	Day      string `query:"day" doc:"A day on the archive's clock, YYYY-MM-DD; leave out for today" example:"2026-12-04"`
+	Include  string `query:"include" enum:"conditions" doc:"conditions: add to each frame the weather, lightning status and alerts stored for the place and time it was taken"`
 }
 
 type cameraFramesOutput struct {
@@ -118,9 +141,10 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/frames",
 		Summary:     "List a camera's archived frames for one day",
-		Description: "Every still the archive holds for that day, oldest first. A day with none answers an empty list." + frozenNote,
-		Tags:        tags,
-		Security:    requires(scopeReadArchive),
+		Description: "Every still the archive holds for that day, oldest first. A day with none answers an empty list. " +
+			"With `include=conditions` each frame also has `conditions` and, where there is something to say, `conditions_note`; without it neither is present. " + conditionsNote + frozenNote,
+		Tags:     tags,
+		Security: requires(scopeReadArchive),
 	}, func(ctx context.Context, in *cameraFramesInput) (*cameraFramesOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
 		if err != nil {
@@ -145,16 +169,26 @@ func registerArchive(api huma.API, d Deps) {
 		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "archive read failed", err)
 		}
+		var times []time.Time
 		for _, f := range frames {
-			file := path.Base(f.URL)
-			at, err := time.ParseInLocation("2006-01-02 15:04", day+" "+f.Time, archive.Location)
-			if err != nil {
+			frame, at, ok := frameOf(row.VideoID, day, f.Time, path.Base(f.URL))
+			if !ok {
 				continue
 			}
-			out.Body.Data = append(out.Body.Data, Frame{
-				TakenAt: at.UTC(), LocalTime: f.Time,
-				URL: fmt.Sprintf("%s/cameras/%d/frames/%s/%s", PublicPath, row.VideoID, day, file),
-			})
+			out.Body.Data = append(out.Body.Data, frame)
+			times = append(times, at)
+		}
+		if in.Include != "conditions" {
+			return out, nil
+		}
+		// One lookup for the whole day, never one per frame.
+		linked, err := d.frameConditions(ctx, row, times)
+		if err != nil {
+			return nil, err
+		}
+		for i := range out.Body.Data {
+			out.Body.Data[i].Conditions = frameConditionsField{asked: true, v: linked[i].conditions}
+			out.Body.Data[i].ConditionsNote = linked[i].note
 		}
 		return out, nil
 	})

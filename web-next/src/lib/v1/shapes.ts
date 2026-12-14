@@ -126,11 +126,59 @@ export interface V1PublicCameraWithRelated {
   related: Array<V1PublicCamera> | null
 }
 
+/** One stored weather sample linked to a frame (`include=conditions`). A
+ *  value the source did not give is absent. */
+export interface V1FrameReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  offset_seconds: number
+  backfilled: boolean
+  distance_mi?: number
+  temp_f?: number
+  feels_f?: number
+  humidity_pct?: number
+  wind_mph?: number
+  gust_mph?: number
+  wind_dir_deg?: number
+  precip_in?: number
+  precip_rate_in_hr?: number
+  visibility_mi?: number
+  weather_code?: number
+  condition?: string
+}
+
+export interface V1FrameConditions {
+  location_id: number
+  primary: V1FrameReading | null
+  readings: Array<V1FrameReading> | null
+  lightning: {
+    status: 'clear' | 'caution' | 'alert'
+    nearest_mi?: number
+    strikes_10mi: number
+    strikes_30mi: number
+    observed_at: string
+    offset_seconds: number
+    source: string
+  } | null
+  alerts: Array<{ event: string; severity: string }> | null
+  unavailable: Array<{
+    source: string
+    observed_at: string
+    offset_seconds: number
+    reason: string
+  }> | null
+}
+
 export interface V1Frame {
   taken_at: string
   /** `HH:MM` on the archive's clock. */
   local_time: string
   url: string
+  /** Only with `include=conditions` (a member's frame list): what was stored
+   *  for the place and time, or null with `conditions_note` saying why. */
+  conditions?: V1FrameConditions | null
+  conditions_note?: string
 }
 
 export interface V1FrameList {

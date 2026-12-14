@@ -1324,16 +1324,20 @@ export async function fetchPrivateFrameDays(
  * One day's archived stills of a camera the caller can view; an empty day on
  * failure. Each frame's `url` is a `/api/v1/cameras/{id}/frames/...jpg` path
  * that needs the bearer (load it with `fetchPrivateImage`); `?w=320|640`
- * gives a smaller copy.
+ * gives a smaller copy. With `withConditions` each frame also carries what
+ * the weather recorder stored for its place and time (`conditions`, null
+ * with `conditions_note` when nothing was); an API that does not know the
+ * parameter yet answers plain frames.
  */
 export async function fetchPrivateFrames(
   videoId: number,
   day: string,
   token?: string | null,
+  withConditions = false,
 ): Promise<FramesResponse> {
   return v1<V1FrameList>(
     'GET',
-    `/cameras/${videoId}/frames?day=${encodeURIComponent(day)}`,
+    `/cameras/${videoId}/frames?day=${encodeURIComponent(day)}${withConditions ? '&include=conditions' : ''}`,
     token,
   )
     .then(toFrames)

@@ -746,6 +746,45 @@ export interface CreateStreamInput {
 export interface Frame {
   time: string
   url: string
+  /**
+   * Only on a member's frame list asked for with conditions (DAN-577): what
+   * the weather recorder stored for the place and time of the still, or null
+   * with `conditions_note` saying why there is nothing. Absent on every
+   * public frame list.
+   */
+  conditions?: FrameConditions | null
+  conditions_note?: string
+}
+
+/** One stored weather sample linked to a still. `observed_at` is the
+ *  sample's own time and `offset_seconds` how long before the still that
+ *  was. A model reading is not a measurement; a station reading says how far
+ *  away the station is. */
+export interface FrameReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  offset_seconds: number
+  backfilled: boolean
+  distance_mi: number | null
+  temp_f: number | null
+  wind_mph: number | null
+  gust_mph: number | null
+  precip_in: number | null
+  precip_rate_in_hr: number | null
+  condition: string | null
+}
+
+export interface FrameConditions {
+  location_id: number
+  /** The reading to show; null when no source had one recorded at the time. */
+  primary: FrameReading | null
+  readings: Array<FrameReading>
+  /** Satellite-detected, informational only. null = unknown, never clear. */
+  lightning: { status: LightningStatus; observed_at: string } | null
+  alerts: Array<{ event: string; severity: string }>
+  /** Sources that were asked at the time and did not answer. */
+  unavailable: Array<{ source: string; reason: string }>
 }
 
 /** `GET .../frames?day=YYYY-MM-DD` — one local day's stills, sorted by time. */

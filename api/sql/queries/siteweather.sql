@@ -206,3 +206,49 @@ WHERE m.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
   AND m.alerts_checked_at <= sqlc.arg(at)::timestamptz
 GROUP BY m.sublocation_id
 ORDER BY m.sublocation_id;
+
+-- Conditions on frames (DAN-577 step 3). The three reads below are all a
+-- day of a camera's frames costs, however many frames it has: the linking is
+-- done in memory by siteweather.Link.
+
+-- ListCameraPlacements is where a camera has stood while it was recorded,
+-- oldest first. A camera that was never recorded has none.
+-- name: ListCameraPlacements :many
+SELECT video_id, sublocation_id, from_at, to_at
+FROM camera_placements
+WHERE video_id = $1
+ORDER BY from_at;
+
+-- ListSiteObservationsBetween is every stored sample of the given locations
+-- in a span of time, gap rows and samples filled in later included: one
+-- range read on the (sublocation_id, observed_at) index per location.
+-- name: ListSiteObservationsBetween :many
+SELECT o.sublocation_id, o.source, o.kind, o.observed_at, o.status, o.error, o.backfilled,
+       o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
+       o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi
+FROM site_observations o
+WHERE o.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+  AND o.observed_at >= sqlc.arg(since)::timestamptz
+  AND o.observed_at <= sqlc.arg(until)::timestamptz
+ORDER BY o.sublocation_id, o.observed_at, o.source;
+
+-- ListSiteAlertsBetween is every alert of the given locations that could
+-- have been in force inside a span of time: it had begun (its onset, or
+-- when the recorder first saw it) by the end of the span and the recorder
+-- still saw it at seen_since or later. Whether one was in force at a given
+-- moment is siteweather.Link's answer.
+-- name: ListSiteAlertsBetween :many
+SELECT a.sublocation_id, a.alert_id, a.event, a.severity, a.onset, a.ends, a.first_seen_at, a.last_seen_at
+FROM site_alerts a
+WHERE a.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+  AND LEAST(a.first_seen_at, COALESCE(a.onset, a.first_seen_at)) <= sqlc.arg(until)::timestamptz
+  AND a.last_seen_at >= sqlc.arg(seen_since)::timestamptz
+ORDER BY a.sublocation_id, a.first_seen_at, a.alert_id;
+
+-- SublocationHasCoordinates says whether a location has coordinates; no row
+-- when there is no such location.
+-- name: SublocationHasCoordinates :one
+SELECT (lat IS NOT NULL AND lng IS NOT NULL)::boolean AS has_coordinates
+FROM sublocations
+WHERE sublocation_id = $1;

@@ -569,7 +569,8 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
     const run = { cancelled: false }
     ;(async () => {
       const token = await getToken()
-      const res = await fetchPrivateFrames(videoId, day, token)
+      // With each still's recorded conditions, shown under the picture.
+      const res = await fetchPrivateFrames(videoId, day, token, true)
       if (run.cancelled) return
       setLoaded({ day, frames: res.frames })
     })()

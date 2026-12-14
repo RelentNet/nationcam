@@ -399,6 +399,7 @@ new-nationcam/                        # Repo root
         testdata/                     # Recorded-shape Stripe events (fake ids), signed in the tests
       siteweather/                    # Weather recording for paying accounts' locations (DAN-587)
         model.go                      # Reading, sources, kinds, gap reasons, Precedence, EffectiveSources (the licence rule)
+        link.go                       # Link: a photo's time → the stored conditions of where the camera stood (pure); LocalInstant
         recorder.go                   # Job: 15-minute passes, every source bounded, gap rows, placements
         openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required
         nws.go                        # NWS client: nearest station per point, a station's latest observation
@@ -2146,9 +2147,9 @@ Recording ships first because a day not recorded cannot be got back.
   stops, which is a permanent gap for those hours (no rows). The schema is
   additive and idempotent: one nullable column (`accounts.weather_day_rules`)
   and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
-- **Not here yet** (later steps of phase 3): conditions on frames and in the
-  viewer, day summaries and weather days, gap fill and backfill. Site
-  conditions for members are the next section.
+- **Not here yet** (later steps of phase 3): day summaries and weather days,
+  gap fill and backfill. Site conditions for members are the next section,
+  conditions on frames the one after.
 - **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
   the recorded payloads in `testdata/`, a fake store and a fake clock:
   batching, one call per distinct station, gap rows, the 429 pause, the second
@@ -2270,6 +2271,122 @@ location; nothing about them changed.
   `apiv1/siteconditions_test.go`, `sql/siteconditions_test.go`
   (`TEST_DATABASE_URL`); `web-next/src/lib/siteBadge.test.ts`,
   `lib/v1/siteConditions.test.ts` and the site cases in `lib/api.test.ts`.
+
+### Conditions on frames
+
+DAN-577 step 3. A member's archived photo says what the weather recorder
+stored for the place and the time it was taken. **Nothing is stored per
+photo and no stored photo is touched**: `handler/snapshot.go`, the capture
+path and the files on disk are exactly as before. The link is made by time,
+in memory, at read.
+
+- **`siteweather.Link(frames, placements, observations, alerts)`**
+  (`internal/siteweather/link.go`) is pure and is the one place the rules
+  live. Per photo time:
+  - **Where.** The `camera_placements` row that covers the time, so a camera
+    moved to another site keeps the old site's conditions on its old photos.
+    A time before the camera's first row falls back to the location it
+    stands at now. A time after the first row began that no row covers (the
+    account was frozen, the camera stood somewhere unrecorded) has **no
+    location and gets nothing**: it never borrows another site's weather.
+  - **Which sample.** Per source, the latest good sample at or before the
+    photo and no further back than its tolerance, inclusive:
+    `ToleranceModel` 20 minutes for the model, lightning and anything else,
+    `ToleranceStation` 75 minutes for an NWS station. Every NWS station of a
+    location is one series (with the bare `nws` gap rows), so a changed
+    station still gives one NWS answer. A sample from after the photo is
+    never used and **nothing is interpolated**: a reading keeps its own
+    `observed_at` and says how long before the photo that was.
+  - **Gap rows** are never values. A source with no good sample in its
+    window but a gap row there is listed as unavailable, with the stored
+    reason. An older good sample still inside the window is the reading
+    instead (it is real, and labelled with its time).
+  - **Primary** is the good reading of the source `siteweather.Precedence`
+    ranks best **among those not filled in later**. A reading with
+    `backfilled` set, or from a `backfill:` source, is returned last and is
+    never primary, however good its source.
+  - **Lightning** is the `goes-glm` sample by the same rule; none stored
+    means unknown, never clear.
+  - **Alerts in force** come from `site_alerts`: begun (its `onset`, else
+    `first_seen_at`), not past `ends`, and last seen by the recorder no more
+    than `AlertSeenGrace` (20 minutes) before the photo or later, so an
+    alert cancelled early ends when the recorder stopped seeing it. One line
+    per event and severity, most severe first.
+- **Frame times.** The archive names a photo by the wall clock of
+  America/Chicago. `siteweather.LocalInstant` turns day and `HH:MM` into the
+  moment: on the day the clock is set back, 01:00 to 02:00 happens twice and
+  the stored photo is the second pass's (it replaced the first under the
+  same name), so the **later** moment is the one linked. The frame list's
+  own `taken_at` is not changed by this step and, in that one hour a year,
+  still gives the earlier moment (Go's choice); that mismatch is known and
+  left for a step that may change the plain frame list.
+- **Operations** (`apiv1/frame_conditions.go`, tag Archive, `read:archive`):
+  `list-camera-frames?include=conditions` adds `conditions` and
+  `conditions_note` to each frame, and `get-camera-frame-conditions`,
+  `GET /v1/cameras/{camera_id}/frames/{day}/{file}/conditions`, answers one
+  frame the same way (404 for a frame the archive does not hold). Both run
+  `oneCamera` then `mediaAllowed` first, exactly as the frames themselves:
+  whoever may have the photo may have its conditions, a stranger gets the
+  same 404 as for a camera that does not exist, and a frozen private camera
+  is 403 for everyone but staff. The shapes are in
+  `docs/api-v1-conventions.md`, "Archive".
+- **Without `include=conditions` the frame list is byte for byte what it
+  was.** `Frame.Conditions` is a `frameConditionsField` with `omitzero`: left
+  out unless asked for, and then the object or an explicit `null`.
+  `apiv1/frames_golden_test.go` and `testdata/golden/frames_*.golden` pin
+  it; the golden files were written by that test on the commit before this
+  step. The public catalogue's frame lists use `PublicFrame`, which has no
+  such field, and ignore `include`.
+- **Three reads a day, not one per frame.** `Deps.frameConditions` asks for
+  the camera's placements, then one range of `site_observations`
+  (`ListSiteObservationsBetween`: the placements' locations, from 75 minutes
+  before the first frame to the last) and one of `site_alerts`
+  (`ListSiteAlertsBetween`). A 1-minute camera's 1,440 frames cost the same
+  three reads as one frame (`TestFrameConditionsDayOfMinutes`;
+  `BenchmarkLinkDay` links such a day in about a millisecond).
+- **Who gets conditions.** A camera that was never recorded has no
+  `camera_placements` row, and gets none, whatever is stored for the location
+  it stands at (a free account's camera beside a paying account's is not
+  given the paying account's record); the samples are then not even read.
+  Reading is not gated by the plan in force now: an account that leaves its
+  plan keeps the conditions of the photos taken while it was recorded.
+- **`conditions: null` always comes with a `conditions_note`**, one of the
+  fixed sentences in `frame_conditions.go`: `camera has no location`,
+  `location has no coordinates`, `weather is not recorded for this camera's
+  account` (those three only for a camera never recorded), `weather was not
+  being recorded yet` (a photo older than the camera's first recorded stay,
+  or a camera the recorder has not reached), `weather was not being recorded
+  at this time` (recorded before, nothing stored then). Conditions that hold
+  only gap rows are an object with `primary: null` and the note `weather
+  service unavailable at this time`.
+- **Web** (`web-next` only): `fetchPrivateFrames(videoId, day, token, true)`
+  asks for conditions; `toFrames` adds `conditions` to a frame only when the
+  API sent the field, so every public frame list is still exactly
+  `{ time, url }`. `SnapshotStrip` in member mode renders
+  `components/FrameConditionsRow.tsx` under the picture for the selected
+  still; without `member` the strip renders and fetches as before. The
+  wording is `lib/frameConditions.ts` (pure, vitest): "Model reading for
+  2:00 PM · Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM", "Weather
+  was not being recorded yet", "Weather service unavailable at this time",
+  "Filled in later from …" for a backfilled reading; reading times are on
+  the archive's clock, beside the still's own. The lightning footnote shows
+  whenever a lightning status does, and "Weather data by Open-Meteo.com"
+  whenever an Open-Meteo reading does. A value the source did not give is
+  not drawn (a station that reports no precipitation says nothing about
+  rain).
+- **Not here**: the strip printed on a downloaded photo (phase 4.4, which
+  composes it in `handler/snapshot.go` from `Link`'s answer), day summaries,
+  backfill. No row is ever written by this step.
+- **Deploy order**: api first, then web-next. An older API ignores
+  `include` and answers plain frames, and the viewer then draws no line.
+- **Tests**: `internal/siteweather/link_test.go` (tolerances to the second,
+  the 1-minute lane, a moved camera, gap rows, backfilled never primary,
+  precedence, alerts in force, both clock-change days),
+  `apiv1/frame_conditions_test.go` (the shape on the wire, who may read,
+  frozen, every reason for null, the three-reads guard, the clocks-back
+  hour), `apiv1/frames_golden_test.go`, `sql/frame_conditions_test.go`
+  (`TEST_DATABASE_URL`); `web-next/src/lib/frameConditions.test.ts` and the
+  frame cases in `lib/v1/mappers.test.ts` and `lib/api.test.ts`.
 
 ### Still source (cameras on an outside stream)
 
@@ -2394,7 +2511,8 @@ payments" below), through the same guarded paths.
   `GET /videos/{id}/stream-token`; `/private/videos/{id}/snapshot.jpg`,
   `/frames`, `/frames/days`, `/frames/{day}/{file}`; and v1
   `get-camera-still`, `get-camera-frame`, `list-camera-frames`,
-  `list-camera-frame-days` (so the same tools through `POST /v1/mcp`).
+  `list-camera-frame-days`, `get-camera-frame-conditions` (so the same tools
+  through `POST /v1/mcp`).
   `/hls/{id}/index.m3u8` and `/hls/{id}/{segment}` answer **404** to a
   private-scope token or signed URL, within the proxy's 10 s source memo, so a
   player that was already running stops. **NationCam admins still see

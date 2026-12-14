@@ -13,7 +13,9 @@ import type {
   V1CreatedInvite,
   V1CreatedStaffAccount,
   V1Event,
+  V1FrameConditions,
   V1FrameList,
+  V1FrameReading,
   V1Location,
   V1Member,
   V1OverSeats,
@@ -66,6 +68,9 @@ import type {
   CreatedInvite,
   EventInput,
   EventItem,
+  Frame,
+  FrameConditions,
+  FrameReading,
   FramesResponse,
   Host,
   Lightning,
@@ -387,10 +392,58 @@ export function toAccountStorage(s: V1AccountStorage): AccountStorage {
   }
 }
 
+function toFrameReading(r: V1FrameReading): FrameReading {
+  return {
+    source: r.source,
+    kind: r.kind,
+    observed_at: r.observed_at,
+    offset_seconds: r.offset_seconds,
+    backfilled: r.backfilled,
+    distance_mi: r.distance_mi ?? null,
+    temp_f: r.temp_f ?? null,
+    wind_mph: r.wind_mph ?? null,
+    gust_mph: r.gust_mph ?? null,
+    precip_in: r.precip_in ?? null,
+    precip_rate_in_hr: r.precip_rate_in_hr ?? null,
+    condition: r.condition ? r.condition : null,
+  }
+}
+
+export function toFrameConditions(c: V1FrameConditions): FrameConditions {
+  return {
+    location_id: c.location_id,
+    primary: c.primary ? toFrameReading(c.primary) : null,
+    readings: (c.readings ?? []).map(toFrameReading),
+    lightning: c.lightning
+      ? { status: c.lightning.status, observed_at: c.lightning.observed_at }
+      : null,
+    alerts: (c.alerts ?? []).map((a) => ({
+      event: a.event,
+      severity: a.severity,
+    })),
+    unavailable: (c.unavailable ?? []).map((u) => ({
+      source: u.source,
+      reason: u.reason,
+    })),
+  }
+}
+
+/**
+ * A frame list. A frame only gets `conditions` when the API sent the field
+ * (a member's list asked for with `include=conditions`); a public list, and
+ * an API older than the field, give exactly `{ time, url }`.
+ */
 export function toFrames(f: V1FrameList): FramesResponse {
   return {
     day: f.day,
-    frames: (f.data ?? []).map((x) => ({ time: x.local_time, url: x.url })),
+    frames: (f.data ?? []).map((x) => {
+      const frame: Frame = { time: x.local_time, url: x.url }
+      if (x.conditions !== undefined) {
+        frame.conditions = x.conditions ? toFrameConditions(x.conditions) : null
+        if (x.conditions_note) frame.conditions_note = x.conditions_note
+      }
+      return frame
+    }),
   }
 }
 

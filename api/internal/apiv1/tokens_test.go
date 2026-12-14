@@ -70,6 +70,12 @@ type fakeStore struct {
 	siteAlerts    []fakeSiteAlert
 	alertsChecked map[int32]time.Time // site_weather_meta.alerts_checked_at
 	planLookups   int                 // GetAccountPlan calls
+	// Conditions on frames (frame_conditions_test.go): the recorder's rows,
+	// and how often each of the reads was made.
+	stays      []db.CameraPlacement
+	samples    []db.ListSiteObservationsBetweenRow
+	alertSpans []db.ListSiteAlertsBetweenRow
+	condReads  map[string]int
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

@@ -693,6 +693,45 @@ describe('the camera page and Overwatch', () => {
     })
   })
 
+  it('asks for conditions only when told to', async () => {
+    const asked: Array<string | null> = []
+    routes['GET /v1/cameras/42/frames'] = ({ query }) => {
+      asked.push(query.get('include'))
+      return {
+        day: '2026-12-01',
+        timezone: 'America/Chicago',
+        data: [
+          {
+            taken_at: T,
+            local_time: '04:00',
+            url: '/u',
+            ...(query.get('include') === 'conditions'
+              ? {
+                  conditions: null,
+                  conditions_note: 'location has no coordinates',
+                }
+              : {}),
+          },
+        ],
+      }
+    }
+    const plain = await api.fetchPrivateFrames(42, '2026-12-01', 'tok')
+    expect(Object.keys(plain.frames[0])).toEqual(['time', 'url'])
+    const withConditions = await api.fetchPrivateFrames(
+      42,
+      '2026-12-01',
+      'tok',
+      true,
+    )
+    expect(withConditions.frames[0]).toEqual({
+      time: '04:00',
+      url: '/u',
+      conditions: null,
+      conditions_note: 'location has no coordinates',
+    })
+    expect(asked).toEqual([null, 'conditions'])
+  })
+
   it('keeps private stills on their media address', () => {
     expect(api.privateVideoPath(42, 'snapshot.jpg?w=320')).toBe(
       '/api/private/videos/42/snapshot.jpg?w=320',

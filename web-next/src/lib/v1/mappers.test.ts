@@ -313,6 +313,90 @@ describe('cameras', () => {
     })
     expect(toFrames({ day: 'd', timezone: 'z', data: null }).frames).toEqual([])
   })
+
+  it('gives a public frame exactly time and url, and a member frame its conditions', () => {
+    const plain = toFrames({
+      day: 'd',
+      timezone: 'z',
+      data: [{ taken_at: 't', local_time: '14:15', url: '/u' }],
+    }).frames[0]
+    expect(Object.keys(plain)).toEqual(['time', 'url'])
+
+    const [found, none] = toFrames({
+      day: 'd',
+      timezone: 'z',
+      data: [
+        {
+          taken_at: 't',
+          local_time: '14:15',
+          url: '/u',
+          conditions: {
+            location_id: 7,
+            primary: {
+              source: 'nws:KMSY',
+              kind: 'observed',
+              observed_at: '2026-07-01T18:53:00Z',
+              offset_seconds: 420,
+              backfilled: false,
+              distance_mi: 6.2,
+              temp_f: 87,
+            },
+            readings: null,
+            lightning: {
+              status: 'caution',
+              nearest_mi: 18.5,
+              strikes_10mi: 0,
+              strikes_30mi: 4,
+              observed_at: '2026-07-01T19:00:00Z',
+              offset_seconds: 0,
+              source: 'GOES-19 GLM',
+            },
+            alerts: [{ event: 'Heat Advisory', severity: 'Moderate' }],
+            unavailable: [
+              {
+                source: 'open-meteo',
+                observed_at: '2026-07-01T19:00:00Z',
+                offset_seconds: 0,
+                reason: 'timeout',
+              },
+            ],
+          },
+        },
+        {
+          taken_at: 't',
+          local_time: '14:30',
+          url: '/v',
+          conditions: null,
+          conditions_note: 'weather was not being recorded yet',
+        },
+      ],
+    }).frames
+    expect(found.conditions).toEqual({
+      location_id: 7,
+      primary: {
+        source: 'nws:KMSY',
+        kind: 'observed',
+        observed_at: '2026-07-01T18:53:00Z',
+        offset_seconds: 420,
+        backfilled: false,
+        distance_mi: 6.2,
+        temp_f: 87,
+        // What the source did not give is null, never zero.
+        wind_mph: null,
+        gust_mph: null,
+        precip_in: null,
+        precip_rate_in_hr: null,
+        condition: null,
+      },
+      readings: [],
+      lightning: { status: 'caution', observed_at: '2026-07-01T19:00:00Z' },
+      alerts: [{ event: 'Heat Advisory', severity: 'Moderate' }],
+      unavailable: [{ source: 'open-meteo', reason: 'timeout' }],
+    })
+    expect(found.conditions_note).toBeUndefined()
+    expect(none.conditions).toBeNull()
+    expect(none.conditions_note).toBe('weather was not being recorded yet')
+  })
 })
 
 describe('states and locations', () => {
