@@ -1016,6 +1016,14 @@ CREATE TABLE IF NOT EXISTS site_alerts (
   PRIMARY KEY (sublocation_id, source, alert_id)
 );
 CREATE INDEX IF NOT EXISTS site_alerts_time ON site_alerts (sublocation_id, first_seen_at);
+-- The alerts that could have been in force in a span (ListSiteAlertsBetween,
+-- ListSiteAlertHistory) are those begun by its end and still seen at its
+-- start. Each half is a range on one of these two indexes, so the planner
+-- bounds the read by whichever is narrower (or both): the first is on
+-- exactly the expression the queries compare, when the alert began (its
+-- onset, or when it was first seen if that was earlier).
+CREATE INDEX IF NOT EXISTS site_alerts_began ON site_alerts (sublocation_id, (LEAST(first_seen_at, COALESCE(onset, first_seen_at))));
+CREATE INDEX IF NOT EXISTS site_alerts_seen ON site_alerts (sublocation_id, last_seen_at);
 
 -- Which recorded location a camera stood at, and when. to_at NULL = still there.
 CREATE TABLE IF NOT EXISTS camera_placements (

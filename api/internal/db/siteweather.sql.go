@@ -574,7 +574,8 @@ type ListSiteAlertHistoryParams struct {
 // ListSiteAlertHistory is one page of the alerts the recorder saw at a
 // location that had begun (first seen, or their onset) by until and were
 // still seen at since or later, newest first. The page starts after
-// (before_seen, before_id) when before_seen is given.
+// (before_seen, before_id) when before_seen is given. The span is read on
+// the same two indexes as ListSiteAlertsBetween.
 func (q *Queries) ListSiteAlertHistory(ctx context.Context, arg ListSiteAlertHistoryParams) ([]SiteAlert, error) {
 	rows, err := q.db.Query(ctx, listSiteAlertHistory,
 		arg.LocationID,
@@ -643,7 +644,10 @@ type ListSiteAlertsBetweenRow struct {
 // have been in force inside a span of time: it had begun (its onset, or
 // when the recorder first saw it) by the end of the span and the recorder
 // still saw it at seen_since or later. Whether one was in force at a given
-// moment is siteweather.Link's answer.
+// moment is siteweather.Link's answer. Both halves are ranges on an index:
+// "begun" on site_alerts_began, whose expression is the LEAST(...) below
+// character for character (keep them the same, or the index is not used),
+// and "still seen" on site_alerts_seen.
 func (q *Queries) ListSiteAlertsBetween(ctx context.Context, arg ListSiteAlertsBetweenParams) ([]ListSiteAlertsBetweenRow, error) {
 	rows, err := q.db.Query(ctx, listSiteAlertsBetween, arg.LocationIds, arg.Until, arg.SeenSince)
 	if err != nil {

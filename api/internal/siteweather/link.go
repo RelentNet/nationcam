@@ -65,7 +65,9 @@ type Stay struct {
 }
 
 // Placements is where a camera has been. Current is the location it stands
-// at now (0 for none); Stays are its rows, in any order.
+// at now (0 for none): it only tells "stands nowhere" from "not recorded
+// yet" for a camera with no stays, and is never where a photo's conditions
+// come from. Stays are its rows, in any order.
 type Placements struct {
 	Current int32
 	Stays   []Stay
@@ -117,8 +119,8 @@ const (
 	// WhyNoLocation: the camera stands at no location and never was recorded
 	// at one.
 	WhyNoLocation = "no location"
-	// WhyNotYet: the photo is older than the camera's first recorded stay (or
-	// the camera has none) and nothing is stored for that time.
+	// WhyNotYet: the photo is older than the camera's first recorded stay, or
+	// the camera has none: it was not being recorded yet.
 	WhyNotYet = "not yet"
 	// WhyNotRecorded: the camera was recorded before this time and was not
 	// being recorded at it (its account was out of service, or the recorder
@@ -162,15 +164,17 @@ func rankSeverity(s string) int {
 	return len(severityRank)
 }
 
-// locate is where the camera stood at t: the stay that covers t; the current
-// location for a time before the first stay (or when there are no stays),
-// which is before the camera was recorded at all; 0 for a time after the
-// first stay began that no stay covers, when the camera was not being
-// recorded and where it stood is not known. stays is sorted by From. before
+// locate is where the camera stood at t: the stay that covers t, else 0.
+// A time before the first stay (or a camera with no stays) is before the
+// camera was recorded at all, and where it stood then is not known: the
+// location it stands at now is not used, because a camera that has been
+// moved would then be given another site's weather, possibly another
+// account's record. A time after the first stay began that no stay covers is
+// a time the camera was not being recorded. stays is sorted by From. before
 // says t is before the first stay.
-func locate(p Placements, stays []Stay, t time.Time) (loc int32, before bool) {
+func locate(stays []Stay, t time.Time) (loc int32, before bool) {
 	if len(stays) == 0 || t.Before(stays[0].From) {
-		return p.Current, true
+		return 0, true
 	}
 	i := sort.Search(len(stays), func(i int) bool { return stays[i].From.After(t) }) - 1
 	if s := stays[i]; s.To == nil || t.Before(*s.To) {
@@ -186,7 +190,8 @@ func locate(p Placements, stays []Stay, t time.Time) (loc int32, before bool) {
 //
 // Per photo: the location is the one the camera stood at then (see locate),
 // so a camera moved to another site keeps the old site's conditions on its
-// old photos. Per source the latest good sample at or before the photo and
+// old photos, and a photo older than the camera's first stay gets none
+// (WhyNotYet). Per source the latest good sample at or before the photo and
 // within Tolerance is its reading; a source with no such sample but a gap
 // row in that window is listed as unavailable, never as a value. The primary
 // reading is chosen by Precedence among the good readings that were not
@@ -220,7 +225,7 @@ func Link(frames []time.Time, placements Placements, observations []Reading, ale
 
 	out := make([]Linked, len(frames))
 	for i, t := range frames {
-		loc, before := locate(placements, stays, t)
+		loc, before := locate(stays, t)
 		l := Linked{LocationID: loc}
 		if loc != 0 {
 			for _, name := range laneNames[loc] {
@@ -254,7 +259,7 @@ func Link(frames []time.Time, placements Placements, observations []Reading, ale
 			l.Alerts = alertsInForce(alertsAt[loc], t)
 		case !before:
 			l.Why = WhyNotRecorded
-		case loc == 0 && len(stays) == 0:
+		case len(stays) == 0 && placements.Current == 0:
 			l.Why = WhyNoLocation
 		default:
 			l.Why = WhyNotYet
@@ -313,19 +318,49 @@ func alertsInForce(spans []AlertSpan, t time.Time) []LinkedAlert {
 // LocalInstant is the moment a wall-clock time on a day was, in a timezone:
 // day is YYYY-MM-DD and clock HH:MM. In the hour a clock is set back (01:00
 // to 02:00 on the first Sunday of November in the United States) each wall
-// time happens twice; the answer is then the later one, because a photo
-// stored under that name by the second pass replaced the first pass's. ok is
-// false when the two do not make a time.
+// time happens twice; the answer is then the later one. ok is false when the
+// two do not make a time. A caller that knows more about which of the two it
+// means (an archived photo's file time) uses LocalCandidates.
 func LocalInstant(day, clock string, loc *time.Location) (at time.Time, ok bool) {
+	first, second, twice, ok := LocalCandidates(day, clock, loc)
+	if twice {
+		return second, ok
+	}
+	return first, ok
+}
+
+// LocalCandidates is the moments a wall-clock time on a day can be: first is
+// the one time.ParseInLocation gives; when the wall time happens twice (the
+// hour a clock is set back), twice is true and second is the one an hour
+// later. ok is false when the two do not make a time.
+func LocalCandidates(day, clock string, loc *time.Location) (first, second time.Time, twice, ok bool) {
 	const layout = "2006-01-02 15:04"
 	t, err := time.ParseInLocation(layout, day+" "+clock, loc)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false, false
 	}
 	if later := t.Add(time.Hour); later.In(loc).Format(layout) == day+" "+clock {
-		return later, true
+		return t, later, true, true
 	}
-	return t, true
+	return t, time.Time{}, false, true
+}
+
+// Closest is whichever of two moments is nearer to t; the later one on a tie.
+func Closest(t, a, b time.Time) time.Time {
+	if a.After(b) {
+		a, b = b, a
+	}
+	da, db := t.Sub(a), t.Sub(b)
+	if da < 0 {
+		da = -da
+	}
+	if db < 0 {
+		db = -db
+	}
+	if da < db {
+		return a
+	}
+	return b
 }
 
 // Condition is a WMO weather code in words; "" for a code it does not know.

@@ -43,7 +43,9 @@ export interface FrameConditionsLine {
   openMeteoCredit: boolean
 }
 
-/** "2026-07-01T19:00:00Z" → "2:00 PM" on the archive's clock. */
+/** "2026-07-01T19:00:00Z" → "2:00 PM CDT" on the archive's clock. The zone
+ *  is always said: the hour the clocks go back has every time twice, and a
+ *  site's own day may be in another zone. */
 export function readingTime(
   iso: string,
   timeZone: string = ARCHIVE_TIME_ZONE,
@@ -55,6 +57,7 @@ export function readingTime(
     minute: '2-digit',
     hour12: true,
     timeZone,
+    timeZoneName: 'short',
   }).format(at)
 }
 
@@ -78,9 +81,9 @@ function sourceName(source: string): string {
 }
 
 /**
- * What a reading is and when it is for: "Model reading for 2:00 PM ·
- * Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM", "Measured on site,
- * 1:53 PM". One filled in later says that first.
+ * What a reading is and when it is for: "Model reading for 2:00 PM CDT ·
+ * Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM CDT", "Measured on
+ * site, 1:53 PM CDT". One filled in later says that first.
  */
 export function readingSourceLine(
   r: FrameReading,
@@ -137,10 +140,23 @@ function readingParts(r: FrameReading): Array<string> {
 }
 
 const LIGHTNING_WORDS = {
-  clear: 'No lightning within 30 mi',
-  caution: 'Lightning within 30 mi',
-  alert: 'Lightning within 10 mi',
+  clear: 'No lightning detected within 30 mi',
+  caution: 'Lightning detected within 30 mi',
+  alert: 'Lightning detected within 10 mi',
 } as const
+
+/** The lightning status in words, with when it was worked out: "No
+ *  lightning detected within 30 mi as of 2:00 PM CST". Without a time it
+ *  would read as a statement about the photo's own moment. */
+export function lightningLine(
+  l: { status: keyof typeof LIGHTNING_WORDS; observed_at: string },
+  timeZone: string = ARCHIVE_TIME_ZONE,
+): string {
+  const when = readingTime(l.observed_at, timeZone)
+  return when
+    ? `${LIGHTNING_WORDS[l.status]} as of ${when}`
+    : LIGHTNING_WORDS[l.status]
+}
 
 /** A note from the API, as a sentence. */
 function sentence(note: string): string {
@@ -190,7 +206,7 @@ export function frameConditionsLine(
     line.note = SERVICE_UNAVAILABLE
   }
   if (c.lightning) {
-    line.parts.push(LIGHTNING_WORDS[c.lightning.status])
+    line.parts.push(lightningLine(c.lightning, timeZone))
     line.lightningFootnote = true
   }
   if (c.alerts.length > 0) {

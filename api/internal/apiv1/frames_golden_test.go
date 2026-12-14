@@ -20,6 +20,12 @@ import (
 // before conditions existed (this file uses nothing newer than that commit,
 // so it runs there unchanged). UPDATE_GOLDEN=1 rewrites them; do that only
 // for a change to the plain frame list that is meant.
+//
+// One change was meant: the photo named 01:30 on the day the clock is set
+// back. Its taken_at used to be the first 01:30 whatever the photo was; it is
+// now the one its file time is nearer (the files here are written now, long
+// after both, so the second), the same moment its conditions are linked by.
+// Every other line of every file is as it was.
 func TestFramesWithoutIncludeGolden(t *testing.T) {
 	h, store, snaps := archiveRouter(t)
 	store.setPlan(1, "pro")

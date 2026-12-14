@@ -2,7 +2,10 @@ package sql
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +158,143 @@ func TestFrameConditionsQueries(t *testing.T) {
 	}
 	if _, err := q.SublocationHasCoordinates(ctx, 99999999); err != pgx.ErrNoRows {
 		t.Errorf("no such location: %v", err)
+	}
+}
+
+// sqlCapture records the text and arguments of the queries a connection
+// runs, so a test can EXPLAIN exactly what the generated code sends.
+type sqlCapture struct {
+	sql  string
+	args []any
+}
+
+func (c *sqlCapture) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	c.sql, c.args = d.SQL, d.Args
+	return ctx
+}
+
+func (c *sqlCapture) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestSiteAlertsReadByIndex: the two reads of alerts in a span bound the
+// rows by time in the index condition (site_alerts_seen), not by a filter
+// over every alert a location ever had, and give the same rows as the
+// LEAST(...) predicate they replace.
+//
+// Set TEST_DATABASE_URL to run it. Everything runs in one transaction that is
+// rolled back.
+func TestSiteAlertsReadByIndex(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := &sqlCapture{}
+	cfg.Tracer = capture
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, Schema); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	q := db.New(tx)
+	const loc = 940001
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// A year of alerts at one location, with every shape of onset: none,
+	// before the first sighting, after it.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO site_alerts (sublocation_id, alert_id, event, severity, onset, first_seen_at, last_seen_at)
+		SELECT $1, 'a' || g, 'Flood Watch', 'Severe',
+		       CASE g % 3 WHEN 0 THEN NULL
+		                  WHEN 1 THEN $2::timestamptz + g * interval '3 hours' - interval '5 hours'
+		                  ELSE $2::timestamptz + g * interval '3 hours' + interval '2 hours' END,
+		       $2::timestamptz + g * interval '3 hours',
+		       $2::timestamptz + g * interval '3 hours' + (g % 7) * interval '1 hour'
+		FROM generate_series(1, 3000) g`, loc, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `ANALYZE site_alerts`); err != nil {
+		t.Fatal(err)
+	}
+
+	type span struct{ since, until time.Time }
+	spans := []span{
+		{base.Add(100 * time.Hour), base.Add(130 * time.Hour)},
+		{base.Add(5000 * time.Hour), base.Add(5003 * time.Hour)},
+		{base.Add(-10 * time.Hour), base.Add(4 * time.Hour)},
+		{base.Add(9000 * time.Hour), base.Add(9100 * time.Hour)},
+	}
+	// The predicate as it was written before these indexes, by hand.
+	old := func(s span) []string {
+		rows, err := tx.Query(ctx, `SELECT alert_id FROM site_alerts WHERE sublocation_id = $1
+			AND LEAST(first_seen_at, COALESCE(onset, first_seen_at)) <= $2 AND last_seen_at >= $3 ORDER BY first_seen_at, alert_id`, loc, s.until, s.since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	// An index condition that bounds by time: when the alert began, or when
+	// it was last seen. One on the location alone reads every alert it had.
+	timeBound := regexp.MustCompile(`(?i)"Index Cond": "[^"]*(least\(first_seen_at, coalesce\(onset, first_seen_at\)\)|last_seen_at) *(<=|>=)`)
+	explain := func(name string) {
+		t.Helper()
+		sent, args := capture.sql, capture.args
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+sent, args...).Scan(&plan); err != nil {
+			t.Fatalf("%s: explain: %v", name, err)
+		}
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = on`); err != nil {
+			t.Fatal(err)
+		}
+		if !timeBound.MatchString(plan) {
+			t.Errorf("%s does not bound the alerts by time in the index condition:\n%s", name, plan)
+		}
+	}
+	for i, s := range spans {
+		got, err := q.ListSiteAlertsBetween(ctx, db.ListSiteAlertsBetweenParams{LocationIds: []int32{loc}, Until: s.until, SeenSince: s.since})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, a := range got {
+			ids = append(ids, a.AlertID)
+		}
+		want := old(s)
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Errorf("span %d: between gives %v, the old predicate %v", i, ids, want)
+		}
+		if i == 0 || i == 3 {
+			if len(ids) == 0 {
+				t.Fatal("the span holds no alert: the test proves nothing")
+			}
+			explain(fmt.Sprintf("ListSiteAlertsBetween, span %d", i))
+		}
+		hist, err := q.ListSiteAlertHistory(ctx, db.ListSiteAlertHistoryParams{LocationID: loc, Since: s.since, Until: s.until, RowLimit: 10000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hist) != len(want) {
+			t.Errorf("span %d: history gives %d, the old predicate %d", i, len(hist), len(want))
+		}
+		if i == 0 || i == 3 {
+			explain(fmt.Sprintf("ListSiteAlertHistory, span %d", i))
+		}
 	}
 }

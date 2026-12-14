@@ -5,6 +5,7 @@ import {
   OPEN_METEO_CREDIT,
   SERVICE_UNAVAILABLE,
   frameConditionsLine,
+  lightningLine,
   readingSourceLine,
   readingTime,
 } from './frameConditions'
@@ -70,7 +71,7 @@ describe('the conditions line under a still', () => {
         'Rain 0.2 in/hr',
         'Partly cloudy',
       ],
-      source: 'Model reading for 2:00 PM · Open-Meteo',
+      source: 'Model reading for 2:00 PM CDT · Open-Meteo',
       note: null,
       alertNames: [],
       lightningFootnote: false,
@@ -83,7 +84,7 @@ describe('the conditions line under a still', () => {
     const line = frameConditionsLine({
       conditions: conditions({ primary: station, readings: [station] }),
     })
-    expect(line?.source).toBe('Measured at KMSY, 6 mi away, 1:53 PM')
+    expect(line?.source).toBe('Measured at KMSY, 6 mi away, 1:53 PM CDT')
     // The station gave no precipitation: nothing is said about rain.
     expect(line?.parts).toEqual(['87°F', 'Wind 8 mph'])
     expect(line?.openMeteoCredit).toBe(false)
@@ -162,7 +163,7 @@ describe('the conditions line under a still', () => {
       }),
     })
     expect(line?.note).toBeNull()
-    expect(line?.source).toBe('Measured at KMSY, 6 mi away, 1:53 PM')
+    expect(line?.source).toBe('Measured at KMSY, 6 mi away, 1:53 PM CDT')
   })
 
   it('shows lightning with its footnote, and never calls a missing status clear', () => {
@@ -172,7 +173,9 @@ describe('the conditions line under a still', () => {
         lightning: { status: 'caution', observed_at: '2026-07-01T19:00:00Z' },
       }),
     })
-    expect(withLightning?.parts).toContain('Lightning within 30 mi')
+    expect(withLightning?.parts).toContain(
+      'Lightning detected within 30 mi as of 2:00 PM CDT',
+    )
     expect(withLightning?.lightningFootnote).toBe(true)
 
     const without = frameConditionsLine({
@@ -187,8 +190,12 @@ describe('the conditions line under a still', () => {
           lightning: { status, observed_at: '2026-07-01T19:00:00Z' },
         }),
       })
-    expect(words('clear')?.parts).toEqual(['No lightning within 30 mi'])
-    expect(words('alert')?.parts).toEqual(['Lightning within 10 mi'])
+    expect(words('clear')?.parts).toEqual([
+      'No lightning detected within 30 mi as of 2:00 PM CDT',
+    ])
+    expect(words('alert')?.parts).toEqual([
+      'Lightning detected within 10 mi as of 2:00 PM CDT',
+    ])
     // Lightning alone: no weather reading, and nothing was asked and failed.
     expect(words('alert')?.note).toBeNull()
     expect(LIGHTNING_FOOTNOTE).toContain('Satellite-detected (NOAA GOES)')
@@ -230,7 +237,7 @@ describe('the conditions line under a still', () => {
       conditions: conditions({ primary: null, readings: [filled] }),
     })
     expect(line?.source).toBe(
-      'Filled in later from Open-Meteo · Model reading for 2:00 PM · Open-Meteo',
+      'Filled in later from Open-Meteo · Model reading for 2:00 PM CDT · Open-Meteo',
     )
     expect(line?.openMeteoCredit).toBe(true)
     expect(line?.note).toBeNull()
@@ -244,9 +251,9 @@ describe('the conditions line under a still', () => {
         source: 'station:44',
         distance_mi: null,
       }),
-    ).toBe('Measured on site, 1:53 PM')
+    ).toBe('Measured on site, 1:53 PM CDT')
     expect(readingSourceLine({ ...station, distance_mi: null })).toBe(
-      'Measured at KMSY, 1:53 PM',
+      'Measured at KMSY, 1:53 PM CDT',
     )
     expect(
       readingSourceLine({
@@ -254,17 +261,36 @@ describe('the conditions line under a still', () => {
         source: 'backfill:nws:KMSY',
         backfilled: true,
       }),
-    ).toBe('Filled in later from KMSY · Measured at KMSY, 6 mi away, 1:53 PM')
+    ).toBe(
+      'Filled in later from KMSY · Measured at KMSY, 6 mi away, 1:53 PM CDT',
+    )
   })
 
-  it('shows reading times on the archive clock, across the clock changes', () => {
-    expect(readingTime('2026-07-01T19:00:00Z')).toBe('2:00 PM') // CDT
-    expect(readingTime('2026-12-10T20:00:00Z')).toBe('2:00 PM') // CST
-    // 2026-11-01: 01:30 happens twice in Chicago.
-    expect(readingTime('2026-11-01T06:30:00Z')).toBe('1:30 AM')
-    expect(readingTime('2026-11-01T07:30:00Z')).toBe('1:30 AM')
-    expect(readingTime('2026-11-01T08:00:00Z')).toBe('2:00 AM')
-    expect(readingTime('2026-07-01T19:00:00Z', 'UTC')).toBe('7:00 PM')
+  it('shows reading times on the archive clock with its zone, across the clock changes', () => {
+    expect(readingTime('2026-07-01T19:00:00Z')).toBe('2:00 PM CDT')
+    expect(readingTime('2026-12-10T20:00:00Z')).toBe('2:00 PM CST')
+    // 2026-11-01: 01:30 happens twice in Chicago; the zone tells them apart.
+    expect(readingTime('2026-11-01T06:30:00Z')).toBe('1:30 AM CDT')
+    expect(readingTime('2026-11-01T07:30:00Z')).toBe('1:30 AM CST')
+    expect(readingTime('2026-11-01T08:00:00Z')).toBe('2:00 AM CST')
+    expect(readingTime('2026-07-01T19:00:00Z', 'UTC')).toBe('7:00 PM UTC')
     expect(readingTime('nonsense')).toBe('')
+  })
+
+  it('says when every lightning status and reading time is for, with the zone', () => {
+    expect(
+      lightningLine({ status: 'clear', observed_at: '2026-12-10T20:00:00Z' }),
+    ).toBe('No lightning detected within 30 mi as of 2:00 PM CST')
+    const line = frameConditionsLine({
+      conditions: conditions({
+        primary: model,
+        readings: [model, station],
+        lightning: { status: 'clear', observed_at: '2026-07-01T19:00:00Z' },
+      }),
+    })
+    for (const text of [line?.source ?? '', ...(line?.parts ?? [])]) {
+      if (/\d:\d\d/.test(text)) expect(text).toMatch(/\d:\d\d [AP]M C[DS]T/)
+    }
+    expect(line?.parts.join(' ')).toMatch(/lightning.*as of 2:00 PM CDT/i)
   })
 })

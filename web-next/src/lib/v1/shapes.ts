@@ -170,14 +170,45 @@ export interface V1FrameConditions {
   }> | null
 }
 
+/** One stored weather sample in a frame list's table: a reading without
+ *  the offset, which belongs to each frame that refers to it. */
+export type V1StoredReading = Omit<V1FrameReading, 'offset_seconds'>
+
+/** A frame list's top-level `conditions` (`include=conditions`): every
+ *  distinct stored value the frames refer to, once each. */
+export interface V1FrameConditionsTable {
+  readings: Array<V1StoredReading> | null
+  lightning: Array<
+    Omit<NonNullable<V1FrameConditions['lightning']>, 'offset_seconds'>
+  > | null
+  unavailable: Array<{
+    source: string
+    observed_at: string
+    reason: string
+  }> | null
+  alerts: Array<{ event: string; severity: string }> | null
+}
+
+/** A listed frame's conditions: each value as an index into the list's
+ *  table, with the frame's own offsets. */
+export interface V1FrameConditionsRefs {
+  location_id: number
+  primary: { reading: number; offset_seconds: number } | null
+  readings: Array<{ reading: number; offset_seconds: number }> | null
+  lightning: { lightning: number; offset_seconds: number } | null
+  alerts: Array<number> | null
+  unavailable: Array<{ unavailable: number; offset_seconds: number }> | null
+}
+
 export interface V1Frame {
   taken_at: string
   /** `HH:MM` on the archive's clock. */
   local_time: string
   url: string
   /** Only with `include=conditions` (a member's frame list): what was stored
-   *  for the place and time, or null with `conditions_note` saying why. */
-  conditions?: V1FrameConditions | null
+   *  for the place and time, as indexes into the list's `conditions`, or
+   *  null with `conditions_note` saying why. */
+  conditions?: V1FrameConditionsRefs | null
   conditions_note?: string
 }
 
@@ -185,6 +216,8 @@ export interface V1FrameList {
   day: string
   timezone: string
   data: Array<V1Frame> | null
+  /** Only with `include=conditions`. */
+  conditions?: V1FrameConditionsTable
 }
 
 export interface V1FrameDayList {

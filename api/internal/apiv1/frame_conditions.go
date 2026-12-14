@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,17 +96,12 @@ type FrameConditions struct {
 	Unavailable []FrameUnavailable `json:"unavailable" nullable:"false" doc:"Sources that were asked at the time and did not answer"`
 }
 
-// frameConditionsField is a frame's `conditions`. It is left out of the JSON
-// altogether unless conditions were asked for (so the frame list without
-// include=conditions is what it always was), and is then the conditions or
-// an explicit null.
+// frameConditionsField is one frame's `conditions` written out in full (in
+// get-camera-frame-conditions): the conditions or an explicit null.
 type frameConditionsField struct {
 	asked bool
 	v     *FrameConditions
 }
-
-// IsZero is what `omitzero` asks.
-func (f frameConditionsField) IsZero() bool { return !f.asked }
 
 func (f frameConditionsField) MarshalJSON() ([]byte, error) {
 	if f.v == nil {
@@ -127,9 +123,221 @@ func (f *frameConditionsField) UnmarshalJSON(b []byte) error {
 func (frameConditionsField) Schema(r huma.Registry) *huma.Schema {
 	s := *r.Schema(reflect.TypeFor[FrameConditions](), false, "FrameConditions")
 	s.Nullable = true
-	s.Description = "With include=conditions: what the weather recorder stored for the place and the time of the photo, or null when nothing was (conditions_note says why). Absent otherwise"
+	s.Description = "What the weather recorder stored for the place and the time of the photo, or null when nothing was (conditions_note says why)"
 	return &s
 }
+
+// ── The frame list's shape: each stored value once ──────────────────
+//
+// A day of a 1-minute camera has 1,440 frames and about a hundred distinct
+// stored samples; written out on every frame those samples made the list
+// about 2 MB. The list therefore sends each distinct sample, lightning
+// status, gap and alert once, in the top-level `conditions` table, and each
+// frame refers to them by index, with its own offset_seconds. One frame
+// (get-camera-frame-conditions) keeps everything inline.
+
+// StoredReading is one stored weather sample in the frame list's table: a
+// FrameReading without the offset, which belongs to the frame.
+type StoredReading struct {
+	Source         string    `json:"source" doc:"Where it came from: open-meteo (a weather model's value for the location's coordinates), nws:{station} (measured at the nearest National Weather Service station), station:{id} (measured on the site) or backfill:… (fetched after the fact)" example:"open-meteo"`
+	Kind           string    `json:"kind" enum:"observed,model,reanalysis" doc:"model: computed by a weather model for the coordinates, not a measurement. observed: measured"`
+	ObservedAt     time.Time `json:"observed_at" doc:"The time the reading is for. Never moved to a photo's time"`
+	Backfilled     bool      `json:"backfilled" doc:"true: fetched after the fact, not recorded at the time. Such a reading is never a primary one"`
+	DistanceMi     *float64  `json:"distance_mi,omitempty" doc:"How far the measuring station is from the location; absent for a reading at the location itself"`
+	TempF          *float64  `json:"temp_f,omitempty"`
+	FeelsF         *float64  `json:"feels_f,omitempty"`
+	HumidityPct    *float64  `json:"humidity_pct,omitempty"`
+	WindMph        *float64  `json:"wind_mph,omitempty"`
+	GustMph        *float64  `json:"gust_mph,omitempty"`
+	WindDirDeg     *float64  `json:"wind_dir_deg,omitempty"`
+	PrecipIn       *float64  `json:"precip_in,omitempty" doc:"Precipitation over the reading's own interval, in inches"`
+	PrecipRateInHr *float64  `json:"precip_rate_in_hr,omitempty" doc:"The same as a rate, inches an hour"`
+	VisibilityMi   *float64  `json:"visibility_mi,omitempty"`
+	WeatherCode    *int      `json:"weather_code,omitempty" doc:"The WMO weather code"`
+	Condition      string    `json:"condition,omitempty" doc:"The weather code in words" example:"Partly cloudy"`
+}
+
+// StoredLightning is one stored lightning status in the frame list's table.
+type StoredLightning struct {
+	Status      string    `json:"status" enum:"clear,caution,alert" doc:"alert: a strike within 10 miles in the 30 minutes before observed_at. caution: within 30 miles. clear: neither"`
+	NearestMi   *float64  `json:"nearest_mi,omitempty"`
+	Strikes10mi int32     `json:"strikes_10mi"`
+	Strikes30mi int32     `json:"strikes_30mi"`
+	ObservedAt  time.Time `json:"observed_at" doc:"When the status was worked out"`
+	Source      string    `json:"source" doc:"Satellite detection (NOAA GOES). Informational only, not a certified safety system"`
+}
+
+// StoredUnavailable is one gap row in the frame list's table: a source that
+// was asked and did not answer.
+type StoredUnavailable struct {
+	Source     string    `json:"source" example:"open-meteo"`
+	ObservedAt time.Time `json:"observed_at" doc:"The time the missing sample was for"`
+	Reason     string    `json:"reason" doc:"Why, in a fixed word or two" example:"timeout"`
+}
+
+// FrameConditionsTable is the frame list's top-level `conditions`: every
+// distinct stored value the day's frames refer to, once each.
+type FrameConditionsTable struct {
+	Readings    []StoredReading     `json:"readings" nullable:"false" doc:"Weather readings; a frame's readings[].reading and primary.reading index this list"`
+	Lightning   []StoredLightning   `json:"lightning" nullable:"false" doc:"Lightning statuses; a frame's lightning.lightning indexes this list"`
+	Unavailable []StoredUnavailable `json:"unavailable" nullable:"false" doc:"Gap rows; a frame's unavailable[].unavailable indexes this list"`
+	Alerts      []FrameAlert        `json:"alerts" nullable:"false" doc:"Alerts; a frame's alerts holds indexes into this list"`
+}
+
+// FrameReadingRef is one of a frame's readings in the list: which one, and
+// how long before the photo it is for.
+type FrameReadingRef struct {
+	Reading       int   `json:"reading" minimum:"0" doc:"Index into the list's conditions.readings"`
+	OffsetSeconds int64 `json:"offset_seconds" minimum:"0" doc:"How long before the photo the reading is for. Never negative: a reading from after the photo is not used"`
+}
+
+// FrameLightningRef is a frame's lightning status in the list.
+type FrameLightningRef struct {
+	Lightning     int   `json:"lightning" minimum:"0" doc:"Index into the list's conditions.lightning"`
+	OffsetSeconds int64 `json:"offset_seconds" minimum:"0" doc:"How long before the photo the status was worked out"`
+}
+
+// FrameUnavailableRef is one of a frame's unavailable sources in the list.
+type FrameUnavailableRef struct {
+	Unavailable   int   `json:"unavailable" minimum:"0" doc:"Index into the list's conditions.unavailable"`
+	OffsetSeconds int64 `json:"offset_seconds" minimum:"0"`
+}
+
+// FrameConditionsRefs is one frame's conditions in the list: the same
+// fields as FrameConditions, each value given by its index in the list's
+// table.
+type FrameConditionsRefs struct {
+	LocationID  int32                 `json:"location_id" doc:"The location the camera stood at when the photo was taken, which for a camera that has been moved is not where it stands now"`
+	Primary     *FrameReadingRef      `json:"primary" doc:"The reading to show (see FrameConditions.primary). null when no source had a reading recorded at the time"`
+	Readings    []FrameReadingRef     `json:"readings" nullable:"false" doc:"Every source's reading, best source first; readings filled in later are last"`
+	Lightning   *FrameLightningRef    `json:"lightning" doc:"The stored lightning status. null when none was stored: unknown, never clear"`
+	Alerts      []int                 `json:"alerts" nullable:"false" doc:"The alerts in force at the time, most severe first, as indexes into the list's conditions.alerts"`
+	Unavailable []FrameUnavailableRef `json:"unavailable" nullable:"false" doc:"Sources that were asked at the time and did not answer"`
+}
+
+// frameConditionsRefsField is a listed frame's `conditions`: absent unless
+// conditions were asked for, then the references or an explicit null.
+type frameConditionsRefsField struct {
+	asked bool
+	v     *FrameConditionsRefs
+}
+
+// IsZero is what `omitzero` asks.
+func (f frameConditionsRefsField) IsZero() bool { return !f.asked }
+
+func (f frameConditionsRefsField) MarshalJSON() ([]byte, error) {
+	if f.v == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(f.v)
+}
+
+func (f *frameConditionsRefsField) UnmarshalJSON(b []byte) error {
+	f.asked, f.v = true, nil
+	if string(b) == "null" {
+		return nil
+	}
+	f.v = &FrameConditionsRefs{}
+	return json.Unmarshal(b, f.v)
+}
+
+// Schema documents the field as the references or null.
+func (frameConditionsRefsField) Schema(r huma.Registry) *huma.Schema {
+	s := *r.Schema(reflect.TypeFor[FrameConditionsRefs](), false, "FrameConditionsRefs")
+	s.Nullable = true
+	s.Description = "With include=conditions: what the weather recorder stored for the place and the time of the photo, each value as an index into the list's top-level `conditions`; or null when nothing was (conditions_note says why). Absent otherwise"
+	return &s
+}
+
+// conditionsTable builds the list's table while the frames are given their
+// references: a value already in it is referred to, not added again.
+type conditionsTable struct {
+	t        FrameConditionsTable
+	readings map[string]int
+	strikes  map[string]int
+	gaps     map[string]int
+	alerts   map[FrameAlert]int
+}
+
+func newConditionsTable() *conditionsTable {
+	return &conditionsTable{
+		t: FrameConditionsTable{Readings: []StoredReading{}, Lightning: []StoredLightning{},
+			Unavailable: []StoredUnavailable{}, Alerts: []FrameAlert{}},
+		readings: map[string]int{}, strikes: map[string]int{}, gaps: map[string]int{}, alerts: map[FrameAlert]int{},
+	}
+}
+
+// sampleKey names one stored sample: its location, source and time are its
+// key in site_observations.
+func sampleKey(loc int32, source string, at time.Time) string {
+	return strconv.Itoa(int(loc)) + "|" + source + "|" + strconv.FormatInt(at.UnixNano(), 10)
+}
+
+func (c *conditionsTable) reading(loc int32, r FrameReading) FrameReadingRef {
+	k := sampleKey(loc, r.Source, r.ObservedAt)
+	i, ok := c.readings[k]
+	if !ok {
+		i = len(c.t.Readings)
+		c.readings[k] = i
+		c.t.Readings = append(c.t.Readings, StoredReading{Source: r.Source, Kind: r.Kind, ObservedAt: r.ObservedAt,
+			Backfilled: r.Backfilled, DistanceMi: r.DistanceMi, TempF: r.TempF, FeelsF: r.FeelsF, HumidityPct: r.HumidityPct,
+			WindMph: r.WindMph, GustMph: r.GustMph, WindDirDeg: r.WindDirDeg, PrecipIn: r.PrecipIn,
+			PrecipRateInHr: r.PrecipRateInHr, VisibilityMi: r.VisibilityMi, WeatherCode: r.WeatherCode, Condition: r.Condition})
+	}
+	return FrameReadingRef{Reading: i, OffsetSeconds: r.OffsetSeconds}
+}
+
+// refs turns one frame's inline conditions into references, adding to the
+// table what it does not hold yet.
+func (c *conditionsTable) refs(f *FrameConditions) *FrameConditionsRefs {
+	if f == nil {
+		return nil
+	}
+	out := &FrameConditionsRefs{LocationID: f.LocationID, Readings: make([]FrameReadingRef, 0, len(f.Readings)),
+		Alerts: make([]int, 0, len(f.Alerts)), Unavailable: make([]FrameUnavailableRef, 0, len(f.Unavailable))}
+	if f.Primary != nil {
+		ref := c.reading(f.LocationID, *f.Primary)
+		out.Primary = &ref
+	}
+	for _, r := range f.Readings {
+		out.Readings = append(out.Readings, c.reading(f.LocationID, r))
+	}
+	if g := f.Lightning; g != nil {
+		k := sampleKey(f.LocationID, lightningSourceKey, g.ObservedAt)
+		i, ok := c.strikes[k]
+		if !ok {
+			i = len(c.t.Lightning)
+			c.strikes[k] = i
+			c.t.Lightning = append(c.t.Lightning, StoredLightning{Status: g.Status, NearestMi: g.NearestMi,
+				Strikes10mi: g.Strikes10mi, Strikes30mi: g.Strikes30mi, ObservedAt: g.ObservedAt, Source: g.Source})
+		}
+		out.Lightning = &FrameLightningRef{Lightning: i, OffsetSeconds: g.OffsetSeconds}
+	}
+	for _, a := range f.Alerts {
+		i, ok := c.alerts[a]
+		if !ok {
+			i = len(c.t.Alerts)
+			c.alerts[a] = i
+			c.t.Alerts = append(c.t.Alerts, a)
+		}
+		out.Alerts = append(out.Alerts, i)
+	}
+	for _, u := range f.Unavailable {
+		k := sampleKey(f.LocationID, u.Source, u.ObservedAt)
+		i, ok := c.gaps[k]
+		if !ok {
+			i = len(c.t.Unavailable)
+			c.gaps[k] = i
+			c.t.Unavailable = append(c.t.Unavailable, StoredUnavailable{Source: u.Source, ObservedAt: u.ObservedAt, Reason: u.Reason})
+		}
+		out.Unavailable = append(out.Unavailable, FrameUnavailableRef{Unavailable: i, OffsetSeconds: u.OffsetSeconds})
+	}
+	return out
+}
+
+// lightningSourceKey is the source a lightning status is stored under, for
+// its key in the table.
+const lightningSourceKey = siteweather.SourceGLM
 
 func r2(v *float64) *float64 {
 	if v == nil {
@@ -290,9 +498,10 @@ func (d Deps) frameConditions(ctx context.Context, row db.ListCamerasV1Row, time
 			locations = append(locations, id)
 		}
 	}
+	// Where the camera stands now is never read for conditions: a photo is
+	// linked only to the location of the stay that covers it.
 	if row.SublocationID != nil {
 		placements.Current = *row.SublocationID
-		add(placements.Current)
 	}
 	for _, s := range stays {
 		stay := siteweather.Stay{LocationID: s.SublocationID, From: s.FromAt}
@@ -352,9 +561,19 @@ type frameConditionsInput struct {
 	File     string `path:"file" doc:"The frame, HHMM.jpg" example:"1430.jpg"`
 }
 
+// FrameWithConditions is one archived frame with its conditions written out
+// in full: what get-camera-frame-conditions answers.
+type FrameWithConditions struct {
+	TakenAt        time.Time            `json:"taken_at" doc:"When it was captured"`
+	LocalTime      string               `json:"local_time" doc:"The same moment on the archive's clock, HH:MM" example:"14:30"`
+	URL            string               `json:"url" doc:"Where to get the JPEG: a path on this API, fetched with the same credential"`
+	Conditions     frameConditionsField `json:"conditions"`
+	ConditionsNote string               `json:"conditions_note,omitempty" doc:"Why conditions is null, or that every source was unavailable. Absent when there is nothing to say"`
+}
+
 type frameConditionsOutput struct {
 	CacheControl string `header:"Cache-Control"`
-	Body         Frame
+	Body         FrameWithConditions
 }
 
 // conditionsNote ends the description of the two operations that answer
@@ -394,7 +613,8 @@ func registerFrameConditions(api huma.API, d Deps) {
 		if err != nil {
 			return nil, notFound
 		}
-		if st, err := os.Stat(file); err != nil || st.IsDir() {
+		st, err := os.Stat(file)
+		if err != nil || st.IsDir() {
 			return nil, notFound
 		}
 		stem := strings.TrimSuffix(in.File, ".jpg")
@@ -402,7 +622,7 @@ func registerFrameConditions(api huma.API, d Deps) {
 			return nil, notFound
 		}
 		clock := stem[:2] + ":" + stem[2:]
-		frame, at, ok := frameOf(row.VideoID, in.Day, clock, in.File)
+		frame, at, ok := frameOf(row.VideoID, in.Day, clock, in.File, func() (time.Time, bool) { return st.ModTime(), true })
 		if !ok {
 			return nil, notFound
 		}
@@ -410,8 +630,8 @@ func registerFrameConditions(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
-		frame.Conditions = frameConditionsField{asked: true, v: linked[0].conditions}
-		frame.ConditionsNote = linked[0].note
-		return &frameConditionsOutput{CacheControl: sitePrivateCache, Body: frame}, nil
+		return &frameConditionsOutput{CacheControl: sitePrivateCache, Body: FrameWithConditions{
+			TakenAt: frame.TakenAt, LocalTime: frame.LocalTime, URL: frame.URL,
+			Conditions: frameConditionsField{asked: true, v: linked[0].conditions}, ConditionsNote: linked[0].note}}, nil
 	})
 }

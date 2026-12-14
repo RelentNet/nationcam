@@ -1009,11 +1009,12 @@ each source may be called). Nothing is stored with a photo: the link is made
 by time when the frame is read.
 
 - **Two ways to ask.** `list-camera-frames` with `include=conditions` adds
-  two fields to every frame; `get-camera-frame-conditions` answers one frame
-  (`taken_at`, `local_time`, `url` and the same two fields; 404 `frame not
-  found` for a frame the archive does not hold). Without `include` the frame
-  list is byte for byte what it was before the fields existed: neither is
-  present. The catalogue's frame lists never carry them.
+  two fields to every frame and one table to the list (below);
+  `get-camera-frame-conditions` answers one frame (`taken_at`, `local_time`,
+  `url` and the two fields, written out in full; 404 `frame not found` for a
+  frame the archive does not hold). Without `include` the frame list is byte
+  for byte what it was before the fields existed: none of them is present.
+  The catalogue's frame lists never carry them.
 - **Who may read** is who may read the frame: the same checks, in the same
   order, as the JPEG. Not allowed to see the camera: 404 `camera not found`.
   A private camera of an account that is not in service: 403, staff excepted.
@@ -1038,6 +1039,34 @@ by time when the frame is read.
   ```
 
   Imperial units. A value the source did not give is absent, never zero.
+- **The list sends each stored value once.** A day of a 1-minute camera has
+  1,440 frames and about a hundred distinct samples, so written out on every
+  frame the same readings made the list about 2 MB. With
+  `include=conditions` the list has a top-level `conditions` table, and each
+  frame's `conditions` refers into it by index, keeping its own offsets:
+
+  ```
+  { day, timezone,
+    data: [{ taken_at, local_time, url,
+             conditions: { location_id,
+                           primary: { reading, offset_seconds } | null,
+                           readings: [{ reading, offset_seconds }],
+                           lightning: { lightning, offset_seconds } | null,
+                           alerts: [index],
+                           unavailable: [{ unavailable, offset_seconds }] } | null,
+             conditions_note? }],
+    conditions: { readings: [Reading without offset_seconds],
+                  lightning: [{ status, nearest_mi?, strikes_10mi, strikes_30mi,
+                                observed_at, source }],
+                  unavailable: [{ source, observed_at, reason }],
+                  alerts: [{ event, severity }] } }
+  ```
+
+  `primary.reading` and `readings[].reading` index `conditions.readings`, and
+  so on; putting each referenced entry back with the frame's
+  `offset_seconds` gives exactly what `get-camera-frame-conditions` answers
+  for that frame. A 1,440-frame day with two weather sources, lightning and
+  an alert is under 600 KB (`TestFrameConditionsDayOfMinutes`).
 - **"At the time of the photo"** means, per source, the latest sample at or
   before the photo and no more than 20 minutes before it (75 minutes for an
   NWS station). `observed_at` is the sample's own time and `offset_seconds`
@@ -1069,11 +1098,16 @@ by time when the frame is read.
   was never recorded has no conditions whatever is stored for its location.
 - **A moved camera** keeps the conditions of where it stood: `location_id`
   is the location at the time of the photo, which may not be the camera's
-  location now.
+  location now. A photo older than the camera's first recorded stay has
+  `conditions: null` and `weather was not being recorded yet`; it is never
+  given the weather of where the camera stands now.
 - **Clock changes.** Frame names are wall-clock times in America/Chicago. In
-  the hour the clock is set back each name happens twice and the stored
-  photo is the later one's, so conditions are linked to the later moment;
-  `taken_at` in that hour is the earlier one, as it always was.
+  the hour the clock is set back each name happens twice and the file can
+  hold either pass's photo (the capture replaces the first with the second).
+  `taken_at` is the moment the file's modification time is nearer to (the
+  later one when it is not known), and the conditions are linked to that
+  same moment, so the two always agree. Every other frame's `taken_at` is
+  what it always was.
 - **Cost.** A whole day is linked from three reads however many frames it
   has; `get-camera-frame-conditions` is `Cache-Control: private, no-store`.
 

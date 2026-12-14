@@ -2287,10 +2287,13 @@ in memory, at read.
   live. Per photo time:
   - **Where.** The `camera_placements` row that covers the time, so a camera
     moved to another site keeps the old site's conditions on its old photos.
-    A time before the camera's first row falls back to the location it
-    stands at now. A time after the first row began that no row covers (the
-    account was frozen, the camera stood somewhere unrecorded) has **no
-    location and gets nothing**: it never borrows another site's weather.
+    A time before the camera's first row gets nothing (`weather was not
+    being recorded yet`): where the camera stands now is **never** used,
+    since a moved camera would then show another site's weather, possibly
+    another account's record. A time after the first row began that no row
+    covers (the account was frozen, the camera stood somewhere unrecorded)
+    has **no location and gets nothing**: it never borrows another site's
+    weather.
   - **Which sample.** Per source, the latest good sample at or before the
     photo and no further back than its tolerance, inclusive:
     `ToleranceModel` 20 minutes for the model, lightning and anything else,
@@ -2315,13 +2318,18 @@ in memory, at read.
     alert cancelled early ends when the recorder stopped seeing it. One line
     per event and severity, most severe first.
 - **Frame times.** The archive names a photo by the wall clock of
-  America/Chicago. `siteweather.LocalInstant` turns day and `HH:MM` into the
-  moment: on the day the clock is set back, 01:00 to 02:00 happens twice and
-  the stored photo is the second pass's (it replaced the first under the
-  same name), so the **later** moment is the one linked. The frame list's
-  own `taken_at` is not changed by this step and, in that one hour a year,
-  still gives the earlier moment (Go's choice); that mismatch is known and
-  left for a step that may change the plain frame list.
+  America/Chicago. On the day the clock is set back, 01:00 to 02:00 happens
+  twice and the file may hold either pass's photo (normally the second's,
+  which replaced the first under the same name). `frameOf` in
+  `apiv1/archive.go` gives the frame **one** moment, used both as its
+  `taken_at` and to link its conditions: for such a name the candidate
+  (`siteweather.LocalCandidates`) nearer the file's modification time
+  (`archive.Store.ModTime`, one stat, made only for a name that happens
+  twice; the single-frame operation reuses the stat it already makes), the
+  later one when that is not known. Every other name's `taken_at` is exactly
+  what it always was (`testdata/golden/frames_*.golden`; only the 01:30 line
+  of `frames_clocks_back.golden` changed). The public catalogue's frame
+  lists are untouched.
 - **Operations** (`apiv1/frame_conditions.go`, tag Archive, `read:archive`):
   `list-camera-frames?include=conditions` adds `conditions` and
   `conditions_note` to each frame, and `get-camera-frame-conditions`,
@@ -2333,8 +2341,17 @@ in memory, at read.
   is 403 for everyone but staff. The shapes are in
   `docs/api-v1-conventions.md`, "Archive".
 - **Without `include=conditions` the frame list is byte for byte what it
-  was.** `Frame.Conditions` is a `frameConditionsField` with `omitzero`: left
-  out unless asked for, and then the object or an explicit `null`.
+  was.** `Frame.Conditions` is a `frameConditionsRefsField` with `omitzero`
+  and the list's table a pointer with `omitempty`: left out unless asked
+  for.
+- **Each stored value once.** With `include=conditions` the list carries a
+  top-level `conditions` table (`FrameConditionsTable`: readings, lightning
+  statuses, gap rows, alerts, each distinct one once) and each frame's
+  `conditions` holds indexes into it with its own `offset_seconds`
+  (`FrameConditionsRefs`, built by `conditionsTable`). Written out on every
+  frame, a 1-minute camera's day was about 2 MB; it is now under 600 KB
+  (`TestFrameConditionsDayOfMinutes`). `get-camera-frame-conditions` answers
+  `FrameWithConditions`, written out in full.
   `apiv1/frames_golden_test.go` and `testdata/golden/frames_*.golden` pin
   it; the golden files were written by that test on the commit before this
   step. The public catalogue's frame lists use `PublicFrame`, which has no
@@ -2343,8 +2360,11 @@ in memory, at read.
   the camera's placements, then one range of `site_observations`
   (`ListSiteObservationsBetween`: the placements' locations, from 75 minutes
   before the first frame to the last) and one of `site_alerts`
-  (`ListSiteAlertsBetween`). A 1-minute camera's 1,440 frames cost the same
-  three reads as one frame (`TestFrameConditionsDayOfMinutes`;
+  (`ListSiteAlertsBetween`; both halves of its span are ranges on an index,
+  `site_alerts_began` on the expression the query compares and
+  `site_alerts_seen` on `last_seen_at`, pinned by
+  `sql/frame_conditions_test.go` `TestSiteAlertsReadByIndex`). A 1-minute
+  camera's 1,440 frames cost the same three reads as one frame (`TestFrameConditionsDayOfMinutes`;
   `BenchmarkLinkDay` links such a day in about a millisecond).
 - **Who gets conditions.** A camera that was never recorded has no
   `camera_placements` row, and gets none, whatever is stored for the location
@@ -2362,16 +2382,20 @@ in memory, at read.
   only gap rows are an object with `primary: null` and the note `weather
   service unavailable at this time`.
 - **Web** (`web-next` only): `fetchPrivateFrames(videoId, day, token, true)`
-  asks for conditions; `toFrames` adds `conditions` to a frame only when the
-  API sent the field, so every public frame list is still exactly
+  asks for conditions; `toFrames` writes each frame's conditions back out
+  from the list's table (`toFrameConditionsFromRefs`; an index the table
+  lacks is dropped, never guessed) and adds `conditions` to a frame only
+  when the API sent the field, so every public frame list is still exactly
   `{ time, url }`. `SnapshotStrip` in member mode renders
   `components/FrameConditionsRow.tsx` under the picture for the selected
   still; without `member` the strip renders and fetches as before. The
   wording is `lib/frameConditions.ts` (pure, vitest): "Model reading for
-  2:00 PM · Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM", "Weather
-  was not being recorded yet", "Weather service unavailable at this time",
-  "Filled in later from …" for a backfilled reading; reading times are on
-  the archive's clock, beside the still's own. The lightning footnote shows
+  2:00 PM CDT · Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM CDT",
+  "No lightning detected within 30 mi as of 2:00 PM CST", "Weather was not
+  being recorded yet", "Weather service unavailable at this time", "Filled
+  in later from …" for a backfilled reading; reading times are on the
+  archive's clock, beside the still's own, and **always carry the zone
+  abbreviation**, and a lightning status always says when it was for. The lightning footnote shows
   whenever a lightning status does, and "Weather data by Open-Meteo.com"
   whenever an Open-Meteo reading does. A value the source did not give is
   not drawn (a station that reports no precipitation says nothing about

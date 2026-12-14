@@ -442,6 +442,20 @@ func (s *Store) Frames(k Key, day string) ([]Frame, error) {
 	return frames, nil
 }
 
+// ModTime is when a frame's file was last written: one stat. ok is false
+// for a frame that is not there (or a name that is not a frame's).
+func (s *Store) ModTime(k Key, day, file string) (time.Time, bool) {
+	p, err := s.Resolve(k, day, file)
+	if err != nil {
+		return time.Time{}, false
+	}
+	st, err := os.Stat(p)
+	if err != nil || !st.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	return st.ModTime(), true
+}
+
 // frameNamesIn returns the sorted frame file names ("HHMM.jpg") of a day
 // directory, ignoring anything that is not a frame (temp files, stray
 // entries).

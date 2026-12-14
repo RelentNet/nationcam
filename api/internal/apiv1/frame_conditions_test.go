@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -185,17 +186,83 @@ func (r *condRig) frame(t *testing.T, cam int32, day string, hh, mm int) {
 }
 
 type condFrames struct {
-	Day  string  `json:"day"`
-	Data []Frame `json:"data"`
+	Day        string                `json:"day"`
+	Data       []Frame               `json:"data"`
+	Conditions *FrameConditionsTable `json:"conditions"`
 }
 
-func (r *condRig) list(t *testing.T, who map[string]string, cam int, day string) []Frame {
+// expand turns a listed frame's references back into the conditions written
+// out in full, as get-camera-frame-conditions gives them. An index outside
+// the table fails the test.
+func expand(t *testing.T, table *FrameConditionsTable, f Frame) FrameWithConditions {
+	t.Helper()
+	out := FrameWithConditions{TakenAt: f.TakenAt, LocalTime: f.LocalTime, URL: f.URL, ConditionsNote: f.ConditionsNote,
+		Conditions: frameConditionsField{asked: f.Conditions.asked}}
+	refs := f.Conditions.v
+	if refs == nil {
+		return out
+	}
+	if table == nil {
+		t.Fatalf("%s: conditions without the table", f.LocalTime)
+	}
+	in := func(i, n int) {
+		t.Helper()
+		if i < 0 || i >= n {
+			t.Fatalf("%s: index %d outside a table of %d", f.LocalTime, i, n)
+		}
+	}
+	reading := func(ref FrameReadingRef) FrameReading {
+		in(ref.Reading, len(table.Readings))
+		s := table.Readings[ref.Reading]
+		return FrameReading{Source: s.Source, Kind: s.Kind, ObservedAt: s.ObservedAt, OffsetSeconds: ref.OffsetSeconds,
+			Backfilled: s.Backfilled, DistanceMi: s.DistanceMi, TempF: s.TempF, FeelsF: s.FeelsF, HumidityPct: s.HumidityPct,
+			WindMph: s.WindMph, GustMph: s.GustMph, WindDirDeg: s.WindDirDeg, PrecipIn: s.PrecipIn,
+			PrecipRateInHr: s.PrecipRateInHr, VisibilityMi: s.VisibilityMi, WeatherCode: s.WeatherCode, Condition: s.Condition}
+	}
+	c := &FrameConditions{LocationID: refs.LocationID, Readings: []FrameReading{}, Alerts: []FrameAlert{}, Unavailable: []FrameUnavailable{}}
+	if refs.Primary != nil {
+		p := reading(*refs.Primary)
+		c.Primary = &p
+	}
+	for _, r := range refs.Readings {
+		c.Readings = append(c.Readings, reading(r))
+	}
+	if g := refs.Lightning; g != nil {
+		in(g.Lightning, len(table.Lightning))
+		s := table.Lightning[g.Lightning]
+		c.Lightning = &FrameLightning{Status: s.Status, NearestMi: s.NearestMi, Strikes10mi: s.Strikes10mi, Strikes30mi: s.Strikes30mi,
+			ObservedAt: s.ObservedAt, OffsetSeconds: g.OffsetSeconds, Source: s.Source}
+	}
+	for _, a := range refs.Alerts {
+		in(a, len(table.Alerts))
+		c.Alerts = append(c.Alerts, table.Alerts[a])
+	}
+	for _, u := range refs.Unavailable {
+		in(u.Unavailable, len(table.Unavailable))
+		s := table.Unavailable[u.Unavailable]
+		c.Unavailable = append(c.Unavailable, FrameUnavailable{Source: s.Source, ObservedAt: s.ObservedAt, OffsetSeconds: u.OffsetSeconds, Reason: s.Reason})
+	}
+	out.Conditions.v = c
+	return out
+}
+
+// list reads a day's frames with conditions and writes each frame's
+// conditions out in full, so the tests read both operations alike.
+func (r *condRig) list(t *testing.T, who map[string]string, cam int, day string) []FrameWithConditions {
 	t.Helper()
 	rec := call(t, r.h, http.MethodGet, fmt.Sprintf("/v1/cameras/%d/frames?day=%s&include=conditions", cam, day), who, nil)
 	if rec.Code != 200 {
 		t.Fatalf("frames of camera %d: %d %s", cam, rec.Code, rec.Body.String())
 	}
-	return decode[condFrames](t, rec.Body.Bytes()).Data
+	got := decode[condFrames](t, rec.Body.Bytes())
+	if got.Conditions == nil {
+		t.Fatalf("frames of camera %d: no conditions table: %s", cam, rec.Body.String())
+	}
+	out := make([]FrameWithConditions, len(got.Data))
+	for i, f := range got.Data {
+		out[i] = expand(t, got.Conditions, f)
+	}
+	return out
 }
 
 // The two ways to read a frame's conditions.
@@ -240,9 +307,24 @@ func TestFrameConditionsShape(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "private, no-store" {
 		t.Errorf("Cache-Control = %q", cc)
 	}
+	// The list gives each stored value once, in its top-level table, and the
+	// frame refers to it; written out again it is exactly the frame above.
+	const wantList = `{"day":"2026-07-01","timezone":"America/Chicago","data":[{"taken_at":"2026-07-01T14:00:00Z","local_time":"09:00","url":"/api/v1/cameras/11/frames/2026-07-01/0900.jpg",` +
+		`"conditions":{"location_id":7,"primary":{"reading":0,"offset_seconds":0},"readings":[{"reading":0,"offset_seconds":0},{"reading":1,"offset_seconds":420}],` +
+		`"lightning":{"lightning":0,"offset_seconds":0},"alerts":[0,1],"unavailable":[]}}],` +
+		`"conditions":{"readings":[{"source":"open-meteo","kind":"model","observed_at":"2026-07-01T14:00:00Z","backfilled":false,` +
+		`"temp_f":88.4,"feels_f":97.12,"humidity_pct":71,"wind_mph":9.5,"gust_mph":18.2,"wind_dir_deg":190,"precip_in":0.05,"precip_rate_in_hr":0.2,"visibility_mi":9.9,"weather_code":2,"condition":"Partly cloudy"},` +
+		`{"source":"nws:KMSY","kind":"observed","observed_at":"2026-07-01T13:53:00Z","backfilled":false,"distance_mi":6.2,"temp_f":87,"wind_mph":8}],` +
+		`"lightning":[{"status":"caution","nearest_mi":18.5,"strikes_10mi":0,"strikes_30mi":4,"observed_at":"2026-07-01T14:00:00Z","source":"Satellite-detected (NOAA GOES)"}],` +
+		`"unavailable":[],"alerts":[{"event":"Severe Thunderstorm Warning","severity":"Severe"},{"event":"Heat Advisory","severity":"Moderate"}]}}`
 	rec = call(t, r.h, http.MethodGet, condPaths(11)[0], as("alice"), nil)
-	if list := strings.TrimSpace(rec.Body.String()); list != `{"day":"2026-07-01","timezone":"America/Chicago","data":[`+wantBody+`]}` {
-		t.Errorf("list-camera-frames?include=conditions:\n got %s", list)
+	wantListBody := strings.Replace(wantList, "Satellite-detected (NOAA GOES)", probe.Conditions.Lightning.Source, 1)
+	if list := strings.TrimSpace(rec.Body.String()); list != wantListBody {
+		t.Errorf("list-camera-frames?include=conditions:\n got %s\nwant %s", list, wantListBody)
+	}
+	frames := r.list(t, as("alice"), 11, condDay)
+	if b, _ := json.Marshal(frames[0]); len(frames) != 1 || string(b) != wantBody {
+		t.Errorf("the listed frame written out:\n got %s\nwant %s", b, wantBody)
 	}
 
 	// A frame that is not in the archive, and names that are not frames.
@@ -383,6 +465,21 @@ func TestFrameConditionsNone(t *testing.T) {
 		r.frame(t, 11, "2026-05-01", 9, 0)
 		null(t, as("alice"), 11, "2026-05-01", NoteNotYet)
 	})
+	t.Run("a moved camera's photo from before its first stay", func(t *testing.T) {
+		// Camera 11 now stands at location 9, which is recorded for another
+		// account and has a sample at the very time of an old photo. The
+		// photo is older than camera 11's first stay (at 7, from June): it
+		// gets nothing, never location 9's record.
+		moved := int32(9)
+		was := r.store.camera(11).SublocationID
+		r.store.camera(11).SublocationID = &moved
+		defer func() { r.store.camera(11).SublocationID = was }()
+		r.store.samples = append(r.store.samples, sample(9, "open-meteo", "model", time.Date(2026, 5, 2, 14, 0, 0, 0, time.UTC),
+			func(r *db.ListSiteObservationsBetweenRow) { r.TempF = f32(66.6) }))
+		r.frame(t, 11, "2026-05-02", 9, 0)
+		null(t, as("alice"), 11, "2026-05-02", NoteNotYet)
+		null(t, staff(), 11, "2026-05-02", NoteNotYet)
+	})
 	t.Run("a time the recorder was not running", func(t *testing.T) {
 		r.frame(t, 11, "2026-07-02", 9, 0)
 		null(t, as("alice"), 11, "2026-07-02", NoteNotRecorded)
@@ -470,17 +567,40 @@ func TestFrameConditionsDayOfMinutes(t *testing.T) {
 				func(r *db.ListSiteObservationsBetweenRow) { r.TempF = f32(79) }))
 		}
 	}
+	// An alert in force all day, as on a stormy day.
+	r.store.alertSpans = append(r.store.alertSpans, db.ListSiteAlertsBetweenRow{SublocationID: 7, AlertID: "all-day",
+		Event: "Flood Watch", Severity: "Severe", FirstSeenAt: start.Add(-time.Hour), LastSeenAt: start.Add(25 * time.Hour)})
 	r.store.condReads = nil
 	began := time.Now()
-	frames := r.list(t, as("alice"), 11, day)
+	rec := call(t, r.h, http.MethodGet, "/v1/cameras/11/frames?day="+day+"&include=conditions", as("alice"), nil)
 	took := time.Since(began)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	// The size of a day: every distinct reading is sent once, so 1,440
+	// frames with two weather sources, lightning and an alert stay under
+	// 600 KB (written out on every frame they were over 2 MB).
+	const maxDayBytes = 600 << 10
+	listed := decode[condFrames](t, rec.Body.Bytes())
+	frames := make([]FrameWithConditions, len(listed.Data))
+	for i, f := range listed.Data {
+		frames[i] = expand(t, listed.Conditions, f)
+	}
+	inline, _ := json.Marshal(frames)
+	t.Logf("1,440 frames with conditions: %d bytes (written out on every frame: %d)", rec.Body.Len(), len(inline))
+	if rec.Body.Len() > maxDayBytes {
+		t.Errorf("1,440 frames with conditions are %d bytes, over %d", rec.Body.Len(), maxDayBytes)
+	}
+	if n := len(listed.Conditions.Readings); n > 3*106 {
+		t.Errorf("the table holds %d readings for about 200 stored samples: values are repeated", n)
+	}
 	if len(frames) != 1440 {
 		t.Fatalf("%d frames", len(frames))
 	}
 	for i, f := range frames {
 		c := f.Conditions.v
 		if c == nil || c.Primary == nil || c.Primary.Source != "open-meteo" || c.Primary.OffsetSeconds != int64(i%15)*60 ||
-			len(c.Readings) != 2 || c.Lightning == nil {
+			len(c.Readings) != 2 || c.Lightning == nil || len(c.Alerts) != 1 {
 			t.Fatalf("frame %s: %+v", f.LocalTime, c)
 		}
 	}
@@ -529,6 +649,75 @@ func TestFrameConditionsClocksBack(t *testing.T) {
 		if c == nil || c.Primary == nil || c.Primary.ObservedAt.Format(time.RFC3339) != want[f.LocalTime] || c.Primary.OffsetSeconds != 0 {
 			t.Errorf("%s: %+v, want the sample of %s", f.LocalTime, c, want[f.LocalTime])
 		}
+	}
+}
+
+// The photo named 01:30 on the clocks-back day may be either pass's: its
+// file time says which. taken_at and the moment its conditions are linked by
+// are the same value, in the list and for one frame; a name that happens
+// once is untouched.
+func TestFrameTimesClocksBackByFileTime(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mtime time.Time
+		want  string
+	}{
+		{"written by the first pass", time.Date(2026, 11, 1, 6, 30, 20, 0, time.UTC), "2026-11-01T06:30:00Z"},
+		{"replaced by the second pass", time.Date(2026, 11, 1, 7, 30, 20, 0, time.UTC), "2026-11-01T07:30:00Z"},
+		{"copied in much later", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), "2026-11-01T07:30:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCondRig(t)
+			for _, hm := range [][2]int{{0, 45}, {1, 30}, {2, 0}} {
+				r.frame(t, 11, "2026-11-01", hm[0], hm[1])
+			}
+			file, err := r.snaps.Resolve(archive.KeyOf(11, r.store.camera(11).AccountID), "2026-11-01", "0130.jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(file, tc.mtime, tc.mtime); err != nil {
+				t.Fatal(err)
+			}
+			for h := 4; h <= 9; h++ {
+				for _, m := range []int{0, 15, 30, 45} {
+					ts := time.Date(2026, 11, 1, h, m, 0, 0, time.UTC)
+					r.store.samples = append(r.store.samples, sample(7, "open-meteo", "model", ts,
+						func(r *db.ListSiteObservationsBetweenRow) { r.TempF = f32(float32(h*100 + m)) }))
+				}
+			}
+			want := map[string]string{"00:45": "2026-11-01T05:45:00Z", "01:30": tc.want, "02:00": "2026-11-01T08:00:00Z"}
+			check := func(where string, f FrameWithConditions) {
+				t.Helper()
+				c := f.Conditions.v
+				if got := f.TakenAt.Format(time.RFC3339); got != want[f.LocalTime] {
+					t.Errorf("%s %s: taken_at %s, want %s", where, f.LocalTime, got, want[f.LocalTime])
+				}
+				if c == nil || c.Primary == nil || !c.Primary.ObservedAt.Equal(f.TakenAt) || c.Primary.OffsetSeconds != 0 {
+					t.Errorf("%s %s: linked to %+v, want the sample of taken_at %s", where, f.LocalTime, c, f.TakenAt)
+				}
+			}
+			frames := r.list(t, as("alice"), 11, "2026-11-01")
+			if len(frames) != 3 {
+				t.Fatalf("%d frames", len(frames))
+			}
+			for _, f := range frames {
+				check("list", f)
+			}
+			for _, name := range []string{"0045", "0130", "0200"} {
+				rec := call(t, r.h, http.MethodGet, "/v1/cameras/11/frames/2026-11-01/"+name+".jpg/conditions", as("alice"), nil)
+				if rec.Code != 200 {
+					t.Fatalf("%s: %d %s", name, rec.Code, rec.Body.String())
+				}
+				check("one frame", decode[FrameWithConditions](t, rec.Body.Bytes()))
+			}
+			// The plain list gives the same taken_at.
+			plain := decode[condFrames](t, call(t, r.h, http.MethodGet, "/v1/cameras/11/frames?day=2026-11-01", as("alice"), nil).Body.Bytes())
+			for _, f := range plain.Data {
+				if got := f.TakenAt.Format(time.RFC3339); got != want[f.LocalTime] {
+					t.Errorf("plain list %s: taken_at %s, want %s", f.LocalTime, got, want[f.LocalTime])
+				}
+			}
+		})
 	}
 }
 

@@ -135,8 +135,9 @@ func TestLinkOneMinuteLane(t *testing.T) {
 }
 
 // A camera moved to another site keeps the old site's conditions on its old
-// photos; photos older than its first stay fall back to where it stands now;
-// a time between stays is not known and gets nothing.
+// photos; photos older than its first stay get nothing (never where it
+// stands now, which may be another site, even another account's); a time
+// between stays is not known and gets nothing.
 func TestLinkMovedCamera(t *testing.T) {
 	moved, back := at(12, 0, 0), at(18, 0, 0)
 	gone := at(15, 0, 0)
@@ -158,7 +159,7 @@ func TestLinkMovedCamera(t *testing.T) {
 		temp  float64
 		why   string
 	}{
-		{"before the first stay: where it stands now", at(5, 10, 0), 9, 905, WhyNone},
+		{"before the first stay: not where it stands now", at(5, 10, 0), 0, 0, WhyNotYet},
 		{"at the old site", at(11, 10, 0), 7, 711, WhyNone},
 		{"the last second at the old site", at(11, 59, 59), 0, 0, WhyNotRecorded}, // 11:00 is 59m59s back: out of tolerance
 		{"the moment of the move", at(12, 0, 0), 8, 812, WhyNone},
@@ -182,10 +183,12 @@ func TestLinkMovedCamera(t *testing.T) {
 		}
 	}
 	// A time between stays never borrows another site's weather, even with a
-	// sample of every site one second before it.
-	l := one(t, at(16, 0, 1), p, obs, nil)
-	if l.Found() || l.LocationID != 0 {
-		t.Errorf("between stays: %+v", l)
+	// sample of every site one second before it; nor does a time before the
+	// first stay, with a sample of where the camera stands now right there.
+	for _, frame := range []time.Time{at(16, 0, 1), at(6, 0, 0).Add(-time.Second), at(0, 0, 0)} {
+		if l := one(t, frame, p, obs, nil); l.Found() || l.LocationID != 0 || l.Primary != nil {
+			t.Errorf("%s: %+v", frame.Format(time.RFC3339), l)
+		}
 	}
 }
 

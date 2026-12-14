@@ -2,4 +2,4 @@
 Content-Type: application/json
 Cache-Control: 
 
-{"day":"2026-11-01","timezone":"America/Chicago","data":[{"taken_at":"2026-11-01T05:45:00Z","local_time":"00:45","url":"/api/v1/cameras/11/frames/2026-11-01/0045.jpg"},{"taken_at":"2026-11-01T06:30:00Z","local_time":"01:30","url":"/api/v1/cameras/11/frames/2026-11-01/0130.jpg"},{"taken_at":"2026-11-01T08:00:00Z","local_time":"02:00","url":"/api/v1/cameras/11/frames/2026-11-01/0200.jpg"}]}
+{"day":"2026-11-01","timezone":"America/Chicago","data":[{"taken_at":"2026-11-01T05:45:00Z","local_time":"00:45","url":"/api/v1/cameras/11/frames/2026-11-01/0045.jpg"},{"taken_at":"2026-11-01T07:30:00Z","local_time":"01:30","url":"/api/v1/cameras/11/frames/2026-11-01/0130.jpg"},{"taken_at":"2026-11-01T08:00:00Z","local_time":"02:00","url":"/api/v1/cameras/11/frames/2026-11-01/0200.jpg"}]}

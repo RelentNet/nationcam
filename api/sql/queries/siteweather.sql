@@ -237,7 +237,10 @@ ORDER BY o.sublocation_id, o.observed_at, o.source;
 -- have been in force inside a span of time: it had begun (its onset, or
 -- when the recorder first saw it) by the end of the span and the recorder
 -- still saw it at seen_since or later. Whether one was in force at a given
--- moment is siteweather.Link's answer.
+-- moment is siteweather.Link's answer. Both halves are ranges on an index:
+-- "begun" on site_alerts_began, whose expression is the LEAST(...) below
+-- character for character (keep them the same, or the index is not used),
+-- and "still seen" on site_alerts_seen.
 -- name: ListSiteAlertsBetween :many
 SELECT a.sublocation_id, a.alert_id, a.event, a.severity, a.onset, a.ends, a.first_seen_at, a.last_seen_at
 FROM site_alerts a
@@ -288,7 +291,8 @@ LIMIT sqlc.arg(row_limit);
 -- ListSiteAlertHistory is one page of the alerts the recorder saw at a
 -- location that had begun (first seen, or their onset) by until and were
 -- still seen at since or later, newest first. The page starts after
--- (before_seen, before_id) when before_seen is given.
+-- (before_seen, before_id) when before_seen is given. The span is read on
+-- the same two indexes as ListSiteAlertsBetween.
 -- name: ListSiteAlertHistory :many
 SELECT a.sublocation_id, a.source, a.alert_id, a.event, a.severity, a.headline,
        a.onset, a.ends, a.first_seen_at, a.last_seen_at

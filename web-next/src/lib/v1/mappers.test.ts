@@ -322,7 +322,15 @@ describe('cameras', () => {
     }).frames[0]
     expect(Object.keys(plain)).toEqual(['time', 'url'])
 
-    const [found, none] = toFrames({
+    const nws = {
+      source: 'nws:KMSY',
+      kind: 'observed' as const,
+      observed_at: '2026-07-01T18:53:00Z',
+      backfilled: false,
+      distance_mi: 6.2,
+      temp_f: 87,
+    }
+    const [found, none, later] = toFrames({
       day: 'd',
       timezone: 'z',
       data: [
@@ -332,34 +340,11 @@ describe('cameras', () => {
           url: '/u',
           conditions: {
             location_id: 7,
-            primary: {
-              source: 'nws:KMSY',
-              kind: 'observed',
-              observed_at: '2026-07-01T18:53:00Z',
-              offset_seconds: 420,
-              backfilled: false,
-              distance_mi: 6.2,
-              temp_f: 87,
-            },
+            primary: { reading: 0, offset_seconds: 420 },
             readings: null,
-            lightning: {
-              status: 'caution',
-              nearest_mi: 18.5,
-              strikes_10mi: 0,
-              strikes_30mi: 4,
-              observed_at: '2026-07-01T19:00:00Z',
-              offset_seconds: 0,
-              source: 'GOES-19 GLM',
-            },
-            alerts: [{ event: 'Heat Advisory', severity: 'Moderate' }],
-            unavailable: [
-              {
-                source: 'open-meteo',
-                observed_at: '2026-07-01T19:00:00Z',
-                offset_seconds: 0,
-                reason: 'timeout',
-              },
-            ],
+            lightning: { lightning: 0, offset_seconds: 0 },
+            alerts: [0],
+            unavailable: [{ unavailable: 0, offset_seconds: 0 }],
           },
         },
         {
@@ -369,8 +354,60 @@ describe('cameras', () => {
           conditions: null,
           conditions_note: 'weather was not being recorded yet',
         },
+        {
+          // The same stored reading, 15 minutes later; and an index the
+          // table does not hold, which is left out.
+          taken_at: 't',
+          local_time: '14:30',
+          url: '/w',
+          conditions: {
+            location_id: 7,
+            primary: { reading: 0, offset_seconds: 1320 },
+            readings: [
+              { reading: 0, offset_seconds: 1320 },
+              { reading: 9, offset_seconds: 0 },
+            ],
+            lightning: { lightning: 4, offset_seconds: 0 },
+            alerts: [3],
+            unavailable: null,
+          },
+        },
       ],
+      conditions: {
+        readings: [nws],
+        lightning: [
+          {
+            status: 'caution',
+            nearest_mi: 18.5,
+            strikes_10mi: 0,
+            strikes_30mi: 4,
+            observed_at: '2026-07-01T19:00:00Z',
+            source: 'GOES-19 GLM',
+          },
+        ],
+        unavailable: [
+          {
+            source: 'open-meteo',
+            observed_at: '2026-07-01T19:00:00Z',
+            reason: 'timeout',
+          },
+        ],
+        alerts: [{ event: 'Heat Advisory', severity: 'Moderate' }],
+      },
     }).frames
+    expect(later.conditions).toEqual({
+      location_id: 7,
+      primary: expect.objectContaining({
+        source: 'nws:KMSY',
+        offset_seconds: 1320,
+      }),
+      readings: [
+        expect.objectContaining({ source: 'nws:KMSY', offset_seconds: 1320 }),
+      ],
+      lightning: null,
+      alerts: [],
+      unavailable: [],
+    })
     expect(found.conditions).toEqual({
       location_id: 7,
       primary: {

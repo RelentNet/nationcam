@@ -16,6 +16,8 @@ import type {
   V1CreatedStaffAccount,
   V1Event,
   V1FrameConditions,
+  V1FrameConditionsRefs,
+  V1FrameConditionsTable,
   V1FrameList,
   V1FrameReading,
   V1Location,
@@ -38,6 +40,7 @@ import type {
   V1StaffRole,
   V1StaffSubmission,
   V1StaffUser,
+  V1StoredReading,
   V1Stream,
   V1WeatherDay,
   V1WeatherDayRules,
@@ -441,6 +444,53 @@ export function toFrameConditions(c: V1FrameConditions): FrameConditions {
 }
 
 /**
+ * A listed frame's conditions, written out from the list's table: the list
+ * sends each stored value once and every frame refers to it by index. An
+ * index the table does not hold is left out, never guessed.
+ */
+export function toFrameConditionsFromRefs(
+  c: V1FrameConditionsRefs,
+  table: V1FrameConditionsTable | undefined,
+): FrameConditions {
+  const readings = table?.readings ?? []
+  const lightning = table?.lightning ?? []
+  const unavailable = table?.unavailable ?? []
+  const alerts = table?.alerts ?? []
+  const reading = (ref: {
+    reading: number
+    offset_seconds: number
+  }): FrameReading | null => {
+    const r = readings[ref.reading] as V1StoredReading | undefined
+    return r
+      ? toFrameReading({ ...r, offset_seconds: ref.offset_seconds })
+      : null
+  }
+  const strike = c.lightning ? lightning[c.lightning.lightning] : undefined
+  return {
+    location_id: c.location_id,
+    primary: c.primary ? reading(c.primary) : null,
+    readings: (c.readings ?? [])
+      .map(reading)
+      .filter((r): r is FrameReading => r !== null),
+    lightning: strike
+      ? { status: strike.status, observed_at: strike.observed_at }
+      : null,
+    alerts: (c.alerts ?? [])
+      .map((i) => alerts[i] as (typeof alerts)[number] | undefined)
+      .filter((a) => a !== undefined)
+      .map((a) => ({ event: a.event, severity: a.severity })),
+    unavailable: (c.unavailable ?? [])
+      .map(
+        (u) =>
+          unavailable[u.unavailable] as
+            (typeof unavailable)[number] | undefined,
+      )
+      .filter((u) => u !== undefined)
+      .map((u) => ({ source: u.source, reason: u.reason })),
+  }
+}
+
+/**
  * A frame list. A frame only gets `conditions` when the API sent the field
  * (a member's list asked for with `include=conditions`); a public list, and
  * an API older than the field, give exactly `{ time, url }`.
@@ -451,7 +501,9 @@ export function toFrames(f: V1FrameList): FramesResponse {
     frames: (f.data ?? []).map((x) => {
       const frame: Frame = { time: x.local_time, url: x.url }
       if (x.conditions !== undefined) {
-        frame.conditions = x.conditions ? toFrameConditions(x.conditions) : null
+        frame.conditions = x.conditions
+          ? toFrameConditionsFromRefs(x.conditions, f.conditions)
+          : null
         if (x.conditions_note) frame.conditions_note = x.conditions_note
       }
       return frame
