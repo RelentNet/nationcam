@@ -180,7 +180,7 @@ func NewSnapshotClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-// brandedSnapshot fetches a JPEG, dewarps it when the camera has a
+// brandedSnapshot fetches a still (JPEG or PNG), dewarps it when the camera has a
 // projection, and stamps the watermark on it.
 func brandedSnapshot(ctx context.Context, client *http.Client, url string, projection []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -195,7 +195,10 @@ func brandedSnapshot(ctx context.Context, client *http.Client, url string, proje
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("upstream returned %d", resp.StatusCode)
 	}
-	src, err := jpeg.Decode(io.LimitReader(resp.Body, 20<<20))
+	// The streaming server always sends JPEG; a publisher's still source can
+	// be a PNG (Wisconsin's are). image/png is registered by this file's
+	// import, so Decode takes either.
+	src, _, err := image.Decode(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
 		return nil, err
 	}

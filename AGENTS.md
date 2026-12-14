@@ -1905,7 +1905,7 @@ a JPEG its publisher keeps current.
   through (`snapshot.jpg`, `/hls/{id}/poster.jpg`, the private still, the
   archive job's `Capture`). A camera on the streaming server uses its
   `memfs/{id}.jpg` exactly as before and ignores `still_src`; otherwise
-  `still_src` is fetched, dewarped if the camera has a projection,
+  `still_src` (a JPEG or PNG) is fetched, dewarped if the camera has a projection,
   watermarked and resized like any still; with neither it is
   `archive.ErrSkip` (404 / skipped), as before. `HasStill(src, stillSrc)` is
   the matching "is there one" check, and `v1PosterURL` uses it, so
