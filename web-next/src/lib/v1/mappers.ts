@@ -187,6 +187,7 @@ export function staffToSublocation(l: V1StaffLocation): Sublocation {
     usgs_site_id: l.usgs_site_id || null,
     visibility: l.visibility,
     status: l.status,
+    unreviewed: l.unreviewed === true,
     project_end_date: l.project_end_date || null,
     created_at: l.created_at,
     updated_at: l.updated_at,
@@ -218,6 +219,7 @@ export function toOwnerSublocation(
     video_count: l.camera_count,
     account_id: l.account_id ?? null,
     project_end_date: l.project_end_date || null,
+    visibility: l.visibility,
     created_at: l.created_at,
     updated_at: l.updated_at,
   }
@@ -273,6 +275,7 @@ export function staffToVideo(c: V1StaffCamera): Video {
     projection: c.projection,
     visibility: c.camera_visibility,
     sublocation_visibility: c.location_visibility ?? '',
+    unreviewed: c.unreviewed === true,
     account_id: c.account_id ?? null,
     capture_interval_minutes: c.capture_interval_minutes || 15,
     capture_interval_set_minutes:
@@ -297,7 +300,9 @@ export function toOwnerVideo(c: V1Camera | V1StaffCamera): OwnerVideo {
     title: c.name,
     slug: c.slug,
     about: c.about,
-    src: staff ? c.source : c.playback.url,
+    // A frozen camera's playback address is '' from the API; it is forced
+    // here too, so no screen can build a player from a stale one.
+    src: staff ? c.source : c.service === 'frozen' ? '' : c.playback.url,
     type: c.playback.type,
     status: c.status,
     state_id: c.state.id,
@@ -396,6 +401,8 @@ export function toMyAccount(a: V1Account): MyAccount {
       ? {
           max_cameras: a.limits.max_cameras,
           per_day: a.limits.cameras_per_day,
+          // An API older than plan limits sends none: the fixed limit.
+          from_plan: a.limits.from_plan === true,
         }
       : undefined,
     plan: a.plan ? toAccountPlan(a.plan) : undefined,
@@ -853,7 +860,12 @@ export function ownerLocationBody(input: OwnerSublocationInput, edit: boolean) {
     coordinates: coordinatesBody(input),
     host: hostBody(input),
   }
-  return edit ? body : withoutNulls(body)
+  if (edit) return body
+  // Create only, and only when chosen: left out, the API picks the account's
+  // default (private on a paying account, public elsewhere).
+  return input.visibility
+    ? { ...withoutNulls(body), visibility: input.visibility }
+    : withoutNulls(body)
 }
 
 /** The staff location form as a v1 body; see `ownerLocationBody` for `edit`. */

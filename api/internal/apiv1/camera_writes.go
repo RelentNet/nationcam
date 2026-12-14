@@ -13,6 +13,7 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
@@ -42,11 +43,10 @@ type Streams interface {
 	Delete(ctx context.Context, streamID string) error
 }
 
-// Limits are the per-account bounds on cameras. Zero means no bound.
-type Limits struct {
-	MaxCameras    int // at once, in any status
-	CamerasPerDay int // created in any 24 hours
-}
+// Limits are the bounds on the cameras of an account that has no number of
+// cameras paid for. Zero means no bound. What one account's limits are is
+// plans.Creating's answer (Deps.creating).
+type Limits = plans.Limits
 
 // streamFailed answers for a streaming-server failure: the cause is logged,
 // the caller is told only that the streaming server did not do it.
@@ -162,14 +162,17 @@ func registerCameraWrites(api huma.API, d Deps) {
 		DefaultStatus: http.StatusCreated,
 		Description: "Starts reading the camera's video and adds the camera to the account at one of its locations. " +
 			"A new camera is `pending`: it is not shown publicly until NationCam has reviewed it. " +
-			"An account has a limit on how many cameras it holds and how many it may add in 24 hours; past either, the answer is 429. An account that is frozen for non-payment cannot add one (403).",
+			"The one exception: on an account that pays for private cameras, a camera added to one of its private locations is `active` and `private` at once, with no review, and its members can watch it straight away; it is on no public page, and only NationCam staff can make it public. " +
+			"An account has a limit on how many cameras it holds and how many it may add in 24 hours (see the account's `limits`: the number of cameras its plan covers when it has one); past either, the answer is 429. " +
+			"An account that has not been paid for yet, or is frozen for non-payment, cannot add one (403), and nothing is started on the streaming server for it.",
 		Tags:     tags,
 		Security: requires(scopeWriteCameras),
 	}, func(ctx context.Context, in *createCameraInput) (*createCameraOutput, error) {
 		if err := mayWriteAccount(ctx, store, in.AccountID); err != nil {
 			return nil, err
 		}
-		if err := d.accountInService(ctx, in.AccountID); err != nil {
+		rule, err := d.creating(ctx, in.AccountID)
+		if err != nil {
 			return nil, err
 		}
 		if d.Streams == nil {
@@ -195,32 +198,26 @@ func registerCameraWrites(api huma.API, d Deps) {
 
 		// Limits before anything is started on the streaming server.
 		account := &in.AccountID
-		if d.Limits.MaxCameras > 0 {
-			n, err := store.CountAccountVideos(ctx, account)
-			if err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
-			}
-			if int(n) >= d.Limits.MaxCameras {
-				return nil, fail(ctx, http.StatusTooManyRequests,
-					fmt.Sprintf("camera limit reached: this account may have at most %d cameras", d.Limits.MaxCameras))
-			}
+		total, err := store.CountAccountVideos(ctx, account)
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
 		}
-		if d.Limits.CamerasPerDay > 0 {
-			n, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
-				AccountID: account, CreatedAt: time.Now().Add(-24 * time.Hour),
-			})
-			if err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
-			}
-			if int(n) >= d.Limits.CamerasPerDay {
-				return nil, fail(ctx, http.StatusTooManyRequests,
-					fmt.Sprintf("daily limit reached: at most %d cameras may be added in 24 hours", d.Limits.CamerasPerDay))
-			}
+		lastDay, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
+			AccountID: account, CreatedAt: d.now().Add(-24 * time.Hour),
+		})
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
+		}
+		if why := rule.OverLimit(int(total), int(lastDay)); why != "" {
+			return nil, fail(ctx, http.StatusTooManyRequests, why)
 		}
 		if !creates.Allow() {
 			return nil, fail(ctx, http.StatusTooManyRequests, "too many cameras are being added right now; try again in a minute")
 		}
 
+		// How the camera is stored: pending, or live at once in a private
+		// location of a paying account (the review rule, plans.Creation).
+		row := rule.Camera(loc.Visibility, loc.Status)
 		streamID, src, err := d.Streams.Create(ctx, name, in.Body.RTSPURL)
 		if err != nil {
 			return nil, streamFailed(ctx, "start", 0, err)
@@ -232,6 +229,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 			StateID: loc.StateID, SublocationID: &locID, About: about,
 			OwnerID: who, AccountID: account,
 			StreamID: pgtype.Text{String: streamID, Valid: true}, CreatedBy: who,
+			Status: row.Status, Visibility: row.Visibility, AutoApproved: row.AutoApproved,
 		})
 		if err != nil {
 			// The row failed after the stream was started: take the stream

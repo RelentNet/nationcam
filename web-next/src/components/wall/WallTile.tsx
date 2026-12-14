@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { ImageOff, Lock, Play, Snowflake, Square } from 'lucide-react'
 import type { OwnerVideo, VideoState } from '@/lib/types'
-import { isPrivateCamera } from '@/lib/types'
+import { canPlay, isPrivateCamera } from '@/lib/types'
 import { fetchPrivateImage, privateVideoPath } from '@/lib/api'
 import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
@@ -79,11 +79,7 @@ function useWallPrivateStill(
 /** True when the camera is in a state worth asking a player to connect to.
  *  A frozen camera never is: the API refuses its stream and its stills. */
 function canPlayLive(camera: OwnerVideo, state: VideoState | undefined) {
-  return (
-    camera.service !== 'frozen' &&
-    camera.status === 'active' &&
-    state !== 'offline'
-  )
+  return canPlay(camera) && camera.status === 'active' && state !== 'offline'
 }
 
 export interface WallTileProps {

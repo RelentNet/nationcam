@@ -44,18 +44,20 @@ export default function BillingPanel({
         formatInstantDay(billing.paid_through) || 'Open-ended',
       ])
     }
-    if (billing.state === 'past_due' && billing.grace_ends_at) {
-      facts.push([
-        'Private cameras stop',
-        formatInstantDay(billing.grace_ends_at),
-      ])
-    }
-    if (billing.state === 'frozen' && billing.frozen_at) {
-      facts.push(['Frozen on', formatInstantDay(billing.frozen_at)])
-    }
-    if (billing.state === 'frozen' && billing.hold_ends_at) {
-      facts.push(['Photos kept until', formatInstantDay(billing.hold_ends_at)])
-    }
+  }
+  // The two dates below reach every member, a viewer included: they are
+  // what the banner on their dashboard says.
+  if (billing.state === 'past_due' && billing.grace_ends_at) {
+    facts.push([
+      'Private cameras stop',
+      formatInstantDay(billing.grace_ends_at),
+    ])
+  }
+  if (billing.full && billing.state === 'frozen' && billing.frozen_at) {
+    facts.push(['Frozen on', formatInstantDay(billing.frozen_at)])
+  }
+  if (billing.state === 'frozen' && billing.hold_ends_at) {
+    facts.push(['Photos kept until', formatInstantDay(billing.hold_ends_at)])
   }
 
   return (
@@ -108,7 +110,7 @@ export default function BillingPanel({
         {!billing.full && (
           <p className="mb-0 border-t border-border pt-4 text-sm text-subtext1">
             You can watch this account's cameras but not manage it. An account
-            admin can see the plan and the dates.
+            admin can see the plan and the rest.
           </p>
         )}
       </div>

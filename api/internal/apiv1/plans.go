@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
@@ -88,13 +89,17 @@ func accountPlan(r db.GetAccountPlanRow) *AccountPlan {
 		ProjectEndDate: dateString(r.ProjectEndDate), FastestCaptureMinutes: spec.FastestCaptureMinutes}
 }
 
-// planOf reads an account's plan and its billing for the account shape.
-func (d Deps) planOf(ctx context.Context, store Store, accountID int32) (*AccountPlan, AccountBillingSummary, error) {
+// planOf fills the parts of the account shape that come from its plan and
+// its billing: the plan, where it stands, and its camera limits.
+func (d Deps) planOf(ctx context.Context, store Store, accountID int32, acct *Account) error {
 	r, err := store.GetAccountPlan(ctx, accountID)
 	if err != nil {
-		return nil, AccountBillingSummary{}, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
+		return fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
 	}
-	return accountPlan(r), billingSummary(r, d.now()), nil
+	now := d.now()
+	acct.Plan, acct.Billing = accountPlan(r), billingSummary(r, now)
+	acct.Limits = accountLimits(billing.CreationOf(r, d.Limits, now))
+	return nil
 }
 
 func registerPlans(api huma.API) {

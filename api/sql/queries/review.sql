@@ -6,7 +6,8 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 LEFT JOIN videos v ON v.sublocation_id = sub.sublocation_id

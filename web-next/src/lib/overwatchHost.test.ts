@@ -42,6 +42,17 @@ describe('afterSignInPath', () => {
     expect(afterSignInPath('localhost', false)).toBe('/dashboard')
   })
 
+  it('goes back to the setup checklist when a plan is parked', () => {
+    expect(afterSignInPath('nationcam.com', false, true)).toBe(
+      '/dashboard/start',
+    )
+    expect(afterSignInPath('overwatch.nationcam.com', false, true)).toBe(
+      '/dashboard/start',
+    )
+    // An invite still wins.
+    expect(afterSignInPath('nationcam.com', true, true)).toBe('/invite')
+  })
+
   it('lets a parked invite win on either address', () => {
     expect(afterSignInPath('overwatch.nationcam.com', true)).toBe('/invite')
     expect(afterSignInPath('nationcam.com', true)).toBe('/invite')

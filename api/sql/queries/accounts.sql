@@ -22,6 +22,28 @@ ORDER BY a.name, a.account_id;
 INSERT INTO accounts (name, created_by) VALUES ($1, $2)
 RETURNING account_id;
 
+-- CreateCompanyAccount is an account a customer makes for themselves
+-- (DAN-627): 'unpaid' when self-serve payment is on, 'exempt' otherwise.
+-- name: CreateCompanyAccount :one
+INSERT INTO accounts (name, created_by, billing_status)
+VALUES (sqlc.arg(name), sqlc.arg(created_by), sqlc.arg(billing_status))
+RETURNING account_id;
+
+-- CountAccountsCreatedBy backs the per-person limits on making company
+-- accounts: how many this person made that still stand idle (never paid for:
+-- unpaid, or exempt with no plan), and how many they made since `since`.
+-- Counts rows that exist, so a deleted account frees a slot.
+-- name: CountAccountsCreatedBy :one
+SELECT COUNT(*) FILTER (WHERE billing_status = 'unpaid'
+                           OR (billing_status = 'exempt' AND plan IS NULL))::int AS idle,
+       COUNT(*) FILTER (WHERE created_at > sqlc.arg(since)::timestamptz)::int AS recent
+FROM accounts
+WHERE created_by = sqlc.arg(created_by)::text AND personal_owner_id IS NULL;
+
+-- name: CountPendingInvites :one
+SELECT COUNT(*)::int FROM account_invites
+WHERE account_id = $1 AND accepted_at IS NULL AND expires_at > now();
+
 -- name: RenameAccount :execrows
 UPDATE accounts SET name = $2 WHERE account_id = $1;
 
@@ -159,7 +181,10 @@ WHERE v.video_id = mv.video_id AND v.account_id IS DISTINCT FROM mv.account_id;
 -- account's plan is only worth what its billing state leaves of it.
 -- name: GetAccountPlan :one
 SELECT plan, photo_retention, project_end_date,
-       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until
+       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until,
+       -- What plans.Creating reads on top (DAN-627): cameras paid for, and
+       -- whether this is a person's own account.
+       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal
 FROM accounts WHERE account_id = $1;
 
 -- SetAccountPlan writes all three; the caller reads them first and passes

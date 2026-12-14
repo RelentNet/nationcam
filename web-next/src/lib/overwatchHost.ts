@@ -22,14 +22,17 @@ export function isOverwatchHost(host: string | null | undefined): boolean {
 
 /**
  * The page a visitor lands on once sign-in has completed: back to /invite
- * while an invite token is parked (DAN-382), the wall on the Overwatch
- * address, else the dashboard.
+ * while an invite token is parked (DAN-382), the setup checklist while a
+ * plan picked before signing in is parked (DAN-627), the wall on the
+ * Overwatch address, else the dashboard.
  */
 export function afterSignInPath(
   host: string | null | undefined,
   hasParkedInvite: boolean,
-): '/invite' | '/dashboard/overwatch' | '/dashboard' {
+  hasParkedPlan = false,
+): '/invite' | '/dashboard/start' | '/dashboard/overwatch' | '/dashboard' {
   if (hasParkedInvite) return '/invite'
+  if (hasParkedPlan) return '/dashboard/start'
   return isOverwatchHost(host) ? OVERWATCH_PATH : '/dashboard'
 }
 

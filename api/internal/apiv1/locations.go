@@ -243,6 +243,7 @@ type createLocationInput struct {
 		Address     string       `json:"address,omitempty" maxLength:"500"`
 		Coordinates *Coordinates `json:"coordinates,omitempty"`
 		Host        *Host        `json:"host,omitempty"`
+		Visibility  string       `json:"visibility,omitempty" enum:"public,private" doc:"Who can see the location and its cameras. Left out: private on an account that pays for private cameras, public on any other. private is refused (403) on an account that does not pay for it. It cannot be changed afterwards except by NationCam staff"`
 	}
 }
 
@@ -372,15 +373,22 @@ func registerLocations(api huma.API, d Deps) {
 		Path:          "/accounts/{account_id}/locations",
 		Summary:       "Add a location",
 		DefaultStatus: http.StatusCreated,
-		Description:   "Adds a location to the account. A new location is `pending`: it is not shown publicly until NationCam has reviewed it. Cameras can be added to it straight away. An account that is frozen for non-payment cannot add one (403).",
-		Tags:          tags,
-		Security:      requires(scopeWriteLocations),
+		Description: "Adds a location to the account. A public location is `pending`: it is not shown publicly until NationCam has reviewed it. Cameras can be added to it straight away. " +
+			"On an account that pays for private cameras a location is `private` unless `visibility: public` is sent, and a private one is `approved` at once with no review: only the account's members see it, it is on no public page, and only NationCam staff can make it public. " +
+			"`visibility: private` on any other account answers 403. An account that has not been paid for yet, or is frozen for non-payment, cannot add a location (403).",
+		Tags:     tags,
+		Security: requires(scopeWriteLocations),
 	}, func(ctx context.Context, in *createLocationInput) (*createLocationOutput, error) {
 		if err := mayWriteAccount(ctx, store, in.AccountID); err != nil {
 			return nil, err
 		}
-		if err := d.accountInService(ctx, in.AccountID); err != nil {
+		rule, err := d.creating(ctx, in.AccountID)
+		if err != nil {
 			return nil, err
+		}
+		row, refusal := rule.Location(in.Body.Visibility)
+		if refusal != "" {
+			return nil, fail(ctx, http.StatusForbidden, refusal)
 		}
 		name := strings.TrimSpace(in.Body.Name)
 		if name == "" {
@@ -395,6 +403,7 @@ func registerLocations(api huma.API, d Deps) {
 			Address:  strings.TrimSpace(in.Body.Address),
 			HostName: hostName, HostUrl: hostURL, HostSince: hostSince,
 			OwnerID: actor(caller(ctx)), AccountID: &in.AccountID,
+			Status: row.Status, Visibility: row.Visibility, AutoApproved: row.AutoApproved,
 		}
 		if c := in.Body.Coordinates; c != nil {
 			arg.Lat, arg.Lng = pgFloat(&c.Lat), pgFloat(&c.Lng)

@@ -94,10 +94,12 @@ func (f *fakeStore) CreateOwnerVideo(_ context.Context, arg db.CreateOwnerVideoP
 	loc := f.locations[*arg.SublocationID]
 	f.cameras = append(f.cameras, db.ListCamerasV1Row{
 		VideoID: id, Title: arg.Title, Slug: strings.ToLower(strings.ReplaceAll(arg.Title, " ", "-")),
-		Src: arg.Src, Type: arg.Type, Status: "pending", AccountID: arg.AccountID, StreamID: arg.StreamID,
-		About: arg.About, CreatedAt: time.Now(), UpdatedAt: time.Now(), Visibility: "public",
-		StateID: arg.StateID, StateName: "Louisiana", StateSlug: "louisiana",
+		Src: arg.Src, Type: arg.Type, Status: arg.Status, AccountID: arg.AccountID, StreamID: arg.StreamID,
+		About: arg.About, CreatedAt: time.Now(), UpdatedAt: time.Now(), Visibility: arg.Visibility,
+		AutoApproved: arg.AutoApproved,
+		StateID:      arg.StateID, StateName: "Louisiana", StateSlug: "louisiana",
 		SublocationID: arg.SublocationID, SublocationName: loc.Name, SublocationSlug: loc.Slug,
+		SublocationVisibility: loc.Visibility, SublocationStatus: loc.Status,
 	})
 	f.createdBy = append(f.createdBy, arg.OwnerID+"|"+arg.CreatedBy)
 	return id, nil

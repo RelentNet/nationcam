@@ -99,6 +99,10 @@ type ownerSublocationRequest struct {
 	// on update — moving a location between accounts is a NationCam admin
 	// action (PUT /sublocations/{id}/account).
 	AccountID *int32 `json:"account_id,omitempty"`
+	// Visibility (create only, optional): public or private. Left out it is
+	// private on an account that pays for private cameras and public on any
+	// other; private on an account that does not pay for it is a 403.
+	Visibility string `json:"visibility,omitempty"`
 	hostInput
 }
 
@@ -119,6 +123,9 @@ func (req *ownerSublocationRequest) normalize() string {
 	}
 	if len(req.Description) > ownerMaxDescription {
 		return "description must be at most 2000 characters"
+	}
+	if v := req.Visibility; v != "" && v != visibilityPublic && v != visibilityPrivate {
+		return "visibility must be public or private"
 	}
 	return req.normalizeHost()
 }
@@ -164,21 +171,30 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if !requireAccountAdmin(w, r, store, accountID, "account") {
 			return
 		}
-		if !accountServiceOn(w, r, store, accountID) {
+		rule, ok := accountCreating(w, r, store, accountID, time.Now())
+		if !ok {
+			return
+		}
+		stored, refusal := rule.Location(req.Visibility)
+		if refusal != "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": refusal})
 			return
 		}
 		id, err := store.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{
-			Name:        req.Name,
-			Description: req.Description,
-			StateID:     req.StateID,
-			Address:     req.Address,
-			Lat:         req.Lat,
-			Lng:         req.Lng,
-			HostName:    req.HostName,
-			HostUrl:     req.HostURL,
-			HostSince:   req.HostSince,
-			OwnerID:     middleware.UserID(ctx),
-			AccountID:   accountID,
+			Status:       stored.Status,
+			Visibility:   stored.Visibility,
+			AutoApproved: stored.AutoApproved,
+			Name:         req.Name,
+			Description:  req.Description,
+			StateID:      req.StateID,
+			Address:      req.Address,
+			Lat:          req.Lat,
+			Lng:          req.Lng,
+			HostName:     req.HostName,
+			HostUrl:      req.HostURL,
+			HostSince:    req.HostSince,
+			OwnerID:      middleware.UserID(ctx),
+			AccountID:    accountID,
 		})
 		if err != nil {
 			if isForeignKeyViolation(err) {
@@ -369,7 +385,8 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 		if !requireAccountAdmin(w, r, store, sub.AccountID, "sublocation") {
 			return
 		}
-		if !accountServiceOn(w, r, store, sub.AccountID) {
+		rule, ok := accountCreating(w, r, store, sub.AccountID, now())
+		if !ok {
 			return
 		}
 		if sub.Status == statusRejected {
@@ -383,12 +400,6 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			writeInternalError(w, r, err)
 			return
 		}
-		if total >= ownerMaxCameras {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"error": "camera limit reached: an account may have at most " + strconv.Itoa(ownerMaxCameras) + " cameras",
-			})
-			return
-		}
 		today, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
 			AccountID: sub.AccountID,
 			CreatedAt: now().Add(-24 * time.Hour),
@@ -397,13 +408,13 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			writeInternalError(w, r, err)
 			return
 		}
-		if today >= ownerCamerasPerDay {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"error": "daily limit reached: at most " + strconv.Itoa(ownerCamerasPerDay) + " cameras may be added per 24 hours",
-			})
+		if why := rule.OverLimit(int(total), int(today)); why != "" {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": why})
 			return
 		}
 
+		// Pending, or live at once in a private location of a paying account.
+		stored := rule.Camera(sub.Visibility, sub.Status)
 		streamID, err := createIngestStream(ctx, rc, req.Title, req.RTSPURL)
 		if err != nil {
 			status, msg := mapRestreamerError(err)
@@ -423,6 +434,9 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			AccountID:     sub.AccountID,
 			StreamID:      pgtype.Text{String: streamID, Valid: true},
 			CreatedBy:     owner,
+			Status:        stored.Status,
+			Visibility:    stored.Visibility,
+			AutoApproved:  stored.AutoApproved,
 		})
 		if err != nil {
 			// The row failed after the process was created: take the process

@@ -465,10 +465,26 @@ export function setSublocationVisibility(
   id: number,
   visibility: Visibility,
   token?: string | null,
+  confirmUnreviewed = false,
 ): Promise<unknown> {
-  return v1<unknown>('PUT', `/locations/${id}/visibility`, token, {
-    visibility,
-  })
+  return v1<unknown>(
+    'PUT',
+    `/locations/${id}/visibility`,
+    token,
+    visibilityBody(visibility, confirmUnreviewed),
+  )
+}
+
+/**
+ * Making public a camera or location that went live with no review (a
+ * paying account's private one, DAN-627) is the review: the API answers 422
+ * unless `confirm_unreviewed` is sent. It is sent only when the person
+ * confirmed, never by default.
+ */
+function visibilityBody(visibility: Visibility, confirmUnreviewed: boolean) {
+  return confirmUnreviewed
+    ? { visibility, confirm_unreviewed: true }
+    : { visibility }
 }
 
 /* ──── Videos ──── */
@@ -583,8 +599,14 @@ export function setVideoVisibility(
   id: number,
   visibility: Visibility,
   token?: string | null,
+  confirmUnreviewed = false,
 ): Promise<unknown> {
-  return v1<unknown>('PUT', `/cameras/${id}/visibility`, token, { visibility })
+  return v1<unknown>(
+    'PUT',
+    `/cameras/${id}/visibility`,
+    token,
+    visibilityBody(visibility, confirmUnreviewed),
+  )
 }
 
 /**
@@ -1212,6 +1234,19 @@ export async function fetchMyAccounts(
 ): Promise<Array<MyAccount>> {
   const res = await v1<V1List<V1Account>>('GET', '/accounts', token)
   return (res.data ?? []).map(toMyAccount)
+}
+
+/**
+ * A company account of the caller's own (`POST /accounts`, DAN-627): they
+ * become its admin. 429 with the reason past 3 accounts that are not on a
+ * plan, or 3 made in 24 hours. Until it is on a plan it holds people and
+ * invitations only.
+ */
+export async function createCompanyAccount(
+  name: string,
+  token?: string | null,
+): Promise<MyAccount> {
+  return toMyAccount(await v1<V1Account>('POST', '/accounts', token, { name }))
 }
 
 /**

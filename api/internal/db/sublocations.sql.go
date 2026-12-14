@@ -320,12 +320,26 @@ func (q *Queries) GetSublocationBySlug(ctx context.Context, slug string) (GetSub
 	return i, err
 }
 
+const isSublocationUnreviewed = `-- name: IsSublocationUnreviewed :one
+SELECT auto_approved FROM sublocations WHERE sublocation_id = $1
+`
+
+func (q *Queries) IsSublocationUnreviewed(ctx context.Context, sublocationID int32) (bool, error) {
+	row := q.db.QueryRow(ctx, isSublocationUnreviewed, sublocationID)
+	var auto_approved bool
+	err := row.Scan(&auto_approved)
+	return auto_approved, err
+}
+
 const listLicensedHostURLs = `-- name: ListLicensedHostURLs :many
-SELECT host_url FROM sublocations WHERE status = 'approved' AND host_url <> ''
+SELECT host_url FROM sublocations WHERE status = 'approved' AND host_url <> '' AND NOT auto_approved
 `
 
 // ListLicensedHostURLs feeds the HLS proxy's licensed-embed-host allow-list
 // (DAN-241): the host_url of every approved sublocation that has one.
+// A location approved without a review (auto_approved, DAN-627) licenses
+// nobody: its host_url was written by the customer and seen by no one, and a
+// licensed host may play every public camera.
 func (q *Queries) ListLicensedHostURLs(ctx context.Context) ([]string, error) {
 	rows, err := q.db.Query(ctx, listLicensedHostURLs)
 	if err != nil {
@@ -583,18 +597,26 @@ func (q *Queries) ListSublocationsPaginated(ctx context.Context, arg ListSubloca
 }
 
 const setSublocationVisibility = `-- name: SetSublocationVisibility :execrows
-UPDATE sublocations SET visibility = $2 WHERE sublocation_id = $1
+UPDATE sublocations
+SET visibility = $1,
+    auto_approved = auto_approved AND $1::text <> 'public'
+WHERE sublocation_id = $2
+  AND ($1::text <> 'public' OR NOT auto_approved OR $3::bool)
 `
 
 type SetSublocationVisibilityParams struct {
-	SublocationID int32  `json:"sublocation_id"`
-	Visibility    string `json:"visibility"`
+	Visibility        string `json:"visibility"`
+	SublocationID     int32  `json:"sublocation_id"`
+	ConfirmUnreviewed bool   `json:"confirm_unreviewed"`
 }
 
 // SetSublocationVisibility is the NationCam-admin visibility switch for a
 // location; a private location hides every camera in it (DAN-205).
+// An auto_approved location is made public only with confirm_unreviewed, as
+// SetVideoVisibility. Its cameras keep their own setting: one that skipped
+// review is private itself and needs its own switch.
 func (q *Queries) SetSublocationVisibility(ctx context.Context, arg SetSublocationVisibilityParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setSublocationVisibility, arg.SublocationID, arg.Visibility)
+	result, err := q.db.Exec(ctx, setSublocationVisibility, arg.Visibility, arg.SublocationID, arg.ConfirmUnreviewed)
 	if err != nil {
 		return 0, err
 	}

@@ -482,6 +482,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **account_members**: (`account_id` FK `ON DELETE CASCADE`, `user_id` Logto `sub`) primary key, `role` (`admin` | `viewer`), `all_cameras` (an admin is always TRUE — CHECK), `created_at`, `updated_at`
 - **account_member_videos**: (`account_id`, `user_id`, `video_id`) — a restricted viewer's picked cameras; cascades from the member and the video
 - **accounts — billing** (DAN-627): `billing_status` (default `exempt`), `billing_source`, `camera_seats`, `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`, `cancel_at_period_end`, `service_override` / `_until` / `_note`, `stripe_customer_id`, `stripe_subscription_id`, `streams_stopped_at` — see "Billing state"
+- **auto_approved** (DAN-627) on `videos` and `sublocations`: `BOOLEAN NOT NULL DEFAULT FALSE`. TRUE on a row that went live with no review (a paying account's private location or camera); cleared when staff confirm it public. See "Self-serve accounts and the review rule"
 - **billing_events**: `event_id` (bigint), `account_id` (nullable FK, `ON DELETE SET NULL`), `provider` (`staff` | `job` | `stripe`), `provider_event_id` (nullable; unique per provider), `kind`, `from_status`, `to_status`, `detail` (JSONB), `actor`, `created_at`
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
@@ -543,7 +544,7 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | GET    | `/private/videos/{id}/frames?day=` | Archived stills for one day, same body as the public `frames`, URLs on the route below | User + `CanViewCamera` |
 | GET    | `/private/videos/{id}/frames/days` | Days with at least one archived still | User + `CanViewCamera` |
 | GET    | `/private/videos/{id}/frames/{day}/{HHMM}.jpg` | One archived still (`?w=320\|640`), `Cache-Control: private, max-age=3600` | User + `CanViewCamera` |
-| PUT    | `/videos/{id}/visibility`        | `{ visibility: public\|private }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
+| PUT    | `/videos/{id}/visibility`        | `{ visibility: public\|private, confirm_unreviewed? }` (422 without the confirmation when the row was never reviewed, DAN-627); flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | PUT    | `/sublocations/{id}/visibility`  | Same, for a location (a private one hides every camera in it) | Admin (Logto) |
 | PUT    | `/videos/{id}/projection`        | `{ projection: {profile, ...tuning} \| null }` — set or clear the camera's dewarp (DAN-567); validated by `internal/dewarp` (400 with the reason), 404 for an unknown id; responds `{ video_id, projection }`; flushes `videos:*`, `sublocations:*`, `states:*` | Admin (Logto) |
 | GET    | `/videos/paginated?page=&per_page=` | Every camera, any status and visibility, with raw `src`, `visibility` and `sublocation_visibility` — the admin list | Admin (Logto) |
@@ -554,7 +555,7 @@ All endpoints are under `/api/` (nginx strips the prefix before forwarding to Go
 | GET    | `/me`                            | `{ user_id, is_admin, limits: { max_cameras, per_day }, counts: { sublocations, videos }, personal_account_id, accounts: [...] }` — counts are the personal account's; `accounts` as `/me/accounts` | User (Logto) |
 | GET    | `/me/accounts`                   | Every account the caller belongs to: `{ account_id, name, personal, role, all_cameras, sublocation_count, video_count }` | User (Logto) |
 | GET    | `/me/sublocations`               | Sublocations of the caller's accounts (a restricted viewer: only those holding a picked camera), any status, with `review_note` and `account_id` | User (Logto) |
-| POST   | `/me/sublocations`               | `{ name, description, state_id, account_id?, address?, lat?, lng?, host_name?, host_url?, host_since? }` → status `pending`, in `account_id` (must be an admin of it) or the caller's personal account (created on first use) | User (Logto) |
+| POST   | `/me/sublocations`               | `{ name, description, state_id, account_id?, address?, lat?, lng?, host_name?, host_url?, host_since?, visibility? }` → status `pending` (or `approved` and private on a paying account, DAN-627; 403 on an unpaid or frozen one), in `account_id` (must be an admin of it) or the caller's personal account (created on first use) | User (Logto) |
 | PUT    | `/me/sublocations/{id}`          | Same fields (not `account_id`); status unchanged (403 unless an admin of its account) | User (Logto) |
 | DELETE | `/me/sublocations/{id}`          | Only while it has no cameras (409 otherwise) | User (Logto) |
 | GET    | `/me/videos/status`              | `[{ video_id, state }]` for every camera `/me/videos` lists; `state` is `live`/`offline` (Restreamer process exec state for cameras with a `stream_id`, probed 5 at a time, cached 15 s per stream), `paused`, `pending`, or `unknown` (non-Restreamer src, Restreamer unset or unreachable — never an error for the list); rejected/inactive read `offline` | User (Logto) |
@@ -2171,6 +2172,95 @@ and self-service sign-up are later steps of the same issue.
   `apiv1/billing_test.go` (each media route: member refused, allowed after
   reactivation, staff allowed, public cameras unaffected; exempt accounts
   unchanged), `sql/billing_test.go` (`TEST_DATABASE_URL`).
+
+### Self-serve accounts and the review rule
+
+DAN-627, step 3: a customer makes a company account themselves, and on an
+account that pays, private cameras skip review.
+
+- **One rule, one place.** `plans.Creating(account, personal, seats, base,
+  now)` in `api/internal/plans/creation.go` returns a `Creation`: `Refusal`
+  (why nothing may be added), `Paid`, `Limits` and `BySeats`. Its methods
+  give the row to store: `Location(requested)`, `Camera(locVisibility,
+  locStatus)`, and `OverLimit(total, lastDay)`. `billing.CreationOf` builds
+  it from `GetAccountPlan`. `/v1` (`Deps.creating`) and the unversioned `/me`
+  create paths (`accountCreating` in `handler/access.go`) both ask it; neither
+  reads a billing column or decides a status itself. Change the rule there.
+- **The review rule.** `Paid` is `plans.Resolve` saying `Spec.Paid &&
+  PrivateOn`, on an account that is not personal and not refused. On such an
+  account a location is private unless `visibility: "public"` is sent, and a
+  private one is stored `approved` + `private` + `auto_approved`; a camera
+  added to a location that is private **and approved** is stored `active` +
+  `private` + `auto_approved`, its stream started at once. Anything public is
+  `pending`, on every account. `visibility: "private"` on an account that is
+  not paying is 403 (`plans.RefusePrivate`). An account staff put on a plan
+  without billing it (exempt, with a plan) is paying too: the rule is
+  Resolve's answer, not who made the account. A personal account is never
+  paying, whatever is recorded on it.
+- **The camera is private on its own setting**, not only through its
+  location: a camera's location is `ON DELETE SET NULL`, so one that leaned on
+  the location would turn public when the location is deleted.
+- **Nothing unreviewed reaches a public surface.** Every public query already
+  needs `visibility = 'public'` on the camera and its location (see "Private
+  cameras"). On top of that `ListLicensedHostURLs` skips `auto_approved`
+  locations: a `host_url` nobody reviewed licenses no embed host.
+  `sql/selfserve_test.go` inserts such rows through the API's own queries and
+  runs every public query against them.
+- **Customers never change visibility.** Only staff do
+  (`set-camera-visibility`, `set-location-visibility`). Making an
+  `auto_approved` row public is the review, so it needs
+  `confirm_unreviewed: true`; without it the answer is 422 on
+  `body.confirm_unreviewed` and nothing changes. The guard is in the SQL
+  (`SetVideoVisibility`, `SetSublocationVisibility`), which also clears the
+  flag, so the unversioned switch has it too. A location and each of its
+  cameras are confirmed one by one. Staff find them with
+  `GET /staff/cameras?unreviewed=true`; rows carry `unreviewed`.
+- **Company accounts.** `POST /v1/accounts` (`create-company-account`,
+  sign-in only, a token gets 403) makes a company account with the caller as
+  its admin. `Deps.SelfServe` (false in `handler/router.go` until card payment
+  exists) is the one switch: off, the account is `exempt` with no plan, the
+  same as one staff make (public, reviewed cameras only); on, it starts
+  `unpaid`.
+- **An unpaid account is a shell.** It holds members and invitations (at most
+  20 waiting) and nothing else: adding a location or a camera is 403
+  (`plans.RefuseUnpaid`), for staff too, and **no stream is started**: the
+  refusal comes before anything is created on the streaming server. A frozen
+  or ended account is refused the same way (`plans.RefuseFrozen`; staff may
+  still add to it, as before).
+- **Limits.** One person may have 3 company accounts they made that are not
+  on a plan (unpaid, or exempt with no plan) and may make 3 in 24 hours; 429
+  with the reason. Staff are not bound. A billed account with `camera_seats`
+  set may hold that many cameras and add `max(5, seats)` a day; exempt and
+  personal accounts keep 10 and 5. `limits` on an account says which
+  (`from_plan`). Both are checked before the stream is created.
+- **Paying, for now, is by invoice**: staff put the account on a plan and
+  mark it active (`PATCH /staff/accounts/{id}` and `.../billing`). Card
+  payment is the next step.
+- **Web.** `/dashboard` has "Create a company account"; `/dashboard/start`
+  (`routes/dashboard_.start.tsx`, `ssr:false`) is the checklist: company
+  name, plan ("Talk to us", linking `/contact`, until card payment), a
+  private location, a camera, a teammate. It keeps no state: `startSteps` in
+  `lib/onboarding.ts` (unit tested) works every step out from the API's
+  answers, so it resumes anywhere; `?account=` only picks the account and
+  `?fresh=true` starts another. `?plan=` from a marketing page is parked in
+  `sessionStorage` (`nc_start_plan`) and taken out of the address; after
+  sign-in `afterSignInPath` returns here, unless an invite is parked, which
+  wins. The invite step ticks when someone has joined (there is no operation
+  that lists waiting invitations). The location form asks "Who can see it"
+  only on a paying account. An unpaid account's section shows a "Finish
+  setting up" link in place of its empty panels. Admin: Cameras has a "New
+  private cameras" filter and a "Never reviewed" tag, and switching such a
+  row to public opens a confirm dialog, the only thing that sends
+  `confirm_unreviewed`.
+- **No player from an empty address.** A frozen camera comes with
+  `playback.url: ""`; `toOwnerVideo` forces `src: ''` for it and `canPlay` in
+  `lib/types.ts` is what the wall and the camera page ask before building a
+  player.
+- **Tests**: `plans/creation_test.go`, `apiv1/selfserve_test.go` (both
+  switch positions, the shell with zero stream calls, limits, the paid path
+  by invoice, member plays / non-member 404, confirm, unchanged old
+  accounts), `handler/selfserve_test.go` (the `/me` paths and the
+  unversioned switch), `sql/selfserve_test.go` (`TEST_DATABASE_URL`).
 
 ### Camera projection (dewarp)
 

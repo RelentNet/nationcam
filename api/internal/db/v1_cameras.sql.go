@@ -26,7 +26,8 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.owner_id, v.projection,
        v.capture_interval_minutes, a.plan AS account_plan,
        COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
-       a.service_override, a.service_override_until
+       a.service_override, a.service_override_until,
+       v.auto_approved
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -34,23 +35,25 @@ LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE ($1::int IS NULL OR v.account_id = $1::int)
   AND ($2::int IS NULL OR v.video_id = $2::int)
   AND ($3::text IS NULL OR v.status = $3::text)
-  AND v.video_id > $4::int
-  AND ($5::text = '' OR EXISTS (
+  AND (NOT $4::bool OR v.auto_approved)
+  AND v.video_id > $5::int
+  AND ($6::text = '' OR EXISTS (
         SELECT 1 FROM account_member_videos mv
         WHERE mv.account_id = v.account_id
-          AND mv.user_id = $5::text
+          AND mv.user_id = $6::text
           AND mv.video_id = v.video_id))
 ORDER BY v.video_id
-LIMIT $6::int
+LIMIT $7::int
 `
 
 type ListCamerasV1Params struct {
-	AccountID *int32      `json:"account_id"`
-	CameraID  *int32      `json:"camera_id"`
-	Status    pgtype.Text `json:"status"`
-	AfterID   int32       `json:"after_id"`
-	PickedFor string      `json:"picked_for"`
-	RowLimit  int32       `json:"row_limit"`
+	AccountID  *int32      `json:"account_id"`
+	CameraID   *int32      `json:"camera_id"`
+	Status     pgtype.Text `json:"status"`
+	Unreviewed bool        `json:"unreviewed"`
+	AfterID    int32       `json:"after_id"`
+	PickedFor  string      `json:"picked_for"`
+	RowLimit   int32       `json:"row_limit"`
 }
 
 type ListCamerasV1Row struct {
@@ -83,6 +86,7 @@ type ListCamerasV1Row struct {
 	GraceEndsAt            pgtype.Timestamptz `json:"grace_ends_at"`
 	ServiceOverride        pgtype.Text        `json:"service_override"`
 	ServiceOverrideUntil   pgtype.Timestamptz `json:"service_override_until"`
+	AutoApproved           bool               `json:"auto_approved"`
 }
 
 // Cameras as /api/v1 serves them (DAN-584). One query backs the list, the
@@ -98,6 +102,8 @@ type ListCamerasV1Row struct {
 //	            them. '' for everyone who sees the whole account.
 //	status      only cameras in that status (the staff lists and the review
 //	            queue).
+//	unreviewed  true: only cameras that went live without a review
+//	            (auto_approved, DAN-627), for staff's "new private cameras".
 //
 // Paging is by id: after_id is the last id of the previous page (0 to start).
 // sublocation_status, owner_id and projection are for the staff operations.
@@ -110,6 +116,7 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 		arg.AccountID,
 		arg.CameraID,
 		arg.Status,
+		arg.Unreviewed,
 		arg.AfterID,
 		arg.PickedFor,
 		arg.RowLimit,
@@ -151,6 +158,7 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.GraceEndsAt,
 			&i.ServiceOverride,
 			&i.ServiceOverrideUntil,
+			&i.AutoApproved,
 		); err != nil {
 			return nil, err
 		}

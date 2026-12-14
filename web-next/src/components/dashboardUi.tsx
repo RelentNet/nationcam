@@ -727,6 +727,65 @@ export function VisibilitySwitch({
   )
 }
 
+/**
+ * Asked before a camera or location that was never reviewed is made public
+ * (DAN-627). A paying account's private ones go live with no review, so this
+ * switch is the review: the API refuses it without `confirm_unreviewed`, and
+ * the panels send that only from this dialog's confirm.
+ */
+export function ConfirmUnreviewedDialog({
+  name,
+  kind,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  name: string
+  kind: 'camera' | 'location'
+  busy: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <ModalShell title={`Make this ${kind} public?`} onClose={onCancel}>
+      <p className="mb-4 text-sm text-subtext1">
+        <span className="font-semibold text-text">{name}</span> has never been
+        reviewed. It went live as a private {kind} of a paying account, seen
+        only by that account's people.{' '}
+        {kind === 'location'
+          ? 'Making it public lists the place on NationCam; each of its cameras stays private until it is made public too.'
+          : 'Making it public shows it to everyone on NationCam, as long as its location is public too.'}{' '}
+        Look at it first: confirming is the review.
+      </p>
+      <div className="flex gap-3">
+        <Button
+          variant="secondary"
+          onClick={onCancel}
+          disabled={busy}
+          className="flex-1"
+        >
+          Cancel
+        </Button>
+        <Button onClick={onConfirm} disabled={busy} className="flex-1">
+          {busy ? 'Saving...' : 'I have reviewed it. Make it public'}
+        </Button>
+      </div>
+    </ModalShell>
+  )
+}
+
+/** The tag on an admin row that went live with no review (DAN-627). */
+export function UnreviewedTag() {
+  return (
+    <span
+      className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
+      title="Went live as a private item of a paying account, with no review"
+    >
+      Never reviewed
+    </span>
+  )
+}
+
 export function ActionBtn({
   icon: Icon,
   onClick,

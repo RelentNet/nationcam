@@ -285,8 +285,18 @@ func TestFreezeV1Writes(t *testing.T) {
 			}
 		}
 		rec := call(t, b.h, http.MethodPost, "/v1/accounts/1/cameras", as("alice"), newCamera("Gate"))
-		if e := decodeError(t, rec); e.Message != billing.FrozenWrites {
+		// An account that never paid is told to choose a plan; the rest that
+		// their bill is due. Staff support a frozen account, so they may add
+		// to it; nobody adds to one that was never paid for (DAN-627).
+		wantRefusal, staffAdd := billing.FrozenWrites, 201
+		if name == "unpaid" {
+			wantRefusal, staffAdd = plans.RefuseUnpaid, 403
+		}
+		if e := decodeError(t, rec); e.Message != wantRefusal {
 			t.Errorf("%s: refusal = %+v", name, e)
+		}
+		if rec := call(t, b.h, http.MethodPost, "/v1/accounts/1/locations", staff(), newLoc); rec.Code != staffAdd {
+			t.Errorf("%s: staff add: %d, want %d", name, rec.Code, staffAdd)
 		}
 		if len(b.store.fs.calls) != 0 {
 			t.Errorf("%s: the streaming server was touched: %v", name, b.store.fs.calls)
@@ -298,7 +308,6 @@ func TestFreezeV1Writes(t *testing.T) {
 			"pause":           call(t, b.h, http.MethodPost, "/v1/cameras/10/pause", as("alice"), nil),
 			"edit":            call(t, b.h, http.MethodPatch, "/v1/cameras/11", as("alice"), map[string]any{"about": "x"}),
 			"members":         call(t, b.h, http.MethodGet, "/v1/accounts/1/members", as("alice"), nil),
-			"staff add":       call(t, b.h, http.MethodPost, "/v1/accounts/1/locations", staff(), newLoc),
 		} {
 			if code := rec.Result().StatusCode; code != 200 && code != 201 {
 				t.Errorf("%s: %s: %d", name, what, code)

@@ -83,6 +83,33 @@ func (d Deps) accountInService(ctx context.Context, accountID int32) error {
 	return fail(ctx, http.StatusForbidden, billing.FrozenWrites)
 }
 
+// creating is the check in front of adding a location or a camera to an
+// account, and the rule for how what is added is stored: plans.Creating on
+// the account, the same answer the unversioned /me routes act on. It answers
+// 403 itself when the account may add nothing: one that has not been paid
+// for yet (for anyone, staff included: nothing is started on the streaming
+// server for an unpaid account), or one that is frozen (staff are not
+// refused that: they support the account, and what they add goes through
+// review like anything else).
+func (d Deps) creating(ctx context.Context, accountID int32) (plans.Creation, error) {
+	r, err := d.Store.GetAccountPlan(ctx, accountID)
+	if isNotFound(err) {
+		return plans.Creation{Limits: d.Limits}, nil
+	}
+	if err != nil {
+		return plans.Creation{}, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
+	}
+	c := billing.CreationOf(r, d.Limits, d.now())
+	switch {
+	case c.Refusal == "":
+	case c.Refusal == plans.RefuseFrozen && caller(ctx).Admin:
+		c.Refusal = ""
+	default:
+		return c, fail(ctx, http.StatusForbidden, c.Refusal)
+	}
+	return c, nil
+}
+
 // streamSyncer is billing.Syncer over this API's store, transaction and
 // streaming server: the one thing that stops a frozen account's streams and
 // starts them again.

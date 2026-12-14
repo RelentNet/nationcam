@@ -305,8 +305,12 @@ function LiveSection({
   getToken: () => Promise<string | null>
 }) {
   const [reloadKey, setReloadKey] = useState(0)
-  const live = camera.status === 'active'
-  const watchable = live || camera.status === 'paused'
+  // No player is ever built from an empty address: a frozen camera comes
+  // with none (DAN-627), and staff who are members of its account get that
+  // same row.
+  const hasAddress = camera.src !== ''
+  const live = camera.status === 'active' && hasAddress
+  const watchable = camera.status === 'active' || camera.status === 'paused'
   const still = usePrivateImage(
     watchable ? privateVideoPath(camera.video_id, 'snapshot.jpg?w=640') : null,
     getToken,
@@ -345,12 +349,16 @@ function LiveSection({
               <p className="mb-0 font-sans font-semibold text-text">
                 {camera.status === 'paused'
                   ? 'This camera has been paused'
-                  : 'This camera is not live yet'}
+                  : camera.status === 'active'
+                    ? 'This camera cannot be watched right now'
+                    : 'This camera is not live yet'}
               </p>
               <p className="mb-0 text-sm text-subtext1">
                 {camera.status === 'paused'
                   ? 'Its stream is stopped. Resume it from your dashboard to watch live.'
-                  : 'A camera can be watched once it has been approved and is running.'}
+                  : camera.status === 'active'
+                    ? 'Its stream is stopped while the account is not in service.'
+                    : 'A camera can be watched once it has been approved and is running.'}
               </p>
             </div>
           </div>

@@ -88,6 +88,8 @@ export interface Sublocation
   visibility?: Visibility
   /** Only on the admin list: review status. */
   status?: SublocationStatus
+  /** Only on the admin list: approved with no review (DAN-627). */
+  unreviewed?: boolean
   /** Only on the staff list (DAN-586): the day the project here ends,
    *  `YYYY-MM-DD`, or null. It wins over the account's own date. */
   project_end_date?: string | null
@@ -298,6 +300,9 @@ export interface Video extends Editorial {
   /** Only on the admin list: the camera's location visibility, '' when it
    *  has no location. */
   sublocation_visibility?: Visibility | ''
+  /** Only on the admin list: went live with no review (DAN-627), so making
+   *  it public is the review and has to be confirmed. */
+  unreviewed?: boolean
   /** Only on the admin list: the owning account, null with none. */
   account_id?: number | null
   /** Only on the admin list (DAN-208): how often the camera is really
@@ -629,6 +634,17 @@ export interface SubmitContactInput {
   details?: SubmissionDetails
 }
 
+/**
+ * True when a player, a poster or a stream link may be built for the camera.
+ * A frozen camera (DAN-627) comes with an empty address and no stream id, and
+ * the API refuses its stream and stills: every screen shows a placeholder
+ * instead. An empty address alone is treated the same way, whatever the
+ * reason, so nothing is ever built from ''.
+ */
+export function canPlay(v: { src?: string; service?: CameraService }): boolean {
+  return v.service !== 'frozen' && Boolean(v.src)
+}
+
 /** A camera is private when its own visibility or its location's is. */
 export function isPrivateCamera(v: {
   visibility?: string
@@ -698,6 +714,9 @@ export interface Me {
 export interface AccountLimits {
   max_cameras: number
   per_day: number
+  /** True when `max_cameras` is the number of cameras the account pays for
+   *  (DAN-627), false for the fixed limit of an account nobody bills. */
+  from_plan: boolean
 }
 
 /* ──── Accounts and members (DAN-381/DAN-382) ──── */
@@ -747,7 +766,8 @@ export interface BillingSummary {
 }
 
 /** `GET /accounts/{id}/billing`. `full` is false for a viewer, who gets the
- *  state, plan and message only; every other field is then null. */
+ *  state, plan, message and the two dates their banner shows
+ *  (`grace_ends_at`, `hold_ends_at`); every other field is then null. */
 export interface AccountBilling {
   state: BillingState
   plan: string | null
@@ -928,6 +948,9 @@ export interface OwnerSublocation {
   account_id?: number | null
   /** The day the project here ends (DAN-586), `YYYY-MM-DD`, or null. */
   project_end_date?: string | null
+  /** Read-only for members (DAN-205). On a paying account a location is
+   *  private unless it was asked to be public (DAN-627). */
+  visibility?: Visibility
 }
 
 /** A camera's live state on the Overwatch wall (`GET /accounts/{id}/cameras/status`). */
@@ -1061,6 +1084,10 @@ export interface OwnerSublocationInput {
   host_name?: string
   host_url?: string
   host_since?: string | null
+  /** Create only (DAN-627). `private` needs a paying account, where it is
+   *  the default and skips review; `public` is reviewed on every account.
+   *  Omitted = the account's default. */
+  visibility?: Visibility
 }
 
 /** A new camera for an account (`POST /accounts/{id}/cameras`). */

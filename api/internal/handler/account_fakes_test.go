@@ -29,13 +29,16 @@ func (f *fakeStore) GetAccount(_ context.Context, id int32) (db.GetAccountRow, e
 func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPlanRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.accounts[id]; !ok {
+	acct, ok := f.accounts[id]
+	if !ok {
 		return db.GetAccountPlanRow{}, pgx.ErrNoRows
 	}
-	if row, ok := f.billing[id]; ok {
-		return row, nil
+	row, ok := f.billing[id]
+	if !ok {
+		row = db.GetAccountPlanRow{BillingStatus: "exempt"}
 	}
-	return db.GetAccountPlanRow{BillingStatus: "exempt"}, nil
+	row.Personal = acct.PersonalOwnerID.Valid
+	return row, nil
 }
 
 func (f *fakeStore) LockAccount(_ context.Context, id int32) (int32, error) {

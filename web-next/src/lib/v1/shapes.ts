@@ -294,7 +294,9 @@ export interface V1Account {
   all_cameras: boolean
   location_count: number
   camera_count: number
-  limits?: { max_cameras: number; cameras_per_day: number }
+  /** `from_plan`: the camera limit is the number of cameras the account pays
+   *  for (DAN-627). Absent from an API older than that. */
+  limits?: { max_cameras: number; cameras_per_day: number; from_plan?: boolean }
   /** Absent with no plan. */
   plan?: V1AccountPlan
   /** Where the account stands with its payments (DAN-627). Absent from an
@@ -312,7 +314,9 @@ export interface V1BillingSummary {
 }
 
 /** `GET /accounts/{account_id}/billing`. A viewer gets `state`, `plan`,
- *  `message` and the two `can_` flags only. */
+ *  `message`, the two `can_` flags and, like every member, the two dates
+ *  their banner shows (`grace_ends_at`, `hold_ends_at`); `status` and the
+ *  rest are an account admin's. */
 export interface V1AccountBilling {
   state: BillingState
   plan?: string
@@ -395,6 +399,9 @@ export interface V1StaffCamera extends V1Camera {
   camera_visibility: Visibility
   location_visibility?: Visibility
   owner_id?: string
+  /** Went live with no review: a private camera of a paying account
+   *  (DAN-627). Making it public needs `confirm_unreviewed`. */
+  unreviewed?: boolean
   /** The interval as set; `capture_interval_minutes` is the effective one. */
   capture_interval_set_minutes?: number
 }
@@ -476,6 +483,8 @@ export interface V1StaffLocation extends V1Location {
   noaa_station_id: string
   usgs_site_id: string
   owner_id?: string
+  /** Approved with no review (DAN-627), as on a camera. */
+  unreviewed?: boolean
 }
 
 export interface V1CameraStatus {

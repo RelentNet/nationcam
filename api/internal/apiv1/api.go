@@ -75,6 +75,13 @@ type Deps struct {
 	// Resize scales a JPEG down to width pixels wide.
 	Resize func(jpeg []byte, width int) ([]byte, error)
 
+	// SelfServe says whether a company account a customer makes for
+	// themselves starts unpaid and becomes useful by paying (DAN-627). It is
+	// the one switch the payment step turns on. false (today): such an account
+	// is exempt with no plan, exactly like one staff make, so it can hold only
+	// public, reviewed cameras.
+	SelfServe bool
+
 	// Now is the clock billing reads an account's state by. nil is time.Now.
 	Now func() time.Time
 

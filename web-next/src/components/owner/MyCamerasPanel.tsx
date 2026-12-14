@@ -117,7 +117,7 @@ export default function MyCamerasPanel({
         setMsg({ text: "Pick one of this account's locations.", ok: false })
         return
       }
-      await createMyVideo(
+      const made = await createMyVideo(
         location.account_id,
         {
           title,
@@ -127,7 +127,13 @@ export default function MyCamerasPanel({
         },
         token,
       )
-      setMsg({ text: 'Camera submitted for review!', ok: true })
+      setMsg({
+        text:
+          made.status === 'active'
+            ? 'Camera added. It is live now, and only people in this account can watch it.'
+            : 'Camera submitted for review!',
+        ok: true,
+      })
       setTitle('')
       setRtspUrl('')
       setSublocationId('')

@@ -83,8 +83,15 @@ const (
 	FrozenViewing = "this account's private cameras are off until its bill is paid; nothing has been deleted"
 	// FrozenWrites answers adding a camera or a location, or resuming a
 	// private camera, while the account's service is off.
-	FrozenWrites = "this account cannot add or resume cameras until its bill is paid"
+	FrozenWrites = plans.RefuseFrozen
 )
+
+// CreationOf is what an account may add right now, and how what it adds is
+// stored: plans.Creating on the row GetAccountPlan returns. base is the fixed
+// camera limit of an account that has no number of cameras paid for.
+func CreationOf(r PlanRow, base plans.Limits, now time.Time) plans.Creation {
+	return plans.Creating(OfPlan(r).Account(), r.Personal, r.CameraSeats, base, now)
+}
 
 // OfPlan is the row GetAccountPlan returns as Resolve's input.
 func OfPlan(r PlanRow) Columns {

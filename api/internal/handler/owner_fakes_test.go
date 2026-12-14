@@ -45,6 +45,8 @@ type fakeStore struct {
 	nextTick   time.Duration
 	// billing is the plan row of accounts a test has billed (DAN-627).
 	billing map[int32]db.GetAccountPlanRow
+	// autoSubs and autoVids are the rows stored auto_approved (DAN-627).
+	autoSubs, autoVids map[int32]bool
 	// txDepth counts nested Tx calls so a test can assert a cascade ran in one.
 	txCalls int
 }
@@ -60,6 +62,8 @@ func newFakeStore() *fakeStore {
 		picks:    map[memberKey]map[int32]bool{},
 		invites:  map[int32]db.AccountInvite{},
 		billing:  map[int32]db.GetAccountPlanRow{},
+		autoSubs: map[int32]bool{},
+		autoVids: map[int32]bool{},
 	}
 }
 
@@ -216,6 +220,7 @@ func (f *fakeStore) refreshVideoLocked(v db.GetVideoForOwnerRow) db.GetVideoForO
 	if v.SublocationID != nil {
 		if sub, ok := f.subs[*v.SublocationID]; ok {
 			v.SublocationName, v.SublocationSlug, v.SublocationStatus = sub.Name, sub.Slug, sub.Status
+			v.SublocationVisibility = sub.Visibility
 		}
 	}
 	return v
@@ -321,9 +326,12 @@ func (f *fakeStore) CreateOwnerSublocation(_ context.Context, arg db.CreateOwner
 	f.subs[id] = db.GetSublocationForOwnerRow{
 		SublocationID: id, Name: arg.Name, Description: arg.Description, Slug: strings.ToLower(strings.ReplaceAll(arg.Name, " ", "-")),
 		StateID: arg.StateID, StateName: name, StateSlug: strings.ToLower(name),
-		Status: statusPending, OwnerID: arg.OwnerID, AccountID: arg.AccountID,
+		Status: arg.Status, Visibility: arg.Visibility, OwnerID: arg.OwnerID, AccountID: arg.AccountID,
 		Lat: arg.Lat, Lng: arg.Lng, HostName: arg.HostName, HostUrl: arg.HostUrl, HostSince: arg.HostSince, Address: arg.Address,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if arg.AutoApproved {
+		f.autoSubs[id] = true
 	}
 	return id, nil
 }
@@ -395,9 +403,12 @@ func (f *fakeStore) CreateOwnerVideo(_ context.Context, arg db.CreateOwnerVideoP
 	f.vids[id] = f.refreshVideoLocked(db.GetVideoForOwnerRow{
 		VideoID: id, Title: arg.Title, Slug: strings.ToLower(strings.ReplaceAll(arg.Title, " ", "-")),
 		Src: arg.Src, Type: arg.Type, StateID: arg.StateID, SublocationID: arg.SublocationID,
-		Status: statusPending, OwnerID: arg.OwnerID, AccountID: arg.AccountID, StreamID: arg.StreamID, About: arg.About,
+		Status: arg.Status, Visibility: arg.Visibility, OwnerID: arg.OwnerID, AccountID: arg.AccountID, StreamID: arg.StreamID, About: arg.About,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(), StateName: f.states[arg.StateID],
 	})
+	if arg.AutoApproved {
+		f.autoVids[id] = true
+	}
 	return id, nil
 }
 

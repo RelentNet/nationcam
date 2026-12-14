@@ -51,6 +51,8 @@ type fakeStore struct {
 	billing map[int32]*db.GetAccountBillingRow
 	ledger  []db.BillingEvent
 	stopped map[int32]pgtype.Timestamptz // videos.billing_stopped_at, by camera
+	made    map[int32]madeAccount        // company accounts customers made (selfserve_test.go)
+	clock   func() time.Time             // when "now" is for rows the fake stamps; nil is time.Now
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

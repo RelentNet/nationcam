@@ -120,6 +120,7 @@ type StaffCamera struct {
 	LocationVisibility string `json:"location_visibility,omitempty" enum:"public,private" doc:"The location's setting; absent without a location"`
 	OwnerID            string `json:"owner_id,omitempty" doc:"The person or token that added the camera; absent for one staff added"`
 	CaptureIntervalSet int    `json:"capture_interval_set_minutes" enum:"1,5,15" doc:"The capture interval as set for the camera; capture_interval_minutes is the effective one, which is slower when the account's plan does not allow the setting"`
+	Unreviewed         bool   `json:"unreviewed" doc:"true for a private camera of a paying account that went live without a review. Making it public needs confirm_unreviewed, which is its review and clears this"`
 }
 
 // Branding is the pictures and links shown on a state's or location's page.
@@ -161,12 +162,13 @@ type StaffLocation struct {
 	NOAAStationID string   `json:"noaa_station_id" doc:"The tide station to use. Empty: the nearest. none: no tides"`
 	USGSSiteID    string   `json:"usgs_site_id" doc:"The river gauge to use. Empty: the nearest. none: no river stage"`
 	OwnerID       string   `json:"owner_id,omitempty" doc:"The person or token that added the location; absent for one staff added"`
+	Unreviewed    bool     `json:"unreviewed" doc:"true for a private location of a paying account that was approved without a review. Making it public needs confirm_unreviewed, which is its review and clears this"`
 }
 
 func (d Deps) staffCamera(r db.ListCamerasV1Row) StaffCamera {
 	c := StaffCamera{
 		Camera: d.camera(r), Source: r.Src, CameraVisibility: r.Visibility, OwnerID: r.OwnerID,
-		LocationVisibility: r.SublocationVisibility,
+		LocationVisibility: r.SublocationVisibility, Unreviewed: r.AutoApproved,
 		// The stored value with no plan applied (an empty Spec limits nothing).
 		CaptureIntervalSet: plans.EffectiveCaptureMinutes(int(r.CaptureIntervalMinutes), plans.Spec{}),
 	}
@@ -178,7 +180,7 @@ func (d Deps) staffCamera(r db.ListCamerasV1Row) StaffCamera {
 
 func staffLocation(r db.ListLocationsV1Row) StaffLocation {
 	return StaffLocation{
-		Location: location(r), About: r.About, OwnerID: r.OwnerID,
+		Location: location(r), About: r.About, OwnerID: r.OwnerID, Unreviewed: r.AutoApproved,
 		NOAAStationID: r.NoaaStationID, USGSSiteID: r.UsgsSiteID,
 		Branding: Branding{
 			HeroURL: r.HeroUrl, HeroKind: r.HeroKind, LogoURL: r.LogoUrl, SponsorURL: r.SponsorUrl,
@@ -262,6 +264,16 @@ func (b *RejectBody) note() string {
 // VisibilityBody sets who can see a camera or location.
 type VisibilityBody struct {
 	Visibility string `json:"visibility" enum:"public,private"`
+	// ConfirmUnreviewed is the second key on publishing something nobody at
+	// NationCam has looked at.
+	ConfirmUnreviewed bool `json:"confirm_unreviewed,omitempty" doc:"Send true to make public a camera or location that is unreviewed (it went live privately, on a paying account, with no review). Doing so is the review: look at it first. Without it such a row answers 422"`
+}
+
+// unreviewedRefusal is the 422 for making an unreviewed row public without
+// saying so.
+func unreviewedRefusal(ctx context.Context, what string) error {
+	return invalid(ctx, "body.confirm_unreviewed",
+		"this "+what+" went live privately without a review; look at it, then send confirm_unreviewed: true to make it public")
 }
 
 type cameraVisibilityInput struct {
@@ -477,14 +489,22 @@ func registerStaff(api huma.API, d Deps) {
 
 	huma.Register(api, staffOp("set-camera-visibility", http.MethodPut, "/cameras/{camera_id}/visibility", "Make a camera public or private",
 		"A private camera leaves every public page, list and still at once; only its account's members can watch it. "+
-			"A camera at a private location stays private whatever is set here."),
+			"A camera at a private location stays private whatever is set here. "+
+			"Making public a camera that is `unreviewed` (a paying account's private camera, which went live with no review) answers 422 unless `confirm_unreviewed: true` is sent; that is its review, and the camera is no longer unreviewed afterwards."),
 		func(ctx context.Context, in *cameraVisibilityInput) (*staffCameraOutput, error) {
-			n, err := store.SetVideoVisibility(ctx, db.SetVideoVisibilityParams{VideoID: in.CameraID, Visibility: in.Body.Visibility})
+			n, err := store.SetVideoVisibility(ctx, db.SetVideoVisibilityParams{
+				VideoID: in.CameraID, Visibility: in.Body.Visibility, ConfirmUnreviewed: in.Body.ConfirmUnreviewed})
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera update failed", err)
 			}
 			if n == 0 {
-				return nil, fail(ctx, http.StatusNotFound, "camera not found")
+				// No such camera, or an unreviewed one not confirmed.
+				if _, err := store.IsVideoUnreviewed(ctx, in.CameraID); isNotFound(err) {
+					return nil, fail(ctx, http.StatusNotFound, "camera not found")
+				} else if err != nil {
+					return nil, fail(ctx, http.StatusInternalServerError, "camera lookup failed", err)
+				}
+				return nil, unreviewedRefusal(ctx, "camera")
 			}
 			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)
@@ -492,14 +512,22 @@ func registerStaff(api huma.API, d Deps) {
 		})
 
 	huma.Register(api, staffOp("set-location-visibility", http.MethodPut, "/locations/{location_id}/visibility", "Make a location public or private",
-		"A private location hides itself and every camera in it."),
+		"A private location hides itself and every camera in it. "+
+			"Making public a location that is `unreviewed` (a paying account's private location, approved with no review) answers 422 unless `confirm_unreviewed: true` is sent. "+
+			"Its cameras keep their own setting: a camera that went live without a review is private itself and stays so until its own visibility is changed."),
 		func(ctx context.Context, in *locationVisibilityInput) (*staffLocationOutput, error) {
-			n, err := store.SetSublocationVisibility(ctx, db.SetSublocationVisibilityParams{SublocationID: in.LocationID, Visibility: in.Body.Visibility})
+			n, err := store.SetSublocationVisibility(ctx, db.SetSublocationVisibilityParams{
+				SublocationID: in.LocationID, Visibility: in.Body.Visibility, ConfirmUnreviewed: in.Body.ConfirmUnreviewed})
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "location update failed", err)
 			}
 			if n == 0 {
-				return nil, fail(ctx, http.StatusNotFound, "location not found")
+				if _, err := store.IsSublocationUnreviewed(ctx, in.LocationID); isNotFound(err) {
+					return nil, fail(ctx, http.StatusNotFound, "location not found")
+				} else if err != nil {
+					return nil, fail(ctx, http.StatusInternalServerError, "location lookup failed", err)
+				}
+				return nil, unreviewedRefusal(ctx, "location")
 			}
 			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)

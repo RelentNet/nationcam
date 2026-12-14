@@ -49,7 +49,7 @@ import {
   toSublocation,
   withoutNulls,
 } from '@/lib/v1/mappers'
-import { isPrivateCamera } from '@/lib/types'
+import { canPlay, isPrivateCamera } from '@/lib/types'
 
 const T = '2026-12-01T10:00:00Z'
 const state = { id: 3, name: 'Louisiana', slug: 'louisiana' }
@@ -509,7 +509,7 @@ describe('accounts', () => {
       all_cameras: true,
       sublocation_count: 2,
       video_count: 3,
-      limits: { max_cameras: 10, per_day: 5 },
+      limits: { max_cameras: 10, per_day: 5, from_plan: false },
       // No billing in the answer (an older API): not billed.
       billing: { state: 'exempt', grace_ends_at: null, hold_ends_at: null },
     })
@@ -1140,5 +1140,147 @@ describe('billing', () => {
 
   it('refuses a created customer that came back without an invite', () => {
     expect(() => toCreatedCustomer(staffAccount)).toThrow(/no invite link/)
+  })
+})
+
+/* Self-serve accounts and the review rule (DAN-627), and the shapes a frozen
+   account's rows come in. */
+describe('self-serve and frozen shapes', () => {
+  const frozen: V1Camera = {
+    ...memberCamera,
+    visibility: 'private',
+    service: 'frozen',
+    playback: { ...memberCamera.playback, url: '' },
+  }
+
+  it('gives a frozen camera no address and no stream id', () => {
+    const v = toOwnerVideo(frozen)
+    expect(v.service).toBe('frozen')
+    expect(v.src).toBe('')
+    expect(v.stream_id).toBeNull()
+    expect(canPlay(v)).toBe(false)
+  })
+
+  it('never keeps an address on a frozen camera, even if one was sent', () => {
+    const v = toOwnerVideo({ ...memberCamera, service: 'frozen' })
+    expect(memberCamera.playback.url).not.toBe('')
+    expect(v.src).toBe('')
+    expect(canPlay(v)).toBe(false)
+  })
+
+  it('builds nothing from an empty address, whatever the service says', () => {
+    expect(canPlay({ src: '', service: 'on' })).toBe(false)
+    expect(canPlay({ src: '' })).toBe(false)
+    expect(canPlay({})).toBe(false)
+    expect(canPlay({ src: '/api/hls/5/index.m3u8', service: 'frozen' })).toBe(
+      false,
+    )
+    expect(canPlay({ src: '/api/hls/5/index.m3u8', service: 'on' })).toBe(true)
+    expect(canPlay(toOwnerVideo(memberCamera))).toBe(true)
+  })
+
+  it('leaves a staff row its stored source when frozen', () => {
+    const v = toOwnerVideo({ ...staffCamera, service: 'frozen' })
+    expect(v.src).toBe(staffCamera.source)
+  })
+
+  it('gives every member the two dates on the billing page', () => {
+    // A viewer: no status, yet the dates their banner shows are there.
+    const viewer = toAccountBilling({
+      state: 'past_due',
+      plan: 'pro',
+      message: 'A payment is overdue.',
+      can_checkout: false,
+      can_manage: false,
+      grace_ends_at: T,
+    })
+    expect(viewer.full).toBe(false)
+    expect(viewer.grace_ends_at).toBe(T)
+    expect(viewer.hold_ends_at).toBeNull()
+    expect(viewer.camera_seats).toBeNull()
+    const held = toAccountBilling({
+      state: 'frozen',
+      message: 'This account is frozen.',
+      can_checkout: false,
+      can_manage: false,
+      hold_ends_at: T,
+    })
+    expect(held.full).toBe(false)
+    expect(held.hold_ends_at).toBe(T)
+    expect(held.frozen_at).toBeNull()
+  })
+
+  it('says when the camera limit is the cameras paid for', () => {
+    const base = {
+      id: 5,
+      name: 'Acme',
+      personal: false,
+      all_cameras: true,
+      location_count: 0,
+      camera_count: 0,
+    }
+    expect(
+      toMyAccount({
+        ...base,
+        limits: { max_cameras: 3, cameras_per_day: 5, from_plan: true },
+      }).limits,
+    ).toEqual({ max_cameras: 3, per_day: 5, from_plan: true })
+    expect(
+      toMyAccount({
+        ...base,
+        limits: { max_cameras: 10, cameras_per_day: 5, from_plan: false },
+      }).limits?.from_plan,
+    ).toBe(false)
+    // An unpaid shell: billed, no plan.
+    expect(
+      toMyAccount({ ...base, billing: { state: 'unpaid' } }).billing,
+    ).toEqual({ state: 'unpaid', grace_ends_at: null, hold_ends_at: null })
+  })
+
+  it('sends visibility on a new location only when it was chosen', () => {
+    const input = { name: 'Yard', state_id: 3 }
+    expect(ownerLocationBody(input, false)).not.toHaveProperty('visibility')
+    expect(
+      ownerLocationBody({ ...input, visibility: 'private' }, false),
+    ).toMatchObject({ visibility: 'private' })
+    expect(
+      ownerLocationBody({ ...input, visibility: 'public' }, false),
+    ).toMatchObject({ visibility: 'public' })
+    // Never on an edit: a customer cannot change it.
+    expect(
+      ownerLocationBody({ ...input, visibility: 'public' }, true),
+    ).not.toHaveProperty('visibility')
+  })
+
+  it('carries visibility on a member location and the unreviewed mark for staff', () => {
+    const loc = {
+      id: 7,
+      name: 'Yard',
+      slug: 'yard',
+      description: '',
+      address: '',
+      status: 'approved' as const,
+      visibility: 'private' as const,
+      state: memberCamera.state,
+      camera_count: 0,
+      created_at: T,
+      updated_at: T,
+    }
+    expect(toOwnerSublocation(loc).visibility).toBe('private')
+    const staffLoc = {
+      ...loc,
+      about: '',
+      branding: {},
+      noaa_station_id: '',
+      usgs_site_id: '',
+    }
+    expect(staffToSublocation(staffLoc).unreviewed).toBe(false)
+    expect(
+      staffToSublocation({ ...staffLoc, unreviewed: true }).unreviewed,
+    ).toBe(true)
+    expect(staffToVideo(staffCamera).unreviewed).toBe(false)
+    expect(staffToVideo({ ...staffCamera, unreviewed: true }).unreviewed).toBe(
+      true,
+    )
   })
 })

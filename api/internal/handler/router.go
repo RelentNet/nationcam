@@ -72,11 +72,15 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 
 	r.Route("/v1", func(r chi.Router) {
 		apiv1.Mount(r, v1Catalogue(apiv1.Deps{
-			Store:          db.New(pool),
-			PlaybackURL:    hlsPublicSrc,
-			StreamState:    streamStateProber(rc, time.Now),
-			Streams:        v1Streams(rc),
-			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
+			Store:       db.New(pool),
+			PlaybackURL: hlsPublicSrc,
+			StreamState: streamStateProber(rc, time.Now),
+			Streams:     v1Streams(rc),
+			Limits:      ownerLimits,
+			// Off until card payment exists (DAN-627, the payment step): a
+			// company account a customer makes is then not billed, like one
+			// staff make. On, it starts unpaid.
+			SelfServe:      false,
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
 			Notifier:       billing.LogNotifier{Q: db.New(pool)},

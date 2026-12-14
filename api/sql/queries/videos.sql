@@ -249,8 +249,19 @@ LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.video_id = $1;
 
 -- SetVideoVisibility is the NationCam-admin visibility switch for a camera.
+-- A camera that went live without a review (auto_approved, DAN-627) is made
+-- public only with confirm_unreviewed, and that clears the flag: the switch
+-- is its review. Without it the statement matches no row; the caller tells
+-- "no such camera" from "not confirmed" with IsVideoUnreviewed.
 -- name: SetVideoVisibility :execrows
-UPDATE videos SET visibility = $2 WHERE video_id = $1;
+UPDATE videos
+SET visibility = sqlc.arg(visibility),
+    auto_approved = auto_approved AND sqlc.arg(visibility)::text <> 'public'
+WHERE video_id = sqlc.arg(video_id)
+  AND (sqlc.arg(visibility)::text <> 'public' OR NOT auto_approved OR sqlc.arg(confirm_unreviewed)::bool);
+
+-- name: IsVideoUnreviewed :one
+SELECT auto_approved FROM videos WHERE video_id = $1;
 
 -- SetVideoProjection is the NationCam-admin dewarp switch for a camera
 -- (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.

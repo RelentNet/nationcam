@@ -51,6 +51,10 @@ type Store interface {
 	GetCameraStream(ctx context.Context, videoID int32) (db.GetCameraStreamRow, error)
 	ListStoppedStreams(ctx context.Context) ([]int32, error)
 	SetCameraStreamStopped(ctx context.Context, arg db.SetCameraStreamStoppedParams) error
+	// Company accounts a customer makes, and their limits (DAN-627).
+	CreateCompanyAccount(ctx context.Context, arg db.CreateCompanyAccountParams) (int32, error)
+	CountAccountsCreatedBy(ctx context.Context, arg db.CountAccountsCreatedByParams) (db.CountAccountsCreatedByRow, error)
+	CountPendingInvites(ctx context.Context, accountID int32) (int32, error)
 	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)
 	ListAccountMembers(ctx context.Context, accountID int32) ([]db.ListAccountMembersRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
@@ -78,6 +82,8 @@ type Store interface {
 	RejectPendingVideosInSublocation(ctx context.Context, arg db.RejectPendingVideosInSublocationParams) ([]db.RejectPendingVideosInSublocationRow, error)
 	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
 	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
+	IsVideoUnreviewed(ctx context.Context, videoID int32) (bool, error)
+	IsSublocationUnreviewed(ctx context.Context, sublocationID int32) (bool, error)
 	SetVideoProjection(ctx context.Context, arg db.SetVideoProjectionParams) (int64, error)
 	SetVideoCaptureInterval(ctx context.Context, arg db.SetVideoCaptureIntervalParams) (int64, error)
 	AssignVideoAccount(ctx context.Context, arg db.AssignVideoAccountParams) error

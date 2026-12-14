@@ -1,6 +1,13 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Info, LayoutGrid, LogIn, Shield } from 'lucide-react'
+import {
+  ArrowRight,
+  Building2,
+  Info,
+  LayoutGrid,
+  LogIn,
+  Shield,
+} from 'lucide-react'
 import type { Me, MyAccount, OwnerSublocation, OwnerVideo } from '@/lib/types'
 import { useAuth } from '@/hooks/useAuth'
 import Button from '@/components/Button'
@@ -200,6 +207,29 @@ function DashboardContent({ userName }: { userName: string | null }) {
         </Link>
       )}
 
+      {!loading && !loadError && (
+        <Link
+          to="/dashboard/start"
+          search={{ fresh: true }}
+          className="group block no-underline"
+          data-testid="create-company-account"
+        >
+          <Panel className="flex items-center gap-3 transition-colors duration-150 group-hover:border-accent">
+            <Building2 size={17} className="shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <p className="mb-0 text-sm font-medium text-text">
+                Create a company account
+              </p>
+              <p className="mb-0 text-xs text-subtext1">
+                For a team: shared cameras and locations, with the people you
+                invite. Takes a minute to start.
+              </p>
+            </div>
+            <ArrowRight size={16} className="shrink-0 text-subtext1" />
+          </Panel>
+        </Link>
+      )}
+
       {loadError && (
         <p
           role="alert"
@@ -251,8 +281,10 @@ function HowReviewWorks() {
       <Info size={16} className="mt-0.5 shrink-0 text-accent" />
       <p className="mb-0 text-sm text-subtext1">
         <span className="font-medium text-text">How review works:</span> a new
-        location or camera you add starts in review and stays private until an
-        admin approves it. Account admins can pause, resume, edit or delete an
+        public location or camera starts in review and stays hidden until
+        NationCam approves it. On a company account with a plan, a private
+        location and its cameras are ready at once and only that account's
+        people can see them. Account admins can pause, resume, edit or delete an
         account's cameras at any time and invite other people to it; a rejected
         item shows the reviewer's note so you know what to change.
       </p>

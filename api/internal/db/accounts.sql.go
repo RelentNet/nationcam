@@ -153,6 +153,47 @@ func (q *Queries) CountAccountVideosIn(ctx context.Context, arg CountAccountVide
 	return column_1, err
 }
 
+const countAccountsCreatedBy = `-- name: CountAccountsCreatedBy :one
+SELECT COUNT(*) FILTER (WHERE billing_status = 'unpaid'
+                           OR (billing_status = 'exempt' AND plan IS NULL))::int AS idle,
+       COUNT(*) FILTER (WHERE created_at > $1::timestamptz)::int AS recent
+FROM accounts
+WHERE created_by = $2::text AND personal_owner_id IS NULL
+`
+
+type CountAccountsCreatedByParams struct {
+	Since     time.Time `json:"since"`
+	CreatedBy string    `json:"created_by"`
+}
+
+type CountAccountsCreatedByRow struct {
+	Idle   int32 `json:"idle"`
+	Recent int32 `json:"recent"`
+}
+
+// CountAccountsCreatedBy backs the per-person limits on making company
+// accounts: how many this person made that still stand idle (never paid for:
+// unpaid, or exempt with no plan), and how many they made since `since`.
+// Counts rows that exist, so a deleted account frees a slot.
+func (q *Queries) CountAccountsCreatedBy(ctx context.Context, arg CountAccountsCreatedByParams) (CountAccountsCreatedByRow, error) {
+	row := q.db.QueryRow(ctx, countAccountsCreatedBy, arg.Since, arg.CreatedBy)
+	var i CountAccountsCreatedByRow
+	err := row.Scan(&i.Idle, &i.Recent)
+	return i, err
+}
+
+const countPendingInvites = `-- name: CountPendingInvites :one
+SELECT COUNT(*)::int FROM account_invites
+WHERE account_id = $1 AND accepted_at IS NULL AND expires_at > now()
+`
+
+func (q *Queries) CountPendingInvites(ctx context.Context, accountID int32) (int32, error) {
+	row := q.db.QueryRow(ctx, countPendingInvites, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (name, created_by) VALUES ($1, $2)
 RETURNING account_id
@@ -165,6 +206,27 @@ type CreateAccountParams struct {
 
 func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (int32, error) {
 	row := q.db.QueryRow(ctx, createAccount, arg.Name, arg.CreatedBy)
+	var account_id int32
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
+const createCompanyAccount = `-- name: CreateCompanyAccount :one
+INSERT INTO accounts (name, created_by, billing_status)
+VALUES ($1, $2, $3)
+RETURNING account_id
+`
+
+type CreateCompanyAccountParams struct {
+	Name          string `json:"name"`
+	CreatedBy     string `json:"created_by"`
+	BillingStatus string `json:"billing_status"`
+}
+
+// CreateCompanyAccount is an account a customer makes for themselves
+// (DAN-627): 'unpaid' when self-serve payment is on, 'exempt' otherwise.
+func (q *Queries) CreateCompanyAccount(ctx context.Context, arg CreateCompanyAccountParams) (int32, error) {
+	row := q.db.QueryRow(ctx, createCompanyAccount, arg.Name, arg.CreatedBy, arg.BillingStatus)
 	var account_id int32
 	err := row.Scan(&account_id)
 	return account_id, err
@@ -320,7 +382,10 @@ func (q *Queries) GetAccountMember(ctx context.Context, arg GetAccountMemberPara
 const getAccountPlan = `-- name: GetAccountPlan :one
 
 SELECT plan, photo_retention, project_end_date,
-       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until
+       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until,
+       -- What plans.Creating reads on top (DAN-627): cameras paid for, and
+       -- whether this is a person's own account.
+       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal
 FROM accounts WHERE account_id = $1
 `
 
@@ -333,6 +398,8 @@ type GetAccountPlanRow struct {
 	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
 	ServiceOverride      pgtype.Text        `json:"service_override"`
 	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	Personal             bool               `json:"personal"`
 }
 
 // ── Plans and photo retention (DAN-586) ──────────────────────
@@ -350,6 +417,8 @@ func (q *Queries) GetAccountPlan(ctx context.Context, accountID int32) (GetAccou
 		&i.HoldEndsAt,
 		&i.ServiceOverride,
 		&i.ServiceOverrideUntil,
+		&i.CameraSeats,
+		&i.Personal,
 	)
 	return i, err
 }

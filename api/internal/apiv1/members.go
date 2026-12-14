@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 const (
@@ -27,6 +29,22 @@ const inviteTTL = 7 * 24 * time.Hour
 // maxPickedCameras bounds a restricted viewer's camera list.
 const maxPickedCameras = 100
 
+// Bounds on the company accounts one person makes for themselves (DAN-627).
+// Sign-up is open, so these are what stands between a script and a pile of
+// accounts. Staff making accounts for customers are not bound by them.
+const (
+	// maxIdleCompanyAccounts: accounts the person made that were never paid
+	// for (unpaid, or not billed and with no plan), at once.
+	maxIdleCompanyAccounts = 3
+	// companyAccountsPerDay: accounts the person made in any 24 hours.
+	companyAccountsPerDay = 3
+	// maxUnpaidInvites: invitations an account that has not been paid for may
+	// have waiting at once.
+	maxUnpaidInvites = 20
+	// maxAccountName is the longest an account's name may be.
+	maxAccountName = 120
+)
+
 // Account is an account as its members and tokens see it.
 type Account struct {
 	ID            int32  `json:"id"`
@@ -36,9 +54,8 @@ type Account struct {
 	AllCameras    bool   `json:"all_cameras" doc:"Whether the caller sees every camera of the account; false only for a restricted viewer"`
 	LocationCount int32  `json:"location_count"`
 	CameraCount   int32  `json:"camera_count"`
-	// Limits are the same for every account today; they are on the account
-	// so that a plan can change them without changing this shape.
-	Limits *AccountLimits `json:"limits,omitempty" doc:"How many cameras the account may hold and add; absent when it has no bound"`
+	// Limits are plans.Creating's answer for the account.
+	Limits *AccountLimits `json:"limits,omitempty" doc:"How many cameras the account may hold and add: the number its plan covers when it is billed for a number of cameras, otherwise the fixed limit. Absent when it has no bound"`
 	Plan   *AccountPlan   `json:"plan,omitempty" doc:"The plan the account is on and what it gives; absent with no plan. Only NationCam staff change it"`
 	// Billing is always there: an account nobody bills says exempt.
 	Billing AccountBillingSummary `json:"billing" doc:"Where the account stands with its payments, and so whether its private cameras are in service"`
@@ -47,16 +64,17 @@ type Account struct {
 // AccountLimits bounds an account's cameras. Past either, adding a camera
 // answers 429.
 type AccountLimits struct {
-	MaxCameras    int `json:"max_cameras" doc:"Cameras at once, in any status; 0 for no bound"`
-	CamerasPerDay int `json:"cameras_per_day" doc:"Cameras added in any 24 hours; 0 for no bound"`
+	MaxCameras    int  `json:"max_cameras" doc:"Cameras at once, in any status; 0 for no bound"`
+	CamerasPerDay int  `json:"cameras_per_day" doc:"Cameras added in any 24 hours; 0 for no bound"`
+	FromPlan      bool `json:"from_plan" doc:"true when max_cameras is the number of cameras the account pays for, so paying for more raises it"`
 }
 
-// limits is what every account's Limits says, or nil with no bound set.
-func (d Deps) limits() *AccountLimits {
-	if d.Limits.MaxCameras == 0 && d.Limits.CamerasPerDay == 0 {
+// accountLimits is an account's Limits, or nil with no bound set.
+func accountLimits(c plans.Creation) *AccountLimits {
+	if c.Limits.MaxCameras == 0 && c.Limits.CamerasPerDay == 0 {
 		return nil
 	}
-	return &AccountLimits{MaxCameras: d.Limits.MaxCameras, CamerasPerDay: d.Limits.CamerasPerDay}
+	return &AccountLimits{MaxCameras: c.Limits.MaxCameras, CamerasPerDay: c.Limits.CamerasPerDay, FromPlan: c.BySeats}
 }
 
 type accountOutput struct{ Body Account }
@@ -90,7 +108,7 @@ type Invite struct {
 
 func (d Deps) memberAccount(a db.ListMyAccountsRow) Account {
 	return Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal, Role: a.Role,
-		AllCameras: a.AllCameras, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits()}
+		AllCameras: a.AllCameras, LocationCount: a.SublocationCount, CameraCount: a.VideoCount}
 }
 
 func member(r db.ListAccountMembersRow) Member {
@@ -218,6 +236,12 @@ type listAccountsOutput struct {
 	}
 }
 
+type createCompanyAccountInput struct {
+	Body struct {
+		Name string `json:"name" minLength:"1" maxLength:"120" doc:"The company's name, as its members will see it"`
+	}
+}
+
 type listMembersOutput struct {
 	Body struct {
 		Data []Member `json:"data"`
@@ -282,12 +306,12 @@ func registerMembers(api huma.API, d Deps) {
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "account lookup failed", err)
 			}
-			plan, bill, err := d.planOf(ctx, store, a.AccountID)
-			if err != nil {
+			acct := Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal,
+				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount}
+			if err := d.planOf(ctx, store, a.AccountID, &acct); err != nil {
 				return nil, err
 			}
-			out.Body.Data = append(out.Body.Data, Account{ID: a.AccountID, Name: a.Name, Personal: a.Personal,
-				AllCameras: true, LocationCount: a.SublocationCount, CameraCount: a.VideoCount, Limits: d.limits(), Plan: plan, Billing: bill})
+			out.Body.Data = append(out.Body.Data, acct)
 			return out, nil
 		}
 		rows, err := store.ListMyAccounts(ctx, p.UserID)
@@ -296,7 +320,7 @@ func registerMembers(api huma.API, d Deps) {
 		}
 		for _, a := range rows {
 			acct := d.memberAccount(a)
-			if acct.Plan, acct.Billing, err = d.planOf(ctx, store, a.AccountID); err != nil {
+			if err := d.planOf(ctx, store, a.AccountID, &acct); err != nil {
 				return nil, err
 			}
 			out.Body.Data = append(out.Body.Data, acct)
@@ -333,7 +357,7 @@ func registerMembers(api huma.API, d Deps) {
 		for _, a := range rows {
 			if a.AccountID == id {
 				acct := d.memberAccount(a)
-				if acct.Plan, acct.Billing, err = d.planOf(ctx, store, id); err != nil {
+				if err := d.planOf(ctx, store, id, &acct); err != nil {
 					return nil, err
 				}
 				return &accountOutput{Body: acct}, nil
@@ -342,6 +366,67 @@ func registerMembers(api huma.API, d Deps) {
 		// The account exists but the person is no longer a member of it
 		// (they left, or were removed): it is not theirs to use.
 		return nil, fail(ctx, http.StatusConflict, "you are no longer a member of your personal account; ask NationCam to restore it")
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID:   "create-company-account",
+		Method:        http.MethodPost,
+		Path:          "/accounts",
+		Summary:       "Make an account for a company",
+		DefaultStatus: http.StatusCreated,
+		Description: "Makes a shared account with the signed-in person as its admin, who can then invite the rest of the team. " +
+			"Where the server takes payment itself, the account starts `unpaid`: it can have members and invitations, but no location or camera until a plan is paid for. " +
+			"Where it does not (today), the account is not billed: it can hold public cameras, each reviewed by NationCam before it is shown, and NationCam puts it on a plan. The account's `billing.state` says which. " +
+			"One person may have at most 3 accounts they made that were never paid for, and may make at most 3 in 24 hours; past either, the answer is 429. Only a signed-in person can make an account; a token cannot.",
+		Tags:     []string{"Accounts"},
+		Security: requires(),
+		Metadata: map[string]any{"session_only": true},
+	}, func(ctx context.Context, in *createCompanyAccountInput) (*accountOutput, error) {
+		p := caller(ctx)
+		if p.Kind != "session" {
+			return nil, fail(ctx, http.StatusForbidden, "an account is made by a signed-in person, not by a token")
+		}
+		name := strings.TrimSpace(in.Body.Name)
+		if name == "" {
+			return nil, invalid(ctx, "body.name", "must not be blank")
+		}
+		status := plans.StatusExempt
+		if d.SelfServe {
+			status = plans.StatusUnpaid
+		}
+		var id int32
+		err := d.Tx(ctx, func(q Store) error {
+			if !p.Admin {
+				n, err := q.CountAccountsCreatedBy(ctx, db.CountAccountsCreatedByParams{CreatedBy: p.UserID, Since: d.now().Add(-24 * time.Hour)})
+				if err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account count failed", err)
+				}
+				if n.Idle >= maxIdleCompanyAccounts {
+					return fail(ctx, http.StatusTooManyRequests,
+						fmt.Sprintf("you already have %d accounts that are not on a plan; put one of them on a plan, or ask NationCam to remove one, before making another", maxIdleCompanyAccounts))
+				}
+				if n.Recent >= companyAccountsPerDay {
+					return fail(ctx, http.StatusTooManyRequests,
+						fmt.Sprintf("at most %d accounts may be made in 24 hours; try again tomorrow", companyAccountsPerDay))
+				}
+			}
+			var err error
+			if id, err = q.CreateCompanyAccount(ctx, db.CreateCompanyAccountParams{Name: name, CreatedBy: p.UserID, BillingStatus: status}); err != nil {
+				return fail(ctx, http.StatusInternalServerError, "account insert failed", err)
+			}
+			if err := q.AddAccountMember(ctx, db.AddAccountMemberParams{AccountID: id, UserID: p.UserID, Role: "admin", AllCameras: true}); err != nil {
+				return fail(ctx, http.StatusInternalServerError, "member insert failed", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		acct := Account{ID: id, Name: name, Role: "admin", AllCameras: true}
+		if err := d.planOf(ctx, store, id, &acct); err != nil {
+			return nil, err
+		}
+		return &accountOutput{Body: acct}, nil
 	})
 
 	tags := []string{"Members"}
@@ -468,7 +553,8 @@ func registerMembers(api huma.API, d Deps) {
 		Summary:       "Invite someone to an account",
 		DefaultStatus: http.StatusCreated,
 		Description: "Makes a single-use invitation carrying a role and what it may watch, valid for 7 days. " +
-			"The token is in this response only: it is stored hashed, so a lost one cannot be shown again; make a new one.",
+			"The token is in this response only: it is stored hashed, so a lost one cannot be shown again; make a new one. " +
+			"An account that has not been paid for yet may have at most 20 invitations waiting; past that, the answer is 429.",
 		Tags:     tags,
 		Security: requires(scopeWriteMembers),
 	}, func(ctx context.Context, in *createInviteInput) (*createInviteOutput, error) {
@@ -478,6 +564,19 @@ func registerMembers(api huma.API, d Deps) {
 		all, ids, err := in.Body.resolve(ctx, store, in.AccountID)
 		if err != nil {
 			return nil, err
+		}
+		// An unpaid account is a shell anyone can make: bound what it can send out.
+		if r, err := store.GetAccountPlan(ctx, in.AccountID); err == nil && r.BillingStatus == plans.StatusUnpaid {
+			n, err := store.CountPendingInvites(ctx, in.AccountID)
+			if err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "invite count failed", err)
+			}
+			if n >= maxUnpaidInvites {
+				return nil, fail(ctx, http.StatusTooManyRequests,
+					fmt.Sprintf("this account has %d invitations waiting, the most it can have before it is on a plan", maxUnpaidInvites))
+			}
+		} else if err != nil && !isNotFound(err) {
+			return nil, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
 		}
 		var b [32]byte
 		if _, err := rand.Read(b[:]); err != nil {

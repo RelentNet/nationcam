@@ -8,6 +8,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 // Account roles (DAN-381). An account admin manages the account's locations,
@@ -125,6 +126,36 @@ func ensurePersonalAccount(ctx context.Context, store ownerStore, userID string)
 		return store.GetPersonalAccountID(ctx, userID)
 	}
 	return id, err
+}
+
+// ownerLimits is the fixed camera limit of an account with no number of
+// cameras paid for, as plans.Creating takes it.
+var ownerLimits = plans.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay}
+
+// accountCreating is the check in front of POST /me/sublocations and
+// POST /me/videos, and the rule for how what they add is stored (DAN-627):
+// plans.Creating on the account, the same answer /api/v1 acts on, so the two
+// surfaces cannot disagree about who may add a camera, how many, or which go
+// live without a review. It answers 403 itself, with the reason, for an
+// account that may add nothing: one never paid for, or one that is frozen.
+func accountCreating(w http.ResponseWriter, r *http.Request, store ownerQueries, accountID *int32, now time.Time) (plans.Creation, bool) {
+	if accountID == nil {
+		return plans.Creation{Limits: ownerLimits}, true
+	}
+	row, err := store.GetAccountPlan(r.Context(), *accountID)
+	if err != nil {
+		if isNotFound(err) {
+			return plans.Creation{Limits: ownerLimits}, true
+		}
+		writeInternalError(w, r, err)
+		return plans.Creation{}, false
+	}
+	c := billing.CreationOf(row, ownerLimits, now)
+	if c.Refusal != "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": c.Refusal})
+		return c, false
+	}
+	return c, true
 }
 
 // accountServiceOn answers 403 itself, with the reason, when the account's

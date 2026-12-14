@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -296,24 +297,45 @@ func TestPrivateStillAndFrames(t *testing.T) {
 	}
 }
 
+// fakeVisibilityStore applies the same guard as the two SQL statements: an
+// unreviewed (auto_approved) row goes public only when confirmed, and that
+// clears the flag.
 type fakeVisibilityStore struct {
-	videos, subs map[int32]string
+	videos, subs         map[int32]string
+	autoVideos, autoSubs map[int32]bool
+}
+
+func setVisibility(rows map[int32]string, auto map[int32]bool, id int32, vis string, confirm bool) (int64, error) {
+	if _, ok := rows[id]; !ok || (vis == visibilityPublic && auto[id] && !confirm) {
+		return 0, nil
+	}
+	rows[id] = vis
+	if vis == visibilityPublic {
+		delete(auto, id)
+	}
+	return 1, nil
 }
 
 func (f fakeVisibilityStore) SetVideoVisibility(_ context.Context, arg db.SetVideoVisibilityParams) (int64, error) {
-	if _, ok := f.videos[arg.VideoID]; !ok {
-		return 0, nil
-	}
-	f.videos[arg.VideoID] = arg.Visibility
-	return 1, nil
+	return setVisibility(f.videos, f.autoVideos, arg.VideoID, arg.Visibility, arg.ConfirmUnreviewed)
 }
 
 func (f fakeVisibilityStore) SetSublocationVisibility(_ context.Context, arg db.SetSublocationVisibilityParams) (int64, error) {
-	if _, ok := f.subs[arg.SublocationID]; !ok {
-		return 0, nil
+	return setVisibility(f.subs, f.autoSubs, arg.SublocationID, arg.Visibility, arg.ConfirmUnreviewed)
+}
+
+func (f fakeVisibilityStore) IsVideoUnreviewed(_ context.Context, id int32) (bool, error) {
+	if _, ok := f.videos[id]; !ok {
+		return false, pgx.ErrNoRows
 	}
-	f.subs[arg.SublocationID] = arg.Visibility
-	return 1, nil
+	return f.autoVideos[id], nil
+}
+
+func (f fakeVisibilityStore) IsSublocationUnreviewed(_ context.Context, id int32) (bool, error) {
+	if _, ok := f.subs[id]; !ok {
+		return false, pgx.ErrNoRows
+	}
+	return f.autoSubs[id], nil
 }
 
 func TestSetVisibility(t *testing.T) {

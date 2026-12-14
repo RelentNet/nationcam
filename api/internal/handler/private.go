@@ -325,29 +325,51 @@ func privateFrameFile(store privateStore, snapshots *archive.Store) http.Handler
 type visibilityStore interface {
 	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
 	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
+	IsVideoUnreviewed(ctx context.Context, videoID int32) (bool, error)
+	IsSublocationUnreviewed(ctx context.Context, sublocationID int32) (bool, error)
 }
 
 type visibilityRequest struct {
 	Visibility string `json:"visibility"`
+	// ConfirmUnreviewed is needed to make public a camera or location that
+	// went live privately without a review (DAN-627); 422 without it.
+	ConfirmUnreviewed bool `json:"confirm_unreviewed"`
+}
+
+// unreviewedMessage is the 422 for publishing an unreviewed row unconfirmed.
+const unreviewedMessage = "it went live privately without a review; look at it, then send confirm_unreviewed: true to make it public"
+
+// visibilityMiss answers for a visibility update that matched no row: 404 for
+// a row that does not exist, 422 for an unreviewed one not confirmed.
+func visibilityMiss(w http.ResponseWriter, r *http.Request, kind string, unreviewed func() (bool, error)) {
+	if _, err := unreviewed(); err != nil {
+		if isNotFound(err) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": kind + " not found"})
+			return
+		}
+		writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "this " + kind + " is unreviewed: " + unreviewedMessage})
 }
 
 // readVisibility parses {id} and the body, answering 404/400 itself.
-func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32, string, bool) {
+func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32, visibilityRequest, bool) {
+	var req visibilityRequest
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 32)
 	if err != nil || id <= 0 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": kind + " not found"})
-		return 0, "", false
+		return 0, req, false
 	}
-	var req visibilityRequest
 	if err := readJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
-		return 0, "", false
+		return 0, req, false
 	}
 	if req.Visibility != visibilityPublic && req.Visibility != visibilityPrivate {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "visibility must be public or private"})
-		return 0, "", false
+		return 0, req, false
 	}
-	return int32(id), req.Visibility, true
+	return int32(id), req, true
 }
 
 // SetVideoVisibility handles PUT /videos/{id}/visibility — { visibility:
@@ -355,17 +377,19 @@ func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32,
 // camera leaves (or joins) every public list at once.
 func SetVideoVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, vis, ok := readVisibility(w, r, "camera")
+		id, req, ok := readVisibility(w, r, "camera")
 		if !ok {
 			return
 		}
-		n, err := store.SetVideoVisibility(r.Context(), db.SetVideoVisibilityParams{VideoID: id, Visibility: vis})
+		vis := req.Visibility
+		n, err := store.SetVideoVisibility(r.Context(), db.SetVideoVisibilityParams{
+			VideoID: id, Visibility: vis, ConfirmUnreviewed: req.ConfirmUnreviewed})
 		if err != nil {
 			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
+			visibilityMiss(w, r, "camera", func() (bool, error) { return store.IsVideoUnreviewed(r.Context(), id) })
 			return
 		}
 		invalidateCatalog(r.Context(), c)
@@ -377,17 +401,19 @@ func SetVideoVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc 
 // private location hides itself and every camera in it.
 func SetSublocationVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, vis, ok := readVisibility(w, r, "sublocation")
+		id, req, ok := readVisibility(w, r, "sublocation")
 		if !ok {
 			return
 		}
-		n, err := store.SetSublocationVisibility(r.Context(), db.SetSublocationVisibilityParams{SublocationID: id, Visibility: vis})
+		vis := req.Visibility
+		n, err := store.SetSublocationVisibility(r.Context(), db.SetSublocationVisibilityParams{
+			SublocationID: id, Visibility: vis, ConfirmUnreviewed: req.ConfirmUnreviewed})
 		if err != nil {
 			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "sublocation not found"})
+			visibilityMiss(w, r, "sublocation", func() (bool, error) { return store.IsSublocationUnreviewed(r.Context(), id) })
 			return
 		}
 		invalidateCatalog(r.Context(), c)

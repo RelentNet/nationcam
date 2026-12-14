@@ -117,9 +117,22 @@ LIMIT $1 OFFSET $2;
 -- ListLicensedHostURLs feeds the HLS proxy's licensed-embed-host allow-list
 -- (DAN-241): the host_url of every approved sublocation that has one.
 -- name: ListLicensedHostURLs :many
-SELECT host_url FROM sublocations WHERE status = 'approved' AND host_url <> '';
+-- A location approved without a review (auto_approved, DAN-627) licenses
+-- nobody: its host_url was written by the customer and seen by no one, and a
+-- licensed host may play every public camera.
+SELECT host_url FROM sublocations WHERE status = 'approved' AND host_url <> '' AND NOT auto_approved;
 
 -- SetSublocationVisibility is the NationCam-admin visibility switch for a
 -- location; a private location hides every camera in it (DAN-205).
+-- An auto_approved location is made public only with confirm_unreviewed, as
+-- SetVideoVisibility. Its cameras keep their own setting: one that skipped
+-- review is private itself and needs its own switch.
 -- name: SetSublocationVisibility :execrows
-UPDATE sublocations SET visibility = $2 WHERE sublocation_id = $1;
+UPDATE sublocations
+SET visibility = sqlc.arg(visibility),
+    auto_approved = auto_approved AND sqlc.arg(visibility)::text <> 'public'
+WHERE sublocation_id = sqlc.arg(sublocation_id)
+  AND (sqlc.arg(visibility)::text <> 'public' OR NOT auto_approved OR sqlc.arg(confirm_unreviewed)::bool);
+
+-- name: IsSublocationUnreviewed :one
+SELECT auto_approved FROM sublocations WHERE sublocation_id = $1;

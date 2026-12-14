@@ -347,6 +347,17 @@ func (q *Queries) IncrementVideoViews(ctx context.Context, arg IncrementVideoVie
 	return err
 }
 
+const isVideoUnreviewed = `-- name: IsVideoUnreviewed :one
+SELECT auto_approved FROM videos WHERE video_id = $1
+`
+
+func (q *Queries) IsVideoUnreviewed(ctx context.Context, videoID int32) (bool, error) {
+	row := q.db.QueryRow(ctx, isVideoUnreviewed, videoID)
+	var auto_approved bool
+	err := row.Scan(&auto_approved)
+	return auto_approved, err
+}
+
 const listAccountRetention = `-- name: ListAccountRetention :many
 SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date,
        a.billing_status, a.grace_ends_at, a.service_override, a.service_override_until
@@ -1134,17 +1145,26 @@ func (q *Queries) SetVideoProjection(ctx context.Context, arg SetVideoProjection
 }
 
 const setVideoVisibility = `-- name: SetVideoVisibility :execrows
-UPDATE videos SET visibility = $2 WHERE video_id = $1
+UPDATE videos
+SET visibility = $1,
+    auto_approved = auto_approved AND $1::text <> 'public'
+WHERE video_id = $2
+  AND ($1::text <> 'public' OR NOT auto_approved OR $3::bool)
 `
 
 type SetVideoVisibilityParams struct {
-	VideoID    int32  `json:"video_id"`
-	Visibility string `json:"visibility"`
+	Visibility        string `json:"visibility"`
+	VideoID           int32  `json:"video_id"`
+	ConfirmUnreviewed bool   `json:"confirm_unreviewed"`
 }
 
 // SetVideoVisibility is the NationCam-admin visibility switch for a camera.
+// A camera that went live without a review (auto_approved, DAN-627) is made
+// public only with confirm_unreviewed, and that clears the flag: the switch
+// is its review. Without it the statement matches no row; the caller tells
+// "no such camera" from "not confirmed" with IsVideoUnreviewed.
 func (q *Queries) SetVideoVisibility(ctx context.Context, arg SetVideoVisibilityParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setVideoVisibility, arg.VideoID, arg.Visibility)
+	result, err := q.db.Exec(ctx, setVideoVisibility, arg.Visibility, arg.VideoID, arg.ConfirmUnreviewed)
 	if err != nil {
 		return 0, err
 	}

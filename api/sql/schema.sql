@@ -854,3 +854,18 @@ CREATE INDEX IF NOT EXISTS idx_billing_events_account ON billing_events(account_
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS billing_stopped_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_videos_billing_stopped
   ON videos(video_id) WHERE billing_stopped_at IS NOT NULL;
+
+-- A private location or camera of a paying account that went live without a
+-- review (DAN-627): it was inserted approved/active and private. Review
+-- exists to keep unvetted video off the public pages, and every public query
+-- needs visibility = 'public', so such a row reaches none of them. The flag
+-- is what makes going public the review: staff setting an auto_approved row
+-- public must confirm it, and that clears the flag. FALSE for every existing
+-- row; never set after insert.
+ALTER TABLE videos       ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_videos_auto_approved
+  ON videos(video_id) WHERE auto_approved;
+-- Who made a company account, for the per-person limits on making them.
+CREATE INDEX IF NOT EXISTS idx_accounts_created_by
+  ON accounts(created_by) WHERE personal_owner_id IS NULL;

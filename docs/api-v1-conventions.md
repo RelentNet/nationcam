@@ -447,6 +447,7 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 | The accounts this credential reaches | `GET /accounts` | any credential |
 | The plans an account can be on | `GET /plans` | any credential |
 | Your own account, made if needed | `POST /accounts/personal` | sign-in only |
+| A company account of your own | `POST /accounts` | sign-in only |
 | List members | `GET /accounts/{account_id}/members` | `read:members` |
 | Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
 | Remove a member | `DELETE /accounts/{account_id}/members/{user_id}` | `write:members` |
@@ -458,9 +459,10 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 - An account keeps at least one admin: removing or demoting the last answers 409.
   The check and the change run in one transaction with the account locked.
 - An invitation is single-use, lasts 7 days, and its token is shown once.
-- Each account carries `limits` (`max_cameras`, `cameras_per_day`): the bounds
-  that make adding a camera answer 429. They are the same for every account
-  today.
+- Each account carries `limits` (`max_cameras`, `cameras_per_day`,
+  `from_plan`): the bounds that make adding a camera answer 429. With
+  `from_plan` they are the cameras the account pays for; otherwise the fixed
+  10 and 5. See "Self-serve accounts and the review rule".
 - Each account carries `plan` when it is on one: `{ id, name, photo_retention,
   project_end_date, fastest_capture_minutes }`, absent with no plan. It is
   read-only here; see "Plans and photo retention".
@@ -629,7 +631,9 @@ from the moment its grace runs out, and a staff override reads as `active` or
   address as `source` on the staff camera shape.
 - **Writes while off.** `create-account-location`, `create-account-camera`
   and `resume-camera` on a private camera answer 403. Reading, editing,
-  pausing, deleting and member management keep working. Staff are not refused.
+  pausing, deleting and member management keep working. Staff are not refused,
+  except on an `unpaid` account, where nobody adds a location or camera (see
+  "Self-serve accounts and the review rule").
 - **Paid settings.** An account whose state is not `exempt`, `active` or
   `past_due` in grace has no plan in effect: the gate for paid settings
   refuses, and `capture_interval_minutes` reads 15. The staff account shape
@@ -751,9 +755,49 @@ from the moment its grace runs out, and a staff override reads as `active` or
   `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
   sent by the staff operation when the state or the stored status changed,
   and by the hourly job that moves invoice accounts by date.
-- **Not here yet.** Card payments, checkout and the customer portal;
-  `camera_seats` as a limit. `GET /credential` still names a token's account
-  only by `account_id`.
+- **Not here yet.** Card payments, checkout and the customer portal.
+  `GET /credential` still names a token's account only by `account_id`.
+
+## Self-serve accounts and the review rule
+
+- **`POST /accounts`** (`create-company-account`, tag Accounts, sign-in only:
+  a token gets 403). `{ name }` (1 to 120 characters after trimming) → 201
+  with the account as `GET /accounts` lists it, the caller its `admin`.
+  429 when the caller already has 3 company accounts they made that are not
+  on a plan, or has made 3 in the last 24 hours; staff are not bound.
+  One switch in the server (`Deps.SelfServe`, off today) decides how it
+  starts: off, `exempt` with no plan, exactly like an account staff make;
+  on, `unpaid`.
+- **An unpaid account holds people and invitations only.**
+  `create-account-location` and `create-account-camera` answer 403 with
+  "choose a plan first: ..." for everyone, staff included, and nothing is
+  started on the streaming server. `create-account-invite` answers 429 past
+  20 invitations waiting on an unpaid account. A frozen or ended account is
+  refused additions with its own message (staff may still add).
+- **`visibility` on `create-account-location`** (`public` | `private`,
+  optional). Left out, the account's default applies: `private` on a paying
+  account, `public` anywhere else. `private` on an account that is not paying
+  is 403. No other member operation takes or changes `visibility`.
+- **The review rule.** On a paying account (on a plan, and in service) a
+  private location is `approved` at once, and a camera added to a private,
+  approved location is `active` at once and private itself: no review, and
+  only the account's people can see it. Anything public is `pending` until
+  staff approve it, on every account. A personal account is never paying.
+- **`confirm_unreviewed`** on `set-camera-visibility` and
+  `set-location-visibility` (staff). A row that went live without review
+  carries `unreviewed: true` in the staff shapes; making it public is the
+  review, and is refused with 422 (`fields: [{field:
+  "body.confirm_unreviewed"}]`) unless `confirm_unreviewed: true` is sent.
+  The confirmed call clears `unreviewed`. A location and its cameras are
+  confirmed one by one. `GET /staff/cameras?unreviewed=true` lists them.
+- **Limits.** `limits` on an account is `{ max_cameras, cameras_per_day,
+  from_plan }`. With `from_plan` true, `max_cameras` is the number of cameras
+  the account pays for and `cameras_per_day` is `max(5, max_cameras)`;
+  otherwise they are the fixed 10 and 5. Past either,
+  `create-account-camera` answers 429 before a stream is created.
+- **Where the rule lives.** `plans.Creating` in
+  `api/internal/plans/creation.go`. The unversioned `/me` create routes ask
+  the same function, so they refuse and store exactly as `/v1` does.
 
 ## Archive
 

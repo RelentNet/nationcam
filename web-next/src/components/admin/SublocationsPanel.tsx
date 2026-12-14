@@ -14,6 +14,7 @@ import {
   BrandingFields,
   ClearableDateField,
   ConfirmDeleteDialog,
+  ConfirmUnreviewedDialog,
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
@@ -27,6 +28,7 @@ import {
   SelectField,
   ShorterRetentionConfirm,
   StatusBanner,
+  UnreviewedTag,
   VisibilitySwitch,
   staggerStyle,
   useAutoHide,
@@ -296,12 +298,25 @@ export default function SublocationsPanel({
   const [listMsg, setListMsg] = useState<FormMsg>(null)
   useAutoHide(listMsg, setListMsg)
 
-  const handleVisibility = async (s: Sublocation, next: Visibility) => {
+  // A row that was never reviewed (DAN-627) is made public only from the
+  // confirm dialog, which is what sends `confirm_unreviewed`.
+  const [confirmPublic, setConfirmPublic] = useState<Sublocation | null>(null)
+
+  const handleVisibility = async (
+    s: Sublocation,
+    next: Visibility,
+    confirmed = false,
+  ) => {
+    if (next === 'public' && s.unreviewed && !confirmed) {
+      setConfirmPublic(s)
+      return
+    }
     setVisBusy(s.sublocation_id)
     setListMsg(null)
     try {
       const token = await getToken()
-      await setSublocationVisibility(s.sublocation_id, next, token)
+      await setSublocationVisibility(s.sublocation_id, next, token, confirmed)
+      setConfirmPublic(null)
       setListMsg({
         text:
           next === 'private'
@@ -548,6 +563,15 @@ export default function SublocationsPanel({
         </DataList>
       </div>
 
+      {confirmPublic && (
+        <ConfirmUnreviewedDialog
+          name={confirmPublic.name}
+          kind="location"
+          busy={visBusy === confirmPublic.sublocation_id}
+          onConfirm={() => handleVisibility(confirmPublic, 'public', true)}
+          onCancel={() => setConfirmPublic(null)}
+        />
+      )}
       {confirmDelete && (
         <ConfirmDeleteDialog
           name={confirmDelete.name}
@@ -607,6 +631,7 @@ function SublocationRow({
             {sublocation.video_count} cam
             {sublocation.video_count !== 1 ? 's' : ''}
           </span>
+          {sublocation.unreviewed && <UnreviewedTag />}
         </div>
       </div>
       <VisibilitySwitch

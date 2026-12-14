@@ -216,6 +216,7 @@ type Sublocation struct {
 	Visibility     string        `json:"visibility"`
 	AccountID      *int32        `json:"account_id"`
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
+	AutoApproved   bool          `json:"auto_approved"`
 }
 
 type Submission struct {
@@ -255,6 +256,7 @@ type Video struct {
 	AccountID              *int32             `json:"account_id"`
 	CaptureIntervalMinutes int16              `json:"capture_interval_minutes"`
 	BillingStoppedAt       pgtype.Timestamptz `json:"billing_stopped_at"`
+	AutoApproved           bool               `json:"auto_approved"`
 }
 
 type Webhook struct {

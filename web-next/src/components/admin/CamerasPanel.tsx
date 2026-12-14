@@ -7,6 +7,7 @@ import {
   AboutField,
   ActionBtn,
   ConfirmDeleteDialog,
+  ConfirmUnreviewedDialog,
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
@@ -20,6 +21,7 @@ import {
   SelectField,
   StatusBanner,
   StatusDot,
+  UnreviewedTag,
   VisibilitySwitch,
   staggerStyle,
   useAutoHide,
@@ -102,12 +104,25 @@ export default function CamerasPanel({
   const [listMsg, setListMsg] = useState<FormMsg>(null)
   useAutoHide(listMsg, setListMsg)
 
-  const handleVisibility = async (v: Video, next: Visibility) => {
+  // A row that was never reviewed (DAN-627) is made public only from the
+  // confirm dialog, which is what sends `confirm_unreviewed`.
+  const [confirmPublic, setConfirmPublic] = useState<Video | null>(null)
+
+  const handleVisibility = async (
+    v: Video,
+    next: Visibility,
+    confirmed = false,
+  ) => {
+    if (next === 'public' && v.unreviewed && !confirmed) {
+      setConfirmPublic(v)
+      return
+    }
     setVisBusy(v.video_id)
     setListMsg(null)
     try {
       const token = await getToken()
-      await setVideoVisibility(v.video_id, next, token)
+      await setVideoVisibility(v.video_id, next, token, confirmed)
+      setConfirmPublic(null)
       setListMsg({
         text: `${v.title} is now ${next}.`,
         ok: true,
@@ -129,8 +144,19 @@ export default function CamerasPanel({
   const [sortKey, setSortKey] = useState('a-z')
   const [page, setPage] = useState(1)
 
+  // "New private cameras" (DAN-627): the ones that went live on a paying
+  // account with no review, so staff can look at what nobody has seen. The
+  // list here already holds every camera; `GET /staff/cameras?unreviewed=true`
+  // is the same filter for API callers.
+  const [onlyUnreviewed, setOnlyUnreviewed] = useState(false)
+  const unreviewedCount = useMemo(
+    () => allVideos.filter((v) => v.unreviewed).length,
+    [allVideos],
+  )
+
   const filtered = useMemo(() => {
     let result = [...allVideos]
+    if (onlyUnreviewed) result = result.filter((v) => v.unreviewed)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       result = result.filter(
@@ -161,7 +187,7 @@ export default function CamerasPanel({
         break
     }
     return result
-  }, [allVideos, search, sortKey])
+  }, [allVideos, search, sortKey, onlyUnreviewed])
 
   const total = filtered.length
   const totalPages = Math.ceil(total / PER_PAGE)
@@ -317,6 +343,26 @@ export default function CamerasPanel({
 
         <StatusBanner msg={listMsg} />
 
+        {(unreviewedCount > 0 || onlyUnreviewed) && (
+          <button
+            type="button"
+            aria-pressed={onlyUnreviewed}
+            data-testid="filter-unreviewed"
+            onClick={() => {
+              setOnlyUnreviewed((v) => !v)
+              setPage(1)
+            }}
+            className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors duration-150 ${
+              onlyUnreviewed
+                ? 'border-accent bg-accent/10 text-accent-ink'
+                : 'border-border text-subtext1 hover:text-text'
+            }`}
+          >
+            New private cameras
+            <span className="font-mono text-xs">{unreviewedCount}</span>
+          </button>
+        )}
+
         {/* List */}
         <DataList
           loading={loading}
@@ -371,6 +417,15 @@ export default function CamerasPanel({
         </DataList>
       </div>
 
+      {confirmPublic && (
+        <ConfirmUnreviewedDialog
+          name={confirmPublic.title}
+          kind="camera"
+          busy={visBusy === confirmPublic.video_id}
+          onConfirm={() => handleVisibility(confirmPublic, 'public', true)}
+          onCancel={() => setConfirmPublic(null)}
+        />
+      )}
       {confirmDelete && (
         <ConfirmDeleteDialog
           name={confirmDelete.name}
@@ -458,6 +513,7 @@ function VideoRow({
                 {photoEvery(video.capture_interval_minutes)}
               </span>
             )}
+            {video.unreviewed && <UnreviewedTag />}
             {video.projection && (
               <span
                 className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"

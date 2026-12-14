@@ -26,6 +26,7 @@ func (f *fakeStore) ListCamerasV1(_ context.Context, arg db.ListCamerasV1Params)
 		case arg.AccountID != nil && (c.AccountID == nil || *c.AccountID != *arg.AccountID):
 		case arg.CameraID != nil && c.VideoID != *arg.CameraID:
 		case arg.Status.Valid && c.Status != arg.Status.String:
+		case arg.Unreviewed && !c.AutoApproved:
 		case c.VideoID <= arg.AfterID:
 		case arg.PickedFor != "" && !slices.Contains(f.picks[arg.PickedFor], c.VideoID):
 		default:
