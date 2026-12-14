@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -114,6 +115,49 @@ func (q *Queries) CountSiteObservationGaps(ctx context.Context, observedAt time.
 		return nil, err
 	}
 	return items, nil
+}
+
+const getAccountWeatherDayRules = `-- name: GetAccountWeatherDayRules :one
+SELECT weather_day_rules FROM accounts WHERE account_id = $1
+`
+
+// GetAccountWeatherDayRules is an account's own rules for what counts as a
+// weather day; NULL when it uses the defaults. No row for no such account.
+func (q *Queries) GetAccountWeatherDayRules(ctx context.Context, accountID int32) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, getAccountWeatherDayRules, accountID)
+	var weather_day_rules json.RawMessage
+	err := row.Scan(&weather_day_rules)
+	return weather_day_rules, err
+}
+
+const getSiteWeatherMeta = `-- name: GetSiteWeatherMeta :one
+
+SELECT sublocation_id, timezone, nws_station_id, nws_station_mi
+FROM site_weather_meta
+WHERE sublocation_id = $1
+`
+
+type GetSiteWeatherMetaRow struct {
+	SublocationID int32         `json:"sublocation_id"`
+	Timezone      pgtype.Text   `json:"timezone"`
+	NwsStationID  pgtype.Text   `json:"nws_station_id"`
+	NwsStationMi  pgtype.Float4 `json:"nws_station_mi"`
+}
+
+// History and days (DAN-577 step 4). Reads, and one write: a closed day.
+// Nothing here deletes.
+// GetSiteWeatherMeta is what the recorder found out about a location; no
+// row before it has.
+func (q *Queries) GetSiteWeatherMeta(ctx context.Context, sublocationID int32) (GetSiteWeatherMetaRow, error) {
+	row := q.db.QueryRow(ctx, getSiteWeatherMeta, sublocationID)
+	var i GetSiteWeatherMetaRow
+	err := row.Scan(
+		&i.SublocationID,
+		&i.Timezone,
+		&i.NwsStationID,
+		&i.NwsStationMi,
+	)
+	return i, err
 }
 
 const insertSiteObservation = `-- name: InsertSiteObservation :execrows
@@ -505,6 +549,70 @@ func (q *Queries) ListRecorderSites(ctx context.Context) ([]ListRecorderSitesRow
 	return items, nil
 }
 
+const listSiteAlertHistory = `-- name: ListSiteAlertHistory :many
+SELECT a.sublocation_id, a.source, a.alert_id, a.event, a.severity, a.headline,
+       a.onset, a.ends, a.first_seen_at, a.last_seen_at
+FROM site_alerts a
+WHERE a.sublocation_id = $1
+  AND LEAST(a.first_seen_at, COALESCE(a.onset, a.first_seen_at)) <= $2::timestamptz
+  AND a.last_seen_at >= $3::timestamptz
+  AND ($4::timestamptz IS NULL
+       OR (a.first_seen_at, a.alert_id) < ($4::timestamptz, $5::text))
+ORDER BY a.first_seen_at DESC, a.alert_id DESC
+LIMIT $6
+`
+
+type ListSiteAlertHistoryParams struct {
+	LocationID int32              `json:"location_id"`
+	Until      time.Time          `json:"until"`
+	Since      time.Time          `json:"since"`
+	BeforeSeen pgtype.Timestamptz `json:"before_seen"`
+	BeforeID   string             `json:"before_id"`
+	RowLimit   int32              `json:"row_limit"`
+}
+
+// ListSiteAlertHistory is one page of the alerts the recorder saw at a
+// location that had begun (first seen, or their onset) by until and were
+// still seen at since or later, newest first. The page starts after
+// (before_seen, before_id) when before_seen is given.
+func (q *Queries) ListSiteAlertHistory(ctx context.Context, arg ListSiteAlertHistoryParams) ([]SiteAlert, error) {
+	rows, err := q.db.Query(ctx, listSiteAlertHistory,
+		arg.LocationID,
+		arg.Until,
+		arg.Since,
+		arg.BeforeSeen,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SiteAlert{}
+	for rows.Next() {
+		var i SiteAlert
+		if err := rows.Scan(
+			&i.SublocationID,
+			&i.Source,
+			&i.AlertID,
+			&i.Event,
+			&i.Severity,
+			&i.Headline,
+			&i.Onset,
+			&i.Ends,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSiteAlertsBetween = `-- name: ListSiteAlertsBetween :many
 SELECT a.sublocation_id, a.alert_id, a.event, a.severity, a.onset, a.ends, a.first_seen_at, a.last_seen_at
 FROM site_alerts a
@@ -554,6 +662,61 @@ func (q *Queries) ListSiteAlertsBetween(ctx context.Context, arg ListSiteAlertsB
 			&i.Ends,
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSiteDays = `-- name: ListSiteDays :many
+SELECT sublocation_id, day, source, timezone,
+       rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
+       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+FROM site_days
+WHERE sublocation_id = $1
+  AND day >= $2::date AND day <= $3::date
+ORDER BY day, source
+`
+
+type ListSiteDaysParams struct {
+	LocationID int32       `json:"location_id"`
+	FromDay    pgtype.Date `json:"from_day"`
+	ToDay      pgtype.Date `json:"to_day"`
+}
+
+// ListSiteDays is the closed days of a location between two days, both
+// included.
+func (q *Queries) ListSiteDays(ctx context.Context, arg ListSiteDaysParams) ([]SiteDay, error) {
+	rows, err := q.db.Query(ctx, listSiteDays, arg.LocationID, arg.FromDay, arg.ToDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SiteDay{}
+	for rows.Next() {
+		var i SiteDay
+		if err := rows.Scan(
+			&i.SublocationID,
+			&i.Day,
+			&i.Source,
+			&i.Timezone,
+			&i.RainIn,
+			&i.RainHours,
+			&i.MaxWindMph,
+			&i.MaxGustMph,
+			&i.MinTempF,
+			&i.MaxTempF,
+			&i.LightningAlertMin,
+			&i.LightningCautionMin,
+			&i.Samples,
+			&i.ExpectedSamples,
+			&i.Alerts,
+			&i.ComputedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -656,6 +819,123 @@ func (q *Queries) ListSiteObservationsBetween(ctx context.Context, arg ListSiteO
 	return items, nil
 }
 
+const listSiteObservationsPage = `-- name: ListSiteObservationsPage :many
+SELECT o.sublocation_id, o.source, o.kind, o.observed_at, o.recorded_at, o.status, o.error, o.backfilled,
+       o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
+       o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi,
+       o.lightning_alert_min, o.lightning_caution_min
+FROM site_observations o
+WHERE o.sublocation_id = $1
+  AND o.observed_at > $2::timestamptz
+  AND o.observed_at <= $3::timestamptz
+  AND ($4::text IS NULL OR o.source = $4::text)
+  AND ($5::timestamptz IS NULL
+       OR (o.observed_at, o.source) > ($5::timestamptz, $6::text))
+ORDER BY o.observed_at, o.source
+LIMIT $7
+`
+
+type ListSiteObservationsPageParams struct {
+	LocationID  int32              `json:"location_id"`
+	Since       time.Time          `json:"since"`
+	Until       time.Time          `json:"until"`
+	Source      pgtype.Text        `json:"source"`
+	AfterAt     pgtype.Timestamptz `json:"after_at"`
+	AfterSource string             `json:"after_source"`
+	RowLimit    int32              `json:"row_limit"`
+}
+
+type ListSiteObservationsPageRow struct {
+	SublocationID       int32         `json:"sublocation_id"`
+	Source              string        `json:"source"`
+	Kind                string        `json:"kind"`
+	ObservedAt          time.Time     `json:"observed_at"`
+	RecordedAt          time.Time     `json:"recorded_at"`
+	Status              string        `json:"status"`
+	Error               string        `json:"error"`
+	Backfilled          bool          `json:"backfilled"`
+	DistanceMi          pgtype.Float4 `json:"distance_mi"`
+	TempF               pgtype.Float4 `json:"temp_f"`
+	FeelsF              pgtype.Float4 `json:"feels_f"`
+	HumidityPct         pgtype.Float4 `json:"humidity_pct"`
+	WindMph             pgtype.Float4 `json:"wind_mph"`
+	GustMph             pgtype.Float4 `json:"gust_mph"`
+	WindDirDeg          pgtype.Float4 `json:"wind_dir_deg"`
+	PrecipIn            pgtype.Float4 `json:"precip_in"`
+	PrecipIntervalS     *int32        `json:"precip_interval_s"`
+	VisibilityMi        pgtype.Float4 `json:"visibility_mi"`
+	CloudCoverPct       pgtype.Float4 `json:"cloud_cover_pct"`
+	WeatherCode         pgtype.Int2   `json:"weather_code"`
+	LightningStatus     pgtype.Text   `json:"lightning_status"`
+	LightningNearestMi  pgtype.Float4 `json:"lightning_nearest_mi"`
+	Strikes10mi         *int32        `json:"strikes_10mi"`
+	Strikes30mi         *int32        `json:"strikes_30mi"`
+	LightningAlertMin   pgtype.Int2   `json:"lightning_alert_min"`
+	LightningCautionMin pgtype.Int2   `json:"lightning_caution_min"`
+}
+
+// ListSiteObservationsPage is one page of a location's stored samples in
+// (since, until], oldest first, gap rows and samples filled in later
+// included. A sample belongs to the time it ends at, so the span is open at
+// its start and closed at its end. The page starts after (after_at,
+// after_source) when after_at is given: the key of the last row of the page
+// before. One range read on the (sublocation_id, observed_at) index.
+func (q *Queries) ListSiteObservationsPage(ctx context.Context, arg ListSiteObservationsPageParams) ([]ListSiteObservationsPageRow, error) {
+	rows, err := q.db.Query(ctx, listSiteObservationsPage,
+		arg.LocationID,
+		arg.Since,
+		arg.Until,
+		arg.Source,
+		arg.AfterAt,
+		arg.AfterSource,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSiteObservationsPageRow{}
+	for rows.Next() {
+		var i ListSiteObservationsPageRow
+		if err := rows.Scan(
+			&i.SublocationID,
+			&i.Source,
+			&i.Kind,
+			&i.ObservedAt,
+			&i.RecordedAt,
+			&i.Status,
+			&i.Error,
+			&i.Backfilled,
+			&i.DistanceMi,
+			&i.TempF,
+			&i.FeelsF,
+			&i.HumidityPct,
+			&i.WindMph,
+			&i.GustMph,
+			&i.WindDirDeg,
+			&i.PrecipIn,
+			&i.PrecipIntervalS,
+			&i.VisibilityMi,
+			&i.CloudCoverPct,
+			&i.WeatherCode,
+			&i.LightningStatus,
+			&i.LightningNearestMi,
+			&i.Strikes10mi,
+			&i.Strikes30mi,
+			&i.LightningAlertMin,
+			&i.LightningCautionMin,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openCameraPlacement = `-- name: OpenCameraPlacement :exec
 INSERT INTO camera_placements (video_id, sublocation_id, from_at) VALUES ($1, $2, $3)
 ON CONFLICT DO NOTHING
@@ -673,6 +953,25 @@ type OpenCameraPlacementParams struct {
 func (q *Queries) OpenCameraPlacement(ctx context.Context, arg OpenCameraPlacementParams) error {
 	_, err := q.db.Exec(ctx, openCameraPlacement, arg.VideoID, arg.SublocationID, arg.FromAt)
 	return err
+}
+
+const setAccountWeatherDayRules = `-- name: SetAccountWeatherDayRules :execrows
+UPDATE accounts SET weather_day_rules = $1::jsonb, updated_at = now() WHERE account_id = $2
+`
+
+type SetAccountWeatherDayRulesParams struct {
+	Rules     json.RawMessage `json:"rules"`
+	AccountID int32           `json:"account_id"`
+}
+
+// SetAccountWeatherDayRules stores an account's rules; NULL returns it to
+// the defaults. Returns the rows changed (0 for no such account).
+func (q *Queries) SetAccountWeatherDayRules(ctx context.Context, arg SetAccountWeatherDayRulesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAccountWeatherDayRules, arg.Rules, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setSiteAlertsChecked = `-- name: SetSiteAlertsChecked :exec
@@ -798,4 +1097,71 @@ func (q *Queries) UpsertSiteAlert(ctx context.Context, arg UpsertSiteAlertParams
 		arg.FirstSeenAt,
 	)
 	return err
+}
+
+const upsertSiteDay = `-- name: UpsertSiteDay :execrows
+INSERT INTO site_days AS d (
+  sublocation_id, day, source, timezone,
+  rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
+  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+) VALUES (
+  $1, $2, $3, $4,
+  $5, $6, $7, $8, $9, $10,
+  $11, $12, $13, $14, $15, now()
+)
+ON CONFLICT (sublocation_id, day, source) DO UPDATE
+SET timezone = EXCLUDED.timezone,
+    rain_in = EXCLUDED.rain_in, rain_hours = EXCLUDED.rain_hours,
+    max_wind_mph = EXCLUDED.max_wind_mph, max_gust_mph = EXCLUDED.max_gust_mph,
+    min_temp_f = EXCLUDED.min_temp_f, max_temp_f = EXCLUDED.max_temp_f,
+    lightning_alert_min = EXCLUDED.lightning_alert_min, lightning_caution_min = EXCLUDED.lightning_caution_min,
+    samples = EXCLUDED.samples, expected_samples = EXCLUDED.expected_samples,
+    alerts = EXCLUDED.alerts, computed_at = now()
+WHERE EXCLUDED.samples >= d.samples
+`
+
+type UpsertSiteDayParams struct {
+	SublocationID       int32           `json:"sublocation_id"`
+	Day                 pgtype.Date     `json:"day"`
+	Source              string          `json:"source"`
+	Timezone            string          `json:"timezone"`
+	RainIn              pgtype.Float4   `json:"rain_in"`
+	RainHours           pgtype.Float4   `json:"rain_hours"`
+	MaxWindMph          pgtype.Float4   `json:"max_wind_mph"`
+	MaxGustMph          pgtype.Float4   `json:"max_gust_mph"`
+	MinTempF            pgtype.Float4   `json:"min_temp_f"`
+	MaxTempF            pgtype.Float4   `json:"max_temp_f"`
+	LightningAlertMin   *int32          `json:"lightning_alert_min"`
+	LightningCautionMin *int32          `json:"lightning_caution_min"`
+	Samples             int32           `json:"samples"`
+	ExpectedSamples     int32           `json:"expected_samples"`
+	Alerts              json.RawMessage `json:"alerts"`
+}
+
+// UpsertSiteDay stores one source's figures for a closed local day. A day
+// already stored is replaced only by one worked out from at least as many
+// samples, so a pass that saw less (a second server, a database that lost
+// rows) never makes a closed day poorer. Returns the rows written (0 or 1).
+func (q *Queries) UpsertSiteDay(ctx context.Context, arg UpsertSiteDayParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertSiteDay,
+		arg.SublocationID,
+		arg.Day,
+		arg.Source,
+		arg.Timezone,
+		arg.RainIn,
+		arg.RainHours,
+		arg.MaxWindMph,
+		arg.MaxGustMph,
+		arg.MinTempF,
+		arg.MaxTempF,
+		arg.LightningAlertMin,
+		arg.LightningCautionMin,
+		arg.Samples,
+		arg.ExpectedSamples,
+		arg.Alerts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

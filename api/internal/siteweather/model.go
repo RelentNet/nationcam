@@ -191,6 +191,14 @@ type Store interface {
 	SetTimezone(ctx context.Context, locationID int32, timezone string) error
 	// GapCounts is how many samples failed per location since a time.
 	GapCounts(ctx context.Context, since time.Time) (map[int32]int, error)
+	// Stored reads back what is stored for a location: its samples in
+	// (from, to], gap rows included, and the alerts that could have been in
+	// force in that span. The day-close pass summarises them.
+	Stored(ctx context.Context, locationID int32, from, to time.Time) ([]Reading, []AlertSpan, error)
+	// WriteDay stores a closed local day, one row per source. A day already
+	// stored is replaced only by one worked out from at least as many
+	// samples; writing the same day twice changes nothing.
+	WriteDay(ctx context.Context, locationID int32, d Day) error
 }
 
 // UpstreamError is a failed upstream call, reduced to one of the Reason

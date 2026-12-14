@@ -350,6 +350,112 @@ describe('public reads', () => {
     }
   })
 
+  it("read a location's stored history by id with the bearer", async () => {
+    const base = 'GET /v1/locations/7'
+    routes[`${base}/weather-days`] = ({ query }) => {
+      expect(query.get('from')).toBe('2026-12-01')
+      expect(query.get('to')).toBe('2026-12-14')
+      return {
+        location_id: 7,
+        timezone: 'America/Chicago',
+        timezone_known: true,
+        rules: { rain_in: 0.1 },
+        rules_default: true,
+        coverage_threshold: 0.75,
+        note: 'nothing',
+        data: null,
+      }
+    }
+    routes[`${base}/alerts/history`] = ({ query }) => {
+      expect(query.get('cursor')).toBe('c1')
+      return {
+        data: [
+          {
+            id: 'a',
+            source: 'nws',
+            event: 'Flood Watch',
+            severity: 'Severe',
+            first_seen_at: T,
+            last_seen_at: T,
+          },
+        ],
+        next_cursor: 'c2',
+      }
+    }
+    routes[base] = () => v1err(404, 'not_found', 'location not found')
+    const days = await api.fetchSiteWeatherDays(7, 'tok', {
+      from: '2026-12-01',
+      to: '2026-12-14',
+    })
+    expect(days).toMatchObject({
+      data: [],
+      note: 'nothing',
+      rules: { rain_in: 0.1 },
+    })
+    expect(await api.fetchSiteAlertHistory(7, 'tok', { cursor: 'c1' })).toEqual(
+      {
+        data: [
+          {
+            id: 'a',
+            source: 'nws',
+            event: 'Flood Watch',
+            severity: 'Severe',
+            headline: '',
+            onset: null,
+            ends: null,
+            first_seen_at: T,
+            last_seen_at: T,
+          },
+        ],
+        next_cursor: 'c2',
+        note: null,
+      },
+    )
+    expect(await api.fetchSiteLocation(7, 'tok')).toBeNull()
+    for (const c of calls) {
+      expect(c.headers.get('authorization')).toBe('Bearer tok')
+      expect(c.path).not.toMatch(/catalogue|_site/)
+    }
+    // A failure is an error, never an empty record.
+    routes[`${base}/weather-days`] = () => v1err(403, 'forbidden', 'frozen')
+    await expect(api.fetchSiteWeatherDays(7, 'tok')).rejects.toThrow('frozen')
+  })
+
+  it("read and set an account's weather-day rules", async () => {
+    const path = '/v1/accounts/3/weather-day-rules'
+    const answer = {
+      rules: { gust_mph: 45 },
+      is_default: false,
+      defaults: { rain_in: 0.1, gust_mph: 30 },
+    }
+    routes[`GET ${path}`] = () => answer
+    routes[`PUT ${path}`] = ({ body }) => {
+      expect(body).toEqual({ rules: { gust_mph: 45 } })
+      return answer
+    }
+    expect(await api.fetchWeatherDayRules(3, 'tok')).toEqual(answer)
+    expect(await api.setWeatherDayRules(3, { gust_mph: 45 }, 'tok')).toEqual(
+      answer,
+    )
+    // null goes back to the defaults, and is sent as null, not left out.
+    routes[`PUT ${path}`] = ({ body }) => {
+      expect(body).toEqual({ rules: null })
+      return { ...answer, is_default: true }
+    }
+    expect(await api.setWeatherDayRules(3, null, 'tok')).toMatchObject({
+      is_default: true,
+    })
+    routes[`PUT ${path}`] = () =>
+      v1err(
+        403,
+        'forbidden',
+        'only an admin of this account can change its weather-day rules',
+      )
+    await expect(
+      api.setWeatherDayRules(3, { gust_mph: 45 }, 'tok'),
+    ).rejects.toThrow('only an admin')
+  })
+
   it("keep a member's lightning outcomes apart", async () => {
     const path = 'GET /v1/locations/7/lightning'
     routes[path] = () => v1err(404, 'not_found', 'location not found')

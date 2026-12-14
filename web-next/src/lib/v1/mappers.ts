@@ -3,6 +3,8 @@ import type {
   V1AccountBilling,
   V1AccountPlan,
   V1AccountStorage,
+  V1AlertHistory,
+  V1AlertRecord,
   V1ArchiveStats,
   V1BillingConfig,
   V1BillingEvent,
@@ -37,6 +39,10 @@ import type {
   V1StaffSubmission,
   V1StaffUser,
   V1Stream,
+  V1WeatherDay,
+  V1WeatherDayRules,
+  V1WeatherDayRulesAnswer,
+  V1WeatherDays,
 } from '@/lib/v1/shapes'
 import type {
   AccountBilling,
@@ -51,6 +57,8 @@ import type {
   AdminRole,
   AdminUser,
   Alert,
+  AlertHistoryPage,
+  AlertRecord,
   AudioStation,
   AudioStationInput,
   BillingConfig,
@@ -95,6 +103,10 @@ import type {
   UpdateSublocationInput,
   Video,
   Weather,
+  WeatherDay,
+  WeatherDayRules,
+  WeatherDayRulesAnswer,
+  WeatherDays,
 } from '@/lib/types'
 
 /* ════════════════════════════════════════════════
@@ -1149,5 +1161,108 @@ export function toSiteConditionsLine(l: V1SiteConditions): SiteConditionsLine {
         }
       : null,
     alerts_in_force: l.alerts_in_force ?? null,
+  }
+}
+
+/* ──── Site history and weather days (DAN-577 step 4) ──── */
+
+/** The rules as the screens hold them: only the rules that are set. */
+export function toWeatherDayRules(
+  r: V1WeatherDayRules | null | undefined,
+): WeatherDayRules {
+  const out: WeatherDayRules = {}
+  if (!r) return out
+  if (r.rain_in != null) out.rain_in = r.rain_in
+  if (r.gust_mph != null) out.gust_mph = r.gust_mph
+  if (r.min_temp_f != null) out.min_temp_f = r.min_temp_f
+  if (r.max_temp_f != null) out.max_temp_f = r.max_temp_f
+  if (r.lightning_alert_minutes != null)
+    out.lightning_alert_minutes = r.lightning_alert_minutes
+  if (r.nws_severity) out.nws_severity = r.nws_severity
+  if (r.hours) out.hours = { from: r.hours.from, to: r.hours.to }
+  return out
+}
+
+export function toWeatherDayRulesAnswer(
+  a: V1WeatherDayRulesAnswer,
+): WeatherDayRulesAnswer {
+  return {
+    rules: toWeatherDayRules(a.rules),
+    is_default: a.is_default,
+    defaults: toWeatherDayRules(a.defaults),
+  }
+}
+
+/** A figure the API leaves out is null here: unknown, never zero. */
+export function toWeatherDay(d: V1WeatherDay): WeatherDay {
+  return {
+    day: d.day,
+    from: d.from,
+    to: d.to,
+    complete: d.complete,
+    closed: d.closed,
+    primary_source: d.primary_source ?? null,
+    sources: (d.sources ?? []).map((s) => ({
+      source: s.source,
+      kind: s.kind,
+      rain_in: s.rain_in ?? null,
+      rain_hours: s.rain_hours ?? null,
+      max_wind_mph: s.max_wind_mph ?? null,
+      max_gust_mph: s.max_gust_mph ?? null,
+      min_temp_f: s.min_temp_f ?? null,
+      max_temp_f: s.max_temp_f ?? null,
+      samples: s.samples,
+      expected_samples: s.expected_samples,
+      coverage: s.coverage,
+    })),
+    lightning_alert_minutes: d.lightning_alert_minutes ?? null,
+    lightning_caution_minutes: d.lightning_caution_minutes ?? null,
+    lightning_samples: d.lightning_samples,
+    lightning_expected_samples: d.lightning_expected_samples,
+    lightning_coverage: d.lightning_coverage,
+    alerts: d.alerts ?? [],
+    weather_day: {
+      flag: d.weather_day.flag,
+      reasons: (d.weather_day.reasons ?? []).map((r) => ({
+        rule: r.rule,
+        source: r.source ?? null,
+        detail: r.detail,
+      })),
+    },
+  }
+}
+
+export function toWeatherDays(w: V1WeatherDays): WeatherDays {
+  return {
+    location_id: w.location_id,
+    timezone: w.timezone,
+    timezone_known: w.timezone_known,
+    rules: toWeatherDayRules(w.rules),
+    rules_default: w.rules_default,
+    coverage_threshold: w.coverage_threshold,
+    note: w.note ?? null,
+    data: (w.data ?? []).map(toWeatherDay),
+  }
+}
+
+export function toAlertRecord(a: V1AlertRecord): AlertRecord {
+  return {
+    id: a.id,
+    source: a.source,
+    event: a.event,
+    severity: a.severity,
+    headline: a.headline ?? '',
+    onset: a.onset ?? null,
+    ends: a.ends ?? null,
+    first_seen_at: a.first_seen_at,
+    last_seen_at: a.last_seen_at,
+  }
+}
+
+export function toAlertHistoryPage(p: V1AlertHistory): AlertHistoryPage {
+  return {
+    data: (p.data ?? []).map(toAlertRecord),
+    next_cursor: p.next_cursor ?? null,
+    note: p.note ?? null,
   }
 }

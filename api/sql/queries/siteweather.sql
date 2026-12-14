@@ -252,3 +252,96 @@ ORDER BY a.sublocation_id, a.first_seen_at, a.alert_id;
 SELECT (lat IS NOT NULL AND lng IS NOT NULL)::boolean AS has_coordinates
 FROM sublocations
 WHERE sublocation_id = $1;
+
+-- History and days (DAN-577 step 4). Reads, and one write: a closed day.
+-- Nothing here deletes.
+
+-- GetSiteWeatherMeta is what the recorder found out about a location; no
+-- row before it has.
+-- name: GetSiteWeatherMeta :one
+SELECT sublocation_id, timezone, nws_station_id, nws_station_mi
+FROM site_weather_meta
+WHERE sublocation_id = $1;
+
+-- ListSiteObservationsPage is one page of a location's stored samples in
+-- (since, until], oldest first, gap rows and samples filled in later
+-- included. A sample belongs to the time it ends at, so the span is open at
+-- its start and closed at its end. The page starts after (after_at,
+-- after_source) when after_at is given: the key of the last row of the page
+-- before. One range read on the (sublocation_id, observed_at) index.
+-- name: ListSiteObservationsPage :many
+SELECT o.sublocation_id, o.source, o.kind, o.observed_at, o.recorded_at, o.status, o.error, o.backfilled,
+       o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
+       o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi,
+       o.lightning_alert_min, o.lightning_caution_min
+FROM site_observations o
+WHERE o.sublocation_id = sqlc.arg(location_id)
+  AND o.observed_at > sqlc.arg(since)::timestamptz
+  AND o.observed_at <= sqlc.arg(until)::timestamptz
+  AND (sqlc.narg(source)::text IS NULL OR o.source = sqlc.narg(source)::text)
+  AND (sqlc.narg(after_at)::timestamptz IS NULL
+       OR (o.observed_at, o.source) > (sqlc.narg(after_at)::timestamptz, sqlc.arg(after_source)::text))
+ORDER BY o.observed_at, o.source
+LIMIT sqlc.arg(row_limit);
+
+-- ListSiteAlertHistory is one page of the alerts the recorder saw at a
+-- location that had begun (first seen, or their onset) by until and were
+-- still seen at since or later, newest first. The page starts after
+-- (before_seen, before_id) when before_seen is given.
+-- name: ListSiteAlertHistory :many
+SELECT a.sublocation_id, a.source, a.alert_id, a.event, a.severity, a.headline,
+       a.onset, a.ends, a.first_seen_at, a.last_seen_at
+FROM site_alerts a
+WHERE a.sublocation_id = sqlc.arg(location_id)
+  AND LEAST(a.first_seen_at, COALESCE(a.onset, a.first_seen_at)) <= sqlc.arg(until)::timestamptz
+  AND a.last_seen_at >= sqlc.arg(since)::timestamptz
+  AND (sqlc.narg(before_seen)::timestamptz IS NULL
+       OR (a.first_seen_at, a.alert_id) < (sqlc.narg(before_seen)::timestamptz, sqlc.arg(before_id)::text))
+ORDER BY a.first_seen_at DESC, a.alert_id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- UpsertSiteDay stores one source's figures for a closed local day. A day
+-- already stored is replaced only by one worked out from at least as many
+-- samples, so a pass that saw less (a second server, a database that lost
+-- rows) never makes a closed day poorer. Returns the rows written (0 or 1).
+-- name: UpsertSiteDay :execrows
+INSERT INTO site_days AS d (
+  sublocation_id, day, source, timezone,
+  rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
+  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+) VALUES (
+  $1, $2, $3, $4,
+  $5, $6, $7, $8, $9, $10,
+  $11, $12, $13, $14, $15, now()
+)
+ON CONFLICT (sublocation_id, day, source) DO UPDATE
+SET timezone = EXCLUDED.timezone,
+    rain_in = EXCLUDED.rain_in, rain_hours = EXCLUDED.rain_hours,
+    max_wind_mph = EXCLUDED.max_wind_mph, max_gust_mph = EXCLUDED.max_gust_mph,
+    min_temp_f = EXCLUDED.min_temp_f, max_temp_f = EXCLUDED.max_temp_f,
+    lightning_alert_min = EXCLUDED.lightning_alert_min, lightning_caution_min = EXCLUDED.lightning_caution_min,
+    samples = EXCLUDED.samples, expected_samples = EXCLUDED.expected_samples,
+    alerts = EXCLUDED.alerts, computed_at = now()
+WHERE EXCLUDED.samples >= d.samples;
+
+-- ListSiteDays is the closed days of a location between two days, both
+-- included.
+-- name: ListSiteDays :many
+SELECT sublocation_id, day, source, timezone,
+       rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
+       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+FROM site_days
+WHERE sublocation_id = sqlc.arg(location_id)
+  AND day >= sqlc.arg(from_day)::date AND day <= sqlc.arg(to_day)::date
+ORDER BY day, source;
+
+-- GetAccountWeatherDayRules is an account's own rules for what counts as a
+-- weather day; NULL when it uses the defaults. No row for no such account.
+-- name: GetAccountWeatherDayRules :one
+SELECT weather_day_rules FROM accounts WHERE account_id = $1;
+
+-- SetAccountWeatherDayRules stores an account's rules; NULL returns it to
+-- the defaults. Returns the rows changed (0 for no such account).
+-- name: SetAccountWeatherDayRules :execrows
+UPDATE accounts SET weather_day_rules = sqlc.narg(rules)::jsonb, updated_at = now() WHERE account_id = sqlc.arg(account_id);

@@ -957,7 +957,7 @@ CREATE TABLE IF NOT EXISTS site_weather_meta (
 );
 
 -- An account's own rules for what counts as a weather day. NULL = defaults.
--- Read and written by a later step.
+-- Read and written by the weather-day operations (DAN-577 step 4).
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS weather_day_rules JSONB;
 
 -- One row per location, per source, per sample. A failed sample is a row
@@ -1029,7 +1029,8 @@ CREATE TABLE IF NOT EXISTS camera_placements (
 -- deploy cannot both open one.
 CREATE UNIQUE INDEX IF NOT EXISTS camera_placements_open ON camera_placements (video_id) WHERE to_at IS NULL;
 
--- One closed local day per location per source. Written by a later step.
+-- One closed local day per location per source, written by the recorder's
+-- day-close pass (DAN-577 step 4); never deleted, never made poorer.
 CREATE TABLE IF NOT EXISTS site_days (
   sublocation_id INTEGER NOT NULL,
   day            DATE NOT NULL,

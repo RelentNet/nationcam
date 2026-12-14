@@ -147,30 +147,40 @@ func (d Deps) publicLocationOfACamera(ctx context.Context, id int32) (db.ListLoc
 	return rows[0], ok, nil
 }
 
-// siteLocation loads a location the caller may read the conditions of, as
-// the point the readings are worked out for. In order: the location must be
-// one the caller may see, or a public one where a camera they may view
-// stands (404 otherwise, the same answer for another account's location and
-// for one that does not exist); its account must be in service if it is
-// private (403); it must have coordinates (404, with a message that says so,
-// which only someone already allowed to see the location reaches).
-func (d Deps) siteLocation(ctx context.Context, id int32) (Site, error) {
+// siteRow loads a location the caller may read the conditions of. In order:
+// the location must be one the caller may see, or a public one where a
+// camera they may view stands (404 otherwise, the same answer for another
+// account's location and for one that does not exist); its account must be
+// in service if it is private (403). Every site-conditions operation that
+// names a location starts here, the stored history included.
+func (d Deps) siteRow(ctx context.Context, id int32) (db.ListLocationsV1Row, error) {
 	row, err := oneLocation(ctx, d.Store, id)
 	if err != nil {
 		var se huma.StatusError
 		if !errors.As(err, &se) || se.GetStatus() != http.StatusNotFound {
-			return Site{}, err
+			return row, err
 		}
 		public, ok, perr := d.publicLocationOfACamera(ctx, id)
 		if perr != nil {
-			return Site{}, perr
+			return row, perr
 		}
 		if !ok {
-			return Site{}, err // oneLocation's own 404, unchanged
+			return row, err // oneLocation's own 404, unchanged
 		}
 		row = public
 	}
 	if err := d.siteAllowed(ctx, row); err != nil {
+		return db.ListLocationsV1Row{}, err
+	}
+	return row, nil
+}
+
+// siteLocation is siteRow as the point the live readings are worked out
+// for: the location must also have coordinates (404, with a message that
+// says so, which only someone already allowed to see the location reaches).
+func (d Deps) siteLocation(ctx context.Context, id int32) (Site, error) {
+	row, err := d.siteRow(ctx, id)
+	if err != nil {
 		return Site{}, err
 	}
 	if !row.Lat.Valid || !row.Lng.Valid {
@@ -569,4 +579,6 @@ func registerSiteConditions(api huma.API, d Deps) {
 		}
 		return out, nil
 	})
+
+	registerSiteHistory(api, d)
 }

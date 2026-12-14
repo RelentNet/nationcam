@@ -13,6 +13,7 @@ import type {
   AdminUserStats,
   AdminUsersResponse,
   Alert,
+  AlertHistoryPage,
   AudioStation,
   AudioStationInput,
   BillingConfig,
@@ -63,11 +64,15 @@ import type {
   VideoStatus,
   Visibility,
   Weather,
+  WeatherDayRules,
+  WeatherDayRulesAnswer,
+  WeatherDays,
 } from '@/lib/types'
 import type {
   V1Account,
   V1AccountBilling,
   V1AccountStorage,
+  V1AlertHistory,
   V1ArchiveStats,
   V1BillingConfig,
   V1BillingEvent,
@@ -105,6 +110,8 @@ import type {
   V1StaffSubmission,
   V1StaffUser,
   V1Stream,
+  V1WeatherDayRulesAnswer,
+  V1WeatherDays,
 } from '@/lib/v1/shapes'
 import {
   API_BASE,
@@ -140,6 +147,7 @@ import {
   toAdminRole,
   toAdminUser,
   toAlert,
+  toAlertHistoryPage,
   toAudioStation,
   toBillingConfig,
   toBillingEvent,
@@ -166,6 +174,8 @@ import {
   toSublocation,
   toSubmission,
   toWeather,
+  toWeatherDayRulesAnswer,
+  toWeatherDays,
 } from '@/lib/v1/mappers'
 
 /* ════════════════════════════════════════════════
@@ -526,6 +536,98 @@ export async function fetchAccountSiteConditions(
     token,
   )
   return (res.data ?? []).map(toSiteConditionsLine)
+}
+
+/* ──── Site history and weather days (DAN-577 step 4) ────
+   What the recorder stored for a location, read back by id with the bearer.
+   No weather service is asked; a location never recorded answers empty
+   lists with a note. These throw on failure: the page says it could not
+   load rather than showing an empty record. */
+
+/** One location the caller may see, by id (`get-location`); null on 404. */
+export async function fetchSiteLocation(
+  locationId: number,
+  token?: string | null,
+): Promise<OwnerSublocation | null> {
+  try {
+    return toOwnerSublocation(
+      await v1<V1Location>('GET', `/locations/${locationId}`, token),
+    )
+  } catch (err) {
+    if (err instanceof ApiV1Error && err.status === 404) return null
+    throw err
+  }
+}
+
+/** Day by day at a location, newest first, judged by its account's rules.
+ *  `from`/`to` are local days, `YYYY-MM-DD`; left out, the last 14. */
+export async function fetchSiteWeatherDays(
+  locationId: number,
+  token?: string | null,
+  span?: { from?: string; to?: string },
+): Promise<WeatherDays> {
+  const q = new URLSearchParams()
+  if (span?.from) q.set('from', span.from)
+  if (span?.to) q.set('to', span.to)
+  const qs = q.toString()
+  return toWeatherDays(
+    await v1<V1WeatherDays>(
+      'GET',
+      `/locations/${locationId}/weather-days${qs ? `?${qs}` : ''}`,
+      token,
+    ),
+  )
+}
+
+/** One page of the NWS alerts the recorder saw in force at a location,
+ *  newest first; the last 30 days unless `from` says otherwise. */
+export async function fetchSiteAlertHistory(
+  locationId: number,
+  token?: string | null,
+  options?: { from?: string; cursor?: string | null },
+): Promise<AlertHistoryPage> {
+  const q = new URLSearchParams()
+  if (options?.from) q.set('from', options.from)
+  if (options?.cursor) q.set('cursor', options.cursor)
+  const qs = q.toString()
+  return toAlertHistoryPage(
+    await v1<V1AlertHistory>(
+      'GET',
+      `/locations/${locationId}/alerts/history${qs ? `?${qs}` : ''}`,
+      token,
+    ),
+  )
+}
+
+/** An account's weather-day rules, or the defaults when it has set none. */
+export async function fetchWeatherDayRules(
+  accountId: number,
+  token?: string | null,
+): Promise<WeatherDayRulesAnswer> {
+  return toWeatherDayRulesAnswer(
+    await v1<V1WeatherDayRulesAnswer>(
+      'GET',
+      `/accounts/${accountId}/weather-day-rules`,
+      token,
+    ),
+  )
+}
+
+/** Replace an account's rules (an account admin); `null` = the defaults.
+ *  A refused set throws the API's own reason. */
+export async function setWeatherDayRules(
+  accountId: number,
+  rules: WeatherDayRules | null,
+  token?: string | null,
+): Promise<WeatherDayRulesAnswer> {
+  return toWeatherDayRulesAnswer(
+    await v1<V1WeatherDayRulesAnswer>(
+      'PUT',
+      `/accounts/${accountId}/weather-day-rules`,
+      token,
+      { rules },
+    ),
+  )
 }
 
 /** `GET /staff/locations` — every location, any status and visibility. */

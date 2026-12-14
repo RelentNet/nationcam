@@ -708,3 +708,89 @@ export interface V1SiteConditions {
   }
   alerts_in_force?: number
 }
+
+/* ──── Site history and weather days (DAN-577 step 4) ──── */
+
+export interface V1WeatherDayRules {
+  rain_in?: number
+  gust_mph?: number
+  min_temp_f?: number
+  max_temp_f?: number
+  lightning_alert_minutes?: number
+  nws_severity?: 'Minor' | 'Moderate' | 'Severe' | 'Extreme'
+  hours?: { from: string; to: string }
+}
+
+export interface V1WeatherDayRulesAnswer {
+  rules: V1WeatherDayRules
+  is_default: boolean
+  defaults: V1WeatherDayRules
+}
+
+export interface V1WeatherDaySource {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  rain_in?: number
+  rain_hours?: number
+  max_wind_mph?: number
+  max_gust_mph?: number
+  min_temp_f?: number
+  max_temp_f?: number
+  samples: number
+  expected_samples: number
+  coverage: number
+}
+
+export interface V1WeatherDay {
+  day: string
+  from: string
+  to: string
+  complete: boolean
+  closed: boolean
+  primary_source?: string
+  sources: Array<V1WeatherDaySource> | null
+  lightning_alert_minutes?: number
+  lightning_caution_minutes?: number
+  lightning_samples: number
+  lightning_expected_samples: number
+  lightning_coverage: number
+  alerts: Array<{
+    event: string
+    severity: string
+    from: string
+    to: string
+  }> | null
+  weather_day: {
+    flag: 'weather_day' | 'none' | 'unknown'
+    reasons: Array<{ rule: string; source?: string; detail: string }> | null
+  }
+}
+
+export interface V1WeatherDays {
+  location_id: number
+  timezone: string
+  timezone_known: boolean
+  rules: V1WeatherDayRules
+  rules_default: boolean
+  coverage_threshold: number
+  note?: string
+  data: Array<V1WeatherDay> | null
+}
+
+export interface V1AlertRecord {
+  id: string
+  source: string
+  event: string
+  severity: string
+  headline?: string
+  onset?: string
+  ends?: string
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export interface V1AlertHistory {
+  data: Array<V1AlertRecord> | null
+  next_cursor?: string
+  note?: string
+}

@@ -1092,6 +1092,11 @@ and tokens.
 | `list-location-lightning-strikes` | `GET /locations/{location_id}/lightning/strikes` | `read:weather` |
 | `list-location-alerts` | `GET /locations/{location_id}/alerts` | `read:weather` |
 | `list-account-site-conditions` | `GET /accounts/{account_id}/site-conditions` | `read:weather` |
+| `list-location-observations` | `GET /locations/{location_id}/observations?from=&to=&source=&limit=&cursor=` | `read:weather` |
+| `list-location-alert-history` | `GET /locations/{location_id}/alerts/history?from=&to=&limit=&cursor=` | `read:weather` |
+| `list-location-weather-days` | `GET /locations/{location_id}/weather-days?from=&to=` | `read:weather` |
+| `get-account-weather-day-rules` | `GET /accounts/{account_id}/weather-day-rules` | `read:weather` |
+| `set-account-weather-day-rules` | `PUT /accounts/{account_id}/weather-day-rules` | `read:weather` + `write:locations`, account admin |
 
 - **Who may read.** The same rule as every other location operation: members
   of the location's account (a restricted viewer only where one of their
@@ -1145,9 +1150,93 @@ and tokens.
 - **Credit.** A screen that shows a weather or conditions reading, or a
   stored reading whose `source` is `open-meteo`, shows "Weather data by
   Open-Meteo.com".
-- **Not here yet.** Alert history, a location's observations and weather
-  days. The conditions of a single photo are under "Archive", "Conditions on
+- **The conditions of a single photo** are under "Archive", "Conditions on
   frames".
+
+### History and weather days
+
+What the weather recorder stored for a location, read back (DAN-577 step 4).
+The three location operations start with the same check as the live
+readings above (the same 404 for a location the caller may not see as for
+one that does not exist, the same 403 for a frozen private location, staff
+pass) but **do not need coordinates**: the record of a location whose
+coordinates were later removed is still its record. They call no weather
+service and are **not gated by plan**: an account that was never recorded,
+or no longer is, gets what was stored, which may be nothing. Every response
+is `Cache-Control: private, no-store`.
+
+- **`list-location-observations`**: every stored sample in `(from, to]`
+  (a sample belongs to the time it ends at), oldest first, one row per
+  source per time, at most **31 days** a call (422 past that; default the
+  last 24 hours), `limit` 1 to 1000 (default 200), cursor paged on
+  `(observed_at, source)`. Each row: `source`, `kind`, `observed_at`,
+  `recorded_at`, `status` (`ok` | `failed`), `reason` (on a **gap row**: the
+  source was asked and did not answer; the row has no values), `backfilled`,
+  `distance_mi` for a station, the readings, `weather_code` with its
+  `condition` in words, and `lightning` on a `goes-glm` row. `source=` keeps
+  one exact source id. No row at all for a time means the recorder was not
+  running or the location was not recorded then. An empty first page has a
+  `note` saying so.
+- **`list-location-alert-history`**: the NWS products the recorder saw in
+  force at the location, begun (onset or first seen) by `to` and still seen
+  at `from` or later, newest first by `first_seen_at`, at most **366 days**
+  (default 30), `limit` 1 to 200 (default 50), cursor paged. Each: `id`,
+  `source`, `event`, `severity`, `headline`, `onset`, `ends`,
+  `first_seen_at`, `last_seen_at`. The recorder looks every 15 minutes while
+  a location is recorded; an alert from a time it was not is not here, and
+  the empty answer's `note` says so.
+- **`list-location-weather-days`**: one line per **local day** of the
+  location, newest first, `from`/`to` as `YYYY-MM-DD` (default the last 14
+  days; `to` in the future is today; at most **366 days**, 422 past that).
+  The answer carries `timezone` (IANA), `timezone_known` (false: the
+  recorder has not found the zone yet and the days are **UTC days**, said in
+  `note`), `rules` (the rules every flag was judged by), `rules_default`,
+  `coverage_threshold` (0.75) and `data`. A day: `day`, `from`/`to` (the
+  span judged: the whole day, midnight to midnight on the location's clock,
+  23 or 25 hours on the days the clocks change, or the rules' working hours
+  on it), `complete` (false for today: figures so far), `closed` (true:
+  read from the summary the recorder stored after 02:00 local the next day;
+  false: worked out now by the same function from the samples),
+  `primary_source`, `sources` (per source `rain_in`, `rain_hours`,
+  `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `samples`,
+  `expected_samples`, `coverage`; a figure the source did not give is
+  absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
+  (absent when no lightning status was stored), `lightning_samples`,
+  `lightning_expected_samples`, `lightning_coverage`, `alerts`
+  (`{event, severity, from, to}`, most severe first) and `weather_day`.
+  Nothing recorded in the whole span: `data: []` and a `note`.
+- **`weather_day`** is `{flag, reasons}`, worked out for each answer and
+  **never stored**: `weather_day` when any rule was met (each met rule is a
+  reason, e.g. `0.42 in of rain (rule: 0.10 in or more)`); `none` only when
+  no rule was met **and** the source each rule reads has at least 75% of the
+  span's expected samples; otherwise `unknown`, with the reasons (`coverage`:
+  too few samples or the source gave no such figure; `in_progress`: the day
+  is not over). A thinly recorded day is never `none`. The weather rules read
+  `primary_source` (the best-ranked source with any sample: on-site station,
+  then the model, then the nearest NWS station, then anything filled in
+  later); the lightning rule reads the satellite samples; the NWS rule reads
+  the alerts seen, and an alert missed in an outage cannot be told from
+  none.
+- **Rules.** `accounts.weather_day_rules` (JSONB; NULL = the defaults):
+  `rain_in` (0.01 to 20), `gust_mph` (5 to 200), `min_temp_f` (-80 to 130,
+  below `max_temp_f`), `max_temp_f` (-80 to 150), `lightning_alert_minutes`
+  (1 to 1440), `nws_severity` (`Minor`, `Moderate`, `Severe`, `Extreme`: that
+  or worse), `hours` (`{from, to}`, `HH:MM` on the location's clock, `to`
+  after `from`, `24:00` for midnight). **Defaults**: 0.10 in rain, 30 mph
+  gust, 30 minutes of lightning within 10 miles, NWS `Severe` or worse, no
+  temperature rule, the whole day. With `hours` set every figure is worked
+  out from the samples of those hours only (closed day summaries are for
+  whole days and are then not used). `get-account-weather-day-rules` answers
+  `{rules, is_default, defaults}` to any member or token of the account and
+  to staff; anyone else gets the same 404 as for an account that does not
+  exist. `set-account-weather-day-rules` takes `{rules: {...} | null}`: the
+  object is the **whole set** (a rule left out is off, at least one weather
+  rule must be set), `null` goes back to the defaults, a body without
+  `rules` and anything out of range are 422 naming the field. An account
+  admin, a token holding both scopes, or staff; a viewer gets 403. New rules
+  apply to every past day at once, since nothing judged is stored. Stored
+  rules this build cannot read are answered as the defaults, said to be the
+  defaults.
 
 ## Webhooks
 
@@ -1243,7 +1332,7 @@ Only the prose about conventions is written by hand
 | `write:cameras` | Create, edit, pause, resume, delete the account's cameras |
 | `read:locations` / `write:locations` | The account's locations |
 | `read:archive` | Stills and archived frames |
-| `read:weather` | Weather, forecast, lightning and alerts at the account's locations. Needs no plan |
+| `read:weather` | Weather, forecast, lightning and alerts at the account's locations, and what was recorded there: observations, alert history, weather days and the account's weather-day rules. Needs no plan (setting the rules also needs `write:locations`) |
 | `read:members` / `write:members` | Members and invites |
 | `read:tokens` | See the account's API tokens (never the secrets) |
 | `read:webhooks` / `write:webhooks` | Webhook subscriptions |

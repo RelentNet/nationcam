@@ -76,6 +76,11 @@ type fakeStore struct {
 	samples    []db.ListSiteObservationsBetweenRow
 	alertSpans []db.ListSiteAlertsBetweenRow
 	condReads  map[string]int
+	// History and days (sitehistory_test.go).
+	history   []db.ListSiteObservationsPageRow
+	siteDays  []db.SiteDay
+	siteZones map[int32]string
+	dayRules  map[int32]json.RawMessage
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

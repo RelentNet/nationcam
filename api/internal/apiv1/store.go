@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,13 @@ type Store interface {
 	ListSiteObservationsBetween(ctx context.Context, arg db.ListSiteObservationsBetweenParams) ([]db.ListSiteObservationsBetweenRow, error)
 	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
 	SublocationHasCoordinates(ctx context.Context, sublocationID int32) (bool, error)
+	// History and days (DAN-577 step 4).
+	GetSiteWeatherMeta(ctx context.Context, sublocationID int32) (db.GetSiteWeatherMetaRow, error)
+	ListSiteObservationsPage(ctx context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error)
+	ListSiteAlertHistory(ctx context.Context, arg db.ListSiteAlertHistoryParams) ([]db.SiteAlert, error)
+	ListSiteDays(ctx context.Context, arg db.ListSiteDaysParams) ([]db.SiteDay, error)
+	GetAccountWeatherDayRules(ctx context.Context, accountID int32) (json.RawMessage, error)
+	SetAccountWeatherDayRules(ctx context.Context, arg db.SetAccountWeatherDayRulesParams) (int64, error)
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)

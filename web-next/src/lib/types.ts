@@ -1327,3 +1327,108 @@ export interface AudioStationInput {
   state_id: number | null
   sublocation_id: number | null
 }
+
+/* ──── Site history and weather days (DAN-577 step 4) ──── */
+
+/** An NWS severity a weather-day rule can name, most severe last. */
+export type RuleSeverity = 'Minor' | 'Moderate' | 'Severe' | 'Extreme'
+
+/**
+ * An account's rules for what counts as a weather day
+ * (`GET/PUT /accounts/{id}/weather-day-rules`). A rule left out is not
+ * applied. `hours` is a working window on the location's own clock,
+ * `HH:MM`, `to` may be `24:00`.
+ */
+export interface WeatherDayRules {
+  rain_in?: number
+  gust_mph?: number
+  min_temp_f?: number
+  max_temp_f?: number
+  lightning_alert_minutes?: number
+  nws_severity?: RuleSeverity
+  hours?: { from: string; to: string }
+}
+
+/** The rules in force for an account, and the defaults. */
+export interface WeatherDayRulesAnswer {
+  rules: WeatherDayRules
+  is_default: boolean
+  defaults: WeatherDayRules
+}
+
+/** `weather_day.flag`: `unknown` when too little was recorded (or the day
+ *  is not over) to say no rule would have been met. Never stored. */
+export type WeatherDayFlag = 'weather_day' | 'none' | 'unknown'
+
+export interface WeatherDayReason {
+  rule: string
+  source: string | null
+  detail: string
+}
+
+/** One source's figures for a day; a figure is null when the source gave
+ *  none (unknown, never zero). */
+export interface WeatherDaySource {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  rain_in: number | null
+  rain_hours: number | null
+  max_wind_mph: number | null
+  max_gust_mph: number | null
+  min_temp_f: number | null
+  max_temp_f: number | null
+  samples: number
+  expected_samples: number
+  coverage: number
+}
+
+/** One local day at a location, from `list-location-weather-days`. */
+export interface WeatherDay {
+  day: string
+  from: string
+  to: string
+  complete: boolean
+  closed: boolean
+  primary_source: string | null
+  sources: Array<WeatherDaySource>
+  lightning_alert_minutes: number | null
+  lightning_caution_minutes: number | null
+  lightning_samples: number
+  lightning_expected_samples: number
+  lightning_coverage: number
+  alerts: Array<{ event: string; severity: string; from: string; to: string }>
+  weather_day: { flag: WeatherDayFlag; reasons: Array<WeatherDayReason> }
+}
+
+/** `GET /locations/{id}/weather-days`. */
+export interface WeatherDays {
+  location_id: number
+  timezone: string
+  /** False: the location's zone is not known yet and the days are UTC. */
+  timezone_known: boolean
+  rules: WeatherDayRules
+  rules_default: boolean
+  coverage_threshold: number
+  note: string | null
+  data: Array<WeatherDay>
+}
+
+/** An NWS alert the recorder saw in force at a location. */
+export interface AlertRecord {
+  id: string
+  source: string
+  event: string
+  severity: string
+  headline: string
+  onset: string | null
+  ends: string | null
+  first_seen_at: string
+  last_seen_at: string
+}
+
+/** One page of `GET /locations/{id}/alerts/history`. */
+export interface AlertHistoryPage {
+  data: Array<AlertRecord>
+  next_cursor: string | null
+  note: string | null
+}

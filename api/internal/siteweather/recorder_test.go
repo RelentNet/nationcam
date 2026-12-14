@@ -35,6 +35,12 @@ type fakeStore struct {
 	failMove    bool
 	hangStation bool
 	moves       int
+	// Closing days (days_test.go): site_days by "location|day|source", the
+	// alert spans Stored answers, and how often a day was offered.
+	days      map[string]DayRow
+	spans     []AlertSpan
+	dayWrites int
+	failDay   bool
 }
 
 type fakePlacement struct {

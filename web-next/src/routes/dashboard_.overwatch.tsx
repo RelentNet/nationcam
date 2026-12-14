@@ -580,7 +580,19 @@ function Overwatch() {
             className="space-y-3"
           >
             <h2 className="mono-label mb-0 border-b border-border pb-2">
-              {g.heading}
+              {g.key > 0 ? (
+                <Link
+                  to="/dashboard/sites/$locationId"
+                  params={{ locationId: String(g.key) }}
+                  className="transition-colors hover:text-accent-ink hover:underline"
+                  title="Site weather and history"
+                  data-testid="site-heading-link"
+                >
+                  {g.heading}
+                </Link>
+              ) : (
+                g.heading
+              )}
               <span className="ml-2 text-subtext0">{g.cameras.length}</span>
               {badge && <SiteBadge badge={badge} />}
             </h2>

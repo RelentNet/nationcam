@@ -2,7 +2,9 @@ package siteweather
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +25,9 @@ type Queries interface {
 	SetSiteWeatherStation(ctx context.Context, arg db.SetSiteWeatherStationParams) error
 	SetSiteWeatherTimezone(ctx context.Context, arg db.SetSiteWeatherTimezoneParams) error
 	CountSiteObservationGaps(ctx context.Context, observedAt time.Time) ([]db.CountSiteObservationGapsRow, error)
+	ListSiteObservationsPage(ctx context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error)
+	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
+	UpsertSiteDay(ctx context.Context, arg db.UpsertSiteDayParams) (int64, error)
 }
 
 // Beginner starts a transaction. *pgxpool.Pool is the one in production; a
@@ -151,4 +156,169 @@ func (s PG) GapCounts(ctx context.Context, since time.Time) (map[int32]int, erro
 		out[r.SublocationID] = int(r.Gaps)
 	}
 	return out, nil
+}
+
+// ── History and days (step 4) ────────────────────────────────────────
+
+// storedMax is the most samples one read of a location's history returns:
+// far more than a year of every source.
+const storedMax = 250000
+
+// num is a REAL column as a number, to four decimals: a REAL holds about
+// seven digits, and what lies beyond them would otherwise show up in a sum
+// (0.03 + 0.07 read back as float64 is a hair under 0.10).
+func num(v pgtype.Float4) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	f := math.Round(float64(v.Float32)*1e4) / 1e4
+	return &f
+}
+
+func when(v pgtype.Timestamptz) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := v.Time
+	return &t
+}
+
+// ReadingOf is a stored sample as a Reading.
+func ReadingOf(r db.ListSiteObservationsPageRow) Reading {
+	out := Reading{
+		LocationID: r.SublocationID, Source: r.Source, Kind: r.Kind, ObservedAt: r.ObservedAt,
+		Status: r.Status, Error: r.Error, Backfilled: r.Backfilled,
+		DistanceMi: num(r.DistanceMi), TempF: num(r.TempF), FeelsF: num(r.FeelsF), HumidityPct: num(r.HumidityPct),
+		WindMph: num(r.WindMph), GustMph: num(r.GustMph), WindDirDeg: num(r.WindDirDeg),
+		PrecipIn: num(r.PrecipIn), PrecipIntervalS: r.PrecipIntervalS,
+		VisibilityMi: num(r.VisibilityMi), CloudCoverPct: num(r.CloudCoverPct),
+		LightningNearestMi: num(r.LightningNearestMi), Strikes10mi: r.Strikes10mi, Strikes30mi: r.Strikes30mi,
+	}
+	if r.WeatherCode.Valid {
+		out.WeatherCode = &r.WeatherCode.Int16
+	}
+	if r.LightningStatus.Valid {
+		out.LightningStatus = r.LightningStatus.String
+	}
+	if r.LightningAlertMin.Valid {
+		out.LightningAlertMin = &r.LightningAlertMin.Int16
+	}
+	if r.LightningCautionMin.Valid {
+		out.LightningCautionMin = &r.LightningCautionMin.Int16
+	}
+	return out
+}
+
+// AlertSpanOf is a stored alert as an AlertSpan.
+func AlertSpanOf(a db.ListSiteAlertsBetweenRow) AlertSpan {
+	return AlertSpan{LocationID: a.SublocationID, ID: a.AlertID, Event: a.Event, Severity: a.Severity,
+		Onset: when(a.Onset), Ends: when(a.Ends), FirstSeen: a.FirstSeenAt, LastSeen: a.LastSeenAt}
+}
+
+// StoredReader is the two reads Stored makes. *db.Queries satisfies it, and
+// so does the API's own store.
+type StoredReader interface {
+	ListSiteObservationsPage(ctx context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error)
+	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
+}
+
+// Stored reads a location's samples in (from, to] and the alerts that could
+// have been in force then: what Summarise takes.
+func Stored(ctx context.Context, q StoredReader, locationID int32, from, to time.Time) ([]Reading, []AlertSpan, error) {
+	rows, err := q.ListSiteObservationsPage(ctx, db.ListSiteObservationsPageParams{
+		LocationID: locationID, Since: from, Until: to, RowLimit: storedMax})
+	if err != nil {
+		return nil, nil, err
+	}
+	spans, err := q.ListSiteAlertsBetween(ctx, db.ListSiteAlertsBetweenParams{
+		LocationIds: []int32{locationID}, Until: to, SeenSince: from.Add(-AlertSeenGrace)})
+	if err != nil {
+		return nil, nil, err
+	}
+	readings := make([]Reading, len(rows))
+	for i, r := range rows {
+		readings[i] = ReadingOf(r)
+	}
+	alerts := make([]AlertSpan, len(spans))
+	for i, a := range spans {
+		alerts[i] = AlertSpanOf(a)
+	}
+	return readings, alerts, nil
+}
+
+func (s PG) Stored(ctx context.Context, locationID int32, from, to time.Time) ([]Reading, []AlertSpan, error) {
+	return Stored(ctx, s.Q, locationID, from, to)
+}
+
+func int4(v *int) *int32 {
+	if v == nil {
+		return nil
+	}
+	n := int32(*v)
+	return &n
+}
+
+// DayParams is a day's rows as the upsert takes them.
+func DayParams(locationID int32, d Day) ([]db.UpsertSiteDayParams, error) {
+	y, m, dd, ok := ParseDay(d.Day)
+	if !ok {
+		return nil, errors.New("siteweather: not a day: " + d.Day)
+	}
+	date := pgtype.Date{Time: time.Date(y, m, dd, 0, 0, 0, 0, time.UTC), Valid: true}
+	var out []db.UpsertSiteDayParams
+	for _, r := range d.Rows() {
+		alerts, err := json.Marshal(r.Alerts)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, db.UpsertSiteDayParams{
+			SublocationID: locationID, Day: date, Source: r.Source, Timezone: r.Timezone,
+			RainIn: real4(r.RainIn), RainHours: real4(r.RainHours),
+			MaxWindMph: real4(r.MaxWindMph), MaxGustMph: real4(r.MaxGustMph),
+			MinTempF: real4(r.MinTempF), MaxTempF: real4(r.MaxTempF),
+			LightningAlertMin: int4(r.LightningAlertMin), LightningCautionMin: int4(r.LightningCautionMin),
+			Samples: int32(r.Samples), ExpectedSamples: int32(r.ExpectedSamples), Alerts: alerts,
+		})
+	}
+	return out, nil
+}
+
+// DayRowOf is a stored row of site_days as a DayRow.
+func DayRowOf(r db.SiteDay) DayRow {
+	out := DayRow{Source: r.Source, Timezone: r.Timezone, RainIn: num(r.RainIn), RainHours: num(r.RainHours),
+		MaxWindMph: num(r.MaxWindMph), MaxGustMph: num(r.MaxGustMph), MinTempF: num(r.MinTempF), MaxTempF: num(r.MaxTempF),
+		Samples: int(r.Samples), ExpectedSamples: int(r.ExpectedSamples)}
+	if r.LightningAlertMin != nil {
+		n := int(*r.LightningAlertMin)
+		out.LightningAlertMin = &n
+	}
+	if r.LightningCautionMin != nil {
+		n := int(*r.LightningCautionMin)
+		out.LightningCautionMin = &n
+	}
+	_ = json.Unmarshal(r.Alerts, &out.Alerts)
+	return out
+}
+
+// WriteDay stores a closed day: every row or none.
+func (s PG) WriteDay(ctx context.Context, locationID int32, d Day) error {
+	params, err := DayParams(locationID, d)
+	if err != nil || len(params) == 0 {
+		return err
+	}
+	if s.DB == nil {
+		return errors.New("siteweather: PG.DB is not set")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := db.New(tx)
+	for _, p := range params {
+		if _, err := q.UpsertSiteDay(ctx, p); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }

@@ -525,9 +525,9 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **site_observations** (DAN-587): one row per location, source and sample time: (`sublocation_id`, `source`, `observed_at`) primary key, `account_id` (the owner at the time), `kind` (`observed` | `model` | `reanalysis`), `recorded_at`, `status` (`ok` | `failed`), `error` (a fixed reason on a gap row), `backfilled`, `lat`/`lng`, `distance_mi`, the readings (`temp_f`, `feels_f`, `humidity_pct`, `wind_mph`, `gust_mph`, `wind_dir_deg`, `precip_in` + `precip_interval_s`, `visibility_mi`, `cloud_cover_pct`, `weather_code`) and the lightning sample (`lightning_status`, `lightning_nearest_mi`, `strikes_10mi`, `strikes_30mi`, `lightning_alert_min`, `lightning_caution_min`), all nullable. No foreign key, never pruned. See "Weather recording"
 - **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
 - **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
-- **site_days**: (`sublocation_id`, `day`, `source`) primary key — a closed local day's summary; created now, written by a later step of phase 3
+- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
 - **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `alerts_checked_at` (when the NWS alerts were last fetched for it and what they listed was stored, a fetch that found none included; never set by a fetch that failed or was not made), `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
-- Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults; read by a later step)
+- Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults) — the account's weather-day rules, read and set since DAN-577 step 4
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
 Video slugs are generated from `title` and are unique per `(state_id, sublocation_id)`;
@@ -2030,8 +2030,9 @@ Recording ships first because a day not recorded cannot be got back.
   seen. `camera_placements`: which recorded location a camera stood at, so a
   camera moved to another site keeps its old site's weather on its old photos.
   `site_weather_meta`: the location's timezone and nearest NWS station, as
-  the recorder found them. `site_days` exists for a later step and is not
-  written yet.
+  the recorder found them. `site_days`: one row per location, local day and
+  source, written by the day-close pass (see "Site history and weather
+  days").
 - **Sources and what each may be called** (the label is stored in `kind`, and
   every screen and report built on this must keep it):
 
@@ -2147,8 +2148,8 @@ Recording ships first because a day not recorded cannot be got back.
   stops, which is a permanent gap for those hours (no rows). The schema is
   additive and idempotent: one nullable column (`accounts.weather_day_rules`)
   and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
-- **Not here yet** (later steps of phase 3): day summaries and weather days,
-  gap fill and backfill. Site conditions for members are the next section,
+- **Not here yet** (later steps of phase 3): gap fill and backfill. Day
+  summaries and weather days are "Site history and weather days". Site conditions for members are the next section,
   conditions on frames the one after.
 - **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
   the recorded payloads in `testdata/`, a fake store and a fake clock:
@@ -2263,8 +2264,9 @@ location; nothing about them changed.
   there is no badge. The lightning footnote ("Satellite-detected (NOAA GOES).
   Informational only — not a certified safety system.") shows under the wall
   whenever a lightning dot does.
-- **Not here** (step 4): the site page, alert history, a location's
-  observations, weather days. None of the new paths is in `siteRoutes.ts`.
+- **Step 4** added the site page, alert history, a location's observations
+  and weather days: "Site history and weather days". None of the new paths
+  is in `siteRoutes.ts`.
 - **Deploy order**: api first, then web-next. An old API 404s the new calls,
   and the screens then show nothing, not an error.
 - **Tests**: `handler/site_golden_test.go` and `sitefeed_test.go`,
@@ -2387,6 +2389,102 @@ in memory, at read.
   hour), `apiv1/frames_golden_test.go`, `sql/frame_conditions_test.go`
   (`TEST_DATABASE_URL`); `web-next/src/lib/frameConditions.test.ts` and the
   frame cases in `lib/v1/mappers.test.ts` and `lib/api.test.ts`.
+
+### Site history and weather days
+
+DAN-577 step 4. What the weather recorder stored for a location, read back
+by members and tokens, and each local day summed up and judged by the
+account's rules for a weather day (delay evidence). No weather service is
+asked by any of it, nothing public changed, and nothing is ever deleted from
+a weather table.
+
+- **`siteweather.Summarise(rows, alerts, day, tz)`** (`internal/siteweather/
+  days.go`, pure) is the one place a day is added up. A day is the
+  location's **own local day**, midnight to midnight in its IANA zone from
+  `site_weather_meta.timezone` (23 or 25 hours when the clocks change), not
+  the archive's Chicago day. A sample belongs to the time it ends at, so a
+  span is `(from, to]` and the midnight sample closes the day before. Per
+  source (the NWS stations of a location are one lane): rain total (for a
+  station reporting "the last hour" more often than hourly, each clock hour
+  counts once, with its largest amount: an approximation, said in the API
+  doc), hours with rain (steps with rain, as hours), max wind and gust,
+  min/max temperature, `samples` (distinct steps with a good sample; gap
+  rows are not samples) and `expected_samples` (steps in the span: 15
+  minutes for the model, an hour for a station, so 92/96/100 and 23/24/25).
+  Satellite lightning: alert and caution minutes summed from the samples,
+  with its own coverage; nil (unknown, never 0) with no sample. Alerts in
+  force during the span, merged per event and severity. `SummariseSpan` is
+  the same for part of a day (working hours).
+- **The flag** (`Evaluate`, `Rules`, `DefaultRules`, `Rules.Validate`,
+  `Rules.Window` in the same file) is worked out at read time and never
+  stored. A met rule makes `weather_day` however little was recorded; a rule
+  not met counts only when the source it reads has `MinCoverage` (75%) of
+  its expected samples and gave the figure; otherwise `unknown` with the
+  reason. An unfinished day is `unknown` (`in_progress`) unless a rule is
+  already met. Defaults: 0.10 in rain, 30 mph gust, 30 minutes of lightning
+  alert, NWS `Severe` or worse. Working hours (`hours`) are wall-clock times
+  on the location's clock, placed with `LocalInstant` (the clock-change
+  hours handled there).
+- **Day-close pass** (`closeDays` in `recorder.go`): after each tick, for a
+  location whose zone is known, the first pass at or after 02:00 local
+  (`DayCloseHour`) summarises the day before from the stored samples
+  (`Store.Stored`) and writes `site_days` (`Store.WriteDay`, one transaction,
+  one row per source plus a `goes-glm` row). A process that has not closed a
+  day for a location yet (a restart, a newly recorded location) catches up
+  to 7 days back (`DayCloseCatchUp`); a day with nothing stored is skipped.
+  The upsert (`UpsertSiteDay`) only replaces a stored row with one of **at
+  least as many samples**, so two servers, a restart or a second pass leave
+  the same rows and a closed day is never made poorer. A location with no
+  known zone is never closed (its days are worked out at read, in UTC, and
+  said so). A failed write is one WARN and the next tick tries again.
+- **Operations** (`apiv1/sitehistory.go`, tag "Site conditions", scope
+  `read:weather`): `list-location-observations` (31 days a call, gap rows
+  included, cursor paged), `list-location-alert-history` (366 days, cursor
+  paged), `list-location-weather-days` (366 days; timezone, the rules used,
+  per day per source figures, coverage, `weather_day: {flag, reasons}`),
+  `get-account-weather-day-rules`, `set-account-weather-day-rules` (also
+  `write:locations`, and an admin of the account, via `mayManage`; staff
+  pass). The three location operations start with `siteRow`, the first half
+  of the live readings' `siteLocation` (same 404 for a non-member and an
+  unknown id, frozen private 403, staff pass), but do not need coordinates.
+  History reads are not plan-gated; no data is an empty list and a `note`.
+  Weather days use `site_days` for closed days cut in the location's current
+  zone with whole-day rules, and `Summarise` over the samples for today, any
+  day not closed, and every day when the rules have working hours. The
+  contract is `docs/api-v1-conventions.md`, "History and weather days".
+- **Web** (`web-next` only): `/dashboard/sites/$locationId`
+  (`routes/dashboard_.sites.$locationId.tsx`, `ssr:false`, underscore
+  pattern), linked from each Overwatch location heading and from the member
+  camera page ("Site weather and history"). It shows the live panel
+  (`components/site/SiteConditions.tsx`, moved out of the camera page
+  unchanged), a lightning range plot (`StrikeRangePlot.tsx`: SVG, 10 and 30
+  mile rings, the strikes of `list-location-lightning-strikes`, no map tiles,
+  no outside request), the forecast (`SiteForecast.tsx`), the weather days
+  table with coverage and reasons (`WeatherDaysTable.tsx`; low coverage in
+  the alert colour, `unknown` never shown as workable), the rules summary
+  and, for an account admin or staff, the rules dialog (`DayRulesDialog.tsx`),
+  the alert history, and the location's cameras linking to their member
+  pages. Every time is in the site's zone and labelled with it. The logic is
+  `lib/siteHistory.ts` (pure, vitest): zone labels, the plot geometry, the
+  flag and coverage wording, the rules form with the API's ranges. The
+  lightning footnote and "Weather data by Open-Meteo.com" show where that
+  data does. No CSV or PDF (DAN-598).
+- **Not here**: gap fill and staff backfill (step 5), CSV/PDF (6.3), the
+  download strip (4.4).
+- **Deploy order**: api first, then web-next. An old API 404s the new calls
+  and the site page then says "Site not found".
+- **Tests**: `internal/siteweather/days_test.go` (both clock-change days,
+  local midnight, coverage, per-source figures, lightning and alerts, rules
+  validation, unknown on thin evidence, working hours, the round trip
+  through rows, `daysToClose`, the close pass on a fake clock: before 02:00,
+  once, idempotent, never poorer, retried after a failure),
+  `apiv1/sitehistory_test.go` (who may read incl. restricted viewer and
+  staff, outsider 404 identical to an unknown id, scope, frozen, paging and
+  span limits, weather days, closed days, unknown zone, rules validation and
+  who may set them, the spec), `sql/sitehistory_test.go`
+  (`TEST_DATABASE_URL`: the pages, the never-poorer upsert, the rules
+  column); `web-next/src/lib/siteHistory.test.ts` and the history cases in
+  `lib/api.test.ts`.
 
 ### Still source (cameras on an outside stream)
 
