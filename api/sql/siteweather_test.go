@@ -448,7 +448,7 @@ func TestWeatherRecording(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM site_weather_meta WHERE sublocation_id = $1`, publicSite).Scan(&n); err != nil || n != 0 {
 		t.Errorf("an untouched location has %d rows of recorder data (%v)", n, err)
 	}
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'sublocations' AND column_name IN ('timezone', 'nws_station_id', 'nws_station_mi')`).Scan(&n); err != nil || n != 0 {
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'sublocations' AND column_name IN ('timezone', 'nws_station_id', 'nws_station_mi')`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("sublocations has %d of the recorder's columns (%v)", n, err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM accounts WHERE account_id = $1 AND weather_day_rules IS NULL`, noPlan).Scan(&n); err != nil || n != 1 {

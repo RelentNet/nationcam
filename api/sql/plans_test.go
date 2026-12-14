@@ -286,7 +286,7 @@ func TestPlansAndRetention(t *testing.T) {
 	refused("an unknown plan after the second apply", `UPDATE accounts SET plan = 'gold' WHERE account_id = $1`, none)
 	refused("an unknown rule after the second apply", `UPDATE accounts SET photo_retention = 'forever' WHERE account_id = $1`, none)
 	var checks int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM pg_constraint WHERE conname IN ('accounts_plan_check', 'accounts_photo_retention_check')`).Scan(&checks); err != nil || checks != 2 {
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM pg_constraint WHERE conname IN ('accounts_plan_check', 'accounts_photo_retention_check') AND connamespace = current_schema()::regnamespace`).Scan(&checks); err != nil || checks != 2 {
 		t.Errorf("plan CHECK constraints = %d, %v; want exactly 2", checks, err)
 	}
 }
