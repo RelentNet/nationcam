@@ -7,9 +7,16 @@ import {
   LogIn,
   Pause,
   RefreshCw,
+  Snowflake,
   X,
 } from 'lucide-react'
-import type { Frame, OwnerVideoStatus, Visibility } from '@/lib/types'
+import type {
+  CameraService,
+  Frame,
+  MyAccount,
+  OwnerVideoStatus,
+  Visibility,
+} from '@/lib/types'
 import type { Projection } from '@/lib/dewarp/projection'
 import { isPrivateCamera } from '@/lib/types'
 import { photoEvery } from '@/lib/capture'
@@ -22,7 +29,9 @@ import SectionHead from '@/components/ui/SectionHead'
 import SnapshotStrip from '@/components/SnapshotStrip'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StatusPill, VisibilityPill } from '@/components/owner/ownerUi'
+import BillingBanner from '@/components/owner/BillingBanner'
 import {
+  fetchMyAccounts,
   fetchMyVideo,
   fetchPrivateFrameDays,
   fetchPrivateFrames,
@@ -60,6 +69,8 @@ interface WatchCamera {
   sublocation_visibility?: Visibility | ''
   projection?: Projection | null
   capture_interval_minutes?: number
+  account_id?: number | null
+  service?: CameraService
 }
 
 /** "2026-09-26" → "Sat, Sep 26" (UTC so the calendar date never shifts). */
@@ -130,8 +141,10 @@ function PrivateCameraRoute() {
    ════════════════════════════════════════════════ */
 
 function PrivateCameraPage({ id }: { id: number }) {
-  const { getToken } = useAuth()
+  const { getToken, isAdmin } = useAuth()
   const [camera, setCamera] = useState<WatchCamera | null>(null)
+  // The caller's accounts, for the billing warning of this camera's account.
+  const [accounts, setAccounts] = useState<Array<MyAccount>>([])
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>(
     'loading',
   )
@@ -152,6 +165,14 @@ function PrivateCameraPage({ id }: { id: number }) {
         if (run.cancelled) return
         setCamera(found)
         setState(found ? 'ready' : 'missing')
+        // Only the warning needs these; the page works without them.
+        if (found) {
+          fetchMyAccounts(token)
+            .then((list) => {
+              if (!run.cancelled) setAccounts(list)
+            })
+            .catch(() => undefined)
+        }
       } catch (err) {
         if (run.cancelled) return
         setError(err instanceof Error ? err.message : 'Failed to load.')
@@ -234,9 +255,41 @@ function PrivateCameraPage({ id }: { id: number }) {
         />
       </div>
 
-      <LiveSection camera={camera} getToken={getToken} />
-      <Archive videoId={camera.video_id} title={camera.title} />
+      <BillingBanner accounts={accounts} only={camera.account_id ?? -1} />
+
+      {/* A frozen camera (DAN-627) is refused its stream, stills and frames
+          by the API, so none is asked for. NationCam staff still see it. */}
+      {camera.service === 'frozen' && !isAdmin ? (
+        <FrozenSection />
+      ) : (
+        <>
+          <LiveSection camera={camera} getToken={getToken} />
+          <Archive videoId={camera.video_id} title={camera.title} />
+        </>
+      )}
     </div>
+  )
+}
+
+/** What stands in for the player, the still and the archive of a camera
+ *  whose account is not in service. */
+function FrozenSection() {
+  return (
+    <section data-testid="camera-frozen">
+      <div className="stream-player aspect-video max-w-4xl shadow-xl">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-crust/50 px-6 text-center">
+          <Snowflake size={28} className="text-overlay1" />
+          <p className="mb-0 font-sans font-semibold text-text">
+            This camera is frozen
+          </p>
+          <p className="mb-0 max-w-md text-sm text-subtext1">
+            Its account's payment is overdue, so the camera cannot be watched
+            and is not being photographed. The photos already taken are kept,
+            and everything comes back when the bill is paid.
+          </p>
+        </div>
+      </div>
+    </section>
   )
 }
 

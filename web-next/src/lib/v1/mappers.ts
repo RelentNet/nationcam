@@ -1,12 +1,16 @@
 import type {
   V1Account,
+  V1AccountBilling,
   V1AccountPlan,
   V1AccountStorage,
   V1ArchiveStats,
+  V1BillingEvent,
+  V1BillingSummary,
   V1Branding,
   V1Camera,
   V1CaptureInterval,
   V1CreatedInvite,
+  V1CreatedStaffAccount,
   V1Event,
   V1FrameList,
   V1Location,
@@ -20,6 +24,7 @@ import type {
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
+  V1StaffBilling,
   V1StaffCamera,
   V1StaffLocation,
   V1StaffPost,
@@ -29,6 +34,7 @@ import type {
   V1Stream,
 } from '@/lib/v1/shapes'
 import type {
+  AccountBilling,
   AccountMember,
   AccountPlan,
   AccountStorage,
@@ -42,6 +48,9 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
+  BillingEvent,
+  BillingState,
+  BillingSummary,
   Branding,
   Camera,
   CaptureHealth,
@@ -49,6 +58,7 @@ import type {
   Conditions,
   ConditionsOverride,
   CreateVideoInput,
+  CreatedCustomer,
   CreatedInvite,
   EventInput,
   EventItem,
@@ -57,6 +67,7 @@ import type {
   Lightning,
   MemberSelectionInput,
   MyAccount,
+  NewCustomerInput,
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
@@ -65,6 +76,7 @@ import type {
   PostInput,
   RelatedPost,
   ServedAd,
+  StaffBilling,
   State,
   StreamDetail,
   Sublocation,
@@ -304,6 +316,8 @@ export function toOwnerVideo(c: V1Camera | V1StaffCamera): OwnerVideo {
     sublocation_visibility: staff ? (c.location_visibility ?? '') : '',
     // An API older than capture intervals sends none: every camera was 15.
     capture_interval_minutes: c.capture_interval_minutes || 15,
+    // An API older than billing sends none: nothing was ever frozen.
+    service: c.service === 'frozen' ? 'frozen' : 'on',
     created_at: c.created_at,
     updated_at: c.updated_at,
   }
@@ -385,6 +399,125 @@ export function toMyAccount(a: V1Account): MyAccount {
         }
       : undefined,
     plan: a.plan ? toAccountPlan(a.plan) : undefined,
+    billing: toBillingSummary(a.billing),
+  }
+}
+
+/* ──── Billing (DAN-627) ──── */
+
+const BILLING_STATES: Array<BillingState> = [
+  'exempt',
+  'unpaid',
+  'active',
+  'past_due',
+  'frozen',
+  'ended',
+  'unknown',
+]
+
+/** A state this page does not know is `unknown`, which every screen treats
+ *  as exempt, the way the API serves it. */
+function billingState(state: string | undefined, absent: BillingState) {
+  if (state === undefined || state === '') return absent
+  return BILLING_STATES.find((s) => s === state) ?? 'unknown'
+}
+
+/** An API older than billing sends nothing: every account was exempt. */
+export function toBillingSummary(
+  b: V1BillingSummary | undefined,
+): BillingSummary {
+  return {
+    state: billingState(b?.state, 'exempt'),
+    grace_ends_at: b?.grace_ends_at || null,
+    hold_ends_at: b?.hold_ends_at || null,
+  }
+}
+
+/** A viewer's answer has no `status`; that is what tells the two apart. */
+export function toAccountBilling(b: V1AccountBilling): AccountBilling {
+  const full = b.status !== undefined
+  return {
+    state: billingState(b.state, 'exempt'),
+    plan: b.plan || null,
+    message: b.message,
+    full,
+    status: full ? billingState(b.status, 'exempt') : null,
+    source: b.source ?? null,
+    camera_seats: b.camera_seats ?? null,
+    cameras_used: b.cameras_used ?? null,
+    paid_through: b.paid_through || null,
+    grace_ends_at: b.grace_ends_at || null,
+    frozen_at: b.frozen_at || null,
+    hold_ends_at: b.hold_ends_at || null,
+    override: b.override
+      ? {
+          mode: b.override.mode,
+          until: b.override.until || null,
+          note: b.override.note ?? '',
+        }
+      : null,
+  }
+}
+
+export function toStaffBilling(b: V1StaffBilling): StaffBilling {
+  return {
+    ...toAccountBilling(b),
+    account_id: b.account_id,
+    stripe_customer_id: b.stripe_customer_id || null,
+    stripe_subscription_id: b.stripe_subscription_id || null,
+    streams_stopped_at: b.streams_stopped_at || null,
+  }
+}
+
+export function toBillingEvent(e: V1BillingEvent): BillingEvent {
+  return {
+    event_id: e.id,
+    provider: e.provider,
+    kind: e.kind,
+    from_status: e.from_status ?? '',
+    to_status: e.to_status ?? '',
+    detail: e.detail ?? {},
+    actor: e.actor ?? '',
+    created_at: e.created_at,
+  }
+}
+
+/**
+ * The body of `POST /staff/accounts` for a customer NationCam sold to: the
+ * account, its plan, invoice billing and the invitation for its first
+ * person, in one call. What is not set is left out.
+ */
+export function newCustomerBody(input: NewCustomerInput) {
+  return {
+    name: input.name.trim(),
+    ...(input.plan ? { plan: input.plan } : {}),
+    ...(input.invoice
+      ? {
+          billing: {
+            source: 'invoice' as const,
+            ...(input.camera_seats !== null
+              ? { camera_seats: input.camera_seats }
+              : {}),
+            ...(input.paid_through ? { paid_through: input.paid_through } : {}),
+          },
+        }
+      : {}),
+    invite: { role: input.role },
+  }
+}
+
+/** Throws when the API sent no invitation: the dialog always asks for one,
+ *  and an account made without it would have no way in. */
+export function toCreatedCustomer(a: V1CreatedStaffAccount): CreatedCustomer {
+  if (!a.invite_token) {
+    throw new Error(
+      'The account was created, but the API sent no invite link. Invite its first person from the account instead.',
+    )
+  }
+  return {
+    account: toAdminAccount(a),
+    invite_token: a.invite_token,
+    invite_expires_at: a.invite_expires_at ?? '',
   }
 }
 
@@ -420,6 +553,13 @@ export function toAdminAccount(a: V1StaffAccount): AdminAccount {
     photo_retention_override: a.photo_retention_override || null,
     project_end_date: a.project_end_date || null,
     fastest_capture_minutes: a.fastest_capture_minutes || 15,
+    // An API older than billing sends none: every account was exempt.
+    billing_state: billingState(a.billing_state, 'exempt'),
+    billing_source: a.billing_source ?? null,
+    camera_seats: a.camera_seats ?? null,
+    paid_through: a.paid_through || null,
+    grace_ends_at: a.grace_ends_at || null,
+    hold_ends_at: a.hold_ends_at || null,
   }
 }
 

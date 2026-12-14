@@ -718,12 +718,109 @@ export interface MyAccount {
   /** The plan the account is on (DAN-586); absent with none. Read-only:
    *  only NationCam staff change it. */
   plan?: AccountPlan
+  /** Where the account stands with its payments (DAN-627). `exempt` for an
+   *  account nobody bills, which is every account from before billing. */
+  billing: BillingSummary
+}
+
+/* ──── Billing (DAN-627) ──── */
+
+/** What an account gets right now. `exempt`: not billed here, its plan alone
+ *  decides. `unknown`: a state this build does not know, served as exempt. */
+export type BillingState =
+  'exempt' | 'unpaid' | 'active' | 'past_due' | 'frozen' | 'ended' | 'unknown'
+
+export type BillingSource = 'stripe' | 'invoice'
+
+/** `frozen`: a private camera of an account that is not in service. It
+ *  cannot be watched and is not photographed; its photos are kept. */
+export type CameraService = 'on' | 'frozen'
+
+/** The billing part of one of the caller's accounts. The dates are ISO
+ *  instants, null unless the state has one. */
+export interface BillingSummary {
+  state: BillingState
+  /** When a past-due account's private cameras stop. */
+  grace_ends_at: string | null
+  /** Until when a frozen account's photos are all kept. */
+  hold_ends_at: string | null
+}
+
+/** `GET /accounts/{id}/billing`. `full` is false for a viewer, who gets the
+ *  state, plan and message only; every other field is then null. */
+export interface AccountBilling {
+  state: BillingState
+  plan: string | null
+  message: string
+  full: boolean
+  status: BillingState | null
+  source: BillingSource | null
+  camera_seats: number | null
+  cameras_used: number | null
+  paid_through: string | null
+  grace_ends_at: string | null
+  frozen_at: string | null
+  hold_ends_at: string | null
+  override: BillingOverride | null
+}
+
+/** Staff holding an account active or frozen whatever its status. */
+export interface BillingOverride {
+  mode: 'active' | 'frozen'
+  /** ISO instant, or null: until staff clear it. */
+  until: string | null
+  /** Only staff see it. */
+  note: string
+}
+
+/** `GET /staff/accounts/{id}/billing` (NationCam staff). */
+export interface StaffBilling extends AccountBilling {
+  account_id: number
+  stripe_customer_id: string | null
+  stripe_subscription_id: string | null
+  /** Set while a freeze is holding the account's private streams stopped. */
+  streams_stopped_at: string | null
+}
+
+/** One row of an account's billing ledger. */
+export interface BillingEvent {
+  event_id: number
+  provider: 'stripe' | 'staff' | 'job'
+  kind: string
+  from_status: string
+  to_status: string
+  detail: Record<string, unknown>
+  actor: string
+  created_at: string
+}
+
+/** What the "New customer" dialog sends (`POST /staff/accounts`). */
+export interface NewCustomerInput {
+  name: string
+  /** A plan id, or '' for none. */
+  plan: string
+  /** Bill by invoice from the start; false leaves the account not billed. */
+  invoice: boolean
+  /** Cameras paid for, or null to leave it unset. */
+  camera_seats: number | null
+  /** ISO instant, or null for open-ended. */
+  paid_through: string | null
+  /** The first person's role. */
+  role: AccountRole
+}
+
+/** The new account and the invitation for its first person. The token is
+ *  returned this once only. */
+export interface CreatedCustomer {
+  account: AdminAccount
+  invite_token: string
+  invite_expires_at: string
 }
 
 /** How long an account's photos are kept. `unknown`: a rule this API build
  *  does not know, under which nothing is deleted. */
 export type PhotoRetention =
-  'standard' | 'project_plus_1y' | '3y' | 'permanent' | 'unknown'
+  'standard' | 'project_plus_1y' | '3y' | 'permanent' | 'hold' | 'unknown'
 
 /** One plan an account can be on (`GET /plans`). */
 export interface Plan {
@@ -789,6 +886,15 @@ export interface AdminAccount {
   /** `YYYY-MM-DD`, or null while the project is running. */
   project_end_date: string | null
   fastest_capture_minutes: number
+  /** What the account gets right now (DAN-627); `exempt` when not billed. */
+  billing_state: BillingState
+  billing_source: BillingSource | null
+  /** Cameras paid for, or null when not set. */
+  camera_seats: number | null
+  /** ISO instants; null when the account has none. */
+  paid_through: string | null
+  grace_ends_at: string | null
+  hold_ends_at: string | null
 }
 
 export type SublocationStatus = 'pending' | 'approved' | 'rejected'
@@ -873,6 +979,9 @@ export interface OwnerVideo {
   /** How often the camera is photographed for the archive, in minutes
    *  (DAN-208). Read-only for members: NationCam sets it. */
   capture_interval_minutes?: number
+  /** `frozen` when the camera is private and its account is not in service
+   *  (DAN-627): show a placeholder, ask for no stream and no still. */
+  service?: CameraService
 }
 
 /** The answer to setting a camera's capture interval (DAN-208). */

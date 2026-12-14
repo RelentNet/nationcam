@@ -3,6 +3,9 @@ import type {
   AccountRole,
   AdPlacement,
   AdType,
+  BillingSource,
+  BillingState,
+  CameraService,
   OwnerVideoStatus,
   PostStatus,
   SublocationStatus,
@@ -294,6 +297,58 @@ export interface V1Account {
   limits?: { max_cameras: number; cameras_per_day: number }
   /** Absent with no plan. */
   plan?: V1AccountPlan
+  /** Where the account stands with its payments (DAN-627). Absent from an
+   *  API older than billing. */
+  billing?: V1BillingSummary
+}
+
+/** The billing part of an account, as every member sees it. */
+export interface V1BillingSummary {
+  state: BillingState
+  /** Only while past due. */
+  grace_ends_at?: string
+  /** Only while frozen. */
+  hold_ends_at?: string
+}
+
+/** `GET /accounts/{account_id}/billing`. A viewer gets `state`, `plan`,
+ *  `message` and the two `can_` flags only. */
+export interface V1AccountBilling {
+  state: BillingState
+  plan?: string
+  message: string
+  can_checkout: boolean
+  can_manage: boolean
+  status?: BillingState
+  source?: BillingSource
+  camera_seats?: number
+  cameras_used?: number
+  paid_through?: string
+  grace_ends_at?: string
+  frozen_at?: string
+  hold_ends_at?: string
+  cancel_at_period_end?: boolean
+  override?: { mode: 'active' | 'frozen'; until?: string; note?: string }
+}
+
+/** `GET` and `PATCH /staff/accounts/{account_id}/billing`. */
+export interface V1StaffBilling extends V1AccountBilling {
+  account_id: number
+  stripe_customer_id?: string
+  stripe_subscription_id?: string
+  streams_stopped_at?: string
+}
+
+/** One row of `GET /staff/accounts/{account_id}/billing/events`. */
+export interface V1BillingEvent {
+  id: number
+  provider: 'stripe' | 'staff' | 'job'
+  kind: string
+  from_status?: string
+  to_status?: string
+  detail: Record<string, unknown> | null
+  actor?: string
+  created_at: string
 }
 
 /** One plan of `GET /plans`. */
@@ -327,6 +382,9 @@ export interface V1Camera {
   /** How often the camera is really photographed (DAN-208): 1, 5 or 15.
    *  Absent from an API older than capture intervals. */
   capture_interval_minutes?: number
+  /** `frozen`: private, and its account is not in service (DAN-627). Absent
+   *  from an API older than billing. */
+  service?: CameraService
   created_at: string
   updated_at: string
 }
@@ -458,12 +516,27 @@ export interface V1StaffAccount {
   /** `YYYY-MM-DD`; absent while the project is running. */
   project_end_date?: string
   fastest_capture_minutes: number
+  /** What the account gets right now (DAN-627). Absent from an API older
+   *  than billing. */
+  billing_state?: BillingState
+  billing_source?: BillingSource
+  camera_seats?: number
+  paid_through?: string
+  grace_ends_at?: string
+  hold_ends_at?: string
   member_count: number
   location_count: number
   camera_count: number
   created_by: string
   created_at: string
   updated_at: string
+}
+
+/** The answer to `POST /staff/accounts`: the invite is there only when one
+ *  was asked for, and its token is shown this once. */
+export interface V1CreatedStaffAccount extends V1StaffAccount {
+  invite_token?: string
+  invite_expires_at?: string
 }
 
 export interface V1ReviewQueue {

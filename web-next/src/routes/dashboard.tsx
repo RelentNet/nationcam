@@ -8,6 +8,7 @@ import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
 import { fetchMe, fetchMySublocations, fetchMyVideos } from '@/lib/api'
 import AccountSection from '@/components/owner/AccountSection'
+import BillingBanner from '@/components/owner/BillingBanner'
 
 // Behind sign-in, so no crawler ever sees it and there is nothing to
 // server-render — the sign-in client is browser-only anyway.
@@ -162,6 +163,8 @@ function DashboardContent({ userName }: { userName: string | null }) {
           ) : undefined
         }
       />
+
+      <BillingBanner accounts={accounts} />
 
       {!isAdminLoading && isAdmin && (
         <Link to="/admin" className="group block no-underline">

@@ -1,6 +1,8 @@
 import type { Projection } from '@/lib/dewarp/projection'
 import type { AccountPlanChange } from '@/lib/plans'
+import type { BillingChange } from '@/lib/billing'
 import type {
+  AccountBilling,
   AccountMember,
   AccountStorage,
   Ad,
@@ -13,6 +15,7 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
+  BillingEvent,
   CameraDetail,
   CaptureHealth,
   CaptureInterval,
@@ -22,6 +25,7 @@ import type {
   CreateStreamInput,
   CreateSublocationInput,
   CreateVideoInput,
+  CreatedCustomer,
   CreatedInvite,
   EventInput,
   EventItem,
@@ -30,6 +34,7 @@ import type {
   Me,
   MemberSelectionInput,
   MyAccount,
+  NewCustomerInput,
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
@@ -40,6 +45,7 @@ import type {
   RelatedPost,
   ReviewQueue,
   ServedAd,
+  StaffBilling,
   State,
   StreamDetail,
   StreamResponse,
@@ -57,12 +63,15 @@ import type {
 } from '@/lib/types'
 import type {
   V1Account,
+  V1AccountBilling,
   V1AccountStorage,
   V1ArchiveStats,
+  V1BillingEvent,
   V1Camera,
   V1CameraStatus,
   V1CaptureInterval,
   V1CreatedInvite,
+  V1CreatedStaffAccount,
   V1Credential,
   V1Event,
   V1FrameDayList,
@@ -81,6 +90,7 @@ import type {
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
+  V1StaffBilling,
   V1StaffCamera,
   V1StaffLocation,
   V1StaffPost,
@@ -108,12 +118,14 @@ import {
   brandingBody,
   eventBody,
   memberSelectionBody,
+  newCustomerBody,
   ownerLocationBody,
   postBody,
   staffCameraBody,
   staffLocationBody,
   staffToSublocation,
   staffToVideo,
+  toAccountBilling,
   toAccountMember,
   toAccountStorage,
   toAd,
@@ -123,10 +135,12 @@ import {
   toAdminUser,
   toAlert,
   toAudioStation,
+  toBillingEvent,
   toCamera,
   toCaptureHealth,
   toCaptureInterval,
   toConditions,
+  toCreatedCustomer,
   toCreatedInvite,
   toEvent,
   toFrames,
@@ -138,6 +152,7 @@ import {
   toPost,
   toRelatedPost,
   toServedAd,
+  toStaffBilling,
   toState,
   toStreamDetail,
   toSublocation,
@@ -1498,6 +1513,85 @@ export async function createAccount(
   return toAdminAccount(
     await v1<V1StaffAccount>('POST', '/staff/accounts', token, input),
   )
+}
+
+/**
+ * A customer NationCam sold to, set up in one call (DAN-627): the account,
+ * its plan, invoice billing, and the invitation for its first person. The
+ * account starts with no member; `invite_token` is returned this once.
+ */
+export async function createCustomer(
+  input: NewCustomerInput,
+  token?: string | null,
+): Promise<CreatedCustomer> {
+  return toCreatedCustomer(
+    await v1<V1CreatedStaffAccount>(
+      'POST',
+      '/staff/accounts',
+      token,
+      newCustomerBody(input),
+    ),
+  )
+}
+
+/* ──── Billing (DAN-627) ──── */
+
+/** Where one of the caller's accounts stands with its payments. A viewer
+ *  gets the state, plan and message only (`full` is false). */
+export async function fetchAccountBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<AccountBilling> {
+  return toAccountBilling(
+    await v1<V1AccountBilling>('GET', `/accounts/${accountId}/billing`, token),
+  )
+}
+
+/** Everything about an account's billing (NationCam staff). */
+export async function fetchStaffBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<StaffBilling> {
+  return toStaffBilling(
+    await v1<V1StaffBilling>(
+      'GET',
+      `/staff/accounts/${accountId}/billing`,
+      token,
+    ),
+  )
+}
+
+/**
+ * Changes an account's billing (staff): only the fields in `change` are
+ * sent, `null` clears one. See `lib/billing.ts` for the changes the dialog
+ * makes. The API refuses what does not fit (409, 422) with the reason.
+ */
+export async function updateStaffBilling(
+  accountId: number,
+  change: BillingChange,
+  token?: string | null,
+): Promise<StaffBilling> {
+  return toStaffBilling(
+    await v1<V1StaffBilling>(
+      'PATCH',
+      `/staff/accounts/${accountId}/billing`,
+      token,
+      change,
+    ),
+  )
+}
+
+/** The newest 50 rows of an account's billing ledger (staff). */
+export async function fetchBillingEvents(
+  accountId: number,
+  token?: string | null,
+): Promise<Array<BillingEvent>> {
+  const res = await v1<V1Page<V1BillingEvent>>(
+    'GET',
+    `/staff/accounts/${accountId}/billing/events?limit=50`,
+    token,
+  )
+  return (res.data ?? []).map(toBillingEvent)
 }
 
 /** 409 for a personal account. */

@@ -721,6 +721,32 @@ from the moment its grace runs out, and a staff override reads as `active` or
   (absent when none is). The mark is kept per camera: `move-camera`,
   `move-location`, `set-camera-visibility` and `set-location-visibility`
   start a camera a freeze had stopped when it is now in service.
+  - **`create-account`** (`POST /staff/accounts`, tag Staff) sets up a
+    customer NationCam sold to in one call. Besides `name` and
+    `admin_user_id` it takes three optional parts, each on its own or
+    together:
+    - `plan` (`essential` | `pro` | `premium`): the account starts on it.
+    - `billing: { source: "invoice", camera_seats?, paid_through? }`: the
+      account starts `active`, billed by invoice. It is written by the same
+      code as `update-account-billing` applied to a new (`exempt`) account,
+      so the columns and the one ledger row (`state.changed`,
+      `exempt` → `active`, the staff user as `actor`) are the same. No
+      `paid_through` means open-ended.
+    - `invite: { role, all_cameras? }`: an invitation is made for the
+      customer's first person and the account starts with **no member** (the
+      caller is not added; staff do not appear in a customer's member list).
+      The answer then carries `invite_token` and `invite_expires_at`; the
+      token is in that response only (stored hashed, 7 days, single use, as
+      `create-account-invite`). Accepting it (`accept-invite`) makes the
+      first member with the invite's role.
+    - Everything is one transaction. 422 naming the field:
+      `body.admin_user_id` together with `invite`; `body.invite.camera_ids`
+      (a new account has no cameras) and `body.invite.all_cameras` false for
+      an admin; `body.billing.paid_through` not in the future;
+      `body.billing.source` other than `invoice`; `body.plan` unknown.
+    - With none of the three the operation does exactly what it did before:
+      one admin member (`admin_user_id` or the caller), no plan, `exempt`,
+      no ledger row, and an answer without the two invite fields.
 - **The webhook event** `account.billing_changed` carries
   `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
   sent by the staff operation when the state or the stored status changed,

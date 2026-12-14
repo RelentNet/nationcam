@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { Check, Copy, Link2, Pencil, UserMinus, Users } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link2, Pencil, UserMinus, Users } from 'lucide-react'
 import type {
   AccountMember,
   AccountRole,
@@ -21,6 +21,7 @@ import {
   useAutoHide,
 } from '@/components/dashboardUi'
 import Button, { buttonClasses } from '@/components/Button'
+import InviteLinkBox from '@/components/InviteLinkBox'
 import {
   createAccountInvite,
   fetchAccountMembers,
@@ -28,7 +29,6 @@ import {
   updateAccountMember,
 } from '@/lib/api'
 import { RolePill } from '@/components/owner/ownerUi'
-import { inviteLink } from '@/lib/inviteToken'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -526,16 +526,6 @@ function InviteResult({
   invite: CreatedInvite
   onDismiss: () => void
 }) {
-  const id = useId()
-  const [copied, setCopied] = useState(false)
-  const link = inviteLink(window.location.origin, invite.token)
-
-  const copy = () => {
-    navigator.clipboard.writeText(link).catch(() => {})
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
   return (
     <CreatePanel>
       <div className="space-y-3">
@@ -545,26 +535,7 @@ function InviteResult({
             Invite link ready
           </h3>
         </div>
-        <label htmlFor={id} className="sr-only">
-          Invite link
-        </label>
-        <div className="flex items-start gap-2 rounded-xl border border-border bg-base p-3">
-          <code
-            id={id}
-            className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap text-text"
-          >
-            {link}
-          </code>
-          <button
-            type="button"
-            onClick={copy}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-input text-subtext1 transition-colors duration-150 hover:border-accent hover:text-accent-ink"
-            title={copied ? 'Copied!' : 'Copy invite link'}
-            aria-label="Copy invite link"
-          >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-          </button>
-        </div>
+        <InviteLinkBox token={invite.token} />
         <p className="mb-0 text-xs text-subtext1">
           Joins as <span className="font-medium text-text">{invite.role}</span>{' '}
           ({accessText(invite).toLowerCase()}). Works once, expires{' '}

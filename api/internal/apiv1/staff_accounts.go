@@ -2,6 +2,8 @@ package apiv1
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -99,12 +101,33 @@ type staffAccountsOutput struct {
 
 type staffAccountOutput struct{ Body StaffAccount }
 
+// createAccountBilling starts a new account as one NationCam bills by
+// invoice.
+type createAccountBilling struct {
+	Source      string     `json:"source" enum:"invoice" doc:"invoice: NationCam bills the account. The account starts active, and the hourly job follows paid_through from there"`
+	CameraSeats *int32     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for. Recorded only: it is not yet a limit"`
+	PaidThrough *time.Time `json:"paid_through,omitempty" doc:"The end of the period paid for, in the future. Left out: open-ended, the account never lapses"`
+}
+
 type createStaffAccountInput struct {
 	Body struct {
-		Name        string `json:"name" minLength:"1" maxLength:"120"`
-		AdminUserID string `json:"admin_user_id,omitempty" maxLength:"200" doc:"The account's first admin, as the sign-in system identifies them. Left out: the caller, who can invite the customer and then leave"`
+		Name        string                `json:"name" minLength:"1" maxLength:"120"`
+		AdminUserID string                `json:"admin_user_id,omitempty" maxLength:"200" doc:"The account's first admin, as the sign-in system identifies them. Left out: the caller, who can invite the customer and then leave. Not with invite"`
+		Plan        string                `json:"plan,omitempty" enum:"essential,pro,premium" doc:"The plan to put the account on. Left out: none"`
+		Billing     *createAccountBilling `json:"billing,omitempty" doc:"Bill the account by invoice from the start. Left out: the account is not billed here (exempt)"`
+		Invite      *MemberSelection      `json:"invite,omitempty" doc:"Make an invitation for the customer's first person instead of a first member: the account then starts with no member at all, and invite_token in the answer is the invitation. A new account has no cameras, so camera_ids must be empty"`
 	}
 }
+
+// CreatedStaffAccount is the answer to creating an account: the account, and
+// the invitation when one was asked for.
+type CreatedStaffAccount struct {
+	StaffAccount
+	InviteToken     string     `json:"invite_token,omitempty" doc:"The invitation for the customer's first person. Shown only in this response: it is stored hashed, so a lost one cannot be shown again; make a new one with the account's invites. Absent when no invite was asked for"`
+	InviteExpiresAt *time.Time `json:"invite_expires_at,omitempty" doc:"When the invitation stops working; absent without one"`
+}
+
+type createdStaffAccountOutput struct{ Body CreatedStaffAccount }
 
 type updateStaffAccountInput struct {
 	AccountID int32 `path:"account_id" minimum:"1" doc:"The account"`
@@ -170,30 +193,126 @@ func registerStaffAccounts(api huma.API, d Deps) {
 		})
 
 	create := staffOp("create-account", http.MethodPost, "/staff/accounts", "Create an account",
-		"A shared account for a customer's team. It starts with one admin member.")
+		"A shared account for a customer's team. With only `name` (and `admin_user_id`) it starts with one admin member, no plan, and is not billed here.\n\n"+
+			"A customer sold by NationCam is set up in this one call: `plan` puts the account on a plan, `billing: {source: \"invoice\", camera_seats?, paid_through?}` starts it active and billed by invoice (see the account's billing), "+
+			"and `invite: {role, all_cameras?}` makes the invitation for the customer's first person. With `invite` the account starts with **no member**: NationCam staff never appear in the customer's member list, "+
+			"and the person who accepts the invitation is its first member. `invite_token` is in this response only. Everything is written together or not at all.\n\n"+
+			"422, naming the field: `admin_user_id` together with `invite`; `invite.camera_ids` (a new account has no cameras); `billing.paid_through` that is not in the future.")
 	create.DefaultStatus = http.StatusCreated
-	huma.Register(api, create, func(ctx context.Context, in *createStaffAccountInput) (*staffAccountOutput, error) {
-		name := strings.TrimSpace(in.Body.Name)
+	huma.Register(api, create, func(ctx context.Context, in *createStaffAccountInput) (*createdStaffAccountOutput, error) {
+		b := in.Body
+		name := strings.TrimSpace(b.Name)
 		if name == "" {
 			return nil, invalid(ctx, "body.name", "must not be blank")
 		}
 		who := caller(ctx).UserID
-		admin := strings.TrimSpace(in.Body.AdminUserID)
+		admin := strings.TrimSpace(b.AdminUserID)
+		if b.Invite != nil && admin != "" {
+			return nil, invalid(ctx, "body.admin_user_id", "leave it out with invite: the account then starts with no member, and whoever accepts the invitation is the first")
+		}
 		if admin == "" {
 			admin = who
 		}
+		if b.Plan != "" {
+			if _, ok := plans.Lookup(b.Plan); !ok {
+				return nil, invalid(ctx, "body.plan", "must be essential, pro or premium")
+			}
+		}
+		now := d.now()
+		if b.Billing != nil {
+			if b.Billing.Source != "invoice" {
+				return nil, invalid(ctx, "body.billing.source", `must be "invoice"`)
+			}
+			if b.Billing.PaidThrough != nil && !b.Billing.PaidThrough.After(now) {
+				return nil, invalid(ctx, "body.billing.paid_through", "must be in the future; leave it out for an open-ended account")
+			}
+		}
+		var inviteAll bool
+		if b.Invite != nil {
+			inviteAll = b.Invite.AllCameras == nil || *b.Invite.AllCameras
+			if b.Invite.Role == "admin" && !inviteAll {
+				return nil, invalid(ctx, "body.invite.all_cameras", "an admin always sees every camera")
+			}
+			if len(b.Invite.CameraIDs) > 0 {
+				return nil, invalid(ctx, "body.invite.camera_ids", "a new account has no cameras to pick; leave it out and pick cameras for the member later")
+			}
+		}
+		var token string
+		var expires time.Time
+		if b.Invite != nil {
+			var raw [32]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "could not make an invite", err)
+			}
+			token = base64.RawURLEncoding.EncodeToString(raw[:])
+			expires = time.Now().Add(inviteTTL)
+		}
+
 		var id int32
 		err := d.Tx(ctx, func(q Store) error {
 			var err error
 			if id, err = q.CreateAccount(ctx, db.CreateAccountParams{Name: name, CreatedBy: who}); err != nil {
-				return err
+				return fail(ctx, http.StatusInternalServerError, "account insert failed", err)
 			}
-			return q.AddAccountMember(ctx, db.AddAccountMemberParams{AccountID: id, UserID: admin, Role: "admin", AllCameras: true})
+			if b.Plan != "" {
+				if _, err := q.SetAccountPlan(ctx, db.SetAccountPlanParams{AccountID: id, Plan: pgText(b.Plan)}); err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account plan update failed", err)
+				}
+			}
+			if b.Billing != nil {
+				// The same edit staff make later on the account's billing,
+				// from the state every new account starts in, so the columns
+				// and the ledger row are the ones that edit would write.
+				edit := &updateBillingInput{AccountID: id}
+				active := plans.StatusActive
+				edit.Body.Source = optional[string]{Sent: true, Value: "invoice"}
+				edit.Body.Status = &active
+				if b.Billing.CameraSeats != nil {
+					edit.Body.CameraSeats = optional[int32]{Sent: true, Value: *b.Billing.CameraSeats}
+				}
+				if b.Billing.PaidThrough != nil {
+					edit.Body.PaidThrough = optional[time.Time]{Sent: true, Value: *b.Billing.PaidThrough}
+				}
+				change, err := planBillingEdit(ctx, db.GetAccountBillingRow{AccountID: id, BillingStatus: plans.StatusExempt}, edit, who, now)
+				if err != nil {
+					return err
+				}
+				if _, err := q.SetAccountBilling(ctx, change.next); err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account billing update failed", err)
+				}
+				for _, e := range change.events {
+					if _, err := q.InsertBillingEvent(ctx, e); err != nil {
+						return fail(ctx, http.StatusInternalServerError, "billing event insert failed", err)
+					}
+				}
+			}
+			if b.Invite == nil {
+				if err := q.AddAccountMember(ctx, db.AddAccountMemberParams{AccountID: id, UserID: admin, Role: "admin", AllCameras: true}); err != nil {
+					return fail(ctx, http.StatusInternalServerError, "member insert failed", err)
+				}
+				return nil
+			}
+			if _, err := q.CreateInvite(ctx, db.CreateInviteParams{
+				AccountID: id, TokenHash: hashInvite(token), Role: b.Invite.Role, AllCameras: inviteAll,
+				VideoIds: []int32{}, CreatedBy: who, ExpiresAt: expires,
+			}); err != nil {
+				return fail(ctx, http.StatusInternalServerError, "invite insert failed", err)
+			}
+			return nil
 		})
 		if err != nil {
-			return nil, fail(ctx, http.StatusInternalServerError, "account insert failed", err)
+			return nil, err
 		}
-		return one(ctx, id)
+		acct, err := one(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out := &createdStaffAccountOutput{Body: CreatedStaffAccount{StaffAccount: acct.Body}}
+		if b.Invite != nil {
+			at := expires.UTC()
+			out.Body.InviteToken, out.Body.InviteExpiresAt = token, &at
+		}
+		return out, nil
 	})
 
 	// The operation id stays rename-account: the AI connector's tool name is

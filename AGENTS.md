@@ -924,6 +924,68 @@ v1's `camera`/`location` shapes become them.
   does not decide them, and `effectiveRetention` there only previews an
   unsaved draft in the API's order (override, else the plan's, else
   `standard`).
+- **Billing screens** (DAN-627, API in "Billing state"). `lib/billing.ts`
+  (pure, unit tested) holds every word and date sum these screens use: the
+  state as a label and a sentence, the banner lines, "3 of 4 cameras", the
+  staff list's filters and counts, the bodies the staff dialog sends, and
+  the ledger rows as sentences. It decides nothing: what a state gives is
+  the API's answer. An instant is printed as a day in the **viewer's own
+  time zone**; a date input's day is sent as the end of that day in the
+  viewer's time.
+  - **Exempt accounts see nothing new.** Every account from before billing
+    is `exempt`: no banner, no Billing link, no placeholder. An API older
+    than billing sends no `billing`/`service`/`billing_state`, and the
+    mappers read that as `exempt` / `on`.
+  - **New customer** (`components/admin/NewCustomerDialog.tsx`, the button
+    above the Accounts list): company name, plan, "Billed by invoice" (on by
+    default) with optional cameras paid for and paid-through day, and the
+    first person's role → one `createCustomer` call (`POST /staff/accounts`
+    with `invite`). The dialog then shows the invite link once
+    (`components/InviteLinkBox.tsx`, the same `${origin}/invite#t=<token>`
+    box and copy button the Members panel uses; the token lives only in
+    component state). Staff are not added to the account. The older "Create
+    Account" form (name + first admin user id) is unchanged.
+  - **State column and filter** (`AccountsPanel.tsx`): each row shows
+    `BillingStatePill` (`ownerUi.tsx`) and the date that matters next
+    ("Paid through …", "Cameras stop …", "Photos held until …"; hidden below
+    the `md` width). The filter buttons All / Past due / Frozen / Hold
+    ending, each with its count, filter the loaded list in the page
+    (`matchesBillingFilter`); "Hold ending" is a frozen account whose hold
+    ends within 14 days, the API's own notice window.
+  - **Billing dialog** (`components/admin/AccountBillingDialog.tsx`, the
+    receipt button on any row): the state in a sentence, how the account is
+    billed, cameras used of paid, the dates, any override, then what staff
+    can do, each one `PATCH /staff/accounts/{id}/billing`: **Bill by
+    invoice** on an account not billed (cameras, paid through); **Record
+    payment** on an invoice account (moves `paid_through`, default one month
+    on; a lapsed account is back in service at once) and **Stop billing**
+    (asks once more, then `exempt`); the **Override** (keep active / freeze,
+    until, note; "No override" clears it); and the **History** (the newest
+    50 ledger rows). A card account gets the override only. Every refusal
+    shows the API's message.
+  - **Customer banner** (`components/owner/BillingBanner.tsx`, on
+    `/dashboard`, Overwatch and the member camera page, from `billing` on
+    `GET /accounts`): "Payment is overdue. Private cameras stop on Mar 3,
+    2027." for a past-due account, "This account is frozen. Photos are kept
+    until Jun 1, 2027." for a frozen one, a line for an ended one, each with
+    a link to that account's billing page; the account's name is put in
+    front when the viewer belongs to several. Rendered only after mount (the
+    dates are local). The camera page shows its camera's account only.
+  - **Frozen cameras** (`service: "frozen"` on the camera): an Overwatch
+    tile shows a "Frozen" placeholder and badge and asks for no still and no
+    player; the member camera page shows one placeholder in place of the
+    player, the latest still and the archive (the API would answer 403 to
+    each). NationCam staff still get the player on the camera page, as the
+    API still serves them.
+  - **Billing page** `/dashboard/billing/$accountId`
+    (`routes/dashboard_.billing.$accountId.tsx`, `ssr:false`, underscore
+    pattern; `components/owner/BillingPanel.tsx`), read-only, from `GET
+    /accounts/{id}/billing`: the state pill and sentence; for an account
+    admin the plan, cameras used of paid, paid-through and the state's own
+    dates; for an invoice account "Billed by invoice. Contact NationCam to
+    change your plan." A viewer sees the state only. Linked from the
+    account section's header ("Billing", only when the account is billed)
+    and from the banner. There is nothing to pay or change on it yet.
 - **Private cameras UI** (DAN-383, API in "Private cameras"):
   - **Admin lists**: `routes/admin.tsx` loads cameras with `GET
     /staff/cameras`, locations with `GET /staff/locations` and states with
@@ -2078,9 +2140,26 @@ and self-service sign-up are later steps of the same issue.
   again, and a frozen or ended account's photos follow its plan's rule (never
   shorter than before the lapse). The columns stay; redeploying this image
   picks the states up where they were. Deploy order: api, then web-next.
+- **Sales-led setup** (step 2): staff `create-account` (`POST
+  /staff/accounts`, `apiv1/staff_accounts.go`) takes optional `plan`,
+  `billing: {source: "invoice", camera_seats?, paid_through?}` and
+  `invite: {role, all_cameras?}`. One transaction makes the account, puts it
+  on the plan, makes it `active` by invoice (through `planBillingEdit`, the
+  same code as the staff PATCH, so the columns and the `exempt → active`
+  ledger row match) and creates the invitation. With `invite` the account
+  starts with **no member** and the answer carries `invite_token` once
+  (hashed in the table, 7 days, single use); whoever accepts it is the first
+  member. `admin_user_id` with `invite`, picked cameras on the invite and a
+  `paid_through` that is not in the future are 422 naming the field. Without
+  the three new fields the operation is unchanged
+  (`TestCreateAccountUnchangedWithoutTheNewFields`). The screens are in
+  "Owner dashboard and admin console", "Billing screens".
 - **Not here yet**: Stripe (checkout, portal, webhook, sync), company sign-up,
   `camera_seats` as a limit, auto-approval of private cameras.
-- **Tests**: `plans/service_test.go` (the whole state table),
+- **Tests**: `apiv1/staff_customer_test.go` (one call makes account, plan,
+  active invoice billing, ledger row and invite; accepting it makes the first
+  admin; refusals name the field and write nothing; unchanged without the new
+  fields), `plans/service_test.go` (the whole state table),
   `billing/job_test.go` (day 13/14/15 and 89/90/91, lost race, idempotence,
   streams with Restreamer down and absent), `billing/review_test.go`,
   `apiv1/billing_review_test.go` and `handler/billing_review_test.go` (the

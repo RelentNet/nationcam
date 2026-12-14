@@ -32,6 +32,7 @@ import { Route as DashboardOverwatchRouteImport } from './routes/dashboard_.over
 import { Route as LocationsIndexRouteImport } from './routes/locations/index'
 import { Route as NotesIndexRouteImport } from './routes/notes.index'
 import { Route as NotesSlugRouteImport } from './routes/notes.$slug'
+import { Route as DashboardBillingAccountIdRouteImport } from './routes/dashboard_.billing.$accountId'
 import { Route as DashboardCamerasVideoIdRouteImport } from './routes/dashboard_.cameras.$videoId'
 import { Route as LocationsSlugIndexRouteImport } from './routes/locations/$slug.index'
 import { Route as EmbedSlugSublocationSlugCameraSlugRouteImport } from './routes/embed.$slug.$sublocationSlug.$cameraSlug'
@@ -155,6 +156,12 @@ const NotesSlugRoute = NotesSlugRouteImport.update({
   path: '/notes/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardBillingAccountIdRoute =
+  DashboardBillingAccountIdRouteImport.update({
+    id: '/dashboard_/billing/$accountId',
+    path: '/dashboard/billing/$accountId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const DashboardCamerasVideoIdRoute = DashboardCamerasVideoIdRouteImport.update({
   id: '/dashboard_/cameras/$videoId',
   path: '/dashboard/cameras/$videoId',
@@ -220,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
+  '/dashboard/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug/': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -252,6 +260,7 @@ export interface FileRoutesByTo {
   '/notes/$slug': typeof NotesSlugRoute
   '/locations': typeof LocationsIndexRoute
   '/notes': typeof NotesIndexRoute
+  '/dashboard/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -285,6 +294,7 @@ export interface FileRoutesById {
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
+  '/dashboard_/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard_/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug/': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -319,6 +329,7 @@ export interface FileRouteTypes {
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
+    | '/dashboard/billing/$accountId'
     | '/dashboard/cameras/$videoId'
     | '/locations/$slug/'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -351,6 +362,7 @@ export interface FileRouteTypes {
     | '/notes/$slug'
     | '/locations'
     | '/notes'
+    | '/dashboard/billing/$accountId'
     | '/dashboard/cameras/$videoId'
     | '/locations/$slug'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -383,6 +395,7 @@ export interface FileRouteTypes {
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
+    | '/dashboard_/billing/$accountId'
     | '/dashboard_/cameras/$videoId'
     | '/locations/$slug/'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -416,6 +429,7 @@ export interface RootRouteChildren {
   NotesSlugRoute: typeof NotesSlugRoute
   LocationsIndexRoute: typeof LocationsIndexRoute
   NotesIndexRoute: typeof NotesIndexRoute
+  DashboardBillingAccountIdRoute: typeof DashboardBillingAccountIdRoute
   DashboardCamerasVideoIdRoute: typeof DashboardCamerasVideoIdRoute
   LocationsSlugIndexRoute: typeof LocationsSlugIndexRoute
   EmbedSlugSublocationSlugCameraSlugRoute: typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -588,6 +602,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotesSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard_/billing/$accountId': {
+      id: '/dashboard_/billing/$accountId'
+      path: '/dashboard/billing/$accountId'
+      fullPath: '/dashboard/billing/$accountId'
+      preLoaderRoute: typeof DashboardBillingAccountIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dashboard_/cameras/$videoId': {
       id: '/dashboard_/cameras/$videoId'
       path: '/dashboard/cameras/$videoId'
@@ -664,6 +685,7 @@ const rootRouteChildren: RootRouteChildren = {
   NotesSlugRoute: NotesSlugRoute,
   LocationsIndexRoute: LocationsIndexRoute,
   NotesIndexRoute: NotesIndexRoute,
+  DashboardBillingAccountIdRoute: DashboardBillingAccountIdRoute,
   DashboardCamerasVideoIdRoute: DashboardCamerasVideoIdRoute,
   LocationsSlugIndexRoute: LocationsSlugIndexRoute,
   EmbedSlugSublocationSlugCameraSlugRoute:

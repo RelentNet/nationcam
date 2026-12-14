@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { LogOut } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { LogOut, Receipt } from 'lucide-react'
 import type { MyAccount, OwnerSublocation, OwnerVideo } from '@/lib/types'
 import Button, { buttonClasses } from '@/components/Button'
 import { ModalShell } from '@/components/dashboardUi'
@@ -11,6 +12,7 @@ import ApiTokensPanel from '@/components/owner/ApiTokensPanel'
 import { RolePill } from '@/components/owner/ownerUi'
 import { removeAccountMember } from '@/lib/api'
 import { formatDay, retentionShort } from '@/lib/plans'
+import { isBilled } from '@/lib/billing'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -22,6 +24,9 @@ import { useAuth } from '@/hooks/useAuth'
    brand-new user with no personal account yet: the
    section then offers the add forms, and the API
    creates the personal account on the first location.
+   An account that is billed (DAN-627) also gets a
+   "Billing" link to /dashboard/billing/$accountId; an
+   account nobody bills shows nothing of it.
    ════════════════════════════════════════════════ */
 
 export default function AccountSection({
@@ -94,6 +99,16 @@ export default function AccountSection({
             <p className="mb-0 mt-1 text-xs text-subtext1">{planLine}</p>
           )}
         </div>
+        {account !== null && isBilled(account.billing.state) && (
+          <Link
+            to="/dashboard/billing/$accountId"
+            params={{ accountId: String(account.account_id) }}
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          >
+            <Receipt size={14} />
+            Billing
+          </Link>
+        )}
         {account !== null && !account.personal && (
           <Button
             variant="secondary"
