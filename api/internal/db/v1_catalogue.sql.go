@@ -16,7 +16,7 @@ import (
 const listPublicCamerasV1 = `-- name: ListPublicCamerasV1 :many
 
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection, v.still_src,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -57,6 +57,7 @@ type ListPublicCamerasV1Row struct {
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 	Projection      json.RawMessage `json:"projection"`
+	StillSrc        string          `json:"still_src"`
 	StateName       string          `json:"state_name"`
 	StateSlug       string          `json:"state_slug"`
 	SublocationName string          `json:"sublocation_name"`
@@ -107,6 +108,7 @@ func (q *Queries) ListPublicCamerasV1(ctx context.Context, arg ListPublicCameras
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Projection,
+			&i.StillSrc,
 			&i.StateName,
 			&i.StateSlug,
 			&i.SublocationName,
@@ -137,6 +139,10 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
                  WHERE v2.sublocation_id = sub.sublocation_id AND v2.status = 'active'
                    AND v2.visibility = 'public'
                  ORDER BY v2.video_id LIMIT 1), '')::text AS first_src,
+       COALESCE((SELECT v2.still_src FROM videos v2
+                 WHERE v2.sublocation_id = sub.sublocation_id AND v2.status = 'active'
+                   AND v2.visibility = 'public'
+                 ORDER BY v2.video_id LIMIT 1), '')::text AS first_still_src,
        COUNT(v.video_id)::int AS camera_count
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
@@ -182,6 +188,7 @@ type ListPublicLocationsV1Row struct {
 	StateTourismUrl  string        `json:"state_tourism_url"`
 	FirstCameraID    int32         `json:"first_camera_id"`
 	FirstSrc         string        `json:"first_src"`
+	FirstStillSrc    string        `json:"first_still_src"`
 	CameraCount      int32         `json:"camera_count"`
 }
 
@@ -230,6 +237,7 @@ func (q *Queries) ListPublicLocationsV1(ctx context.Context, arg ListPublicLocat
 			&i.StateTourismUrl,
 			&i.FirstCameraID,
 			&i.FirstSrc,
+			&i.FirstStillSrc,
 			&i.CameraCount,
 		); err != nil {
 			return nil, err

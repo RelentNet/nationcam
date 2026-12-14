@@ -115,6 +115,7 @@ func (d Deps) stopStream(ctx context.Context, cameraID int32, streamID pgtype.Te
 type StaffCamera struct {
 	Camera
 	Source             string `json:"source" doc:"Where the video is read from, as stored"`
+	StillSource        string `json:"still_source,omitempty" doc:"Where the camera's still picture is read from; absent when none is set. Used only for a camera that is not on NationCam's streaming server"`
 	StreamID           string `json:"stream_id,omitempty" doc:"The camera's process on the streaming server; absent when NationCam did not start one"`
 	CameraVisibility   string `json:"camera_visibility" enum:"public,private" doc:"The camera's own setting; visibility is the effective one, which a private location overrides"`
 	LocationVisibility string `json:"location_visibility,omitempty" enum:"public,private" doc:"The location's setting; absent without a location"`
@@ -165,7 +166,7 @@ type StaffLocation struct {
 
 func (d Deps) staffCamera(r db.ListCamerasV1Row) StaffCamera {
 	c := StaffCamera{
-		Camera: d.camera(r), Source: r.Src, CameraVisibility: r.Visibility, OwnerID: r.OwnerID,
+		Camera: d.camera(r), Source: r.Src, StillSource: r.StillSrc, CameraVisibility: r.Visibility, OwnerID: r.OwnerID,
 		LocationVisibility: r.SublocationVisibility,
 		// The stored value with no plan applied (an empty Spec limits nothing).
 		CaptureIntervalSet: plans.EffectiveCaptureMinutes(int(r.CaptureIntervalMinutes), plans.Spec{}),

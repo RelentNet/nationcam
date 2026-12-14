@@ -12,6 +12,7 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
+	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
 )
 
 // The staff side of the catalogue: every camera, location and state, whatever
@@ -84,13 +85,14 @@ type staffStateOutput struct{ Body StaffState }
 
 type createStaffCameraInput struct {
 	Body struct {
-		Name       string `json:"name" minLength:"1" maxLength:"120"`
-		Source     string `json:"source" minLength:"1" maxLength:"2000" doc:"Where the video is read from: a stream or file address"`
-		Type       string `json:"type,omitempty" maxLength:"100" doc:"The media type; an HLS stream when left out" example:"application/x-mpegURL"`
-		StateID    int32  `json:"state_id" minimum:"1"`
-		LocationID *int32 `json:"location_id,omitempty" minimum:"1"`
-		Status     string `json:"status,omitempty" enum:"pending,active,paused,rejected,inactive" doc:"active when left out"`
-		About      string `json:"about,omitempty" maxLength:"20000"`
+		Name        string `json:"name" minLength:"1" maxLength:"120"`
+		Source      string `json:"source" minLength:"1" maxLength:"2000" doc:"Where the video is read from: a stream or file address"`
+		StillSource string `json:"still_source,omitempty" maxLength:"2000" doc:"An https address of a JPEG that always shows the camera's latest picture, for a camera that is not on NationCam's streaming server (an outside stream has no still of its own). NationCam reads it about once a minute at most and makes the poster, the still and the photo archive from it"`
+		Type        string `json:"type,omitempty" maxLength:"100" doc:"The media type; an HLS stream when left out" example:"application/x-mpegURL"`
+		StateID     int32  `json:"state_id" minimum:"1"`
+		LocationID  *int32 `json:"location_id,omitempty" minimum:"1"`
+		Status      string `json:"status,omitempty" enum:"pending,active,paused,rejected,inactive" doc:"active when left out"`
+		About       string `json:"about,omitempty" maxLength:"20000"`
 	}
 }
 
@@ -102,13 +104,14 @@ type createStaffCameraOutput struct {
 type updateStaffCameraInput struct {
 	CameraID int32 `path:"camera_id" minimum:"1" doc:"The camera"`
 	Body     struct {
-		Name       *string         `json:"name,omitempty" minLength:"1" maxLength:"120"`
-		Source     *string         `json:"source,omitempty" minLength:"1" maxLength:"2000"`
-		Type       *string         `json:"type,omitempty" minLength:"1" maxLength:"100"`
-		StateID    *int32          `json:"state_id,omitempty" minimum:"1"`
-		LocationID optional[int32] `json:"location_id,omitempty" doc:"null takes the camera out of its location"`
-		Status     *string         `json:"status,omitempty" enum:"pending,active,paused,rejected,inactive" doc:"Set directly, outside review. The stream is not started or stopped"`
-		About      *string         `json:"about,omitempty" maxLength:"20000" doc:"An empty string clears it"`
+		Name        *string         `json:"name,omitempty" minLength:"1" maxLength:"120"`
+		Source      *string         `json:"source,omitempty" minLength:"1" maxLength:"2000"`
+		StillSource *string         `json:"still_source,omitempty" maxLength:"2000" doc:"An https address of a JPEG that always shows the camera's latest picture, for a camera that is not on NationCam's streaming server (an outside stream has no still of its own). NationCam reads it about once a minute at most and makes the poster, the still and the photo archive from it. An empty string clears it"`
+		Type        *string         `json:"type,omitempty" minLength:"1" maxLength:"100"`
+		StateID     *int32          `json:"state_id,omitempty" minimum:"1"`
+		LocationID  optional[int32] `json:"location_id,omitempty" doc:"null takes the camera out of its location"`
+		Status      *string         `json:"status,omitempty" enum:"pending,active,paused,rejected,inactive" doc:"Set directly, outside review. The stream is not started or stopped"`
+		About       *string         `json:"about,omitempty" maxLength:"20000" doc:"An empty string clears it"`
 	}
 }
 
@@ -250,6 +253,11 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			Title: name, Src: source, Type: strings.TrimSpace(b.Type), StateID: b.StateID, SublocationID: b.LocationID,
 			Status: b.Status, About: strings.TrimSpace(b.About), CreatedBy: caller(ctx).UserID,
 		}
+		if arg.StillSrc = strings.TrimSpace(b.StillSource); arg.StillSrc != "" {
+			if err := webhooks.ValidateURL(arg.StillSrc); err != nil {
+				return nil, invalid(ctx, "body.still_source", err.Error())
+			}
+		}
 		if arg.Type == "" {
 			arg.Type = defaultCameraType
 		}
@@ -283,8 +291,18 @@ func registerStaffCatalog(api huma.API, d Deps) {
 				return nil, err
 			}
 			b := in.Body
-			if b.Name == nil && b.Source == nil && b.Type == nil && b.StateID == nil && !b.LocationID.Sent && b.Status == nil && b.About == nil {
+			if b.Name == nil && b.Source == nil && b.StillSource == nil && b.Type == nil && b.StateID == nil && !b.LocationID.Sent && b.Status == nil && b.About == nil {
 				return nil, invalid(ctx, "body", "give at least one field to change")
+			}
+			var stillSrc *string
+			if b.StillSource != nil {
+				v := strings.TrimSpace(*b.StillSource)
+				if v != "" {
+					if err := webhooks.ValidateURL(v); err != nil {
+						return nil, invalid(ctx, "body.still_source", err.Error())
+					}
+				}
+				stillSrc = &v
 			}
 			arg := db.UpdateVideoParams{
 				VideoID: row.VideoID, Title: row.Title, Src: row.Src, Type: row.Type, StateID: row.StateID,
@@ -329,6 +347,11 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			}
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera update failed", err)
+			}
+			if stillSrc != nil {
+				if _, err := store.SetVideoStillSrc(ctx, db.SetVideoStillSrcParams{VideoID: row.VideoID, StillSrc: *stillSrc}); err != nil {
+					return nil, fail(ctx, http.StatusInternalServerError, "camera update failed", err)
+				}
 			}
 			d.catalogChanged(ctx)
 			return d.cameraChanged(ctx, row.VideoID)

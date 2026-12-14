@@ -95,7 +95,7 @@ type Deps struct {
 
 	// PosterURL is the public address of a camera's latest still, or "" for
 	// a camera that has none (one that is not on the streaming server).
-	PosterURL func(cameraID int32, src string) string
+	PosterURL func(cameraID int32, src, stillSrc string) string
 
 	// RecordView counts one view of a public camera's page.
 	RecordView func(ctx context.Context, stateSlug, locationSlug, cameraSlug string)

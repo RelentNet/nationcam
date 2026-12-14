@@ -72,7 +72,11 @@ function PopularCamerasPage() {
                     rank={index + 1}
                     title={video.title}
                     meta={video.sublocation_name || video.state_name}
-                    poster={streamPoster(video.src, video.status === 'active')}
+                    poster={streamPoster(
+                      video.src,
+                      video.status === 'active',
+                      video.poster_url,
+                    )}
                     live={video.status === 'active'}
                     paused={video.status === 'paused'}
                     tick={tick}

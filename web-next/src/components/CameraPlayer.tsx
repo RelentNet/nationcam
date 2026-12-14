@@ -21,7 +21,11 @@ export default function CameraPlayer({ camera }: { camera: Video }) {
 
   // The still behind the player loads as a 640-wide API rendition (DAN-244),
   // not the full-size Restreamer JPEG, when the camera knows its page slugs.
-  const rawPoster = streamPoster(camera.src, camera.status === 'active')
+  const rawPoster = streamPoster(
+    camera.src,
+    camera.status === 'active',
+    camera.poster_url,
+  )
   const poster =
     rawPoster && camera.state_slug && camera.sublocation_slug
       ? cameraStill(

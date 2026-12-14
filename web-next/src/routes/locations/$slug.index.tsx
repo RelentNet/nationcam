@@ -52,7 +52,11 @@ export const Route = createFileRoute('/locations/$slug/')({
           : `Live cameras from ${state.name} — ${state.description}. New feeds are planned for NationCam.`,
       path: `/locations/${params.slug}`,
       image: featured
-        ? streamPoster(featured.src, featured.status === 'active')
+        ? streamPoster(
+            featured.src,
+            featured.status === 'active',
+            featured.poster_url,
+          )
         : undefined,
     })
     // A state with no cameras yet is a placeholder — keep it out of the index
@@ -195,7 +199,11 @@ function StatePage() {
                         <PosterTile
                           key={v.video_id}
                           title={v.title}
-                          poster={streamPoster(v.src, v.status === 'active')}
+                          poster={streamPoster(
+                            v.src,
+                            v.status === 'active',
+                            v.poster_url,
+                          )}
                           live={v.status === 'active'}
                           selected={v.video_id === featured.video_id}
                           tick={tick}
@@ -221,7 +229,11 @@ function StatePage() {
                         <PosterTile
                           key={v.video_id}
                           title={v.title}
-                          poster={streamPoster(v.src, v.status === 'active')}
+                          poster={streamPoster(
+                            v.src,
+                            v.status === 'active',
+                            v.poster_url,
+                          )}
                           live={v.status === 'active'}
                           selected={v.video_id === featured.video_id}
                           tick={tick}

@@ -85,6 +85,7 @@ export default function CamerasPanel({
   const [sublocationId, setSublocationId] = useState<number | ''>('')
   const [status, setStatus] = useState('active')
   const [about, setAbout] = useState('')
+  const [stillSrc, setStillSrc] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
 
@@ -214,20 +215,29 @@ export default function CamerasPanel({
           sublocation_id: sublocationId ? Number(sublocationId) : null,
           status,
           about,
+          still_src: stillSrc.trim() || undefined,
         },
         token,
       )
       setMsg({ text: 'Camera added successfully!', ok: true })
       setTitle('')
       setSrc('')
+      setStillSrc('')
       setType('')
       setStateId('')
       setSublocationId('')
       setStatus('active')
       setAbout('')
       onSuccess()
-    } catch {
-      setMsg({ text: 'Failed to add camera.', ok: false })
+    } catch (err) {
+      // The API says what is wrong (a still image URL that is not https).
+      setMsg({
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Failed to add camera.',
+        ok: false,
+      })
     } finally {
       setSubmitting(false)
     }
@@ -266,6 +276,12 @@ export default function CamerasPanel({
                   placeholder="https://stream.example.com/live.m3u8"
                 />
               </div>
+              <FormField
+                label="Still image URL (optional, for outside streams)"
+                value={stillSrc}
+                onChange={setStillSrc}
+                placeholder="https://example.com/camera.jpg"
+              />
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <SelectField
                   label="Video Type"
@@ -551,6 +567,7 @@ function EditVideoModal({
   )
   const [status, setStatus] = useState(video.status)
   const [about, setAbout] = useState(video.about)
+  const [stillSrc, setStillSrc] = useState(video.still_src ?? '')
   const [submitting, setSubmitting] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
   useAutoHide(msg, setMsg)
@@ -577,12 +594,20 @@ function EditVideoModal({
           sublocation_id: sublocationId ? Number(sublocationId) : null,
           status,
           about,
+          still_src: stillSrc.trim(),
         },
         token,
       )
       onSuccess()
-    } catch {
-      setMsg({ text: 'Failed to update camera.', ok: false })
+    } catch (err) {
+      // The API says what is wrong (a still image URL that is not https).
+      setMsg({
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Failed to update camera.',
+        ok: false,
+      })
     } finally {
       setSubmitting(false)
     }
@@ -607,6 +632,12 @@ function EditVideoModal({
           value={src}
           onChange={setSrc}
           placeholder="Stream URL"
+        />
+        <FormField
+          label="Still image URL (optional, for outside streams)"
+          value={stillSrc}
+          onChange={setStillSrc}
+          placeholder="https://example.com/camera.jpg"
         />
         <SelectField
           label="Video Type"
@@ -682,7 +713,7 @@ function DirectoryLinks({
     !stateSlug ||
     !subSlug ||
     isPrivateCamera(video) ||
-    !streamPoster(video.src, video.status === 'active')
+    !streamPoster(video.src, video.status === 'active', video.poster_url)
   )
     return null
 

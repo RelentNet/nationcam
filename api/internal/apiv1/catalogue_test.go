@@ -341,7 +341,7 @@ func seedCatalogue(f *fakeStore) {
 	}
 }
 
-func testPoster(id int32, src string) string {
+func testPoster(id int32, src, _ string) string {
 	if strings.Contains(src, "restreamer.internal") {
 		return fmt.Sprintf("/api/hls/%d/poster.jpg", id)
 	}

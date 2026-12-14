@@ -14,7 +14,7 @@
 --   sort  'popular' (most watched), 'newest', anything else by name.
 -- name: ListPublicCamerasV1 :many
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection, v.still_src,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -53,6 +53,10 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
                  WHERE v2.sublocation_id = sub.sublocation_id AND v2.status = 'active'
                    AND v2.visibility = 'public'
                  ORDER BY v2.video_id LIMIT 1), '')::text AS first_src,
+       COALESCE((SELECT v2.still_src FROM videos v2
+                 WHERE v2.sublocation_id = sub.sublocation_id AND v2.status = 'active'
+                   AND v2.visibility = 'public'
+                 ORDER BY v2.video_id LIMIT 1), '')::text AS first_still_src,
        COUNT(v.video_id)::int AS camera_count
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id

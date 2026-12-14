@@ -23,7 +23,7 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.slug, '') AS sublocation_slug,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
-       v.owner_id, v.projection,
+       v.owner_id, v.projection, v.still_src,
        v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
@@ -75,6 +75,7 @@ type ListCamerasV1Row struct {
 	SublocationStatus      string          `json:"sublocation_status"`
 	OwnerID                string          `json:"owner_id"`
 	Projection             json.RawMessage `json:"projection"`
+	StillSrc               string          `json:"still_src"`
 	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
 	AccountPlan            pgtype.Text     `json:"account_plan"`
 }
@@ -137,6 +138,7 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.SublocationStatus,
 			&i.OwnerID,
 			&i.Projection,
+			&i.StillSrc,
 			&i.CaptureIntervalMinutes,
 			&i.AccountPlan,
 		); err != nil {

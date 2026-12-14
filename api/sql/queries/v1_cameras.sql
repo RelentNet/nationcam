@@ -24,7 +24,7 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.slug, '') AS sublocation_slug,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
-       v.owner_id, v.projection,
+       v.owner_id, v.projection, v.still_src,
        v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 JOIN states s ON s.state_id = v.state_id

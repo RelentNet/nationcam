@@ -75,7 +75,11 @@ function NewCamerasPage() {
                     as="h2"
                     title={video.title}
                     meta={addedLabel(video.created_at)}
-                    poster={streamPoster(video.src, video.status === 'active')}
+                    poster={streamPoster(
+                      video.src,
+                      video.status === 'active',
+                      video.poster_url,
+                    )}
                     live={video.status === 'active'}
                     paused={video.status === 'paused'}
                     tick={tick}

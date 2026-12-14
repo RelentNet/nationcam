@@ -333,6 +333,7 @@ export interface V1Camera {
 
 export interface V1StaffCamera extends V1Camera {
   source: string
+  still_source?: string
   stream_id?: string
   camera_visibility: Visibility
   location_visibility?: Visibility

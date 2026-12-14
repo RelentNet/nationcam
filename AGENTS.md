@@ -1893,6 +1893,43 @@ prunes by that account's rule.
   `sql/capture_interval_test.go` (the CHECK, both queries;
   `TEST_DATABASE_URL`).
 
+### Still source (cameras on an outside stream)
+
+A camera that is not on our streaming server (an outside HLS stream, such as a
+state DOT's) has no still beside its stream, so it had no poster, no
+`snapshot.jpg` and no archive or timelapse. `videos.still_src` (`TEXT NOT NULL
+DEFAULT ''`, added idempotently in "Column additions") is the https address of
+a JPEG its publisher keeps current.
+
+- **One place**: `StillFor` in `handler/snapshot.go` is what every still goes
+  through (`snapshot.jpg`, `/hls/{id}/poster.jpg`, the private still, the
+  archive job's `Capture`). A camera on the streaming server uses its
+  `memfs/{id}.jpg` exactly as before and ignores `still_src`; otherwise
+  `still_src` is fetched, dewarped if the camera has a projection,
+  watermarked and resized like any still; with neither it is
+  `archive.ErrSkip` (404 / skipped), as before. `HasStill(src, stillSrc)` is
+  the matching "is there one" check, and `v1PosterURL` uses it, so
+  `poster_url`/`still_url` appear on the catalogue rows of such a camera and
+  on its location.
+- **Fetching** uses `webhooks.SafeClient()` (public addresses only, no
+  redirects), since the address points at someone else's server. Stills are
+  cached 60 s per camera, and the archive reads at the camera's capture
+  interval, so the publisher sees about one request a minute at most.
+- **Set by staff only**: `still_source` on `POST /v1/staff/cameras` and
+  `PATCH /v1/staff/cameras/{id}` (`""` clears it; leaving it out leaves it
+  alone), validated by `webhooks.ValidateURL` (https, public host; 422
+  otherwise) and returned on staff camera rows. It is written by its own
+  statement (`SetVideoStillSrc`), so the unversioned `PUT /videos/{id}`
+  cannot clear it. Admin: "Still image URL" in Add/Edit Camera.
+- **Watermark**: the 500px mark is scaled down when it would be wider than
+  28% of the frame (`watermarkFor`), because a publisher's still can be a few
+  hundred pixels wide. Frames 1786px and wider get the mark unchanged.
+- **Frontend**: `toCamera` carries the catalogue's `poster_url`, and
+  `streamPoster(src, isLive, posterUrl)` prefers it; a `src` alone cannot say
+  whether an outside stream has a still.
+- **Tests**: `handler/stillsrc_test.go`, `TestV1PosterURL`, and the staff
+  camera cases in `apiv1/staff_test.go`.
+
 ### Camera projection (dewarp)
 
 DAN-567: the AXIS P3807-PVE in its 25/30 fps "client dewarp" capture mode sends

@@ -158,13 +158,13 @@ func privateStill(ctx context.Context, store privateStore, c *cache.Cache, clien
 	img := cacheGet(ctx, c, key)
 	if img == "" {
 		src, err := store.PlayableVideoSource(ctx, id)
-		if err != nil || !memfsHLS.MatchString(src.Src) {
+		if err != nil || !HasStill(src.Src, src.StillSrc) {
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				slog.Warn("private: source lookup failed", "video_id", id, "err", err)
 			}
 			return "", apiv1.ErrNoStill
 		}
-		b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
+		b, err := StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
 		if err != nil {
 			slog.Warn("private snapshot fetch failed", "video_id", id, "error", err)
 			return "", err

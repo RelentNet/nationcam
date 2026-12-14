@@ -94,10 +94,13 @@ func TestV1CheckSubmissionIsThePublicFormsRules(t *testing.T) {
 }
 
 func TestV1PosterURL(t *testing.T) {
-	if got := v1PosterURL(7, "https://streamer.example/memfs/abc-123.m3u8"); got != "/api/hls/7/poster.jpg" {
+	if got := v1PosterURL(7, "https://streamer.example/memfs/abc-123.m3u8", ""); got != "/api/hls/7/poster.jpg" {
 		t.Errorf("a camera on the streaming server: %q", got)
 	}
-	if got := v1PosterURL(7, "https://elsewhere.example/live.m3u8"); got != "" {
+	if got := v1PosterURL(7, "https://elsewhere.example/live.m3u8", ""); got != "" {
 		t.Errorf("an outside source: %q", got)
+	}
+	if got := v1PosterURL(7, "https://elsewhere.example/live.m3u8", "https://elsewhere.example/live.jpg"); got != "/api/hls/7/poster.jpg" {
+		t.Errorf("an outside source with a still source: %q", got)
 	}
 }

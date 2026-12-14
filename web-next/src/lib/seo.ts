@@ -22,9 +22,16 @@ interface SeoOptions {
 export function streamPoster(
   src: string | undefined,
   isLive: boolean,
+  posterUrl?: string,
 ): string | undefined {
+  if (!isLive) return undefined
+  // The API names the still itself for a public camera. This is the only
+  // way a camera on an outside stream (with a still source) has one.
+  if (posterUrl) {
+    return posterUrl.startsWith('/') ? `${SITE_URL}${posterUrl}` : posterUrl
+  }
   // `src` can be missing on a cached API row from before a field was added.
-  if (!isLive || !src) return undefined
+  if (!src) return undefined
   // Restreamer cameras are served as the API's HLS proxy URL (DAN-241); the
   // proxy exposes the same watermarked still beside it.
   const hls = src.match(/^\/api\/hls\/(\d+)\/index\.m3u8$/)

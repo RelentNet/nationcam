@@ -280,7 +280,7 @@ function MostWatchedSection({
             key={video.video_id}
             title={video.title}
             meta={video.sublocation_name || video.state_name}
-            poster={streamPoster(video.src, true)}
+            poster={streamPoster(video.src, true, video.poster_url)}
             live
             rank={index + 1}
             tick={tick}

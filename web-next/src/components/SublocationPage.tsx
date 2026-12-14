@@ -149,7 +149,11 @@ export default function SublocationPage({
       path: `/locations/${stateSlug}/${sublocation.slug}/${camera.slug}`,
       title: camera.title,
       subtitle: `${sublocation.name} · ${sublocation.state_name}`,
-      poster: streamPoster(camera.src, camera.status === 'active'),
+      poster: streamPoster(
+        camera.src,
+        camera.status === 'active',
+        camera.poster_url,
+      ),
     })
   }, [camera, stateSlug, sublocation])
 
@@ -264,7 +268,11 @@ export default function SublocationPage({
                       <PosterTile
                         key={v.video_id}
                         title={v.title}
-                        poster={streamPoster(v.src, v.status === 'active')}
+                        poster={streamPoster(
+                          v.src,
+                          v.status === 'active',
+                          v.poster_url,
+                        )}
                         live={v.status === 'active'}
                         selected={v.video_id === featured.video_id}
                         tick={tick}

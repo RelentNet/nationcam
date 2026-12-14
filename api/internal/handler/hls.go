@@ -449,11 +449,11 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 		}
 		if img == "" {
 			src, err := store.PublicVideoSource(ctx, int32(id))
-			if err != nil || !memfsHLS.MatchString(src.Src) {
+			if err != nil || !HasStill(src.Src, src.StillSrc) {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 				return
 			}
-			b, err := SnapshotForSource(ctx, client, src.Src, src.Projection)
+			b, err := StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
 			if err != nil {
 				slog.Warn("poster fetch failed", "video_id", id, "error", err)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
