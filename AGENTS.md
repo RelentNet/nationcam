@@ -2146,8 +2146,7 @@ Recording ships first because a day not recorded cannot be got back.
   for a failing location, the write bound, panics, the one-transaction move,
   lightning minutes never counted twice), `cmd/server/retention_test.go`
   (`TestRecorderSites`), `internal/plans` (`TestWeatherRecording`),
-  `apiv1/weather_recorder_test.go`, `handler/siteweather_test.go`
-  (`handler.RecorderAlerts`, which the recorder no longer uses),
+  `apiv1/weather_recorder_test.go`,
   `lightning` (`TestMinutesIn`) and `sql/siteweather_test.go`
   (`TEST_DATABASE_URL`).
 
