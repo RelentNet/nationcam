@@ -201,12 +201,19 @@ func parseAlertsBody(r io.Reader) ([]nwsAlert, error) {
 // GeoJSON; a non-200 or any transport error is returned to the caller,
 // which treats it as "no alerts right now" rather than failing the page.
 func fetchNWSAlerts(ctx context.Context, lat, lon float64) ([]nwsAlert, error) {
+	return fetchNWSAlertsAs(ctx, nwsUserAgent, lat, lon)
+}
+
+// fetchNWSAlertsAs is fetchNWSAlerts under a given User-Agent. The public
+// route always sends nwsUserAgent; the weather recorder (siteweather.go)
+// sends its own.
+func fetchNWSAlertsAs(ctx context.Context, userAgent string, lat, lon float64) ([]nwsAlert, error) {
 	u := fmt.Sprintf("https://api.weather.gov/alerts/active?point=%.4f,%.4f", lat, lon)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", nwsUserAgent)
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/geo+json")
 
 	res, err := alertsClient.Do(req)

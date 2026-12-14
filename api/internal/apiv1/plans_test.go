@@ -22,9 +22,13 @@ func TestListPlans(t *testing.T) {
 		t.Fatalf("plans = %+v", got)
 	}
 	for i, p := range all {
-		if got[i] != (Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes, MonthlyCents: p.MonthlyCents}) || got[i].MonthlyCents <= 0 {
+		if got[i] != (Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes, MonthlyCents: p.MonthlyCents, WeatherRecording: true}) || got[i].MonthlyCents <= 0 {
 			t.Errorf("plan %d = %+v, want %+v", i, got[i], p)
 		}
+	}
+	// Every plan records the weather (DAN-587), and the field is on the wire.
+	if n := strings.Count(rec.Body.String(), `"weather_recording":true`); n != len(all) {
+		t.Errorf("weather_recording is true on %d plans, want %d: %s", n, len(all), rec.Body.String())
 	}
 	// Any credential, no scope: a token with none of the plan-related scopes.
 	tok := mustCreate(t, h, "read:cameras").Token

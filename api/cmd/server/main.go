@@ -187,7 +187,12 @@ func run() error {
 	// are all set: the server then runs exactly as it does without them.
 	payments := newPayments(cfg)
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin))
+	// ── Weather recorder (DAN-587) ─────────────────────────────────
+	// Every 15 minutes: what the weather was at each location of an account
+	// whose plan records it. nil when WEATHER_RECORDER_ENABLED is off.
+	recorder := newWeatherRecorder(cfg, pool, lightningStore)
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin), weatherRecorderHealth(recorder))
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes (every 1 or 5
@@ -268,6 +273,12 @@ func run() error {
 			Streams:  billingStreams(rc),
 			Notifier: billing.LogNotifier{Q: db.New(pool)},
 		}, 5*time.Minute)
+	}
+
+	// It stops with ctx; a pass cut off mid-way writes nothing more, which
+	// reads as what it is: the recorder was not running.
+	if recorder != nil {
+		go recorder.Run(ctx)
 	}
 
 	// ── Lightning job (DAN-34) ─────────────────────────────────────

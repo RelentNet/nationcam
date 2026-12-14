@@ -241,6 +241,13 @@ OPS_API_KEY=<32+ random chars — X-API-Key for /api/admin/* endpoints>
 LIGHTNING_ENABLED=true          # false turns the job off; the endpoint then answers 503
 LIGHTNING_BUCKET=noaa-goes19    # GOES-East; noaa-goes18 (GOES-West) has the same layout
 
+# Optional — weather recording (DAN-587, see "Weather recording")
+WEATHER_RECORDER_ENABLED=true   # false is the kill switch; nothing recorded is touched
+OPEN_METEO_API_KEY=             # a commercial Open-Meteo key. Unset: the recorder never calls Open-Meteo
+WEATHER_RECORDER_SOURCES=open-meteo,nws,goes-glm   # which sources it may use
+NWS_USER_AGENT_CONTACT=         # who the recorder says it is to api.weather.gov; default nationcam.com.
+                                # A site or a shared mailbox, never a person's own address
+
 # Signed HLS URLs (DAN-242) — set it in production
 HLS_SIGNING_KEY=<32+ random chars — HMAC key for /api/hls tokens and signed URLs>
                                 # unset: random per-process key + one WARN line; streams play,
@@ -361,6 +368,7 @@ new-nationcam/                        # Repo root
         me.sql                        # Owner (/me) queries — DAN-39
         review.sql                    # Admin review queue + reject cascade — DAN-39
         accounts.sql                  # Accounts, members, picks, invites, ownership moves — DAN-381
+        siteweather.sql               # Weather recording: who is recorded, samples, alerts, placements — DAN-587
     internal/
       config/config.go                # Env var loading
       cache/redis.go                  # Redis client wrapper (GET/SET/Invalidate)
@@ -389,6 +397,15 @@ new-nationcam/                        # Repo root
         sync.go                       # Reconciler: event / re-read → lock → fetch → Apply → ledger → streams
         fake.go                       # In-memory Provider for tests
         testdata/                     # Recorded-shape Stripe events (fake ids), signed in the tests
+      siteweather/                    # Weather recording for paying accounts' locations (DAN-587)
+        model.go                      # Reading, sources, kinds, gap reasons, Precedence, EffectiveSources (the licence rule)
+        recorder.go                   # Job: 15-minute passes, every source bounded, gap rows, placements
+        openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required
+        nws.go                        # NWS client: nearest station per point, a station's latest observation
+        http.go                       # Shared fetch: 15 s, one retry on 5xx, a 429 is never retried
+        stats.go                      # What staff see (get-weather-recorder)
+        pgstore.go                    # The Store on Postgres (sqlc queries)
+        testdata/                     # Recorded Open-Meteo and NWS payloads
       lightning/                      # NOAA GOES GLM satellite lightning (DAN-34)
         lightning.go                  # Flash/Site types, haversine, the 10 mi/30 mi/30 min policy
         reader.go                     # Pure-Go NetCDF4 parser for GLM LCFA files
@@ -503,6 +520,11 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **billing_events**: `event_id` (bigint), `account_id` (nullable FK, `ON DELETE SET NULL`), `provider` (`staff` | `job` | `stripe`), `provider_event_id` (nullable; unique per provider), `kind`, `from_status`, `to_status`, `detail` (JSONB), `actor`, `created_at`
 - **account_review_blocks** (DAN-627): `block_id`, `account_id` (FK, cascade), `kind` (`camera` | `location`), `match_key` (the normalised camera address without credentials, or the lower-cased location name; never empty), `note`, `created_by`, `created_at`; unique on `(account_id, kind, match_key)`. See "Self-serve accounts and the review rule". The same schema section adds `accounts.over_seats_since` (nullable) and `accounts.always_review` (default false), `videos.source_key` and `videos.review_reason`, `sublocations.review_reason` (all `TEXT NOT NULL DEFAULT ''`) and the SQL function `account_seat_cameras(account_id)`
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
+- **site_observations** (DAN-587): one row per location, source and sample time: (`sublocation_id`, `source`, `observed_at`) primary key, `account_id` (the owner at the time), `kind` (`observed` | `model` | `reanalysis`), `recorded_at`, `status` (`ok` | `failed`), `error` (a fixed reason on a gap row), `backfilled`, `lat`/`lng`, `distance_mi`, the readings (`temp_f`, `feels_f`, `humidity_pct`, `wind_mph`, `gust_mph`, `wind_dir_deg`, `precip_in` + `precip_interval_s`, `visibility_mi`, `cloud_cover_pct`, `weather_code`) and the lightning sample (`lightning_status`, `lightning_nearest_mi`, `strikes_10mi`, `strikes_30mi`, `lightning_alert_min`, `lightning_caution_min`), all nullable. No foreign key, never pruned. See "Weather recording"
+- **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
+- **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
+- **site_days**: (`sublocation_id`, `day`, `source`) primary key — a closed local day's summary; created now, written by a later step of phase 3
+- Also from DAN-587: `sublocations.timezone`, `nws_station_id`, `nws_station_mi` (filled by the recorder, NULL until then) and `accounts.weather_day_rules` (`JSONB`, NULL = defaults; read by a later step)
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
 Video slugs are generated from `title` and are unique per `(state_id, sublocation_id)`;
@@ -1976,6 +1998,117 @@ prunes by that account's rule.
   `cmd/server/retention_test.go` (`TestArchiveSources`) and
   `sql/capture_interval_test.go` (the CHECK, both queries;
   `TEST_DATABASE_URL`).
+
+### Weather recording
+
+DAN-587, the first step of Overwatch phase 3. `api/internal/siteweather`
+stores what the weather was at each location of a paying account, every 15
+minutes, for good. A photo is linked to its conditions **by time**, so nothing
+here touches the capture path, a stored frame or any public response: no
+conditions are shown anywhere yet (that is the next steps of the phase).
+Recording ships first because a day not recorded cannot be got back.
+
+- **What is stored.** `site_observations`: one row per location, per source,
+  per sample (see Database Schema). Imperial units, every value nullable (a
+  source that lacks one leaves it NULL). `observed_at` is the upstream's own
+  valid time and `recorded_at` when the row was written. `site_alerts`: each
+  NWS product seen in force at a location, with when it was first and last
+  seen. `camera_placements`: which recorded location a camera stood at, so a
+  camera moved to another site keeps its old site's weather on its old photos.
+  `site_days` exists for a later step and is not written yet.
+- **Sources and what each may be called** (the label is stored in `kind`, and
+  every screen and report built on this must keep it):
+
+  | `source` | `kind` | What it is |
+  | --- | --- | --- |
+  | `open-meteo` | `model` | A weather model's value for the location's own coordinates, on 15-minute steps. Not a measurement |
+  | `nws:{station}` | `observed` | A measurement at the nearest National Weather Service station, which is some miles away: `distance_mi` and the station's `lat`/`lng` are stored with it. Stations often report no precipitation; cloud cover and weather code are not stored from this source |
+  | `goes-glm` | `observed` | Satellite-detected lightning from the in-memory GLM buffer (see "Lightning"): status, nearest strike, the two counts, and the minutes spent in alert and in caution since the previous sample. Informational only, never a safety system |
+
+  `siteweather.Precedence` is the one order in which a reading is preferred
+  when several sources have one: a station on the site (a later phase), the
+  model at the site, the nearest NWS station, anything filled in later.
+- **Who is recorded.** A location with coordinates and at least one `active`
+  or `paused` camera whose account `plans.Resolve` says records the weather
+  right now (`Spec.WeatherRecording`: true for Essential, Pro and Premium, in
+  service; `GET /v1/plans` shows it as `weather_recording`). A camera with no
+  account, a free personal account, a company account that never paid, and a
+  frozen or ended account are **never recorded**. `ListRecorderSites`
+  (`sql/queries/siteweather.sql`) returns only cameras of accounts with a
+  plan; `recorderSitesAt` in `cmd/server/retention.go`, beside
+  `archiveSourcesAt`, applies `Resolve` and is the one place the rule lives. A
+  paying location with no coordinates is not recorded and is listed for staff.
+- **The licence rule.** Open-Meteo's free API is for non-commercial use only.
+  The recorder calls Open-Meteo **only when `OPEN_METEO_API_KEY` is set**, and
+  then only the paid host (`customer-api.open-meteo.com`). With no key the
+  sources in use are `nws,goes-glm` whatever `WEATHER_RECORDER_SOURCES` says,
+  and one INFO line at boot says so. The rule is held in two places, each with
+  its own test: `siteweather.EffectiveSources` leaves the source out, and the
+  client itself makes no request without a key. The public weather and
+  conditions routes are not part of this and are unchanged.
+- **The job** (`siteweather.Job`, started from `main.go` on the root context
+  like the archive and billing jobs): one pass 60 s after boot, then one on
+  every :00/:15/:30/:45. Per pass: Open-Meteo once for all locations, exactly
+  10 `current` variables, 50 coordinates to a request (one call unit per
+  location per pass, 96 a day); NWS `/points` once per location ever (the
+  station, its distance and the location's timezone are stored on the
+  location, and looked up again if the location's coordinates move), then
+  `/stations/{id}/observations/latest` once per **distinct** station; NWS
+  alerts once per location, through the public route's own fetch and parsing
+  (`handler.RecorderAlerts`) but not its per-slug cache; lightning from memory.
+  Two requests in flight per upstream, 15 s each, one retry on a 5xx or a
+  transport failure, the whole pass capped at 5 minutes. A 429 is never
+  retried: it pauses that source for what `Retry-After` asks (10 minutes when
+  it does not say, never more than 30), and the other sources go on.
+- **Gaps are rows.** A sample that could not be taken is stored with `status =
+  'failed'`, no values, and `error` = one of `timeout`, `upstream 5xx`, `rate
+  limited`, `feed stale` (lightning older than 5 minutes: never a recorded
+  "clear"), `station silent` (the station's latest observation is over 2 hours
+  old), `upstream error`, `bad response`. Those fixed words are all that is
+  ever stored: never an upstream's text, never `err.Error()`. So no row at all
+  means the recorder was not running. Gap rows sit on the quarter hour.
+- **Written once.** Every insert is `ON CONFLICT DO NOTHING` on the primary
+  key, so two servers running during a deploy store each sample once, and
+  nothing stored is ever overwritten. (One consequence: a gap row is not
+  replaced if the same step is fetched successfully a few minutes later.)
+- **Nothing is deleted.** No job prunes these tables and none has a foreign
+  key: the record outlives the photos, the camera, the location and the
+  account. Placements are closed, never removed.
+- **The NWS User-Agent** the recorder sends is `NationCam weather recorder
+  ({NWS_USER_AGENT_CONTACT})`, default `nationcam.com`; never a person's own
+  address. The public alerts route still sends its own older constant
+  (`nwsUserAgent` in `handler/alerts.go`), which this step deliberately did
+  not change.
+- **Staff view.** `get-weather-recorder`, `GET /api/v1/staff/weather/recorder`
+  (admin, sign-in only): whether it is on, the sources in use, whether a
+  commercial Open-Meteo key is set, the last pass, locations and cameras
+  recorded, per source `ok`/`failed`/`last_ok_at`/`paused_until` since the
+  server started, Open-Meteo call units today, locations with failed samples
+  in the last 24 hours (read from the table), and paying locations without
+  coordinates. Each pass also logs one `weather recorder tick` line (`sites`,
+  `ok`, `failed`, `stations`, `calls`, `alerts`, `ms`) and one WARN per failed
+  source, not per location.
+- **Env.** `WEATHER_RECORDER_ENABLED` (default `true`; `false` is the kill
+  switch, and the staff view then answers `enabled: false`),
+  `OPEN_METEO_API_KEY`, `WEATHER_RECORDER_SOURCES` (default
+  `open-meteo,nws,goes-glm`; `goes-glm` also needs the lightning job),
+  `NWS_USER_AGENT_CONTACT`.
+- **Rollback** is redeploying the previous image: it ignores the new tables
+  and columns, no public route changed, and nothing is deleted. Recording
+  stops, which is a permanent gap for those hours (no rows). The schema is
+  additive and idempotent: four nullable columns and four tables, all `IF NOT
+  EXISTS`, at the end of `schema.sql`.
+- **Not here yet** (later steps of phase 3): conditions on frames and in the
+  viewer, site conditions for members, day summaries and weather days, gap
+  fill and backfill.
+- **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
+  the recorded payloads in `testdata/`, a fake store and a fake clock:
+  batching, one call per distinct station, gap rows, the 429 pause, the second
+  write, placements, no key means no call), `cmd/server/retention_test.go`
+  (`TestRecorderSites`), `internal/plans` (`TestWeatherRecording`),
+  `apiv1/weather_recorder_test.go`, `handler/siteweather_test.go`,
+  `lightning` (`TestMinutesIn`) and `sql/siteweather_test.go`
+  (`TEST_DATABASE_URL`).
 
 ### Still source (cameras on an outside stream)
 

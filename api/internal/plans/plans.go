@@ -50,15 +50,18 @@ type Plan struct {
 	// prices are checked against it at boot (billing.Provider.VerifyPrices)
 	// and web-next/src/lib/constructionPricing.ts is held to it by a test.
 	MonthlyCents int
+	// WeatherRecording says the weather at the plan's locations is recorded
+	// (DAN-587): what it was when each photo was taken, kept for good.
+	WeatherRecording bool
 }
 
 // Currency is the currency every plan is priced in.
 const Currency = "usd"
 
 var table = []Plan{
-	{ID: Essential, Name: "Essential", PhotoRetention: RetentionProjectPlus1Y, FastestCaptureMinutes: 15, MonthlyCents: 7900},
-	{ID: Pro, Name: "Pro", PhotoRetention: Retention3Y, FastestCaptureMinutes: 1, MonthlyCents: 22900},
-	{ID: Premium, Name: "Premium", PhotoRetention: RetentionPermanent, FastestCaptureMinutes: 1, MonthlyCents: 34900},
+	{ID: Essential, Name: "Essential", PhotoRetention: RetentionProjectPlus1Y, FastestCaptureMinutes: 15, MonthlyCents: 7900, WeatherRecording: true},
+	{ID: Pro, Name: "Pro", PhotoRetention: Retention3Y, FastestCaptureMinutes: 1, MonthlyCents: 22900, WeatherRecording: true},
+	{ID: Premium, Name: "Premium", PhotoRetention: RetentionPermanent, FastestCaptureMinutes: 1, MonthlyCents: 34900, WeatherRecording: true},
 }
 
 // All is every plan, cheapest first.
@@ -94,6 +97,10 @@ type Spec struct {
 	// Paid is true only when the camera has an account and that account has
 	// a plan this build knows.
 	Paid bool
+	// WeatherRecording is true when the account's plan records the weather
+	// at its locations. Never true without a plan this build knows, and never
+	// while the account's service is off (Resolve).
+	WeatherRecording bool
 }
 
 // For is the rule. hasAccount: the camera belongs to an account. plan: the
@@ -113,6 +120,7 @@ func For(hasAccount bool, plan *string, retentionOverride *string) Spec {
 		s.Plan = *plan
 		if p, ok := Lookup(*plan); ok {
 			s.Retention, s.FastestCaptureMinutes, s.Paid = p.PhotoRetention, p.FastestCaptureMinutes, true
+			s.WeatherRecording = p.WeatherRecording
 		} else {
 			s.Retention = RetentionUnknown
 		}

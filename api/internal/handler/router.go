@@ -13,6 +13,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/logtoadmin"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -41,7 +42,9 @@ var v1StillClient = NewSnapshotClient()
 // payments is the card-payment seam (DAN-627); nil means card payment is not
 // set up, the state the server ships in. billingReturnOrigin is the website's
 // origin the payment provider sends customers back to ("" for the default).
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string) *chi.Mux {
+// weatherRecorder is the weather recorder as staff see it (DAN-587); nil
+// (tests) makes that operation answer 503.
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string, weatherRecorder func(context.Context) (siteweather.Health, error)) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -84,17 +87,18 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			// STRIPE_* settings are all there: a company account a customer
 			// makes is then not billed, like one staff make. With a provider
 			// whose prices were checked, it starts unpaid and pays by card.
-			Payments:       payments,
-			ReturnOrigin:   billingReturnOrigin,
-			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
-			Tx:             v1Tx(pool),
-			Notifier:       billing.LogNotifier{Q: db.New(pool)},
-			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
-			Snapshots:      snapshots,
-			ArchiveStats:   archiveStats.Snapshot,
-			ArchiveUsage:   archiveUsage.Get,
-			Directory:      v1Directory(la, c),
-			Resize:         resizeJPEG,
+			Payments:        payments,
+			ReturnOrigin:    billingReturnOrigin,
+			CatalogChanged:  func(ctx context.Context) { invalidateCatalog(ctx, c) },
+			Tx:              v1Tx(pool),
+			Notifier:        billing.LogNotifier{Q: db.New(pool)},
+			RateLimits:      apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
+			Snapshots:       snapshots,
+			ArchiveStats:    archiveStats.Snapshot,
+			ArchiveUsage:    archiveUsage.Get,
+			WeatherRecorder: weatherRecorder,
+			Directory:       v1Directory(la, c),
+			Resize:          resizeJPEG,
 			Still: func(ctx context.Context, id int32, width int) ([]byte, error) {
 				img, err := privateStill(ctx, pgHLSStore{pool}, c, v1StillClient, id, width)
 				return []byte(img), err

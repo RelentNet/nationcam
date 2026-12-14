@@ -164,3 +164,32 @@ func TestEvaluateAllClearIsLatestAlertFlash(t *testing.T) {
 		t.Fatalf("at all_clear_at status = %q, want caution (the 20 mi flash is still inside 30 min)", after.Status)
 	}
 }
+
+// MinutesIn reads the status as it stood at each minute: a flash counts from
+// the minute it happened, not before, and stops when it ages out.
+func TestMinutesIn(t *testing.T) {
+	to := time.Date(2026, 12, 14, 3, 15, 0, 0, time.UTC)
+	from := to.Add(-15 * time.Minute)
+	lat, lon := 29.95, -90.07
+	at := func(mi float64, minutesBefore int) Flash {
+		return Flash{Lat: lat + mi/69, Lon: lon, Time: to.Add(-time.Duration(minutesBefore) * time.Minute)}
+	}
+	for name, tc := range map[string]struct {
+		flashes        []Flash
+		alert, caution int
+	}{
+		"nothing":                       {nil, 0, 0},
+		"far away":                      {[]Flash{at(60, 5)}, 0, 0},
+		"close, 5 minutes ago":          {[]Flash{at(2, 5)}, 6, 0},
+		"close, before the window":      {[]Flash{at(2, 20)}, 15, 0},
+		"close, aged out part way":      {[]Flash{at(2, 40)}, 4, 0},
+		"caution only":                  {[]Flash{at(20, 3)}, 0, 4},
+		"caution, then alert":           {[]Flash{at(20, 12), at(2, 4)}, 5, 8},
+		"long gone":                     {[]Flash{at(2, 50)}, 0, 0},
+		"after the window is not there": {[]Flash{{Lat: lat, Lon: lon, Time: to.Add(time.Minute)}}, 0, 0},
+	} {
+		if a, c := MinutesIn(tc.flashes, lat, lon, from, to); a != tc.alert || c != tc.caution {
+			t.Errorf("%s: alert %d caution %d, want %d and %d", name, a, c, tc.alert, tc.caution)
+		}
+	}
+}

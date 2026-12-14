@@ -9,6 +9,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 )
 
 // retentionPolicies turns the database's view of every account and every
@@ -76,4 +77,53 @@ func archiveSourcesAt(rows []db.ListArchiveSourcesRow, now time.Time) []archive.
 		})
 	}
 	return sources
+}
+
+// recorderSites turns the database's list of cameras the weather recorder
+// may record into the recorder's sites, as of now.
+func recorderSites(rows []db.ListRecorderSitesRow) ([]siteweather.Site, []siteweather.Uncovered) {
+	return recorderSitesAt(rows, time.Now())
+}
+
+// recorderSitesAt is recorderSites at a given time: who the weather is
+// recorded for (DAN-587). A location is recorded when it has coordinates and
+// at least one of its cameras belongs to an account that plans.Resolve says
+// records the weather right now (Spec.WeatherRecording): on a plan, in
+// service. So a camera with no account, a free personal account and a
+// company account that never paid are never recorded, and a frozen or ended
+// account stops being recorded exactly as it stops being photographed,
+// without anything being deleted.
+//
+// A location that would be recorded but has no coordinates is returned in
+// the second list, for staff; nothing is recorded for it. Rows must come
+// ordered by location, as ListRecorderSites gives them.
+func recorderSitesAt(rows []db.ListRecorderSitesRow, now time.Time) ([]siteweather.Site, []siteweather.Uncovered) {
+	sites, uncovered := []siteweather.Site{}, []siteweather.Uncovered{}
+	for _, r := range rows {
+		svc := billing.Columns{HasAccount: r.AccountID != nil, Plan: r.AccountPlan, Status: r.BillingStatus,
+			GraceEndsAt: r.GraceEndsAt, Override: r.ServiceOverride, OverrideUntil: r.ServiceOverrideUntil}.Resolve(now)
+		if !svc.Spec.WeatherRecording {
+			continue
+		}
+		if !r.Lat.Valid || !r.Lng.Valid {
+			if n := len(uncovered); n == 0 || uncovered[n-1].LocationID != r.SublocationID {
+				uncovered = append(uncovered, siteweather.Uncovered{LocationID: r.SublocationID, AccountID: r.AccountID})
+			}
+			continue
+		}
+		if n := len(sites); n > 0 && sites[n-1].LocationID == r.SublocationID {
+			sites[n-1].Cameras = append(sites[n-1].Cameras, r.VideoID)
+			continue
+		}
+		s := siteweather.Site{
+			LocationID: r.SublocationID, AccountID: r.AccountID, Lat: r.Lat.Float64, Lng: r.Lng.Float64,
+			Timezone: r.Timezone.String, StationID: r.NwsStationID.String, Cameras: []int32{r.VideoID},
+		}
+		if r.NwsStationMi.Valid {
+			mi := float64(r.NwsStationMi.Float32)
+			s.StationMi = &mi
+		}
+		sites = append(sites, s)
+	}
+	return sites, uncovered
 }

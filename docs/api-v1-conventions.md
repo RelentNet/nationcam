@@ -308,6 +308,7 @@ token, answers 403.
 | Set how often a camera is photographed | `PUT /cameras/{camera_id}/capture-interval` |
 | What photographing the cameras costs, the public area's size, storage nothing points at | `GET /staff/archive/stats` |
 | How much disk an account's photos take | `GET /staff/accounts/{account_id}/storage` |
+| Whether the weather is being recorded, per source, and where it is failing | `GET /staff/weather/recorder` |
 | Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
 | Every account | `GET /staff/accounts` |
 | Create, delete an account | `POST /staff/accounts`, `DELETE /staff/accounts/{account_id}` |
@@ -487,12 +488,12 @@ What a plan gives is one table in the API (`api/internal/plans`), served by
 `GET /plans`. Nothing else decides it: the retention job, the capture job, the
 account shapes and the gate below all ask the same function.
 
-| Plan | `photo_retention` | `fastest_capture_minutes` |
-| --- | --- | --- |
-| none, and every camera with no account | `standard` | 15 |
-| `essential` | `project_plus_1y` | 15 |
-| `pro` | `3y` | 1 |
-| `premium` | `permanent` | 1 |
+| Plan | `photo_retention` | `fastest_capture_minutes` | `weather_recording` |
+| --- | --- | --- | --- |
+| none, and every camera with no account | `standard` | 15 | no |
+| `essential` | `project_plus_1y` | 15 | yes |
+| `pro` | `3y` | 1 | yes |
+| `premium` | `permanent` | 1 | yes |
 
 | Rule | What is kept |
 | --- | --- |
@@ -524,6 +525,30 @@ account shapes and the gate below all ask the same function.
 - **Not here.** `GET /credential` names a token's account only by `account_id`;
   it has no account object, so the plan is read from `GET /accounts`. A plan
   does not switch `api_access` on. Changing a plan sends no webhook.
+
+### Weather recording
+
+`weather_recording` on a plan (DAN-587) says the weather at the plan's
+locations is recorded: every 15 minutes, a weather model's value for the site
+(only on a server with a commercial Open-Meteo key), a measurement from the
+nearest National Weather Service station, satellite-detected lightning, and
+the NWS alerts in force, each stored with its source and kept for good. It is
+part of every plan and of nothing else: a camera with no account, an account
+with no plan, and an account whose service is off (frozen, ended, never paid)
+are not recorded. Like every other answer about a plan it comes from
+`plans.Resolve`.
+
+No operation returns what was recorded yet; the operations that do (conditions
+on a frame, a location's observations, weather days) come in the next steps.
+The one operation here is for staff: `get-weather-recorder`, `GET
+/staff/weather/recorder` (admin, sign-in only). It answers `enabled`,
+`sources`, `open_meteo_commercial_key`, `last_tick_at`, `sites_recorded`,
+`cameras_recorded`, `per_source` (`ok`, `failed`, `last_ok_at`, `paused_until`,
+counted since `started_at`), `open_meteo_call_units_today`, `gaps` (locations
+with failed samples in the last 24 hours) and `locations_without_coordinates`.
+503 `unavailable` on a server with no recorder; 200 with `enabled: false` when
+it is switched off. A sample that could not be taken is stored as a gap with a
+fixed reason, never an upstream's text.
 
 ### The gate for paid settings
 

@@ -1,0 +1,120 @@
+package siteweather
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/brandon-relentnet/nationcam/api/internal/db"
+)
+
+// Queries is the generated queries the recorder's store runs. *db.Queries
+// satisfies it.
+type Queries interface {
+	InsertSiteObservation(ctx context.Context, arg db.InsertSiteObservationParams) (int64, error)
+	UpsertSiteAlert(ctx context.Context, arg db.UpsertSiteAlertParams) error
+	ListOpenCameraPlacements(ctx context.Context) ([]db.ListOpenCameraPlacementsRow, error)
+	OpenCameraPlacement(ctx context.Context, arg db.OpenCameraPlacementParams) error
+	CloseCameraPlacement(ctx context.Context, arg db.CloseCameraPlacementParams) error
+	SetSublocationWeatherStation(ctx context.Context, arg db.SetSublocationWeatherStationParams) error
+	SetSublocationTimezone(ctx context.Context, arg db.SetSublocationTimezoneParams) error
+	CountSiteObservationGaps(ctx context.Context, observedAt time.Time) ([]db.CountSiteObservationGapsRow, error)
+}
+
+// PG is the Store on Postgres.
+type PG struct{ Q Queries }
+
+func real4(v *float64) pgtype.Float4 {
+	if v == nil {
+		return pgtype.Float4{}
+	}
+	return pgtype.Float4{Float32: float32(*v), Valid: true}
+}
+
+func small(v *int16) pgtype.Int2 {
+	if v == nil {
+		return pgtype.Int2{}
+	}
+	return pgtype.Int2{Int16: *v, Valid: true}
+}
+
+func stamp(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+// Params is a reading as the insert takes it.
+func Params(r Reading) db.InsertSiteObservationParams {
+	return db.InsertSiteObservationParams{
+		SublocationID: r.LocationID, AccountID: r.AccountID, Source: r.Source, Kind: r.Kind,
+		ObservedAt: r.ObservedAt, Status: r.Status, Error: r.Error, Backfilled: r.Backfilled,
+		Lat: real4(r.Lat), Lng: real4(r.Lng), DistanceMi: real4(r.DistanceMi),
+		TempF: real4(r.TempF), FeelsF: real4(r.FeelsF), HumidityPct: real4(r.HumidityPct),
+		WindMph: real4(r.WindMph), GustMph: real4(r.GustMph), WindDirDeg: real4(r.WindDirDeg),
+		PrecipIn: real4(r.PrecipIn), PrecipIntervalS: r.PrecipIntervalS,
+		VisibilityMi: real4(r.VisibilityMi), CloudCoverPct: real4(r.CloudCoverPct), WeatherCode: small(r.WeatherCode),
+		LightningStatus:    pgtype.Text{String: r.LightningStatus, Valid: r.LightningStatus != ""},
+		LightningNearestMi: real4(r.LightningNearestMi), Strikes10mi: r.Strikes10mi, Strikes30mi: r.Strikes30mi,
+		LightningAlertMin: small(r.LightningAlertMin), LightningCautionMin: small(r.LightningCautionMin),
+	}
+}
+
+func (s PG) InsertObservation(ctx context.Context, r Reading) (bool, error) {
+	n, err := s.Q.InsertSiteObservation(ctx, Params(r))
+	return n > 0, err
+}
+
+func (s PG) UpsertAlert(ctx context.Context, locationID int32, a Alert, seenAt time.Time) error {
+	return s.Q.UpsertSiteAlert(ctx, db.UpsertSiteAlertParams{
+		SublocationID: locationID, Source: SourceNWS, AlertID: a.ID, Event: a.Event, Severity: a.Severity,
+		Headline: a.Headline, Onset: stamp(a.Onset), Ends: stamp(a.Ends), FirstSeenAt: seenAt,
+	})
+}
+
+func (s PG) OpenPlacements(ctx context.Context) ([]Placement, error) {
+	rows, err := s.Q.ListOpenCameraPlacements(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Placement, len(rows))
+	for i, r := range rows {
+		out[i] = Placement{CameraID: r.VideoID, LocationID: r.SublocationID, From: r.FromAt}
+	}
+	return out, nil
+}
+
+func (s PG) OpenPlacement(ctx context.Context, p Placement) error {
+	return s.Q.OpenCameraPlacement(ctx, db.OpenCameraPlacementParams{VideoID: p.CameraID, SublocationID: p.LocationID, FromAt: p.From})
+}
+
+func (s PG) ClosePlacement(ctx context.Context, cameraID int32, at time.Time) error {
+	return s.Q.CloseCameraPlacement(ctx, db.CloseCameraPlacementParams{VideoID: cameraID, ToAt: stamp(&at)})
+}
+
+func (s PG) SetStation(ctx context.Context, locationID int32, stationID string, miles float64, timezone string) error {
+	return s.Q.SetSublocationWeatherStation(ctx, db.SetSublocationWeatherStationParams{
+		SublocationID: locationID, NwsStationID: pgtype.Text{String: stationID, Valid: true},
+		NwsStationMi: real4(&miles), Timezone: timezone,
+	})
+}
+
+func (s PG) SetTimezone(ctx context.Context, locationID int32, timezone string) error {
+	return s.Q.SetSublocationTimezone(ctx, db.SetSublocationTimezoneParams{
+		SublocationID: locationID, Timezone: pgtype.Text{String: timezone, Valid: true},
+	})
+}
+
+func (s PG) GapCounts(ctx context.Context, since time.Time) (map[int32]int, error) {
+	rows, err := s.Q.CountSiteObservationGaps(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32]int, len(rows))
+	for _, r := range rows {
+		out[r.SublocationID] = int(r.Gaps)
+	}
+	return out, nil
+}

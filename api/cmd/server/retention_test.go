@@ -127,3 +127,104 @@ func TestArchiveSources(t *testing.T) {
 		}
 	}
 }
+
+// Who the weather is recorded for (DAN-587): a location with coordinates and
+// a camera whose account is on a plan, in service. Everyone else is left out
+// and nothing is said about them.
+func TestRecorderSites(t *testing.T) {
+	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+	ts := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+	acct := func(id int32) *int32 { return &id }
+	at := func(lat, lng float64) (pgtype.Float8, pgtype.Float8) {
+		return pgtype.Float8{Float64: lat, Valid: true}, pgtype.Float8{Float64: lng, Valid: true}
+	}
+	row := func(video, location int32, account *int32, plan, status string) db.ListRecorderSitesRow {
+		lat, lng := at(29.95, -90.07)
+		return db.ListRecorderSitesRow{VideoID: video, SublocationID: location, AccountID: account,
+			Lat: lat, Lng: lng, AccountPlan: text(plan), BillingStatus: status}
+	}
+
+	for name, tc := range map[string]struct {
+		row      db.ListRecorderSitesRow
+		recorded bool
+	}{
+		// The query never returns the first three; the rule must not depend on that.
+		"no account":                         {row(1, 1, nil, "", "exempt"), false},
+		"no account, whatever plan is named": {row(1, 1, nil, "pro", "active"), false},
+		"free personal account (no plan)":    {row(1, 1, acct(5), "", "exempt"), false},
+		"a plan this build does not know":    {row(1, 1, acct(5), "enterprise", "active"), false},
+		"company account that never paid":    {row(1, 1, acct(5), "pro", "unpaid"), false},
+		"frozen":                             {row(1, 1, acct(5), "pro", "frozen"), false},
+		"ended":                              {row(1, 1, acct(5), "pro", "ended"), false},
+		"past due, grace run out": {func() db.ListRecorderSitesRow {
+			r := row(1, 1, acct(5), "pro", "past_due")
+			r.GraceEndsAt = ts(now.Add(-time.Hour))
+			return r
+		}(), false},
+		"paid, frozen by staff": {func() db.ListRecorderSitesRow {
+			r := row(1, 1, acct(5), "premium", "active")
+			r.ServiceOverride = text("frozen")
+			return r
+		}(), false},
+		"essential":           {row(1, 1, acct(5), "essential", "exempt"), true},
+		"pro":                 {row(1, 1, acct(5), "pro", "active"), true},
+		"premium":             {row(1, 1, acct(5), "premium", "active"), true},
+		"status never stored": {row(1, 1, acct(5), "pro", ""), true},
+		"past due, within its grace": {func() db.ListRecorderSitesRow {
+			r := row(1, 1, acct(5), "pro", "past_due")
+			r.GraceEndsAt = ts(now.Add(time.Hour))
+			return r
+		}(), true},
+		"frozen, held active by staff": {func() db.ListRecorderSitesRow {
+			r := row(1, 1, acct(5), "pro", "frozen")
+			r.ServiceOverride = text("active")
+			return r
+		}(), true},
+	} {
+		sites, uncovered := recorderSitesAt([]db.ListRecorderSitesRow{tc.row}, now)
+		if (len(sites) == 1) != tc.recorded || len(uncovered) != 0 {
+			t.Errorf("%s: sites %+v uncovered %+v, want recorded %v", name, sites, uncovered, tc.recorded)
+		}
+	}
+
+	// Several rows: cameras of one location are one site, in order; what is
+	// stored for the location is carried; a location with no coordinates is
+	// reported and never a site; a camera that is not recorded does not make
+	// its location one, and is not listed at a location another camera does.
+	stored := row(10, 1, acct(5), "pro", "active")
+	stored.Timezone, stored.NwsStationID, stored.NwsStationMi = text("America/Chicago"), text("KNEW"), pgtype.Float4{Float32: 7.5, Valid: true}
+	noCoords := row(30, 3, acct(6), "essential", "active")
+	noCoords.Lat, noCoords.Lng = pgtype.Float8{}, pgtype.Float8{}
+	noCoords2 := noCoords
+	noCoords2.VideoID = 31
+	halfCoords := row(40, 4, acct(6), "essential", "active")
+	halfCoords.Lng = pgtype.Float8{}
+	freeNoCoords := row(50, 5, acct(8), "", "exempt")
+	freeNoCoords.Lat, freeNoCoords.Lng = pgtype.Float8{}, pgtype.Float8{}
+	sites, uncovered := recorderSitesAt([]db.ListRecorderSitesRow{
+		stored,
+		row(11, 1, acct(9), "", "exempt"), // a free account's camera at a recorded location
+		row(12, 1, acct(5), "pro", "active"),
+		row(20, 2, acct(7), "pro", "frozen"), // only a frozen account's camera here
+		noCoords, noCoords2, halfCoords, freeNoCoords,
+		row(60, 6, acct(5), "pro", "active"),
+	}, now)
+	if len(sites) != 2 || len(uncovered) != 2 {
+		t.Fatalf("sites %+v uncovered %+v", sites, uncovered)
+	}
+	a := sites[0]
+	if a.LocationID != 1 || *a.AccountID != 5 || a.Lat != 29.95 || a.Lng != -90.07 || a.Timezone != "America/Chicago" ||
+		a.StationID != "KNEW" || a.StationMi == nil || *a.StationMi != 7.5 || len(a.Cameras) != 2 || a.Cameras[0] != 10 || a.Cameras[1] != 12 {
+		t.Errorf("site 1 = %+v", a)
+	}
+	if b := sites[1]; b.LocationID != 6 || b.StationID != "" || b.StationMi != nil || b.Timezone != "" || len(b.Cameras) != 1 {
+		t.Errorf("site 6 = %+v", b)
+	}
+	if uncovered[0].LocationID != 3 || *uncovered[0].AccountID != 6 || uncovered[1].LocationID != 4 {
+		t.Errorf("uncovered = %+v", uncovered)
+	}
+	if s, u := recorderSitesAt(nil, now); s == nil || u == nil || len(s)+len(u) != 0 {
+		t.Errorf("no rows: %v %v", s, u)
+	}
+}

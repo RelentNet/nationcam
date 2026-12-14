@@ -37,6 +37,7 @@ type Account struct {
 	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
 	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
 	AlwaysReview         bool               `json:"always_review"`
+	WeatherDayRules      json.RawMessage    `json:"weather_day_rules"`
 }
 
 type AccountInvite struct {
@@ -147,6 +148,13 @@ type BillingEvent struct {
 	CreatedAt       time.Time       `json:"created_at"`
 }
 
+type CameraPlacement struct {
+	VideoID       int32              `json:"video_id"`
+	SublocationID int32              `json:"sublocation_id"`
+	FromAt        time.Time          `json:"from_at"`
+	ToAt          pgtype.Timestamptz `json:"to_at"`
+}
+
 type Event struct {
 	EventID       int32              `json:"event_id"`
 	Title         string             `json:"title"`
@@ -176,6 +184,70 @@ type Post struct {
 	CreatedBy     string             `json:"created_by"`
 	CreatedAt     time.Time          `json:"created_at"`
 	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type SiteAlert struct {
+	SublocationID int32              `json:"sublocation_id"`
+	Source        string             `json:"source"`
+	AlertID       string             `json:"alert_id"`
+	Event         string             `json:"event"`
+	Severity      string             `json:"severity"`
+	Headline      string             `json:"headline"`
+	Onset         pgtype.Timestamptz `json:"onset"`
+	Ends          pgtype.Timestamptz `json:"ends"`
+	FirstSeenAt   time.Time          `json:"first_seen_at"`
+	LastSeenAt    time.Time          `json:"last_seen_at"`
+}
+
+type SiteDay struct {
+	SublocationID       int32           `json:"sublocation_id"`
+	Day                 pgtype.Date     `json:"day"`
+	Source              string          `json:"source"`
+	Timezone            string          `json:"timezone"`
+	RainIn              pgtype.Float4   `json:"rain_in"`
+	RainHours           pgtype.Float4   `json:"rain_hours"`
+	MaxWindMph          pgtype.Float4   `json:"max_wind_mph"`
+	MaxGustMph          pgtype.Float4   `json:"max_gust_mph"`
+	MinTempF            pgtype.Float4   `json:"min_temp_f"`
+	MaxTempF            pgtype.Float4   `json:"max_temp_f"`
+	LightningAlertMin   *int32          `json:"lightning_alert_min"`
+	LightningCautionMin *int32          `json:"lightning_caution_min"`
+	Samples             int32           `json:"samples"`
+	ExpectedSamples     int32           `json:"expected_samples"`
+	Alerts              json.RawMessage `json:"alerts"`
+	ComputedAt          time.Time       `json:"computed_at"`
+}
+
+type SiteObservation struct {
+	SublocationID       int32         `json:"sublocation_id"`
+	AccountID           *int32        `json:"account_id"`
+	Source              string        `json:"source"`
+	Kind                string        `json:"kind"`
+	ObservedAt          time.Time     `json:"observed_at"`
+	RecordedAt          time.Time     `json:"recorded_at"`
+	Status              string        `json:"status"`
+	Error               string        `json:"error"`
+	Backfilled          bool          `json:"backfilled"`
+	Lat                 pgtype.Float4 `json:"lat"`
+	Lng                 pgtype.Float4 `json:"lng"`
+	DistanceMi          pgtype.Float4 `json:"distance_mi"`
+	TempF               pgtype.Float4 `json:"temp_f"`
+	FeelsF              pgtype.Float4 `json:"feels_f"`
+	HumidityPct         pgtype.Float4 `json:"humidity_pct"`
+	WindMph             pgtype.Float4 `json:"wind_mph"`
+	GustMph             pgtype.Float4 `json:"gust_mph"`
+	WindDirDeg          pgtype.Float4 `json:"wind_dir_deg"`
+	PrecipIn            pgtype.Float4 `json:"precip_in"`
+	PrecipIntervalS     *int32        `json:"precip_interval_s"`
+	VisibilityMi        pgtype.Float4 `json:"visibility_mi"`
+	CloudCoverPct       pgtype.Float4 `json:"cloud_cover_pct"`
+	WeatherCode         pgtype.Int2   `json:"weather_code"`
+	LightningStatus     pgtype.Text   `json:"lightning_status"`
+	LightningNearestMi  pgtype.Float4 `json:"lightning_nearest_mi"`
+	Strikes10mi         *int32        `json:"strikes_10mi"`
+	Strikes30mi         *int32        `json:"strikes_30mi"`
+	LightningAlertMin   pgtype.Int2   `json:"lightning_alert_min"`
+	LightningCautionMin pgtype.Int2   `json:"lightning_caution_min"`
 }
 
 type State struct {
@@ -230,6 +302,9 @@ type Sublocation struct {
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
 	AutoApproved   bool          `json:"auto_approved"`
 	ReviewReason   string        `json:"review_reason"`
+	Timezone       pgtype.Text   `json:"timezone"`
+	NwsStationID   pgtype.Text   `json:"nws_station_id"`
+	NwsStationMi   pgtype.Float4 `json:"nws_station_mi"`
 }
 
 type Submission struct {

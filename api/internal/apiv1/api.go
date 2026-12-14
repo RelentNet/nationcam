@@ -19,6 +19,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 )
 
 // Version is the API's own version, shown in the spec.
@@ -67,6 +68,10 @@ type Deps struct {
 	// ArchiveUsage returns the archive's latest disk-use measurement; false
 	// before the first one. nil when there is no job: 503.
 	ArchiveUsage func() (archive.Usage, bool)
+
+	// WeatherRecorder returns the weather recorder as it stands (DAN-587).
+	// nil when this server has none: 503.
+	WeatherRecorder func(ctx context.Context) (siteweather.Health, error)
 
 	// Still returns a camera's latest still as a JPEG, width pixels wide (0
 	// for full size), or ErrNoStill. nil when stills are not available.
@@ -225,6 +230,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerWebhooks(api, d)
 	registerStaff(api, d)
 	registerCapture(api, d)
+	registerWeatherRecorder(api, d)
 	registerStaffAccounts(api, d)
 	registerBilling(api, d)
 	registerPayments(api, d)
