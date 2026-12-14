@@ -394,3 +394,70 @@ func TestLightningMinutesAreNeverCountedTwice(t *testing.T) {
 		t.Errorf("boot pass row = %+v (alert min %d, strikes %d)", rows, *rows[0].LightningAlertMin, *rows[0].Strikes10mi)
 	}
 }
+
+// A location's alerts count as checked only when the fetch for it answered
+// and what it listed was stored, a fetch that found nothing included. A
+// failed fetch, a paused NWS, an NWS that is not a source and an alert that
+// could not be stored all leave the time alone, so a reader can tell "none in
+// force" from "not known".
+func TestAlertsCheckedOnlyAfterASuccessfulFetch(t *testing.T) {
+	u, store := newUpstream(t), newFakeStore()
+	j := newJob(u, store, nola(1, 10), nola(2, 20), nola(3, 30))
+	j.Sources, j.Stations = []string{SourceNWS}, nil
+	sites, _, _ := j.ListSites(context.Background())
+	lat := map[float64]int32{}
+	for i := range sites {
+		sites[i].Lat += float64(i) / 100 // tell the three apart by latitude
+		lat[sites[i].Lat] = sites[i].LocationID
+	}
+	j.ListSites = func(context.Context) ([]Site, []Uncovered, error) { return sites, nil, nil }
+	j.Alerts = func(_ context.Context, la, _ float64) ([]Alert, error) {
+		switch lat[la] {
+		case 1:
+			return nil, nil // answered: none in force
+		case 2:
+			return []Alert{{ID: "urn:oid:2", Event: "Flood Watch"}}, nil
+		}
+		return nil, &UpstreamError{Reason: ReasonTimeout}
+	}
+	j.Tick(context.Background(), tickAt)
+	if !store.checked[1].Equal(tickAt) || !store.checked[2].Equal(tickAt) {
+		t.Errorf("checked = %v, want locations 1 (no alerts) and 2 at the pass's time", store.checked)
+	}
+	if _, ok := store.checked[3]; ok {
+		t.Errorf("a failed alerts fetch was noted as a check: %v", store.checked)
+	}
+
+	// The NWS paused: nothing is fetched, so nothing is noted.
+	j.mu.Lock()
+	j.paused = map[string]time.Time{SourceNWS: tickAt.Add(20 * time.Minute)}
+	j.mu.Unlock()
+	j.Tick(context.Background(), tickAt.Add(15*time.Minute))
+	if !store.checked[1].Equal(tickAt) || !store.checked[2].Equal(tickAt) || len(store.checked) != 2 {
+		t.Errorf("a paused pass moved the check: %v", store.checked)
+	}
+
+	// An alert that could not be stored: the count would be wrong, so the
+	// location is not noted; the one with nothing to store still is.
+	j.mu.Lock()
+	j.paused = nil
+	j.mu.Unlock()
+	store.mu.Lock()
+	store.failAlert = true
+	store.mu.Unlock()
+	later := tickAt.Add(30 * time.Minute)
+	j.Tick(context.Background(), later)
+	if !store.checked[1].Equal(later) || !store.checked[2].Equal(tickAt) {
+		t.Errorf("after a failed alert write: %v", store.checked)
+	}
+
+	// The NWS is not a source: alerts are never fetched and never noted.
+	u2, store2 := newUpstream(t), newFakeStore()
+	j2 := newJob(u2, store2, nola(1, 10))
+	j2.Sources = []string{SourceOpenMeteo, SourceGLM}
+	j2.Alerts = func(context.Context, float64, float64) ([]Alert, error) { return nil, nil }
+	j2.Tick(context.Background(), tickAt)
+	if len(store2.checked) != 0 {
+		t.Errorf("alerts were noted as checked without the NWS: %v", store2.checked)
+	}
+}

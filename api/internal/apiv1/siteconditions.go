@@ -3,9 +3,11 @@ package apiv1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -23,7 +25,8 @@ import (
 // The public catalogue reads the same things by slug, and a slug only
 // resolves for a public location. Here a location is named by its numeric id
 // and every operation starts with siteLocation: the membership check the
-// other location operations use (oneLocation), then the billing check
+// other location operations use (oneLocation), or for a public location the
+// camera check (publicLocationOfACamera), then the billing check
 // (siteAllowed). The readings themselves are produced by the same code as
 // the public routes (Deps.SiteFeed), for the location's coordinates.
 
@@ -47,6 +50,14 @@ const (
 	// An alert counts as in force while the recorder still saw it on one of
 	// its last two passes and it has not ended.
 	siteAlertSeenWithin = 35 * time.Minute
+	// How long ago the recorder may last have fetched a location's alerts
+	// (site_weather_meta.alerts_checked_at) for the count to be known. Older,
+	// or never: the count is left out, which means unknown, never zero.
+	siteAlertsCheckedWithin = 35 * time.Minute
+	// The primary weather reading is chosen by siteweather.Precedence among
+	// the samples no older than this: a better-ranked source that has gone
+	// quiet does not hide a newer reading from another.
+	siteReadingFresh = 30 * time.Minute
 
 	// The most locations one list-account-site-conditions call answers for.
 	siteConditionsMax = 500
@@ -85,7 +96,13 @@ func (d Deps) siteFrozen(ctx context.Context, row db.ListLocationsV1Row) (bool, 
 	if row.Visibility != "private" || row.AccountID == nil {
 		return false, nil
 	}
-	r, err := d.Store.GetAccountPlan(ctx, *row.AccountID)
+	return d.privateOff(ctx, *row.AccountID)
+}
+
+// privateOff says whether an account's private locations are out of service
+// right now: one plan lookup. An account that is not there has none.
+func (d Deps) privateOff(ctx context.Context, accountID int32) (bool, error) {
+	r, err := d.Store.GetAccountPlan(ctx, accountID)
 	if isNotFound(err) {
 		return false, nil
 	}
@@ -95,16 +112,63 @@ func (d Deps) siteFrozen(ctx context.Context, row db.ListLocationsV1Row) (bool, 
 	return !billing.OfPlan(r).Resolve(d.now()).PrivateOn, nil
 }
 
+// publicLocationOfACamera is the second way to a location's conditions: the
+// location is public and approved, and a camera the caller may view stands
+// there now. A camera can stand at a location of another account, or of
+// none, and the person watching it is shown the conditions where it stands.
+// What this gives away is public anyway (the catalogue serves the same
+// readings by slug to anyone); a private or unapproved location is never
+// reached this way, whoever's camera is there: that takes membership of the
+// location's own account. Without such a camera the caller is told nothing,
+// so a public location is still not shown to exist to everyone else.
+func (d Deps) publicLocationOfACamera(ctx context.Context, id int32) (db.ListLocationsV1Row, bool, error) {
+	none := db.ListLocationsV1Row{}
+	p := caller(ctx)
+	arg := db.CanViewACameraAtParams{LocationID: id}
+	switch {
+	case p.Kind == "token":
+		arg.TokenAccount = &p.AccountID
+	case p.UserID != "":
+		arg.UserID = p.UserID
+	default:
+		return none, false, nil
+	}
+	rows, err := d.Store.ListLocationsV1(ctx, db.ListLocationsV1Params{LocationID: &id, RowLimit: 1})
+	if err != nil {
+		return none, false, fail(ctx, http.StatusInternalServerError, "location lookup failed", err)
+	}
+	if len(rows) == 0 || rows[0].Visibility != "public" || rows[0].Status != "approved" {
+		return none, false, nil
+	}
+	ok, err := d.Store.CanViewACameraAt(ctx, arg)
+	if err != nil {
+		return none, false, fail(ctx, http.StatusInternalServerError, "camera lookup failed", err)
+	}
+	return rows[0], ok, nil
+}
+
 // siteLocation loads a location the caller may read the conditions of, as
 // the point the readings are worked out for. In order: the location must be
-// one the caller may see (404, the same answer for another account's
-// location and for one that does not exist); its account must be in service
-// if it is private (403); it must have coordinates (404, with a message that
-// says so, which only someone already allowed to see the location reaches).
+// one the caller may see, or a public one where a camera they may view
+// stands (404 otherwise, the same answer for another account's location and
+// for one that does not exist); its account must be in service if it is
+// private (403); it must have coordinates (404, with a message that says so,
+// which only someone already allowed to see the location reaches).
 func (d Deps) siteLocation(ctx context.Context, id int32) (Site, error) {
 	row, err := oneLocation(ctx, d.Store, id)
 	if err != nil {
-		return Site{}, err
+		var se huma.StatusError
+		if !errors.As(err, &se) || se.GetStatus() != http.StatusNotFound {
+			return Site{}, err
+		}
+		public, ok, perr := d.publicLocationOfACamera(ctx, id)
+		if perr != nil {
+			return Site{}, perr
+		}
+		if !ok {
+			return Site{}, err // oneLocation's own 404, unchanged
+		}
+		row = public
 	}
 	if err := d.siteAllowed(ctx, row); err != nil {
 		return Site{}, err
@@ -213,7 +277,7 @@ type SiteConditions struct {
 	HasCoordinates bool           `json:"has_coordinates" doc:"false: nothing can be read for this location until its coordinates are set"`
 	Reading        *SiteReading   `json:"reading,omitempty" doc:"The latest stored weather reading, from the best source that has one. Absent when nothing was stored in the last 90 minutes (the location is not recorded, or its sources are down)"`
 	Lightning      *SiteLightning `json:"lightning,omitempty" doc:"The latest stored lightning status. Absent when none was stored in the last 20 minutes: treat that as unknown, never as clear"`
-	AlertsInForce  *int32         `json:"alerts_in_force,omitempty" doc:"How many National Weather Service alerts are in force. Absent when the location is not being recorded: unknown, not zero"`
+	AlertsInForce  *int32         `json:"alerts_in_force,omitempty" doc:"How many National Weather Service alerts are in force. Absent unless the recorder fetched this location's alerts in the last 35 minutes (the alert service could not be reached, or the location is not recorded): unknown, never zero"`
 }
 
 type siteConditionsListInput struct {
@@ -253,17 +317,21 @@ func siteReading(r db.ListLatestSiteObservationsRow) *SiteReading {
 
 // siteSummaries turns the stored rows of some locations into their lines.
 // The primary weather reading of a location is the one from the source
-// siteweather.Precedence ranks best; the lightning status is the satellite
-// row, if it is recent enough to still mean anything.
+// siteweather.Precedence ranks best among the samples of the last
+// siteReadingFresh; when none is that new, the newest one in the window,
+// whatever its source. The lightning status is the satellite row, if it is
+// recent enough to still mean anything. An alert count is known only for a
+// location the alerts query answered for (its alerts were fetched lately);
+// a weather sample says nothing about alerts.
 func siteSummaries(now time.Time, obs []db.ListLatestSiteObservationsRow, alerts []db.CountSiteAlertsInForceRow) (readings map[int32]*SiteReading, strikes map[int32]*SiteLightning, inForce map[int32]*int32) {
 	readings, strikes, inForce = map[int32]*SiteReading{}, map[int32]*SiteLightning{}, map[int32]*int32{}
-	best := map[int32]int{}
+	type pick struct {
+		fresh bool
+		rank  int
+		at    time.Time
+	}
+	best := map[int32]pick{}
 	for _, r := range obs {
-		// Any good sample in the window means the location is recorded, so
-		// "no alert rows" really is zero alerts.
-		if inForce[r.SublocationID] == nil {
-			inForce[r.SublocationID] = new(int32)
-		}
 		if r.Source == siteweather.SourceGLM {
 			if r.LightningStatus.Valid && now.Sub(r.ObservedAt) <= siteLightningMaxAge {
 				l := &SiteLightning{Status: r.LightningStatus.String, NearestMi: f4(r.LightningNearestMi),
@@ -278,17 +346,27 @@ func siteSummaries(now time.Time, obs []db.ListLatestSiteObservationsRow, alerts
 			}
 			continue
 		}
-		rank := siteweather.Rank(r.Source)
-		if was, ok := best[r.SublocationID]; ok && was <= rank {
-			continue
+		is := pick{fresh: now.Sub(r.ObservedAt) <= siteReadingFresh, rank: siteweather.Rank(r.Source), at: r.ObservedAt}
+		if was, ok := best[r.SublocationID]; ok {
+			var better bool
+			switch {
+			case is.fresh != was.fresh:
+				better = is.fresh
+			case is.fresh:
+				better = is.rank < was.rank
+			default: // neither is fresh: the newer one, the better source on a tie
+				better = is.at.After(was.at) || (is.at.Equal(was.at) && is.rank < was.rank)
+			}
+			if !better {
+				continue
+			}
 		}
-		best[r.SublocationID] = rank
+		best[r.SublocationID] = is
 		readings[r.SublocationID] = siteReading(r)
 	}
 	for _, a := range alerts {
-		if n := inForce[a.SublocationID]; n != nil {
-			*n = a.Alerts
-		}
+		n := a.Alerts
+		inForce[a.SublocationID] = &n
 	}
 	return readings, strikes, inForce
 }
@@ -299,6 +377,7 @@ func registerSiteConditions(api huma.API, d Deps) {
 	store := d.Store
 	tags := []string{tagSite}
 	who := " The location is read by id and must be one the caller may see: a token of its account, a member of its account (a restricted viewer only where a camera was picked for them) or NationCam staff. " +
+		"A public, approved location of another account or of none is also read by a caller who may view a camera that stands there (a token of the camera's account, or a member of it who may view that camera); a private location never is. " +
 		"Anything else answers 404, the same as an id that does not exist. 403 for a private location of an account that is not in service. 404 for a location with no coordinates."
 
 	huma.Register(api, huma.Operation{
@@ -421,6 +500,8 @@ func registerSiteConditions(api huma.API, d Deps) {
 			"the latest weather reading the recorder stored, the latest stored satellite lightning status, and how many National Weather Service alerts are in force. " +
 			"It reads only what is stored and asks no weather service, so it is cheap enough for a wall of cameras. " +
 			"Only locations of an account on a plan are recorded (every 15 minutes); for any other, and for a location with no coordinates, the three parts are absent, which means unknown. " +
+			"The reading is from the best source among the samples of the last 30 minutes (a station on the site, then the weather model, then the nearest NWS station); when none is that new, the newest stored one. " +
+			"`alerts_in_force` is present, possibly 0, only when the recorder fetched the location's alerts in the last 35 minutes; absent means unknown, never none. " +
 			"A private location of an account that is not in service is listed with service `frozen` and nothing else. " +
 			"The lightning status is satellite detection (NOAA GOES), informational only: not a certified safety system. An account the caller does not belong to answers 404.",
 		Tags:     tags,
@@ -433,21 +514,33 @@ func registerSiteConditions(api huma.API, d Deps) {
 		if !ok {
 			return nil, fail(ctx, http.StatusNotFound, "account not found")
 		}
+		staffCaller := caller(ctx).Admin
+		if staffCaller { // staff pass for any id: make sure there is an account
+			if _, err := store.GetAccountV1(ctx, in.AccountID); isNotFound(err) {
+				return nil, fail(ctx, http.StatusNotFound, "account not found")
+			} else if err != nil {
+				return nil, fail(ctx, http.StatusInternalServerError, "account lookup failed", err)
+			}
+		}
 		rows, err := store.ListLocationsV1(ctx, db.ListLocationsV1Params{AccountID: &in.AccountID, PickedFor: picked, RowLimit: siteConditionsMax})
 		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "location list failed", err)
 		}
 		out := &siteConditionsListOutput{CacheControl: sitePrivateCache}
 		out.Body.Data = make([]SiteConditions, 0, len(rows))
-		staffCaller := caller(ctx).Admin
+		// Every row is this account's, so whether its private locations are
+		// in service is one lookup, made only if there is a private one and
+		// the caller is not staff (who are never refused).
+		frozenPrivate := false
+		if !staffCaller && slices.ContainsFunc(rows, func(r db.ListLocationsV1Row) bool { return r.Visibility == "private" }) {
+			if frozenPrivate, err = d.privateOff(ctx, in.AccountID); err != nil {
+				return nil, err
+			}
+		}
 		var shown []int32
 		for _, r := range rows {
 			line := SiteConditions{LocationID: r.SublocationID, Name: r.Name, Service: "on", HasCoordinates: r.Lat.Valid && r.Lng.Valid}
-			frozen, err := d.siteFrozen(ctx, r)
-			if err != nil {
-				return nil, err
-			}
-			if frozen && !staffCaller {
+			if frozenPrivate && r.Visibility == "private" {
 				line.Service = "frozen"
 			} else if line.HasCoordinates {
 				shown = append(shown, r.SublocationID)
@@ -462,7 +555,7 @@ func registerSiteConditions(api huma.API, d Deps) {
 		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "stored conditions lookup failed", err)
 		}
-		alerts, err := store.CountSiteAlertsInForce(ctx, db.CountSiteAlertsInForceParams{LocationIds: shown, SeenSince: now.Add(-siteAlertSeenWithin), At: now})
+		alerts, err := store.CountSiteAlertsInForce(ctx, db.CountSiteAlertsInForceParams{LocationIds: shown, SeenSince: now.Add(-siteAlertSeenWithin), CheckedSince: now.Add(-siteAlertsCheckedWithin), At: now})
 		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "stored alerts lookup failed", err)
 		}

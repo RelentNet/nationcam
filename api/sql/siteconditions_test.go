@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -110,11 +111,153 @@ func TestSiteConditionsQueries(t *testing.T) {
 	alert(a, "ended", ago(5), ago(1))
 	alert(a, "not-seen-lately", ago(120), now.Add(time.Hour))
 	alert(c, "elsewhere", ago(5), nil)
-	counts, err := q.CountSiteAlertsInForce(ctx, db.CountSiteAlertsInForceParams{LocationIds: []int32{a, b}, SeenSince: ago(35), At: now})
-	if err != nil {
+	inForce := func(ids ...int32) map[int32]int32 {
+		t.Helper()
+		counts, err := q.CountSiteAlertsInForce(ctx, db.CountSiteAlertsInForceParams{LocationIds: ids, SeenSince: ago(35), CheckedSince: ago(35), At: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int32]int32{}
+		for _, r := range counts {
+			out[r.SublocationID] = r.Alerts
+		}
+		return out
+	}
+	// Nothing says the alerts were ever fetched: no row for anyone, whatever
+	// is in site_alerts and whatever else the recorder knows of the location.
+	store := siteweather.PG{Q: q}
+	if err := store.SetStation(ctx, a, "KMSY", 4, "America/Chicago"); err != nil {
 		t.Fatal(err)
 	}
-	if len(counts) != 1 || counts[0].SublocationID != a || counts[0].Alerts != 2 {
-		t.Errorf("alerts in force = %+v", counts)
+	if got := inForce(a, b); len(got) != 0 {
+		t.Errorf("alerts never fetched: %v, want no rows (unknown)", got)
+	}
+	// Fetched on the last pass: a has its two, b a known zero; c was fetched
+	// too but is not asked about.
+	for _, loc := range []int32{a, b, c} {
+		if err := store.SetAlertsChecked(ctx, loc, ago(5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := inForce(a, b); len(got) != 2 || got[a] != 2 || got[b] != 0 {
+		t.Errorf("alerts in force = %v, want %d:2 and %d:0", got, a, b)
+	}
+	// An earlier time never moves the check back; a later one moves it on.
+	if err := store.SetAlertsChecked(ctx, a, ago(50)); err != nil {
+		t.Fatal(err)
+	}
+	var checked time.Time
+	var station string
+	if err := tx.QueryRow(ctx, `SELECT alerts_checked_at, nws_station_id FROM site_weather_meta WHERE sublocation_id = $1`, a).Scan(&checked, &station); err != nil {
+		t.Fatal(err)
+	}
+	if !checked.Equal(ago(5)) || station != "KMSY" {
+		t.Errorf("alerts_checked_at = %v station %q, want %v and the station kept", checked, station, ago(5))
+	}
+	// The last successful fetch is too long ago: unknown again, though the
+	// alert rows are the same.
+	exec(`UPDATE site_weather_meta SET alerts_checked_at = $2 WHERE sublocation_id = $1`, a, ago(36))
+	if got := inForce(a, b); len(got) != 1 || got[b] != 0 {
+		t.Errorf("a fetched 36 minutes ago: %v, want only %d:0", got, b)
+	}
+	// A check stamped after "at" (a clock ahead of ours) is not one.
+	exec(`UPDATE site_weather_meta SET alerts_checked_at = $2 WHERE sublocation_id = $1`, b, now.Add(time.Minute))
+	if got := inForce(a, b); len(got) != 0 {
+		t.Errorf("a check from the future counted: %v", got)
+	}
+}
+
+// TestCanViewACameraAt checks the rule that lets a caller read the site
+// conditions of a public location through a camera that stands there: a
+// token of the camera's account, or a member of it who may view that camera.
+func TestCanViewACameraAt(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, Schema); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	q := db.New(tx)
+	one := func(sql string, args ...any) int32 {
+		t.Helper()
+		var id int32
+		if err := tx.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return id
+	}
+	state := one(`INSERT INTO states (name) VALUES ('Camera State') RETURNING state_id`)
+	owner := one(`INSERT INTO accounts (name) VALUES ('Location owner') RETURNING account_id`)
+	guest := one(`INSERT INTO accounts (name) VALUES ('Camera owner') RETURNING account_id`)
+	stranger := one(`INSERT INTO accounts (name) VALUES ('Stranger') RETURNING account_id`)
+	here := one(`INSERT INTO sublocations (name, state_id, account_id) VALUES ('Shared Pier', $1, $2) RETURNING sublocation_id`, state, owner)
+	empty := one(`INSERT INTO sublocations (name, state_id) VALUES ('Empty Pier', $1) RETURNING sublocation_id`, state)
+	video := func(title string, account *int32, loc int32) int32 {
+		return one(`INSERT INTO videos (title, src, type, state_id, sublocation_id, account_id, status)
+			VALUES ($1, 'https://example.com/a.m3u8', 'application/x-mpegURL', $2, $3, $4, 'active') RETURNING video_id`, title, state, loc, account)
+	}
+	picked := video("Guest one", &guest, here)
+	video("Guest two", &guest, here)
+	video("Nobody's", nil, here)
+	for _, m := range [][3]any{{guest, "gina", "admin"}, {guest, "vic", "viewer"}, {stranger, "sam", "admin"}} {
+		if _, err := tx.Exec(ctx, `INSERT INTO account_members (account_id, user_id, role) VALUES ($1, $2, $3)`, m[0], m[1], m[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_members (account_id, user_id, role, all_cameras) VALUES ($1, 'rita', 'viewer', false), ($1, 'ron', 'viewer', false)`, guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_member_videos (account_id, user_id, video_id) VALUES ($1, 'rita', $2)`, guest, picked); err != nil {
+		t.Fatal(err)
+	}
+
+	can := func(loc int32, token *int32, user string) bool {
+		t.Helper()
+		ok, err := q.CanViewACameraAt(ctx, db.CanViewACameraAtParams{LocationID: loc, TokenAccount: token, UserID: user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for who, want := range map[string]bool{
+		"gina": true,  // an admin of the camera's account
+		"vic":  true,  // a viewer of all its cameras
+		"rita": true,  // a restricted viewer, a camera here was picked for her
+		"ron":  false, // a restricted viewer with no pick here
+		"sam":  false, // a member of an account with no camera here
+		"zoe":  false, // no account at all
+		"":     false, // nobody
+	} {
+		if got := can(here, nil, who); got != want {
+			t.Errorf("user %q at the shared location: %v, want %v", who, got, want)
+		}
+		if can(empty, nil, who) {
+			t.Errorf("user %q at a location with no camera: true", who)
+		}
+	}
+	if !can(here, &guest, "") {
+		t.Errorf("the camera account's token: false")
+	}
+	if can(here, &stranger, "") || can(here, &owner, "") || can(empty, &guest, "") {
+		t.Errorf("a token with no camera at the location was let in")
+	}
+	// A camera with no account lets nobody in, a NULL token account included.
+	if _, err := tx.Exec(ctx, `DELETE FROM videos WHERE account_id IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if can(here, nil, "gina") || can(here, &guest, "") || can(here, nil, "") {
+		t.Errorf("a camera of no account let someone in")
 	}
 }

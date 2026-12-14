@@ -952,6 +952,7 @@ CREATE TABLE IF NOT EXISTS site_weather_meta (
   nws_station_id TEXT,                     -- nearest NWS observation station
   nws_station_mi REAL,                     -- its distance from the location
   looked_up_at   TIMESTAMPTZ,              -- when the station was last found
+  alerts_checked_at TIMESTAMPTZ,           -- when the NWS alerts were last fetched for it (a fetch that found none counts)
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

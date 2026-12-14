@@ -58,9 +58,15 @@ func (f *fakeStore) ListLatestSiteObservations(_ context.Context, arg db.ListLat
 func (f *fakeStore) CountSiteAlertsInForce(_ context.Context, arg db.CountSiteAlertsInForceParams) ([]db.CountSiteAlertsInForceRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Only a location whose alerts were fetched lately has a row, a zero included.
 	n := map[int32]int32{}
+	for loc, at := range f.alertsChecked {
+		if slices.Contains(arg.LocationIds, loc) && !at.Before(arg.CheckedSince) && !at.After(arg.At) {
+			n[loc] = 0
+		}
+	}
 	for _, a := range f.siteAlerts {
-		if slices.Contains(arg.LocationIds, a.loc) && !a.lastSeen.Before(arg.SeenSince) && (a.ends == nil || a.ends.After(arg.At)) {
+		if _, checked := n[a.loc]; checked && !a.lastSeen.Before(arg.SeenSince) && (a.ends == nil || a.ends.After(arg.At)) {
 			n[a.loc]++
 		}
 	}
@@ -70,6 +76,31 @@ func (f *fakeStore) CountSiteAlertsInForce(_ context.Context, arg db.CountSiteAl
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SublocationID < out[j].SublocationID })
 	return out, nil
+}
+
+// CanViewACameraAt applies the SQL's rule: a camera at the location, of the
+// token's account or of an account the user belongs to as an admin, a viewer
+// of all cameras, or a restricted viewer it was picked for.
+func (f *fakeStore) CanViewACameraAt(_ context.Context, arg db.CanViewACameraAtParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.cameras {
+		if c.SublocationID == nil || *c.SublocationID != arg.LocationID || c.AccountID == nil {
+			continue
+		}
+		if arg.TokenAccount != nil && *arg.TokenAccount == *c.AccountID {
+			return true, nil
+		}
+		if arg.UserID == "" {
+			continue
+		}
+		role, member := f.members[*c.AccountID][arg.UserID]
+		picks, restricted := f.picks[arg.UserID]
+		if member && (role == "admin" || !restricted || slices.Contains(picks, c.VideoID)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ── Harness ──────────────────────────────────────────────────────────
@@ -459,6 +490,8 @@ func TestListAccountSiteConditions(t *testing.T) {
 		{loc: 71, lastSeen: ago(5 * time.Minute)},              // a location that is not recorded
 		{loc: 9, lastSeen: ago(5 * time.Minute)},
 	}
+	// The recorder fetched the alerts of 7 and 70 on its last pass; never 71's.
+	s.store.alertsChecked = map[int32]time.Time{7: ago(5 * time.Minute), 70: ago(5 * time.Minute), 9: ago(5 * time.Minute)}
 
 	got := s.list(t, as("alice"))
 	if len(got) != 3 {

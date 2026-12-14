@@ -27,19 +27,23 @@ func (q *Queries) CloseCameraPlacement(ctx context.Context, arg CloseCameraPlace
 }
 
 const countSiteAlertsInForce = `-- name: CountSiteAlertsInForce :many
-SELECT a.sublocation_id, COUNT(*)::int AS alerts
-FROM site_alerts a
-WHERE a.sublocation_id = ANY($1::int[])
-  AND a.last_seen_at >= $2::timestamptz
-  AND (a.ends IS NULL OR a.ends > $3::timestamptz)
-GROUP BY a.sublocation_id
-ORDER BY a.sublocation_id
+SELECT m.sublocation_id, COUNT(a.alert_id)::int AS alerts
+FROM site_weather_meta m
+LEFT JOIN site_alerts a ON a.sublocation_id = m.sublocation_id
+  AND a.last_seen_at >= $1::timestamptz
+  AND (a.ends IS NULL OR a.ends > $2::timestamptz)
+WHERE m.sublocation_id = ANY($3::int[])
+  AND m.alerts_checked_at >= $4::timestamptz
+  AND m.alerts_checked_at <= $2::timestamptz
+GROUP BY m.sublocation_id
+ORDER BY m.sublocation_id
 `
 
 type CountSiteAlertsInForceParams struct {
-	LocationIds []int32   `json:"location_ids"`
-	SeenSince   time.Time `json:"seen_since"`
-	At          time.Time `json:"at"`
+	SeenSince    time.Time `json:"seen_since"`
+	At           time.Time `json:"at"`
+	LocationIds  []int32   `json:"location_ids"`
+	CheckedSince time.Time `json:"checked_since"`
 }
 
 type CountSiteAlertsInForceRow struct {
@@ -49,9 +53,17 @@ type CountSiteAlertsInForceRow struct {
 
 // CountSiteAlertsInForce is how many recorded alerts are in force at each of
 // the given locations: seen by the recorder since seen_since and not ended.
-// A location with none has no row.
+// Only a location whose alerts were fetched since checked_since has a row,
+// and its count may be 0: a known zero. No row means not known (the fetch
+// failed, the NWS is paused or not a source, the location is not recorded),
+// never "none".
 func (q *Queries) CountSiteAlertsInForce(ctx context.Context, arg CountSiteAlertsInForceParams) ([]CountSiteAlertsInForceRow, error) {
-	rows, err := q.db.Query(ctx, countSiteAlertsInForce, arg.LocationIds, arg.SeenSince, arg.At)
+	rows, err := q.db.Query(ctx, countSiteAlertsInForce,
+		arg.SeenSince,
+		arg.At,
+		arg.LocationIds,
+		arg.CheckedSince,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +483,28 @@ type OpenCameraPlacementParams struct {
 // old row closed and its new one opened, or neither.
 func (q *Queries) OpenCameraPlacement(ctx context.Context, arg OpenCameraPlacementParams) error {
 	_, err := q.db.Exec(ctx, openCameraPlacement, arg.VideoID, arg.SublocationID, arg.FromAt)
+	return err
+}
+
+const setSiteAlertsChecked = `-- name: SetSiteAlertsChecked :exec
+INSERT INTO site_weather_meta AS m (sublocation_id, alerts_checked_at)
+VALUES ($1, $2::timestamptz)
+ON CONFLICT (sublocation_id) DO UPDATE
+SET alerts_checked_at = GREATEST(m.alerts_checked_at, EXCLUDED.alerts_checked_at),
+    updated_at = now()
+`
+
+type SetSiteAlertsCheckedParams struct {
+	SublocationID int32     `json:"sublocation_id"`
+	CheckedAt     time.Time `json:"checked_at"`
+}
+
+// SetSiteAlertsChecked notes that the NWS alerts were fetched for a location
+// at a time, whether or not any were in force. Only a fetch that succeeded
+// (and whose alerts were all stored) is noted, so "no alert rows" can be told
+// from "not known". Like the other two it writes site_weather_meta only.
+func (q *Queries) SetSiteAlertsChecked(ctx context.Context, arg SetSiteAlertsCheckedParams) error {
+	_, err := q.db.Exec(ctx, setSiteAlertsChecked, arg.SublocationID, arg.CheckedAt)
 	return err
 }
 

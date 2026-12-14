@@ -24,6 +24,8 @@ type fakeStore struct {
 	mu         sync.Mutex
 	rows       map[string]Reading // by primary key
 	alerts     map[string][2]time.Time
+	checked    map[int32]time.Time // alerts_checked_at
+	failAlert  bool                // UpsertAlert fails
 	placements []fakePlacement
 	stations   map[int32]string
 	stationMi  map[int32]float64
@@ -41,7 +43,7 @@ type fakePlacement struct {
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{rows: map[string]Reading{}, alerts: map[string][2]time.Time{},
+	return &fakeStore{rows: map[string]Reading{}, alerts: map[string][2]time.Time{}, checked: map[int32]time.Time{},
 		stations: map[int32]string{}, stationMi: map[int32]float64{}, timezones: map[int32]string{}}
 }
 
@@ -98,6 +100,9 @@ func (s *fakeStore) InsertObservation(_ context.Context, r Reading) (bool, error
 func (s *fakeStore) UpsertAlert(_ context.Context, loc int32, a Alert, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failAlert {
+		return errors.New("the alert was not stored")
+	}
 	key := fmt.Sprintf("%d|%s", loc, a.ID)
 	seen, ok := s.alerts[key]
 	if !ok {
@@ -105,6 +110,15 @@ func (s *fakeStore) UpsertAlert(_ context.Context, loc int32, a Alert, at time.T
 	}
 	seen[1] = at
 	s.alerts[key] = seen
+	return nil
+}
+
+func (s *fakeStore) SetAlertsChecked(_ context.Context, loc int32, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at.After(s.checked[loc]) {
+		s.checked[loc] = at
+	}
 	return nil
 }
 

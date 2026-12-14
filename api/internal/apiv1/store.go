@@ -42,6 +42,7 @@ type Store interface {
 	// Site conditions (DAN-588): what the weather recorder stored.
 	ListLatestSiteObservations(ctx context.Context, arg db.ListLatestSiteObservationsParams) ([]db.ListLatestSiteObservationsRow, error)
 	CountSiteAlertsInForce(ctx context.Context, arg db.CountSiteAlertsInForceParams) ([]db.CountSiteAlertsInForceRow, error)
+	CanViewACameraAt(ctx context.Context, arg db.CanViewACameraAtParams) (bool, error)
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)

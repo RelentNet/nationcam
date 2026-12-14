@@ -328,6 +328,7 @@ func (f *fakeStore) RenameAccount(_ context.Context, arg db.RenameAccountParams)
 func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPlanRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.planLookups++
 	if _, ok := f.apiAccess[id]; !ok {
 		return db.GetAccountPlanRow{}, pgx.ErrNoRows
 	}

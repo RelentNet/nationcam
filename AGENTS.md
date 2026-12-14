@@ -525,7 +525,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
 - **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
 - **site_days**: (`sublocation_id`, `day`, `source`) primary key — a closed local day's summary; created now, written by a later step of phase 3
-- **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
+- **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `alerts_checked_at` (when the NWS alerts were last fetched for it and what they listed was stored, a fetch that found none included; never set by a fetch that failed or was not made), `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
 - Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults; read by a later step)
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
@@ -2189,7 +2189,17 @@ location; nothing about them changed.
 - **The order of the checks is the security of it.** `siteLocation` is the one
   way in for the five location operations: `oneLocation` first (the membership
   rule every v1 location operation uses, so a non-member, another account's
-  token and an unknown id get the identical 404), then `siteAllowed` (a
+  token and an unknown id get the identical 404). When that says 404,
+  `publicLocationOfACamera` is asked: a location that is **public and
+  approved** is also read by a caller who may view a camera standing there
+  now (`CanViewACameraAt` in `v1_cameras.sql`: a token of the camera's
+  account, or a member of it by the `oneCamera` rule), because a camera can
+  stand at a location of another account or of none and its viewer is shown
+  the conditions where it stands. That gives away nothing the catalogue does
+  not serve by slug; a private or unapproved location is never reached this
+  way, and a caller with no such camera gets `oneLocation`'s own 404
+  unchanged. It opens only these five reads: not the location, not the
+  account's list. Then `siteAllowed` (a
   private location of an account whose `billing…Resolve().PrivateOn` is false
   is the 403 `billing.FrozenViewing` the media routes give; staff pass), and
   only then the coordinates check, whose 404 says coordinates are missing.
@@ -2200,7 +2210,12 @@ location; nothing about them changed.
   `:`, so no slug can equal one and no public route can read them
   (`TestMemberSiteFeedKeepsNoSlug`, `TestPrivateSlugIs404OnEveryPublicRouteDB`).
   Current weather stays keyed by rounded coordinates
-  (`weather:{lat}:{lng}`), which names no location. Lightning is never cached.
+  (`weather:v2:{lat}:{lng}`, and `stale:weather:v2:{lat}:{lng}` for the last
+  good one, six hours), which names no location. `weatherKeyPrefix` in
+  `weather.go` holds the version: bump it when what is cached changes meaning
+  (v2: visibility read in the right unit), so an older build's entries are
+  never read; keep it starting `weather:` so a `weather:*` flush still
+  matches. Lightning is never cached.
   Member responses are `Cache-Control: private, no-store` (`no-store` for
   lightning and strikes).
 - **Strikes**: every flash in the in-memory GLM buffer within
@@ -2213,11 +2228,18 @@ location; nothing about them changed.
   (`ListLatestSiteObservations`, `CountSiteAlertsInForce` in
   `sql/queries/siteweather.sql`): no weather service is called, so a wall of
   locations costs two queries. `siteSummaries` picks, per location, the
-  newest good sample of the source `siteweather.Rank` prefers from the last
-  90 minutes, the stored lightning status if under 20 minutes old, and the
-  count of alerts seen in the last 35 minutes that have not ended. Each part
-  is left out when not known; a location is only given `alerts_in_force`
-  (even 0) when the recorder is demonstrably running for it. Without
+  good sample of the source `siteweather.Rank` prefers among those of the
+  last 30 minutes (when none is that new, the newest of the last 90 minutes,
+  whatever its source, so a preferred source that went quiet never hides a
+  newer reading), the stored lightning status if under 20 minutes old, and
+  the count of alerts seen in the last 35 minutes that have not ended. Each
+  part is left out when not known; a location is only given `alerts_in_force`
+  (even 0) when `site_weather_meta.alerts_checked_at` is within 35 minutes,
+  which the recorder sets only after a successful alerts fetch for that
+  location. A weather sample says nothing about alerts: with the NWS down,
+  paused or not a source the count is absent, never 0. The account's plan is
+  resolved once per call (`privateOff`), not per private location, and staff
+  asking for an account that does not exist get 404. Without
   `OPEN_METEO_API_KEY` the reading is the nearest NWS station's, with its
   distance. A frozen location is a row with `service: "frozen"` and nothing
   else, for everyone but staff.

@@ -66,8 +66,10 @@ type fakeStore struct {
 	onCount func()
 
 	// Site conditions (siteconditions_test.go): what the recorder stored.
-	obs        []db.ListLatestSiteObservationsRow
-	siteAlerts []fakeSiteAlert
+	obs           []db.ListLatestSiteObservationsRow
+	siteAlerts    []fakeSiteAlert
+	alertsChecked map[int32]time.Time // site_weather_meta.alerts_checked_at
+	planLookups   int                 // GetAccountPlan calls
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

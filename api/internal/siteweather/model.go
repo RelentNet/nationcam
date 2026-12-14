@@ -173,6 +173,10 @@ type Store interface {
 	InsertObservation(ctx context.Context, r Reading) (written bool, err error)
 	// UpsertAlert records an alert seen in force at a location at seenAt.
 	UpsertAlert(ctx context.Context, locationID int32, a Alert, seenAt time.Time) error
+	// SetAlertsChecked notes that a location's alerts were fetched at a time
+	// and what was in force is stored, none included. Never called for a
+	// fetch that failed or was not made.
+	SetAlertsChecked(ctx context.Context, locationID int32, at time.Time) error
 	// OpenPlacements lists where each camera stands now.
 	OpenPlacements(ctx context.Context) ([]Placement, error)
 	// MovePlacements closes the open row of each camera in closeCameras at

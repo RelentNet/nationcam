@@ -251,12 +251,13 @@ type SiteObservation struct {
 }
 
 type SiteWeatherMetum struct {
-	SublocationID int32              `json:"sublocation_id"`
-	Timezone      pgtype.Text        `json:"timezone"`
-	NwsStationID  pgtype.Text        `json:"nws_station_id"`
-	NwsStationMi  pgtype.Float4      `json:"nws_station_mi"`
-	LookedUpAt    pgtype.Timestamptz `json:"looked_up_at"`
-	UpdatedAt     time.Time          `json:"updated_at"`
+	SublocationID   int32              `json:"sublocation_id"`
+	Timezone        pgtype.Text        `json:"timezone"`
+	NwsStationID    pgtype.Text        `json:"nws_station_id"`
+	NwsStationMi    pgtype.Float4      `json:"nws_station_mi"`
+	LookedUpAt      pgtype.Timestamptz `json:"looked_up_at"`
+	AlertsCheckedAt pgtype.Timestamptz `json:"alerts_checked_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
 }
 
 type State struct {

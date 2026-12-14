@@ -178,14 +178,31 @@ WHERE o.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
   AND o.observed_at <= sqlc.arg(until)::timestamptz
 ORDER BY o.sublocation_id, o.source, o.observed_at DESC;
 
+-- SetSiteAlertsChecked notes that the NWS alerts were fetched for a location
+-- at a time, whether or not any were in force. Only a fetch that succeeded
+-- (and whose alerts were all stored) is noted, so "no alert rows" can be told
+-- from "not known". Like the other two it writes site_weather_meta only.
+-- name: SetSiteAlertsChecked :exec
+INSERT INTO site_weather_meta AS m (sublocation_id, alerts_checked_at)
+VALUES ($1, sqlc.arg(checked_at)::timestamptz)
+ON CONFLICT (sublocation_id) DO UPDATE
+SET alerts_checked_at = GREATEST(m.alerts_checked_at, EXCLUDED.alerts_checked_at),
+    updated_at = now();
+
 -- CountSiteAlertsInForce is how many recorded alerts are in force at each of
 -- the given locations: seen by the recorder since seen_since and not ended.
--- A location with none has no row.
+-- Only a location whose alerts were fetched since checked_since has a row,
+-- and its count may be 0: a known zero. No row means not known (the fetch
+-- failed, the NWS is paused or not a source, the location is not recorded),
+-- never "none".
 -- name: CountSiteAlertsInForce :many
-SELECT a.sublocation_id, COUNT(*)::int AS alerts
-FROM site_alerts a
-WHERE a.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+SELECT m.sublocation_id, COUNT(a.alert_id)::int AS alerts
+FROM site_weather_meta m
+LEFT JOIN site_alerts a ON a.sublocation_id = m.sublocation_id
   AND a.last_seen_at >= sqlc.arg(seen_since)::timestamptz
   AND (a.ends IS NULL OR a.ends > sqlc.arg(at)::timestamptz)
-GROUP BY a.sublocation_id
-ORDER BY a.sublocation_id;
+WHERE m.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+  AND m.alerts_checked_at >= sqlc.arg(checked_since)::timestamptz
+  AND m.alerts_checked_at <= sqlc.arg(at)::timestamptz
+GROUP BY m.sublocation_id
+ORDER BY m.sublocation_id;

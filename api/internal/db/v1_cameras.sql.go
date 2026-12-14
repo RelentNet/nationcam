@@ -13,6 +13,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const canViewACameraAt = `-- name: CanViewACameraAt :one
+SELECT EXISTS (
+  SELECT 1 FROM videos v
+  WHERE v.sublocation_id = $1::int
+    AND v.account_id IS NOT NULL
+    AND (v.account_id = $2::int
+         OR ($3::text <> '' AND EXISTS (
+               SELECT 1 FROM account_members m
+               WHERE m.account_id = v.account_id
+                 AND m.user_id = $3::text
+                 AND (m.role = 'admin' OR m.all_cameras OR EXISTS (
+                        SELECT 1 FROM account_member_videos mv
+                        WHERE mv.account_id = v.account_id
+                          AND mv.user_id = m.user_id
+                          AND mv.video_id = v.video_id)))))
+)::bool AS can_view
+`
+
+type CanViewACameraAtParams struct {
+	LocationID   int32  `json:"location_id"`
+	TokenAccount *int32 `json:"token_account"`
+	UserID       string `json:"user_id"`
+}
+
+// CanViewACameraAt says whether a caller may view at least one camera that
+// stands at a location now: a token of the camera's account, or a member of
+// it (an admin, a viewer of all cameras, or a restricted viewer the camera
+// was picked for). The same rule as oneCamera, asked of every camera at the
+// location at once. It is what lets a caller read the site conditions of a
+// public location that is not their account's (DAN-588); it grants nothing
+// else. token_account is NULL for a signed-in caller, user_id ” for a token.
+func (q *Queries) CanViewACameraAt(ctx context.Context, arg CanViewACameraAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canViewACameraAt, arg.LocationID, arg.TokenAccount, arg.UserID)
+	var can_view bool
+	err := row.Scan(&can_view)
+	return can_view, err
+}
+
 const listCamerasV1 = `-- name: ListCamerasV1 :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.stream_id, v.review_note, v.about, v.created_at, v.updated_at,

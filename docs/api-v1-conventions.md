@@ -1020,8 +1020,17 @@ and tokens.
   of the location's account (a restricted viewer only where one of their
   picked cameras stands), a token of that account, and staff. Anyone else, and
   an id that does not exist, gets the one 404 `location not found`. The
-  account list answers 404 `account not found` the same way and lists only
-  the locations the caller may see.
+  account list answers 404 `account not found` the same way (for staff too,
+  when there is no such account) and lists only the locations the caller may
+  see.
+- **A camera at someone else's location.** A camera can stand at a location
+  that belongs to another account or to none. A caller who may view such a
+  camera (a token of the camera's account, or a member of it who may view
+  that camera) reads the five location operations for that location while it
+  is **public and approved**: the same readings the catalogue serves by slug.
+  A private location is never read this way; it takes membership of the
+  location's own account. The location does not appear in the caller's
+  account list.
 - **An account that is not in service.** A private location of an account
   whose private viewing is off (frozen, ended, never paid) answers 403 with
   the text the camera media operations use. Staff pass. In the account list
@@ -1041,11 +1050,13 @@ and tokens.
   from what the recorder stored (see "Weather recording"); it calls no weather
   service. Each row: `location_id`, `name`, `service` (`on` | `frozen`),
   `has_coordinates`, and three parts that are each **absent when not known**:
-  `reading` (the newest good sample from the last 90 minutes of the source
-  `siteweather.Precedence` prefers, with its `source`, `kind`, `observed_at`
-  and `distance_mi` for a station), `lightning` (the last stored status, if
+  `reading` (among the good samples of the last 30 minutes, the one from the
+  source `siteweather.Precedence` prefers; when none is that new, the newest
+  of the last 90 minutes; with its `source`, `kind`, `observed_at` and
+  `distance_mi` for a station), `lightning` (the last stored status, if
   under 20 minutes old) and `alerts_in_force` (present, possibly 0, only when
-  the location is being recorded now). Absent means unknown, never "clear" and
+  the recorder fetched the location's alerts from the NWS in the last 35
+  minutes; a failed or skipped fetch leaves it absent). Absent means unknown, never "clear" and
   never zero. A location that is not recorded (no plan, no coordinates) has
   none of the three. At most 500 locations.
 - **Caching.** Every response is `Cache-Control: private, no-store`, or
@@ -1053,7 +1064,7 @@ and tokens.
   is cached under its id (`conditions:loc:{id}`, `alerts:loc:{id}`), never its
   slug, and a slug cannot contain `:`, so no public route can read those keys.
   Current weather is cached by coordinates rounded to two decimals, as on the
-  public route; that key names no location.
+  public route (`weather:v2:{lat}:{lng}`); that key names no location.
 - **Credit.** A screen that shows a weather or conditions reading, or a
   stored reading whose `source` is `open-meteo`, shows "Weather data by
   Open-Meteo.com".

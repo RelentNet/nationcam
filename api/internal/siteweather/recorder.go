@@ -581,7 +581,10 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 
 // recordAlerts stores the NWS products in force at each site. A failed fetch
 // is counted (and shown to staff), not stored: site_alerts holds only what
-// was seen. Alerts are the NWS like the stations: while the NWS is paused
+// was seen. A fetch that succeeded is noted for the location even when it
+// found nothing (Store.SetAlertsChecked): that time is what lets a reader
+// tell "no alerts" from "not known", so it is never set for a failed or
+// skipped fetch. Alerts are the NWS like the stations: while the NWS is paused
 // after a 429 no request is made, and a 429 here pauses it.
 func (j *Job) recordAlerts(ctx context.Context, p *pass, sites []Site) {
 	each(len(sites), func(i int) {
@@ -614,6 +617,14 @@ func (j *Job) recordAlerts(ctx context.Context, p *pass, sites []Site) {
 			p.mu.Lock()
 			p.alerts++
 			p.mu.Unlock()
+		}
+		// The fetch answered and everything it listed is stored: from now the
+		// location's alert count is known, a zero included.
+		wctx, cancel := j.writeCtx(p.parent)
+		err = j.Store.SetAlertsChecked(wctx, s.LocationID, p.at)
+		cancel()
+		if err != nil {
+			slog.Warn("weather recorder: noting an alerts check failed", "location_id", s.LocationID, "error", err)
 		}
 	})
 }

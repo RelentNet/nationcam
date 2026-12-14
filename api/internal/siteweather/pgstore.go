@@ -16,6 +16,7 @@ import (
 type Queries interface {
 	InsertSiteObservation(ctx context.Context, arg db.InsertSiteObservationParams) (int64, error)
 	UpsertSiteAlert(ctx context.Context, arg db.UpsertSiteAlertParams) error
+	SetSiteAlertsChecked(ctx context.Context, arg db.SetSiteAlertsCheckedParams) error
 	ListOpenCameraPlacements(ctx context.Context) ([]db.ListOpenCameraPlacementsRow, error)
 	OpenCameraPlacement(ctx context.Context, arg db.OpenCameraPlacementParams) error
 	CloseCameraPlacement(ctx context.Context, arg db.CloseCameraPlacementParams) error
@@ -84,6 +85,10 @@ func (s PG) UpsertAlert(ctx context.Context, locationID int32, a Alert, seenAt t
 		SublocationID: locationID, Source: SourceNWS, AlertID: a.ID, Event: a.Event, Severity: a.Severity,
 		Headline: a.Headline, Onset: stamp(a.Onset), Ends: stamp(a.Ends), FirstSeenAt: seenAt,
 	})
+}
+
+func (s PG) SetAlertsChecked(ctx context.Context, locationID int32, at time.Time) error {
+	return s.Q.SetSiteAlertsChecked(ctx, db.SetSiteAlertsCheckedParams{SublocationID: locationID, CheckedAt: at})
 }
 
 func (s PG) OpenPlacements(ctx context.Context) ([]Placement, error) {
