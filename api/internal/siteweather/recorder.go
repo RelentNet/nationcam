@@ -2,6 +2,7 @@ package siteweather
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -30,10 +31,14 @@ const (
 	// written), so each needs a bound of its own: a database that hangs
 	// cannot hold a pass for ever.
 	WriteTimeout = 10 * time.Second
-	// LookupRetryAfter is how long a location whose NWS station lookup
-	// failed is left before it is looked up again. Kept in memory: a restart
-	// asks once more.
+	// LookupRetryAfter is how long a location the NWS does not cover (its
+	// /points answered 404) is left before it is looked up again. Kept in
+	// memory: a restart asks once more.
 	LookupRetryAfter = 24 * time.Hour
+	// LookupRetrySoon is the same for a lookup that failed for a reason that
+	// passes (a timeout, a 5xx, the network, an answer that made no sense):
+	// an NWS outage must not cost a location a day of observations.
+	LookupRetrySoon = time.Hour
 	// stationMovedMi: when the distance from a location to its stored station
 	// differs from the stored distance by more than this, the location's
 	// coordinates were changed and its station is looked up again.
@@ -426,10 +431,10 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 	}
 
 	// Once per location: its station, distance and timezone. A lookup that
-	// failed (the point is outside the NWS's coverage, or the NWS could not
-	// answer) is not made again for LookupRetryAfter, unless the location's
-	// coordinates change: until then its gap row carries the reason the
-	// lookup gave, and the NWS is not asked.
+	// failed is not made again at once: for LookupRetryAfter when the point
+	// is outside the NWS's coverage, for LookupRetrySoon when the NWS could
+	// not answer, unless the location's coordinates change. Until then its
+	// gap row carries the reason the lookup gave, and the NWS is not asked.
 	var lookups []int
 	var remembered []Reading
 	j.mu.Lock()
@@ -471,7 +476,12 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 				if j.lookupFailed == nil {
 					j.lookupFailed = map[int32]failedLookup{}
 				}
-				j.lookupFailed[s.LocationID] = failedLookup{lat: s.Lat, lng: s.Lng, until: p.at.Add(LookupRetryAfter), reason: reason}
+				wait := LookupRetrySoon
+				var up *UpstreamError
+				if errors.As(err, &up) && up.OutsideCoverage {
+					wait = LookupRetryAfter
+				}
+				j.lookupFailed[s.LocationID] = failedLookup{lat: s.Lat, lng: s.Lng, until: p.at.Add(wait), reason: reason}
 				j.mu.Unlock()
 			}
 			p.gap(*s, SourceNWS, KindObserved, p.slot, reason)

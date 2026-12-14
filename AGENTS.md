@@ -2067,10 +2067,13 @@ Recording ships first because a day not recorded cannot be got back.
   `/stations/{id}/observations/latest` once per **distinct** station; NWS
   alerts once per location (`NWS.Alerts`: the public route's request, through
   the recorder's own client and without that route's per-slug cache);
-  lightning from memory. A `/points` lookup that fails (the point is outside
-  NWS coverage, or the NWS could not answer) is remembered in memory for 24
-  hours, or until the location's coordinates change or the server restarts:
-  until then the location gets its gap row each pass and the NWS is not asked.
+  lightning from memory. A `/points` lookup that fails is remembered in memory:
+  for 24 hours when the point is outside NWS coverage (`/points` answered
+  404, `UpstreamError.OutsideCoverage`), for 1 hour for anything that passes
+  (a timeout, a 5xx, the network, a bad answer), so an NWS outage does not
+  cost a location a day of observations. A change of the location's
+  coordinates or a restart asks again at once. Until then the location gets
+  its gap row each pass and the NWS is not asked.
   Two requests in flight per upstream, 15 s each, one retry on a 5xx or a
   transport failure, the whole pass capped at 5 minutes. A 429 is never
   retried: it pauses that source for what `Retry-After` asks (10 minutes when

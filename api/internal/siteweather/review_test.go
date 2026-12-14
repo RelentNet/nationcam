@@ -158,15 +158,19 @@ func TestAlertsHonourTheNWSPause(t *testing.T) {
 	}
 }
 
-// A location whose station lookup fails (outside the NWS's coverage, or the
-// NWS failing) is looked up once, not on every pass.
+// A location whose station lookup fails is looked up once, not on every
+// pass. Outside the NWS's coverage (/points answers 404) is definitive and is
+// left for a day; a failure that passes (a 5xx, a timeout) is asked again
+// after an hour, so an NWS outage does not cost a day of observations.
 func TestAFailedStationLookupIsNotRepeatedEveryPass(t *testing.T) {
 	for mode, want := range map[string]struct {
 		points int // requests the one lookup makes
 		reason string
+		wait   time.Duration
 	}{
-		"404": {1, ReasonUpstreamError}, // outside coverage: definitive, not retried
-		"500": {2, ReasonUpstream5xx},   // one retry inside the one lookup
+		"404":  {1, ReasonUpstreamError, LookupRetryAfter}, // outside coverage: definitive
+		"500":  {2, ReasonUpstream5xx, LookupRetrySoon},    // one retry inside the one lookup
+		"hang": {2, ReasonTimeout, LookupRetrySoon},
 	} {
 		u, store := newUpstream(t), newFakeStore()
 		site := nola(1, 10)
@@ -174,36 +178,48 @@ func TestAFailedStationLookupIsNotRepeatedEveryPass(t *testing.T) {
 		j.Sources = []string{SourceNWS}
 		j.ListSites = func(context.Context) ([]Site, []Uncovered, error) { return []Site{site}, nil, nil }
 		u.set("", mode, "")
+		// A request that hung is still being counted after the client gave
+		// up on it, so the count is read under the upstream's lock.
+		points := func() int {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			return u.points
+		}
 
-		const passes = 6
+		const passes = 3 // 45 minutes: inside the shorter wait
 		for i := 0; i < passes; i++ {
 			j.Tick(context.Background(), tickAt.Add(time.Duration(i)*Interval))
 		}
-		if u.points != want.points {
-			t.Fatalf("%s: %d /points requests over %d passes, want %d (one lookup)", mode, u.points, passes, want.points)
+		if points() != want.points {
+			t.Fatalf("%s: %d /points requests over %d passes, want %d (one lookup)", mode, points(), passes, want.points)
 		}
 		// Every pass still has its gap row, with the lookup's reason.
 		gapsOf(t, store, SourceNWS, want.reason, passes)
 
 		// Moving the location asks again at once.
 		site.Lat += 0.5
-		j.Tick(context.Background(), tickAt.Add(passes*Interval))
-		if u.points != 2*want.points {
-			t.Errorf("%s: moved location: %d /points requests, want %d", mode, u.points, 2*want.points)
+		moved := tickAt.Add(passes * Interval)
+		j.Tick(context.Background(), moved)
+		if points() != 2*want.points {
+			t.Errorf("%s: moved location: %d /points requests, want %d", mode, points(), 2*want.points)
 		}
-		// And so does a day going by, when the NWS answers again.
+		// And so does the wait going by, when the NWS answers again.
 		u.set("", "", "")
-		j.Tick(context.Background(), tickAt.Add(passes*Interval+LookupRetryAfter-time.Minute))
-		if u.points != 2*want.points {
-			t.Errorf("%s: asked again before the day was out", mode)
+		if want.wait > LookupRetrySoon {
+			// Outside coverage is not asked about again after the short wait.
+			j.Tick(context.Background(), moved.Add(LookupRetrySoon))
 		}
-		j.Tick(context.Background(), tickAt.Add(passes*Interval+LookupRetryAfter))
-		if u.points != 2*want.points+1 || store.stations[1] != "KNEW" {
-			t.Errorf("%s: after a day: %d /points requests, station %q", mode, u.points, store.stations[1])
+		j.Tick(context.Background(), moved.Add(want.wait-time.Minute))
+		if points() != 2*want.points {
+			t.Errorf("%s: asked again before %s was out: %d /points requests", mode, want.wait, points())
+		}
+		j.Tick(context.Background(), moved.Add(want.wait))
+		if points() != 2*want.points+1 || store.stations[1] != "KNEW" {
+			t.Errorf("%s: after %s: %d /points requests, station %q", mode, want.wait, points(), store.stations[1])
 		}
 	}
-	if LookupRetryAfter != 24*time.Hour {
-		t.Error("a failed lookup is not remembered for 24 hours")
+	if LookupRetryAfter != 24*time.Hour || LookupRetrySoon != time.Hour {
+		t.Errorf("waits are %s (outside coverage) and %s (passing failure), want 24h and 1h", LookupRetryAfter, LookupRetrySoon)
 	}
 
 	// A 429 is the pause's business, not a failed lookup.

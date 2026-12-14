@@ -135,6 +135,10 @@ func (c *NWS) Station(ctx context.Context, lat, lng float64) (StationInfo, error
 		} `json:"properties"`
 	}
 	if err := c.getJSON(ctx, c.base()+"/points/"+coord(lat)+","+coord(lng), c.header(), &point); err != nil {
+		// A 404 from /points is the NWS saying it does not cover the point.
+		if up, ok := err.(*UpstreamError); ok && up.status == http.StatusNotFound {
+			up.OutsideCoverage = true
+		}
 		return StationInfo{}, err
 	}
 	// Only the path of the address the answer names is used, and only when

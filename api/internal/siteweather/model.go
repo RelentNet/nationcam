@@ -194,6 +194,10 @@ type Store interface {
 type UpstreamError struct {
 	Reason     string
 	RetryAfter time.Duration
+	// OutsideCoverage is set by the NWS station lookup when /points answered
+	// 404: the NWS has no grid cell for the point, and asking again soon
+	// will not change that. Every other failure may be gone in an hour.
+	OutsideCoverage bool
 	// status is the HTTP status when the upstream answered; 0 when it did not.
 	status int
 }
