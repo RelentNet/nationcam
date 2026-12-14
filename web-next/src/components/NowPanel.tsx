@@ -11,6 +11,7 @@ import type {
   Weather,
 } from '@/lib/types'
 import { fetchAlerts, fetchLightning } from '@/lib/api'
+import { startPoll } from '@/lib/poll'
 
 function clockText(date: Date, timeZone: string): string {
   try {
@@ -414,19 +415,25 @@ export function AlertsBanner({
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
 
+  // On a member's page (`refetch` given) a hidden tab asks for nothing and
+  // asks once when it is shown again; a public page polls as it always has.
   useEffect(() => {
     let cancelled = false
-    const timer = setInterval(() => {
-      const load = refetchRef.current ?? (() => fetchAlerts(slug))
-      void load().then((next) => {
-        if (!cancelled) setAlerts(next)
-      })
-    }, ALERTS_POLL_MS)
+    const stop = startPoll(
+      () => {
+        const load = refetchRef.current ?? (() => fetchAlerts(slug))
+        void load().then((next) => {
+          if (!cancelled) setAlerts(next)
+        })
+      },
+      ALERTS_POLL_MS,
+      refetch !== undefined,
+    )
     return () => {
       cancelled = true
-      clearInterval(timer)
+      stop()
     }
-  }, [slug])
+  }, [slug, refetch !== undefined])
 
   if (alerts.length === 0) return null
 
@@ -522,20 +529,26 @@ export function LightningCard({
   refetchRef.current = refetch
   const load = () => (refetchRef.current ?? (() => fetchLightning(slug)))()
 
-  // Poll every minute while mounted; stop once the API says 404.
+  // Poll every minute while mounted; stop once the API says 404. On a
+  // member's page (`refetch` given) a hidden tab asks for nothing and asks
+  // once when it is shown again; a public page polls as it always has.
   useEffect(() => {
     if (result === null) return
     let cancelled = false
-    const timer = setInterval(() => {
-      void load().then((next) => {
-        if (!cancelled) setResult(next)
-      })
-    }, LIGHTNING_POLL_MS)
+    const stop = startPoll(
+      () => {
+        void load().then((next) => {
+          if (!cancelled) setResult(next)
+        })
+      },
+      LIGHTNING_POLL_MS,
+      refetch !== undefined,
+    )
     return () => {
       cancelled = true
-      clearInterval(timer)
+      stop()
     }
-  }, [slug, result === null])
+  }, [slug, result === null, refetch !== undefined])
 
   // Clock: every second while an all-clear countdown is running, every 30s
   // otherwise (the "N min ago" text only changes that often).

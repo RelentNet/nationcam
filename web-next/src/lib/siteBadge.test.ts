@@ -68,6 +68,14 @@ describe('siteBadge', () => {
     expect(siteBadge(line({ alerts_in_force: 0 }), now)?.alerts).toBeNull()
   })
 
+  it('shows no alert count when the count is not known', () => {
+    // The API leaves alerts_in_force out unless the recorder fetched the
+    // location's alerts lately; a fresh reading beside it changes nothing.
+    const badge = siteBadge(line({ alerts_in_force: null }), now)
+    expect(badge).toMatchObject({ temp: '68°F', lightning: 'caution' })
+    expect(badge?.alerts).toBeNull()
+  })
+
   it('shows nothing for a frozen location, whatever came with it', () => {
     expect(siteBadge(line({ service: 'frozen' }), now)).toBeNull()
   })

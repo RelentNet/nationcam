@@ -272,8 +272,11 @@ function PrivateCameraPage({ id }: { id: number }) {
       ) : (
         <>
           <LiveSection camera={camera} getToken={getToken} />
+          {/* Keyed by location: a camera at another location gets a fresh
+              panel, so nothing shown or polled belongs to the previous one. */}
           {camera.sublocation_id != null && (
             <SiteConditions
+              key={camera.sublocation_id}
               locationId={camera.sublocation_id}
               name={camera.sublocation_name}
               getToken={getToken}
@@ -321,7 +324,10 @@ const SITE_WEATHER_REFRESH_MS = 10 * 60_000
  * by location id with the caller's bearer token, so it works for a private
  * location (the public panel reads by slug, which a private location does
  * not have). Renders nothing when there is nothing to show: a location with
- * no coordinates, or one the API refuses.
+ * no coordinates, or one the API refuses (a private location of an account
+ * the viewer does not belong to; a public one is answered for anyone who may
+ * view a camera there). The caller keys it by `locationId`: the readers
+ * below are made once for the id it was mounted with.
  */
 function SiteConditions({
   locationId,
