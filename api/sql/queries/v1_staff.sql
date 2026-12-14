@@ -6,6 +6,8 @@
 SELECT a.account_id, a.name, a.personal_owner_id, a.api_access,
        a.created_by, a.created_at, a.updated_at,
        a.plan, a.photo_retention, a.project_end_date,
+       a.billing_status, a.billing_source, a.camera_seats, a.paid_through,
+       a.grace_ends_at, a.hold_ends_at, a.service_override, a.service_override_until,
        (SELECT COUNT(*) FROM account_members m WHERE m.account_id = a.account_id)::int AS member_count,
        (SELECT COUNT(*) FROM sublocations sub WHERE sub.account_id = a.account_id)::int AS sublocation_count,
        (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS video_count

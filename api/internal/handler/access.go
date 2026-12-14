@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"net/http"
+	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
 )
@@ -123,4 +125,29 @@ func ensurePersonalAccount(ctx context.Context, store ownerStore, userID string)
 		return store.GetPersonalAccountID(ctx, userID)
 	}
 	return id, err
+}
+
+// accountServiceOn answers 403 itself, with the reason, when the account's
+// service is off (frozen for non-payment, DAN-627): such an account cannot
+// add a camera or a location, or resume a private camera. Everything that
+// only reads, removes or pauses still works, so a frozen customer can always
+// see what they have and get their data out of the way. A row with no
+// account is never frozen.
+func accountServiceOn(w http.ResponseWriter, r *http.Request, store ownerQueries, accountID *int32) bool {
+	if accountID == nil {
+		return true
+	}
+	row, err := store.GetAccountPlan(r.Context(), *accountID)
+	if err != nil {
+		if isNotFound(err) {
+			return true
+		}
+		writeInternalError(w, r, err)
+		return false
+	}
+	if billing.OfPlan(row).Resolve(time.Now()).PrivateOn {
+		return true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": billing.FrozenWrites})
+	return false
 }

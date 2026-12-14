@@ -769,3 +769,81 @@ ALTER TABLE videos ADD COLUMN IF NOT EXISTS capture_interval_minutes SMALLINT NO
 ALTER TABLE videos DROP CONSTRAINT IF EXISTS videos_capture_interval_check;
 ALTER TABLE videos ADD CONSTRAINT videos_capture_interval_check
   CHECK (capture_interval_minutes IN (1, 5, 15));
+
+-- ── Billing state (DAN-627) ─────────────────────────────────
+-- Where an account stands with its payments. What each state gives is one
+-- function, plans.Resolve in api/internal/plans; nothing here decides it.
+-- Every column is nullable or defaulted and every existing account is
+-- 'exempt' (the plan alone decides, as before), so the previous image runs
+-- unchanged against this schema. accounts.plan is never cleared by billing:
+-- a lapse changes the status, not the plan.
+--   billing_status    exempt | unpaid | active | past_due | frozen | ended
+--   billing_source    NULL | 'stripe' | 'invoice': who drives the status
+--   camera_seats      cameras paid for; NULL = the fixed limit
+--   paid_through      end of the paid period; NULL = open-ended
+--   grace_ends_at     set on entering past_due; service stops then
+--   frozen_at, hold_ends_at   set on entering frozen; photos are kept whole until the hold ends
+--   service_override  NULL | 'active' | 'frozen': staff's word over the status,
+--                     until service_override_until (NULL = until cleared)
+--   streams_stopped_at  set while a freeze holds the account's private streams stopped
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_status TEXT NOT NULL DEFAULT 'exempt';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_source TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS camera_seats   INTEGER;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_through   TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS grace_ends_at  TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS frozen_at      TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS hold_ends_at   TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override       TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_until TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_note  TEXT NOT NULL DEFAULT '';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_customer_id     TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS streams_stopped_at     TIMESTAMPTZ;
+
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_status_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_status_check
+  CHECK (billing_status IN ('exempt', 'unpaid', 'active', 'past_due', 'frozen', 'ended'));
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_source_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_source_check
+  CHECK (billing_source IN ('stripe', 'invoice'));
+-- A billed status needs someone to drive it.
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_managed_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_managed_check
+  CHECK (billing_status IN ('exempt', 'unpaid') OR billing_source IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_grace_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_grace_check
+  CHECK (billing_status <> 'past_due' OR grace_ends_at IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_hold_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_hold_check
+  CHECK (billing_status <> 'frozen' OR hold_ends_at IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_service_override_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_service_override_check
+  CHECK (service_override IN ('active', 'frozen'));
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_camera_seats_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_camera_seats_check
+  CHECK (camera_seats BETWEEN 1 AND 500);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_stripe_customer
+  ON accounts(stripe_customer_id) WHERE stripe_customer_id IS NOT NULL;
+
+-- The ledger of everything billing did to an account, and the idempotency
+-- table: a provider's event id (or a once-only notice's key) can be recorded
+-- only once. detail holds ids, plan, seats and dates; never card data and
+-- never a raw provider payload. A deleted account's rows stay, unowned.
+CREATE TABLE IF NOT EXISTS billing_events (
+  event_id          BIGSERIAL PRIMARY KEY,
+  account_id        INTEGER REFERENCES accounts(account_id) ON DELETE SET NULL,
+  provider          TEXT NOT NULL CHECK (provider IN ('stripe', 'staff', 'job')),
+  provider_event_id TEXT,
+  kind              TEXT NOT NULL,
+  from_status       TEXT,
+  to_status         TEXT,
+  detail            JSONB NOT NULL DEFAULT '{}',
+  actor             TEXT NOT NULL DEFAULT '',
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_provider
+  ON billing_events(provider, provider_event_id) WHERE provider_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_billing_events_account ON billing_events(account_id, event_id DESC);

@@ -136,7 +136,7 @@ func registerCapture(api huma.API, d Deps) {
 			d.emit(ctx, row.AccountID, "camera.updated", d.camera(row))
 			return &captureIntervalOutput{Body: CaptureInterval{
 				CameraID: row.VideoID, CaptureIntervalMinutes: int(row.CaptureIntervalMinutes),
-				EffectiveMinutes: effectiveCaptureMinutes(row),
+				EffectiveMinutes: d.effectiveCaptureMinutes(row),
 			}}, nil
 		})
 

@@ -32,6 +32,9 @@ func (f *fakeStore) ListCamerasV1(_ context.Context, arg db.ListCamerasV1Params)
 			// The query joins the camera's account for its plan.
 			if c.AccountID != nil {
 				c.AccountPlan = f.plans[*c.AccountID].Plan
+				b := f.billingLocked(*c.AccountID)
+				c.BillingStatus, c.GraceEndsAt = b.BillingStatus, b.GraceEndsAt
+				c.ServiceOverride, c.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
 			}
 			rows = append(rows, c)
 		}

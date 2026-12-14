@@ -597,6 +597,95 @@ free camera by mistake.
   `account_deleted` or `camera_not_in_account`.
 - Customers do not see their storage figure yet.
 
+## Billing state
+
+An account has a billing state, and one function in the API
+(`plans.Resolve`, `api/internal/plans/service.go`) says what that state gives.
+Every operation that depends on it asks that function; none reads the columns
+itself.
+
+| `state` | Meaning | Private cameras |
+| --- | --- | --- |
+| `exempt` | Not billed here. Every account that existed before billing. | on |
+| `active` | Paid up. | on |
+| `past_due` | A payment is overdue; everything works until `grace_ends_at` (14 days). | on |
+| `frozen` | Unpaid past the grace, or frozen by staff. Every photo is kept until `hold_ends_at` (90 days). | off |
+| `ended` | The hold ran out. Photos follow the standard rule from here. | off |
+| `unpaid` | Signed up, never paid. | off |
+
+The state shown is the one **in effect**: a `past_due` account reads `frozen`
+from the moment its grace runs out, and a staff override reads as `active` or
+`frozen` while it lasts. The stored value is `status` on the full shapes.
+
+- **What "off" means.** For a private camera of the account (its own
+  visibility or its location's), `get-camera-still`, `get-camera-frame`,
+  `list-camera-frames` and `list-camera-frame-days` answer **403** to a member
+  and to the account's tokens, with a message that says why. The camera itself
+  still reads, with `"service": "frozen"`; `service` is `on` otherwise. A
+  public camera of the same account is not affected anywhere. Staff are never
+  refused.
+- **Writes while off.** `create-account-location`, `create-account-camera`
+  and `resume-camera` on a private camera answer 403. Reading, editing,
+  pausing, deleting and member management keep working. Staff are not refused.
+- **Paid settings.** An account whose state is not `exempt`, `active` or
+  `past_due` in grace has no plan in effect: the gate for paid settings
+  refuses, and `capture_interval_minutes` reads 15. The staff account shape
+  shows `photo_retention` as `hold` while frozen.
+- **`Account.billing`** on every account in `GET /accounts`:
+  `{ state, grace_ends_at?, hold_ends_at? }`. Always present; an exempt
+  account's is `{"state":"exempt"}`.
+- **`GET /accounts/{account_id}/billing`** (`get-account-billing`, sign-in
+  only). Any member gets `state`, `plan`, `message`, `can_checkout` and
+  `can_manage` (both false until card payments exist). An admin of the account
+  and staff also get `status`, `source`, `camera_seats`, `cameras_used`,
+  `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`,
+  `cancel_at_period_end` and `override` (`{ mode, until? }`, never the note).
+  No provider id is in this shape.
+- **Staff** (all `staffOp`, tag Billing):
+  - `GET /staff/accounts/{account_id}/billing` (`get-staff-account-billing`):
+    the full shape plus `account_id`, the override's `note`, the provider ids
+    and `streams_stopped_at`.
+  - `PATCH /staff/accounts/{account_id}/billing` (`update-account-billing`).
+    Every field is optional and a field left out is left alone; at least one
+    must be sent (422). `source` (`invoice` or `null`), `status`,
+    `camera_seats` (1–500 or `null`), `paid_through`, `grace_ends_at`,
+    `hold_ends_at` (RFC 3339 or `null`), `override`
+    (`{ mode: active|frozen|null, until?, note? }`).
+    - Moving to `past_due` without a date sets grace to now + 14 days; to
+      `frozen`, hold to now + 90 days and `frozen_at` to now.
+    - **Recording a payment**: a `paid_through` in the future on a
+      `past_due`, `frozen` or `ended` invoice account makes it `active` at
+      once and clears the grace and hold dates.
+    - What the table would refuse is a 422 naming the field: a billed status
+      with no source (`body.source`), `past_due` with grace cleared
+      (`body.grace_ends_at`), `frozen` with hold cleared
+      (`body.hold_ends_at`), a grace or hold date on a state that has none, an
+      `active` status with a `paid_through` already past (`body.paid_through`),
+      an override `until` that is not in the future, `until` or `note` with no
+      override.
+    - An account billed by card (`source` `stripe`) has its source and status
+      set by the payment provider: changing either is 409. Its override can
+      always be set.
+    - Each change writes one row to the ledger with the staff user as `actor`:
+      `state.changed` (with `from_status` and `to_status`), `override.set`,
+      or `billing.updated` for an edit that changes neither.
+    - After the change: the account's private streams are stopped or started
+      to match (best effort; never fails the request), the
+      `account.billing_changed` event is sent, and the catalogue caches are
+      flushed when private service went on or off.
+  - `GET /staff/accounts/{account_id}/billing/events`
+    (`list-account-billing-events`): the ledger, newest first, cursor paged.
+  - `list-all-accounts` takes `billing_state=` (the state in effect), and each
+    row carries `billing_state`, `billing_source`, `camera_seats`,
+    `paid_through`, `grace_ends_at`, `hold_ends_at`.
+- **The webhook event** `account.billing_changed` carries
+  `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
+  sent by the staff operation when the state or the stored status changed,
+  and by the hourly job that moves invoice accounts by date.
+- **Not here yet.** Card payments, checkout and the customer portal;
+  `camera_seats` as a limit. `GET /credential` still names a token's account
+  only by `account_id`.
+
 ## Archive
 
 | Operation | Path | Scope |
@@ -624,8 +713,9 @@ free camera by mistake.
 - The address must be https and public. The signing secret (`whsec_…`) is shown
   once, at creation.
 - **proposed** first events: `camera.created|updated|paused|resumed|deleted`,
-  `location.created|updated|deleted`, `member.joined|updated|removed`. They are
-  also listed in the spec's `webhooks` section.
+  `location.created|updated|deleted`, `member.joined|updated|removed`, and
+  `account.billing_changed` (see "Billing state"). They are also listed in the
+  spec's `webhooks` section.
 - An event is sent when the change is made through `/api/v1`, which is how
   the web app makes every change. The deprecated unversioned routes never
   send one.

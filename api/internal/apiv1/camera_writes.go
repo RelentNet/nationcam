@@ -162,11 +162,14 @@ func registerCameraWrites(api huma.API, d Deps) {
 		DefaultStatus: http.StatusCreated,
 		Description: "Starts reading the camera's video and adds the camera to the account at one of its locations. " +
 			"A new camera is `pending`: it is not shown publicly until NationCam has reviewed it. " +
-			"An account has a limit on how many cameras it holds and how many it may add in 24 hours; past either, the answer is 429.",
+			"An account has a limit on how many cameras it holds and how many it may add in 24 hours; past either, the answer is 429. An account that is frozen for non-payment cannot add one (403).",
 		Tags:     tags,
 		Security: requires(scopeWriteCameras),
 	}, func(ctx context.Context, in *createCameraInput) (*createCameraOutput, error) {
 		if err := mayWriteAccount(ctx, store, in.AccountID); err != nil {
+			return nil, err
+		}
+		if err := d.accountInService(ctx, in.AccountID); err != nil {
 			return nil, err
 		}
 		if d.Streams == nil {
@@ -292,6 +295,13 @@ func registerCameraWrites(api huma.API, d Deps) {
 			if !ok {
 				return nil, fail(ctx, http.StatusConflict, fmt.Sprintf("a %s camera cannot be %sd", row.Status, name))
 			}
+			// Resuming a private camera would start the stream a freeze
+			// stopped (DAN-627). Pausing, and a public camera, are not affected.
+			if name == "resume" && row.AccountID != nil && cameraPrivate(row) {
+				if err := d.accountInService(ctx, *row.AccountID); err != nil {
+					return nil, err
+				}
+			}
 			if row.StreamID.Valid {
 				if d.Streams == nil {
 					return nil, noStreams(ctx)
@@ -323,7 +333,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 		Method:      http.MethodPost,
 		Path:        "/cameras/{camera_id}/resume",
 		Summary:     "Resume a camera",
-		Description: "Starts reading a paused camera's video again. Only a `paused` camera can be resumed; any other status answers 409.",
+		Description: "Starts reading a paused camera's video again. Only a `paused` camera can be resumed; any other status answers 409. A private camera of an account that is frozen for non-payment cannot be resumed (403).",
 		Tags:        tags,
 		Security:    requires(scopeWriteCameras),
 	}, action("resume", "start"))

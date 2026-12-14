@@ -319,20 +319,38 @@ func (q *Queries) GetAccountMember(ctx context.Context, arg GetAccountMemberPara
 
 const getAccountPlan = `-- name: GetAccountPlan :one
 
-SELECT plan, photo_retention, project_end_date FROM accounts WHERE account_id = $1
+SELECT plan, photo_retention, project_end_date,
+       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until
+FROM accounts WHERE account_id = $1
 `
 
 type GetAccountPlanRow struct {
-	Plan           pgtype.Text `json:"plan"`
-	PhotoRetention pgtype.Text `json:"photo_retention"`
-	ProjectEndDate pgtype.Date `json:"project_end_date"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // ── Plans and photo retention (DAN-586) ──────────────────────
+// With the plan come the billing columns plans.Resolve reads (DAN-627): an
+// account's plan is only worth what its billing state leaves of it.
 func (q *Queries) GetAccountPlan(ctx context.Context, accountID int32) (GetAccountPlanRow, error) {
 	row := q.db.QueryRow(ctx, getAccountPlan, accountID)
 	var i GetAccountPlanRow
-	err := row.Scan(&i.Plan, &i.PhotoRetention, &i.ProjectEndDate)
+	err := row.Scan(
+		&i.Plan,
+		&i.PhotoRetention,
+		&i.ProjectEndDate,
+		&i.BillingStatus,
+		&i.GraceEndsAt,
+		&i.HoldEndsAt,
+		&i.ServiceOverride,
+		&i.ServiceOverrideUntil,
+	)
 	return i, err
 }
 

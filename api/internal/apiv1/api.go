@@ -10,12 +10,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 )
 
@@ -72,6 +74,13 @@ type Deps struct {
 
 	// Resize scales a JPEG down to width pixels wide.
 	Resize func(jpeg []byte, width int) ([]byte, error)
+
+	// Now is the clock billing reads an account's state by. nil is time.Now.
+	Now func() time.Time
+
+	// Notifier is told when staff freeze or reactivate an account. nil: no
+	// one is told.
+	Notifier billing.Notifier
 
 	// Tx runs fn against one database transaction and commits when it
 	// returns nil. The server always sets it; left nil (tests), fn runs
@@ -169,6 +178,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Locations", Description: "The places cameras are grouped under, and the states they are in."},
 		{Name: "Archive", Description: "Stills: the latest frame of a camera and the frames kept from earlier."},
 		{Name: "Accounts", Description: "The accounts a credential can reach, and the plans an account can be on."},
+		{Name: "Billing", Description: "Where an account stands with its payments: in service, past due, frozen or ended. Members read it; NationCam staff change it. Sign-in only; no token can call these."},
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
 		{Name: "Tokens", Description: "An account's API tokens. Creating and revoking is done by a signed-in admin."},
 		{Name: "Webhooks", Description: "Addresses that are told when something changes."},
@@ -203,6 +213,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerStaff(api, d)
 	registerCapture(api, d)
 	registerStaffAccounts(api, d)
+	registerBilling(api, d)
 	registerStaffCatalog(api, d)
 	registerStaffUsers(api, d)
 	registerCatalogue(api, d)

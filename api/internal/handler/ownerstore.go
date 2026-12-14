@@ -41,6 +41,8 @@ type ownerQueries interface {
 	// Accounts, members and invites (DAN-381).
 	GetAccount(ctx context.Context, accountID int32) (db.GetAccountRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
+	// GetAccountPlan carries the billing columns plans.Resolve reads (DAN-627).
+	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
 	ListAccounts(ctx context.Context) ([]db.ListAccountsRow, error)
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)
 	RenameAccount(ctx context.Context, arg db.RenameAccountParams) (int64, error)

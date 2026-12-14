@@ -372,11 +372,14 @@ func registerLocations(api huma.API, d Deps) {
 		Path:          "/accounts/{account_id}/locations",
 		Summary:       "Add a location",
 		DefaultStatus: http.StatusCreated,
-		Description:   "Adds a location to the account. A new location is `pending`: it is not shown publicly until NationCam has reviewed it. Cameras can be added to it straight away.",
+		Description:   "Adds a location to the account. A new location is `pending`: it is not shown publicly until NationCam has reviewed it. Cameras can be added to it straight away. An account that is frozen for non-payment cannot add one (403).",
 		Tags:          tags,
 		Security:      requires(scopeWriteLocations),
 	}, func(ctx context.Context, in *createLocationInput) (*createLocationOutput, error) {
 		if err := mayWriteAccount(ctx, store, in.AccountID); err != nil {
+			return nil, err
+		}
+		if err := d.accountInService(ctx, in.AccountID); err != nil {
 			return nil, err
 		}
 		name := strings.TrimSpace(in.Body.Name)

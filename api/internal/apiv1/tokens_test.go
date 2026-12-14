@@ -46,6 +46,10 @@ type fakeStore struct {
 	names       map[int32]string               // accounts renamed or created by staff
 	plans       map[int32]db.GetAccountPlanRow // accounts given a plan, an override or an end date
 	staffStates []db.ListStatesStaffV1Row
+	// Billing (billing_test.go): accounts whose billing a test set (absent =
+	// exempt, as every account was before billing), and the ledger.
+	billing map[int32]*db.GetAccountBillingRow
+	ledger  []db.BillingEvent
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

@@ -706,3 +706,109 @@ func TestPruneOnceWithoutPolicies(t *testing.T) {
 		t.Errorf("job without policies: %d files, legacy %d", len(got), len(want))
 	}
 }
+
+// Billing (DAN-627). A frozen account's area is kept whole, however old its
+// frames; an ended account's is thinned by the standard rule. The public
+// area beside them is pruned as always.
+func TestPruneFrozenAndEnded(t *testing.T) {
+	owners := map[string]int{"1": 11, "2": 12}
+	dir, ref := seedArchiveIn(t, owners), seedArchive(t)
+	before := tree(t, dir)
+	legacyPrune(&Store{Dir: ref}, pruneNow)
+	standard := tree(t, ref)
+
+	policies := Policies{
+		Accounts: map[int32]AccountPolicy{11: {Rule: RuleHold}, 12: {Rule: RuleStandard}},
+		Cameras:  map[int32]Policy{1: {AccountID: 11, Rule: RuleHold}, 2: {AccountID: 12, Rule: RuleStandard}},
+	}
+	res := (&Store{Dir: dir}).Prune(pruneNow, policies)
+	if res.UnknownRules != 0 {
+		t.Errorf("hold was counted as a rule the archive does not know: %+v", res)
+	}
+
+	// Frozen: every frame of every age, thumbs and all.
+	whole, noon, gone := frameDays(t, dir, "accounts/11/1")
+	if !reflect.DeepEqual(whole, seedAges) || noon != nil || gone != nil {
+		t.Errorf("frozen account: whole %v, thinned %v, gone %v", whole, noon, gone)
+	}
+	var frozenBefore, frozenAfter []string
+	for _, f := range before {
+		if strings.HasPrefix(f, "accounts/11/") {
+			frozenBefore = append(frozenBefore, f)
+		}
+	}
+	for _, f := range tree(t, dir) {
+		if strings.HasPrefix(f, "accounts/11/") {
+			frozenAfter = append(frozenAfter, f)
+		}
+	}
+	if !reflect.DeepEqual(frozenAfter, frozenBefore) {
+		t.Errorf("the frozen account's area changed: %d files, was %d", len(frozenAfter), len(frozenBefore))
+	}
+
+	// Ended: the standard rule, exactly as a camera with no account.
+	whole, noon, gone = frameDays(t, dir, "accounts/12/2")
+	if !reflect.DeepEqual(whole, []int{0, 1, 13, 14}) || !reflect.DeepEqual(noon, []int{15, 16, 100, 364, 365}) || len(gone) != 9 {
+		t.Errorf("ended account: whole %v, thinned %v, gone %v", whole, noon, gone)
+	}
+	var endedGot, endedWant []string
+	for _, f := range tree(t, dir) {
+		if rest, ok := strings.CutPrefix(f, "accounts/12/2/"); ok {
+			endedGot = append(endedGot, rest)
+		}
+	}
+	for _, f := range standard {
+		if rest, ok := strings.CutPrefix(f, "2/"); ok {
+			endedWant = append(endedWant, rest)
+		}
+	}
+	if !reflect.DeepEqual(endedGot, endedWant) {
+		t.Errorf("an ended account is not pruned like the standard rule: %d files, want %d", len(endedGot), len(endedWant))
+	}
+
+	// hold decides KeepAll for any day, with or without a project end.
+	old := pruneNow.AddDate(-30, 0, 0)
+	if Decide(RuleHold, old, pruneNow, nil) != KeepAll || Decide(RuleHold, old, pruneNow, &old) != KeepAll {
+		t.Error("hold deleted a day")
+	}
+}
+
+// When the read that carries the billing state fails, nothing of any
+// account's is deleted: not a frozen account's photos, not an ended one's.
+// (The billing columns are read in the same queries as the rule, so there is
+// no pass that knows the rule but not the state.)
+func TestPruneFailedBillingReadDeletesNothing(t *testing.T) {
+	owners := map[string]int{"1": 11, "2": 12}
+	dir := seedArchiveIn(t, owners)
+	fail := false
+	j := &Job{Store: &Store{Dir: dir}, Policies: func(context.Context) (Policies, error) {
+		if fail {
+			return Policies{}, errors.New("database is down")
+		}
+		return Policies{
+			Accounts: map[int32]AccountPolicy{11: {Rule: RuleHold}, 12: {Rule: RuleHold}},
+			Cameras:  map[int32]Policy{1: {AccountID: 11, Rule: RuleHold}, 2: {AccountID: 12, Rule: RuleHold}},
+		}, nil
+	}}
+	j.PruneOnce(context.Background(), pruneNow) // both frozen: held
+	accountFiles := func() (out []string) {
+		for _, f := range tree(t, dir) {
+			if strings.HasPrefix(f, "accounts/") {
+				out = append(out, f)
+			}
+		}
+		return
+	}
+	held := accountFiles()
+	if len(held) == 0 {
+		t.Fatal("no account files seeded")
+	}
+	fail = true
+	res := j.PruneOnce(context.Background(), pruneNow)
+	if got := accountFiles(); !reflect.DeepEqual(got, held) {
+		t.Fatalf("a pass with no billing state deleted %d of an account's files", len(held)-len(got))
+	}
+	if res.CamerasSkipped < 2 {
+		t.Errorf("result = %+v, want the account cameras skipped", res)
+	}
+}

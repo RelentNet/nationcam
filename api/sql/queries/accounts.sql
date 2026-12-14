@@ -155,8 +155,12 @@ WHERE v.video_id = mv.video_id AND v.account_id IS DISTINCT FROM mv.account_id;
 
 -- ── Plans and photo retention (DAN-586) ──────────────────────
 
+-- With the plan come the billing columns plans.Resolve reads (DAN-627): an
+-- account's plan is only worth what its billing state leaves of it.
 -- name: GetAccountPlan :one
-SELECT plan, photo_retention, project_end_date FROM accounts WHERE account_id = $1;
+SELECT plan, photo_retention, project_end_date,
+       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until
+FROM accounts WHERE account_id = $1;
 
 -- SetAccountPlan writes all three; the caller reads them first and passes
 -- back what it does not change.

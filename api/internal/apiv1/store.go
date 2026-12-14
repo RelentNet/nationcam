@@ -41,6 +41,13 @@ type Store interface {
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
+	// Billing state (DAN-627).
+	GetAccountBilling(ctx context.Context, accountID int32) (db.GetAccountBillingRow, error)
+	SetAccountBilling(ctx context.Context, arg db.SetAccountBillingParams) (int64, error)
+	InsertBillingEvent(ctx context.Context, arg db.InsertBillingEventParams) (int64, error)
+	ListBillingEvents(ctx context.Context, arg db.ListBillingEventsParams) ([]db.BillingEvent, error)
+	ListAccountStreams(ctx context.Context, accountID int32) ([]db.ListAccountStreamsRow, error)
+	SetAccountStreamsStopped(ctx context.Context, arg db.SetAccountStreamsStoppedParams) error
 	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)
 	ListAccountMembers(ctx context.Context, accountID int32) ([]db.ListAccountMembersRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)

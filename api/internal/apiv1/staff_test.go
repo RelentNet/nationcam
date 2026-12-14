@@ -176,6 +176,9 @@ func (f *fakeStore) ListAccountsStaffV1(_ context.Context, arg db.ListAccountsSt
 		}
 		p := f.plans[id]
 		r.Plan, r.PhotoRetention, r.ProjectEndDate = p.Plan, p.PhotoRetention, p.ProjectEndDate
+		b := f.billingLocked(id)
+		r.BillingStatus, r.BillingSource, r.CameraSeats, r.PaidThrough = b.BillingStatus, b.BillingSource, b.CameraSeats, b.PaidThrough
+		r.GraceEndsAt, r.HoldEndsAt, r.ServiceOverride, r.ServiceOverrideUntil = b.GraceEndsAt, b.HoldEndsAt, b.ServiceOverride, b.ServiceOverrideUntil
 		for _, c := range f.cameras {
 			if c.AccountID != nil && *c.AccountID == id {
 				r.VideoCount++
@@ -227,7 +230,11 @@ func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPl
 	if _, ok := f.apiAccess[id]; !ok {
 		return db.GetAccountPlanRow{}, pgx.ErrNoRows
 	}
-	return f.plans[id], nil
+	// The query reads the billing columns with the plan.
+	p, b := f.plans[id], f.billingLocked(id)
+	p.BillingStatus, p.GraceEndsAt, p.HoldEndsAt = b.BillingStatus, b.GraceEndsAt, b.HoldEndsAt
+	p.ServiceOverride, p.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
+	return p, nil
 }
 
 func (f *fakeStore) SetAccountPlan(_ context.Context, arg db.SetAccountPlanParams) (int64, error) {

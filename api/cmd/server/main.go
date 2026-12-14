@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/config"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -237,6 +238,19 @@ func run() error {
 	// Delivers events /api/v1 queued in webhook_deliveries. It stops with
 	// ctx; a delivery cut off mid-send is retried after its lease runs out.
 	go (&webhooks.Sender{Q: db.New(pool), Client: webhooks.SafeClient()}).Run(ctx)
+
+	// ── Billing job (DAN-627) ──────────────────────────────────────
+	// Once an hour: invoice accounts whose paid period ended go past due,
+	// past-due accounts past their grace are frozen, frozen accounts past
+	// their hold are ended; a frozen account's private streams are stopped
+	// and a reactivated one's started. It stops with ctx. Each move is its
+	// own short transaction, so nothing is left half done.
+	go (&billing.Job{
+		Store:    db.New(pool),
+		Tx:       billingTx(pool),
+		Streams:  billingStreams(rc),
+		Notifier: billing.LogNotifier{Q: db.New(pool)},
+	}).Run(ctx)
 
 	// ── Lightning job (DAN-34) ─────────────────────────────────────
 	// Every minute: list the current GLM hour prefix on NOAA's public S3

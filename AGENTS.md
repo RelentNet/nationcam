@@ -371,6 +371,7 @@ new-nationcam/                        # Repo root
         validate.go                   # Stream name + RTSP URL validation
       logtoadmin/
         client.go                     # Logto Management API client (M2M token lifecycle)
+      billing/                        # Billing state (DAN-627): columns → plans.Resolve, the hourly job, stream stop/start, Notifier
       lightning/                      # NOAA GOES GLM satellite lightning (DAN-34)
         lightning.go                  # Flash/Site types, haversine, the 10 mi/30 mi/30 min policy
         reader.go                     # Pure-Go NetCDF4 parser for GLM LCFA files
@@ -480,6 +481,8 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **accounts** (DAN-381): `account_id`, `name`, `personal_owner_id` (nullable, unique — the Logto `sub` whose personal account this is; NULL = shared account), `api_access`, `plan` (nullable: `essential` | `pro` | `premium`; NULL = no plan), `photo_retention` (nullable override: `standard` | `project_plus_1y` | `3y` | `permanent`; NULL = what the plan says), `project_end_date` (nullable `DATE`; NULL = project still running) — the last three are DAN-586, see "Plans and retention" — `created_by`, `created_at`, `updated_at`
 - **account_members**: (`account_id` FK `ON DELETE CASCADE`, `user_id` Logto `sub`) primary key, `role` (`admin` | `viewer`), `all_cameras` (an admin is always TRUE — CHECK), `created_at`, `updated_at`
 - **account_member_videos**: (`account_id`, `user_id`, `video_id`) — a restricted viewer's picked cameras; cascades from the member and the video
+- **accounts — billing** (DAN-627): `billing_status` (default `exempt`), `billing_source`, `camera_seats`, `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`, `cancel_at_period_end`, `service_override` / `_until` / `_note`, `stripe_customer_id`, `stripe_subscription_id`, `streams_stopped_at` — see "Billing state"
+- **billing_events**: `event_id` (bigint), `account_id` (nullable FK, `ON DELETE SET NULL`), `provider` (`staff` | `job` | `stripe`), `provider_event_id` (nullable; unique per provider), `kind`, `from_status`, `to_status`, `detail` (JSONB), `actor`, `created_at`
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
@@ -1892,6 +1895,126 @@ prunes by that account's rule.
   `cmd/server/retention_test.go` (`TestArchiveSources`) and
   `sql/capture_interval_test.go` (the CHECK, both queries;
   `TEST_DATABASE_URL`).
+
+### Billing state
+
+DAN-627: an account has a billing state, one function says what that state
+entitles it to, and an account that stops paying is **frozen**: its private
+cameras cannot be watched and are not photographed, and nothing is deleted.
+This step has no payment provider in it; staff move an account by hand and an
+hourly job moves invoice accounts by date. Card payments (Stripe), checkout
+and self-service sign-up are later steps of the same issue.
+
+- **Columns** on `accounts` (last section of `schema.sql`, all
+  `ADD COLUMN IF NOT EXISTS`, every one nullable or defaulted):
+  `billing_status` (`exempt` default | `unpaid` | `active` | `past_due` |
+  `frozen` | `ended`), `billing_source` (`stripe` | `invoice`, NULL),
+  `camera_seats` (1–500, stored and returned, not yet a limit),
+  `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`,
+  `cancel_at_period_end`, `service_override` (`active` | `frozen`, NULL) with
+  `service_override_until` and `service_override_note`, `stripe_customer_id`,
+  `stripe_subscription_id` (both unused until the Stripe step) and
+  `streams_stopped_at`. CHECKs: a status other than `exempt`/`unpaid` needs a
+  source, `past_due` needs `grace_ends_at`, `frozen` needs `hold_ends_at`.
+  **Every account that existed before is `exempt` and behaves exactly as
+  before**; no backfill.
+- **`billing_events`** is the ledger: one row per state change, staff edit and
+  notice (`provider` `staff` | `job` | `stripe`, `kind`, `from_status`,
+  `to_status`, `detail` JSONB, `actor`). A unique index on
+  `(provider, provider_event_id)` makes a provider event, and a once-only
+  notice, land once. Rows outlive their account (`ON DELETE SET NULL`).
+- **The one function**: `plans.Resolve(plans.Account, now)` in
+  `api/internal/plans/service.go` returns `{Spec, State, PrivateOn, Warn}`.
+  It is the only place the state table lives; `billing.Columns{...}.Resolve`
+  only converts database columns into its argument. Grace (14 days), hold
+  (90 days) and the two notice windows are constants there.
+
+  | In effect | Plan, capture, paid settings | Photos | Private cameras |
+  | --- | --- | --- | --- |
+  | no account, `exempt`, `active`, `past_due` within grace | the plan's (`plans.For`) | the plan's rule | on |
+  | `frozen`, `past_due` at or past `grace_ends_at`, staff override `frozen` | standard, 15 min, nothing paid | `hold`: every photo kept | off |
+  | `ended`, `unpaid` | standard | `standard` | off |
+  | staff override `active` (until `service_override_until`, if set) | the plan's | the plan's rule | on |
+  | a status this build does not know | the plan's | nothing deleted (`unknown`) | on |
+
+  `past_due` past its grace freezes **lazily**, by the clock, before the job
+  has touched the row. A frozen account's rule is `hold` (`archive.RuleHold`,
+  keep everything); only `ended`, which the job alone writes, falls to
+  `standard`. A billing read that fails deletes nothing (the retention job
+  already skips an area whose policy it cannot read).
+- **Readers**, each calling `Resolve` and nothing else: the retention policies
+  and the capture list (`cmd/server/retention.go`: a private camera of an
+  account whose private service is off is not captured; its interval is the
+  standard one), the paid-setting gate and capture interval
+  (`apiv1/entitlement.go`), `Camera.service` (`on` | `frozen`),
+  `Account.billing`, `StaffAccount` (`billing_state`, `photo_retention` may
+  read `hold`), and every route that serves a private camera's media (below).
+- **What freeze does to viewing.** For a **private** camera (its own
+  visibility or its location's) of an account whose private service is off,
+  an account member gets **403** with the reason from:
+  `GET /videos/{id}/stream-token`; `/private/videos/{id}/snapshot.jpg`,
+  `/frames`, `/frames/days`, `/frames/{day}/{file}`; and v1
+  `get-camera-still`, `get-camera-frame`, `list-camera-frames`,
+  `list-camera-frame-days` (so the same tools through `POST /v1/mcp`).
+  `/hls/{id}/index.m3u8` and `/hls/{id}/{segment}` answer **404** to a
+  private-scope token or signed URL, within the proxy's 10 s source memo, so a
+  player that was already running stops. **NationCam admins still see
+  everything**: `stream-token` gives them a token and signed URL in a third
+  signing scope, `staff/`, which the proxy accepts for a private camera
+  whatever its account's state and which is never issued to anyone else.
+  **Public cameras of a frozen account are untouched** on every route, and so
+  is a camera with no account.
+- **What freeze does to writes.** Adding a location or a camera, and resuming
+  a private camera, answer 403 (`/me` and v1; an API token is refused like a
+  member, NationCam staff are not). Reading, editing, pausing, deleting and
+  member management keep working.
+- **Streams.** When an account's private service goes off, the Restreamer
+  process of each of its private, `active` cameras is stopped (best effort;
+  the camera's `status` is never changed) and `streams_stopped_at` is set;
+  when service returns, the account's active streams are started and the mark
+  cleared. A failure leaves the mark for the next hourly pass. With Restreamer
+  not configured nothing is attempted. `billing.SyncStreams` is the one
+  place.
+- **The job** (`api/internal/billing/job.go`, started from `main.go`, first
+  pass a minute after boot and then hourly, stops with the root context,
+  clock injected): an **invoice** account whose `paid_through` has passed
+  becomes `past_due` with grace = now + 14 days; a `past_due` account past
+  its grace becomes `frozen` with `hold_ends_at` = `frozen_at` + 90 days; a
+  `frozen` account past its hold becomes `ended`. Each move is one conditional
+  `UPDATE` plus one `billing_events` row in one transaction, so a move that
+  lost a race (staff recorded the payment meanwhile) writes nothing, and a
+  second pass is a no-op. One step per account per pass. An account under an
+  unexpired staff `active` override is left alone. The job also sends the
+  "grace ending" (3 days before) and "hold ending" (14 days before) notices,
+  once each, and fires the `account.billing_changed` webhook event.
+- **Staff operations** (v1, tag Billing, sign-in only, see
+  `docs/api-v1-conventions.md`): `GET /accounts/{account_id}/billing` (any
+  member: state, plan and a plain message; account admins and staff also get
+  the source, seats and dates), `GET` and `PATCH
+  /staff/accounts/{account_id}/billing`, and `GET
+  /staff/accounts/{account_id}/billing/events`. The PATCH sets source, status,
+  seats, `paid_through`, grace and hold dates and the override; moving
+  `paid_through` into the future on a lapsed account restores service at
+  once. Every change writes a ledger row with the staff user as actor. A
+  `stripe` account's source and status are not staff's to change (409); the
+  override always is.
+- **Notices** go through `billing.Notifier`. Today that is `LogNotifier`: a
+  ledger row and a log line, no mail.
+- **Rollback fails open and deletes nothing extra.** The previous image reads
+  only `plan`, so while rolled back a frozen account is viewable and captured
+  again, and a frozen or ended account's photos follow its plan's rule (never
+  shorter than before the lapse). The columns stay; redeploying this image
+  picks the states up where they were. Deploy order: api, then web-next.
+- **Not here yet**: Stripe (checkout, portal, webhook, sync), company sign-up,
+  `camera_seats` as a limit, auto-approval of private cameras.
+- **Tests**: `plans/service_test.go` (the whole state table),
+  `billing/job_test.go` (day 13/14/15 and 89/90/91, lost race, idempotence,
+  streams with Restreamer down and absent), `archive/retention_test.go`
+  (frozen kept whole, ended thinned, failed read deletes nothing),
+  `cmd/server/billing_test.go`, `handler/billing_freeze_test.go` and
+  `apiv1/billing_test.go` (each media route: member refused, allowed after
+  reactivation, staff allowed, public cameras unaffected; exempt accounts
+  unchanged), `sql/billing_test.go` (`TEST_DATABASE_URL`).
 
 ### Camera projection (dewarp)
 

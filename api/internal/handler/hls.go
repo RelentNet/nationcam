@@ -277,11 +277,14 @@ type hlsSrcEntry struct {
 	at  time.Time
 }
 
+// hlsSrcClock times the memo (tests move it).
+var hlsSrcClock = time.Now
+
 func (c *hlsSrcCache) get(ctx context.Context, id int32) (db.GetPlayableVideoSourceRow, error) {
 	c.mu.RLock()
 	e, ok := c.m[id]
 	c.mu.RUnlock()
-	if ok && time.Since(e.at) < hlsSrcTTL {
+	if ok && hlsSrcClock().Sub(e.at) < hlsSrcTTL {
 		return e.src, nil
 	}
 	src, err := c.store.PlayableVideoSource(ctx, id)
@@ -292,7 +295,7 @@ func (c *hlsSrcCache) get(ctx context.Context, id int32) (db.GetPlayableVideoSou
 	if c.m == nil || len(c.m) > 10000 {
 		c.m = make(map[int32]hlsSrcEntry)
 	}
-	c.m[id] = hlsSrcEntry{src: src, at: time.Now()}
+	c.m[id] = hlsSrcEntry{src: src, at: hlsSrcClock()}
 	c.mu.Unlock()
 	return src, nil
 }
@@ -307,7 +310,14 @@ type hlsAccess struct {
 	// match the camera's current visibility, so a public-era URL dies when a
 	// camera turns private and a private token never plays a public one.
 	private bool
+	// staff: the signature is staff-scope (DAN-627), issued to NationCam
+	// staff for a private camera whose account is frozen. It plays a private
+	// camera whatever its account's billing state.
+	staff bool
 }
+
+// scope is the signed-path prefix this request's signature was made with.
+func (a hlsAccess) scope() string { return hlsScopePrefix(a.private, a.staff) }
 
 var hlsCopyBufs = sync.Pool{New: func() any { b := make([]byte, hlsCopyBufSize); return &b }}
 
@@ -348,14 +358,14 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 				forbid(w, errHLSBadSig)
 				return hlsAccess{}, false
 			}
-			private, err := signer.verifyScoped(videoID, file, exp, q.Get("sig"), now)
+			private, staff, err := signer.verifyAnyScope(videoID, file, exp, q.Get("sig"), now)
 			if err != nil {
 				forbid(w, err)
 				return hlsAccess{}, false
 			}
-			return hlsAccess{signedExp: exp, private: private}, true
+			return hlsAccess{signedExp: exp, private: private, staff: staff}, true
 		}
-		private, err := signer.verifyPlayerTokenScoped(videoID, r.Header.Get(hlsTokenHeader), now)
+		private, staff, err := signer.verifyPlayerTokenAnyScope(videoID, r.Header.Get(hlsTokenHeader), now)
 		if err != nil {
 			forbid(w, err)
 			return hlsAccess{}, false
@@ -364,7 +374,7 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "detail": "stream not available from this site"})
 			return hlsAccess{}, false
 		}
-		return hlsAccess{private: private}, true
+		return hlsAccess{private: private, staff: staff}, true
 	}
 
 	// lookup resolves {video_id} to the raw upstream src, or writes the error.
@@ -391,6 +401,16 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 		if src.Private != access.private {
 			// A signature from the other scope: a public-era URL or token
 			// for a camera that has since turned private, or the reverse.
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
+			return 0, nil, hlsAccess{}, false
+		}
+		if src.Private && !access.staff && !playableService(src, hlsNow()).PrivateOn {
+			// The camera's account is frozen for non-payment (DAN-627): a
+			// member's token or signed URL from before the freeze stops
+			// playing here, within hlsSrcTTL of the change (the row is
+			// memoized; the clock is read on every request, so a grace or an
+			// override running out needs no change to the row at all).
+			// stream-token is where the member is told why.
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 			return 0, nil, hlsAccess{}, false
 		}
@@ -513,7 +533,7 @@ func serveHLSUpstream(w http.ResponseWriter, r *http.Request, client *http.Clien
 		}
 		var sign func(file string) string
 		if access.signedExp != 0 {
-			sign = hlsURISignerScoped(videoID, access.signedExp, access.private)
+			sign = hlsURISignerIn(videoID, access.signedExp, access.scope())
 		}
 		out := rewriteHLSManifest(body, videoID, upstream, sign)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
@@ -553,6 +573,11 @@ func hlsURISigner(videoID int32, manifestExp int64) func(file string) string {
 // hlsURISignerScoped is hlsURISigner in the manifest's own scope, so a
 // private manifest's URIs are private-scope too (DAN-205).
 func hlsURISignerScoped(videoID int32, manifestExp int64, private bool) func(file string) string {
+	return hlsURISignerIn(videoID, manifestExp, hlsScopePrefix(private, false))
+}
+
+// hlsURISignerIn is hlsURISigner for a scope prefix (see hlsScopePrefix).
+func hlsURISignerIn(videoID int32, manifestExp int64, scope string) func(file string) string {
 	signer := currentHLSSigner()
 	segExp := hlsNow().Add(hlsSegmentURLTTL).Unix()
 	if segExp > manifestExp {
@@ -563,7 +588,7 @@ func hlsURISignerScoped(videoID int32, manifestExp int64, private bool) func(fil
 		if strings.HasSuffix(strings.ToLower(file), ".m3u8") {
 			exp = manifestExp
 		}
-		return signer.signedURLScoped(videoID, file, exp, private)
+		return signer.signedURLIn(videoID, file, exp, scope)
 	}
 }
 

@@ -164,6 +164,9 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if !requireAccountAdmin(w, r, store, accountID, "account") {
 			return
 		}
+		if !accountServiceOn(w, r, store, accountID) {
+			return
+		}
 		id, err := store.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{
 			Name:        req.Name,
 			Description: req.Description,
@@ -361,6 +364,9 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 		if !requireAccountAdmin(w, r, store, sub.AccountID, "sublocation") {
 			return
 		}
+		if !accountServiceOn(w, r, store, sub.AccountID) {
+			return
+		}
 		if sub.Status == statusRejected {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "this sublocation was rejected"})
 			return
@@ -502,6 +508,13 @@ func ownerVideoAction(store ownerStore, c *cache.Cache, rc *restreamer.Client, a
 		to, err := videoTransition(v.Status, action)
 		if err != nil {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+
+		// Resuming a private camera would start the stream a freeze stopped
+		// (DAN-627). Pausing, and resuming a public camera, are not affected.
+		if action == actionResume && isPrivateVisibility(v.Visibility, v.SublocationVisibility) &&
+			!accountServiceOn(w, r, store, v.AccountID) {
 			return
 		}
 

@@ -43,6 +43,8 @@ type fakeStore struct {
 	nextAcct   int32
 	nextInvite int32
 	nextTick   time.Duration
+	// billing is the plan row of accounts a test has billed (DAN-627).
+	billing map[int32]db.GetAccountPlanRow
 	// txDepth counts nested Tx calls so a test can assert a cascade ran in one.
 	txCalls int
 }
@@ -57,6 +59,7 @@ func newFakeStore() *fakeStore {
 		members:  map[memberKey]db.AccountMember{},
 		picks:    map[memberKey]map[int32]bool{},
 		invites:  map[int32]db.AccountInvite{},
+		billing:  map[int32]db.GetAccountPlanRow{},
 	}
 }
 

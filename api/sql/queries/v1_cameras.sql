@@ -14,6 +14,8 @@
 -- sublocation_status, owner_id and projection are for the staff operations.
 -- capture_interval_minutes is what is stored; with account_plan it gives the
 -- interval the camera is really photographed at (plans.EffectiveCaptureMinutes).
+-- The four billing columns are what plans.Resolve reads (DAN-627): whether the
+-- account's private cameras can be watched, and what its plan is worth now.
 -- name: ListCamerasV1 :many
 SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.stream_id, v.review_note, v.about, v.created_at, v.updated_at,
@@ -25,7 +27,9 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
        v.owner_id, v.projection,
-       v.capture_interval_minutes, a.plan AS account_plan
+       v.capture_interval_minutes, a.plan AS account_plan,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id

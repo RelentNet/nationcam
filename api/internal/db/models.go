@@ -12,16 +12,30 @@ import (
 )
 
 type Account struct {
-	AccountID       int32       `json:"account_id"`
-	Name            string      `json:"name"`
-	PersonalOwnerID pgtype.Text `json:"personal_owner_id"`
-	CreatedBy       string      `json:"created_by"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
-	ApiAccess       bool        `json:"api_access"`
-	Plan            pgtype.Text `json:"plan"`
-	PhotoRetention  pgtype.Text `json:"photo_retention"`
-	ProjectEndDate  pgtype.Date `json:"project_end_date"`
+	AccountID            int32              `json:"account_id"`
+	Name                 string             `json:"name"`
+	PersonalOwnerID      pgtype.Text        `json:"personal_owner_id"`
+	CreatedBy            string             `json:"created_by"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	ApiAccess            bool               `json:"api_access"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	BillingSource        pgtype.Text        `json:"billing_source"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	PaidThrough          pgtype.Timestamptz `json:"paid_through"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	FrozenAt             pgtype.Timestamptz `json:"frozen_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+	CancelAtPeriodEnd    bool               `json:"cancel_at_period_end"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	ServiceOverrideNote  string             `json:"service_override_note"`
+	StripeCustomerID     pgtype.Text        `json:"stripe_customer_id"`
+	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
+	StreamsStoppedAt     pgtype.Timestamptz `json:"streams_stopped_at"`
 }
 
 type AccountInvite struct {
@@ -107,6 +121,19 @@ type AudioStation struct {
 	SublocationID  *int32    `json:"sublocation_id"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type BillingEvent struct {
+	EventID         int64           `json:"event_id"`
+	AccountID       *int32          `json:"account_id"`
+	Provider        string          `json:"provider"`
+	ProviderEventID pgtype.Text     `json:"provider_event_id"`
+	Kind            string          `json:"kind"`
+	FromStatus      pgtype.Text     `json:"from_status"`
+	ToStatus        pgtype.Text     `json:"to_status"`
+	Detail          json.RawMessage `json:"detail"`
+	Actor           string          `json:"actor"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 type Event struct {

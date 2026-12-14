@@ -23,6 +23,21 @@ func (f *fakeStore) GetAccount(_ context.Context, id int32) (db.GetAccountRow, e
 	return a, nil
 }
 
+// GetAccountPlan: an account's plan row. billing holds the rows a test set;
+// every other account is exempt with no plan, as every account was before
+// billing (DAN-627).
+func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPlanRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.accounts[id]; !ok {
+		return db.GetAccountPlanRow{}, pgx.ErrNoRows
+	}
+	if row, ok := f.billing[id]; ok {
+		return row, nil
+	}
+	return db.GetAccountPlanRow{BillingStatus: "exempt"}, nil
+}
+
 func (f *fakeStore) LockAccount(_ context.Context, id int32) (int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

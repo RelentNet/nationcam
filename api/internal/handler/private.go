@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -95,6 +98,12 @@ func mountPrivateRoutes(r chi.Router, store privateStore, c *cache.Cache, snapsh
 
 // viewableCamera parses {id} and answers 404 (or 500) itself unless the
 // caller can view that camera.
+//
+// A member of a private camera's account is refused with 403 and the reason
+// while that account's service is off (frozen for non-payment, DAN-627):
+// the still and every archive route. NationCam staff are not refused, and a
+// public camera is not affected. Nothing is deleted by the refusal; the
+// frames are served again the moment the account is paid.
 func viewableCamera(w http.ResponseWriter, r *http.Request, store privateStore) (int32, bool) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 32)
 	if err != nil || id <= 0 {
@@ -112,7 +121,26 @@ func viewableCamera(w http.ResponseWriter, r *http.Request, store privateStore) 
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 		return 0, false
 	}
+	if !mw.IsAdmin(ctx) {
+		owner, err := store.ArchiveOwner(ctx, int32(id))
+		if err != nil && !isNotFound(err) {
+			slog.Warn("private: billing lookup failed", "video_id", id, "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lookup failed"})
+			return 0, false
+		}
+		if err == nil && owner.Private && !archiveOwnerService(owner, hlsNow()).PrivateOn {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "detail": billing.FrozenViewing})
+			return 0, false
+		}
+	}
 	return int32(id), true
+}
+
+// archiveOwnerService is what a camera's account gets right now
+// (plans.Resolve), from the columns that come with its archive owner.
+func archiveOwnerService(o db.GetVideoArchiveOwnerRow, now time.Time) plans.Service {
+	return billing.Columns{HasAccount: o.AccountID != nil, Status: o.BillingStatus, GraceEndsAt: o.GraceEndsAt,
+		Override: o.ServiceOverride, OverrideUntil: o.ServiceOverrideUntil}.Resolve(now)
 }
 
 // privateSnapshot handles GET /private/videos/{id}/snapshot.jpg — the

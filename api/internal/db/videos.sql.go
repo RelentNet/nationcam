@@ -85,29 +85,49 @@ func (q *Queries) DeleteVideo(ctx context.Context, videoID int32) error {
 
 const getPlayableVideoSource = `-- name: GetPlayableVideoSource :one
 SELECT v.src, v.projection,
-       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       v.account_id,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.video_id = $1
   AND v.status IN ('active', 'paused')
   AND (v.sublocation_id IS NULL OR sub.status = 'approved')
 `
 
 type GetPlayableVideoSourceRow struct {
-	Src        string          `json:"src"`
-	Projection json.RawMessage `json:"projection"`
-	Private    bool            `json:"private"`
+	Src                  string             `json:"src"`
+	Projection           json.RawMessage    `json:"projection"`
+	Private              bool               `json:"private"`
+	AccountID            *int32             `json:"account_id"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // GetPlayableVideoSource backs the HLS proxy, the stream-token endpoint and
 // the authenticated private routes (DAN-205): the raw src of a camera that is
 // live (active/paused, sublocation approved) whatever its visibility, plus
 // whether it is private (its own visibility or its sublocation's). Callers
-// gate a private one on CanViewCamera / a private-scope signature.
+// gate a private one on CanViewCamera / a private-scope signature, and on its
+// account's billing state (DAN-627): account_id and the billing columns are
+// what plans.Resolve reads to say whether private viewing is on.
 func (q *Queries) GetPlayableVideoSource(ctx context.Context, videoID int32) (GetPlayableVideoSourceRow, error) {
 	row := q.db.QueryRow(ctx, getPlayableVideoSource, videoID)
 	var i GetPlayableVideoSourceRow
-	err := row.Scan(&i.Src, &i.Projection, &i.Private)
+	err := row.Scan(
+		&i.Src,
+		&i.Projection,
+		&i.Private,
+		&i.AccountID,
+		&i.BillingStatus,
+		&i.GraceEndsAt,
+		&i.ServiceOverride,
+		&i.ServiceOverrideUntil,
+	)
 	return i, err
 }
 
@@ -139,15 +159,22 @@ func (q *Queries) GetPublicVideoSource(ctx context.Context, videoID int32) (GetP
 
 const getVideoArchiveOwner = `-- name: GetVideoArchiveOwner :one
 SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
-       v.account_id
+       v.account_id,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.video_id = $1
 `
 
 type GetVideoArchiveOwnerRow struct {
-	Private   bool   `json:"private"`
-	AccountID *int32 `json:"account_id"`
+	Private              bool               `json:"private"`
+	AccountID            *int32             `json:"account_id"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // GetVideoArchiveOwner backs every archive read that starts from a camera id
@@ -155,11 +182,20 @@ type GetVideoArchiveOwnerRow struct {
 // authenticated private routes): whether the camera is private (its own
 // visibility or its location's; such a camera's frames 404 on the public
 // route), and the account it belongs to, which says where in the archive its
-// frames are (DAN-585). No row for an unknown id.
+// frames are (DAN-585). No row for an unknown id. The billing columns are what
+// plans.Resolve reads (DAN-627): a private camera's stills and frames are not
+// served to its members while its account's service is off.
 func (q *Queries) GetVideoArchiveOwner(ctx context.Context, videoID int32) (GetVideoArchiveOwnerRow, error) {
 	row := q.db.QueryRow(ctx, getVideoArchiveOwner, videoID)
 	var i GetVideoArchiveOwnerRow
-	err := row.Scan(&i.Private, &i.AccountID)
+	err := row.Scan(
+		&i.Private,
+		&i.AccountID,
+		&i.BillingStatus,
+		&i.GraceEndsAt,
+		&i.ServiceOverride,
+		&i.ServiceOverrideUntil,
+	)
 	return i, err
 }
 
@@ -312,16 +348,21 @@ func (q *Queries) IncrementVideoViews(ctx context.Context, arg IncrementVideoVie
 }
 
 const listAccountRetention = `-- name: ListAccountRetention :many
-SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date
+SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date,
+       a.billing_status, a.grace_ends_at, a.service_override, a.service_override_until
 FROM accounts a
 ORDER BY a.account_id
 `
 
 type ListAccountRetentionRow struct {
-	AccountID      int32       `json:"account_id"`
-	Plan           pgtype.Text `json:"plan"`
-	PhotoRetention pgtype.Text `json:"photo_retention"`
-	ProjectEndDate pgtype.Date `json:"project_end_date"`
+	AccountID            int32              `json:"account_id"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // ListAccountRetention is the retention rule of every account, whether or not
@@ -329,6 +370,9 @@ type ListAccountRetentionRow struct {
 // (accounts/{account_id}) by the account in the path, including directories
 // of cameras that have since been deleted (DAN-585). An account not listed
 // does not exist; its directory is kept whole.
+// The billing columns are read with the rule, in this one query (DAN-627):
+// a frozen account's photos are held whole, and if this read fails the pass
+// deletes nothing of any account's.
 func (q *Queries) ListAccountRetention(ctx context.Context) ([]ListAccountRetentionRow, error) {
 	rows, err := q.db.Query(ctx, listAccountRetention)
 	if err != nil {
@@ -343,6 +387,10 @@ func (q *Queries) ListAccountRetention(ctx context.Context) ([]ListAccountRetent
 			&i.Plan,
 			&i.PhotoRetention,
 			&i.ProjectEndDate,
+			&i.BillingStatus,
+			&i.GraceEndsAt,
+			&i.ServiceOverride,
+			&i.ServiceOverrideUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -356,7 +404,10 @@ func (q *Queries) ListAccountRetention(ctx context.Context) ([]ListAccountRetent
 
 const listArchiveSources = `-- name: ListArchiveSources :many
 SELECT v.video_id, v.src, v.projection,
-       v.account_id, v.capture_interval_minutes, a.plan AS account_plan
+       v.account_id, v.capture_interval_minutes, a.plan AS account_plan,
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 LEFT JOIN accounts a ON a.account_id = v.account_id
@@ -366,12 +417,17 @@ ORDER BY v.video_id
 `
 
 type ListArchiveSourcesRow struct {
-	VideoID                int32           `json:"video_id"`
-	Src                    string          `json:"src"`
-	Projection             json.RawMessage `json:"projection"`
-	AccountID              *int32          `json:"account_id"`
-	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
-	AccountPlan            pgtype.Text     `json:"account_plan"`
+	VideoID                int32              `json:"video_id"`
+	Src                    string             `json:"src"`
+	Projection             json.RawMessage    `json:"projection"`
+	AccountID              *int32             `json:"account_id"`
+	CaptureIntervalMinutes int16              `json:"capture_interval_minutes"`
+	AccountPlan            pgtype.Text        `json:"account_plan"`
+	Private                bool               `json:"private"`
+	BillingStatus          string             `json:"billing_status"`
+	GraceEndsAt            pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride        pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil   pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // ListArchiveSources is the snapshot archive's source list: active cameras
@@ -383,6 +439,10 @@ type ListArchiveSourcesRow struct {
 // account_id, capture_interval_minutes and the account's plan are what the
 // job needs to work out how often to photograph the camera (DAN-208): the
 // stored interval, or the plan's fastest when that is slower.
+//
+// private and the billing columns are for plans.Resolve (DAN-627): a private
+// camera of an account whose service is off (frozen) is not photographed, and
+// a public one is photographed at the standard interval.
 func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesRow, error) {
 	rows, err := q.db.Query(ctx, listArchiveSources)
 	if err != nil {
@@ -399,6 +459,11 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 			&i.AccountID,
 			&i.CaptureIntervalMinutes,
 			&i.AccountPlan,
+			&i.Private,
+			&i.BillingStatus,
+			&i.GraceEndsAt,
+			&i.ServiceOverride,
+			&i.ServiceOverrideUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -412,7 +477,8 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 
 const listCameraRetention = `-- name: ListCameraRetention :many
 SELECT v.video_id, a.account_id, a.plan, a.photo_retention,
-       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date
+       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date,
+       a.billing_status, a.grace_ends_at, a.service_override, a.service_override_until
 FROM videos v
 JOIN accounts a ON a.account_id = v.account_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -420,11 +486,15 @@ ORDER BY v.video_id
 `
 
 type ListCameraRetentionRow struct {
-	VideoID        int32       `json:"video_id"`
-	AccountID      int32       `json:"account_id"`
-	Plan           pgtype.Text `json:"plan"`
-	PhotoRetention pgtype.Text `json:"photo_retention"`
-	ProjectEndDate pgtype.Date `json:"project_end_date"`
+	VideoID              int32              `json:"video_id"`
+	AccountID            int32              `json:"account_id"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
 // ListCameraRetention is what the snapshot archive's retention pass needs to
@@ -447,6 +517,10 @@ func (q *Queries) ListCameraRetention(ctx context.Context) ([]ListCameraRetentio
 			&i.Plan,
 			&i.PhotoRetention,
 			&i.ProjectEndDate,
+			&i.BillingStatus,
+			&i.GraceEndsAt,
+			&i.ServiceOverride,
+			&i.ServiceOverrideUntil,
 		); err != nil {
 			return nil, err
 		}

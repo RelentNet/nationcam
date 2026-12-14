@@ -88,13 +88,13 @@ func accountPlan(r db.GetAccountPlanRow) *AccountPlan {
 		ProjectEndDate: dateString(r.ProjectEndDate), FastestCaptureMinutes: spec.FastestCaptureMinutes}
 }
 
-// planOf reads an account's plan for the account shape.
-func planOf(ctx context.Context, store Store, accountID int32) (*AccountPlan, error) {
+// planOf reads an account's plan and its billing for the account shape.
+func (d Deps) planOf(ctx context.Context, store Store, accountID int32) (*AccountPlan, AccountBillingSummary, error) {
 	r, err := store.GetAccountPlan(ctx, accountID)
 	if err != nil {
-		return nil, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
+		return nil, AccountBillingSummary{}, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
 	}
-	return accountPlan(r), nil
+	return accountPlan(r), billingSummary(r, d.now()), nil
 }
 
 func registerPlans(api huma.API) {
