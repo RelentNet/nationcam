@@ -14,18 +14,18 @@ func TestFor(t *testing.T) {
 		override   *string
 		want       Spec
 	}{
-		"no account":                      {false, nil, nil, Spec{"", RetentionStandard, 15, false}},
-		"no account ignores a plan":       {false, ptr(Premium), ptr(RetentionPermanent), Spec{"", RetentionStandard, 15, false}},
-		"account, no plan":                {true, nil, nil, Spec{"", RetentionStandard, 15, false}},
-		"account, empty plan":             {true, ptr(""), ptr(""), Spec{"", RetentionStandard, 15, false}},
-		"essential":                       {true, ptr(Essential), nil, Spec{Essential, RetentionProjectPlus1Y, 15, true}},
-		"pro":                             {true, ptr(Pro), nil, Spec{Pro, Retention3Y, 1, true}},
-		"premium":                         {true, ptr(Premium), nil, Spec{Premium, RetentionPermanent, 1, true}},
-		"override wins over the plan":     {true, ptr(Essential), ptr(RetentionPermanent), Spec{Essential, RetentionPermanent, 15, true}},
-		"override can shorten":            {true, ptr(Premium), ptr(RetentionStandard), Spec{Premium, RetentionStandard, 1, true}},
-		"override with no plan":           {true, nil, ptr(Retention3Y), Spec{"", Retention3Y, 15, false}},
-		"a plan this build does not know": {true, ptr("enterprise"), nil, Spec{"enterprise", RetentionUnknown, 15, false}},
-		"an unknown override":             {true, ptr(Pro), ptr("10y"), Spec{Pro, RetentionUnknown, 1, true}},
+		"no account":                      {false, nil, nil, Spec{"", RetentionStandard, 15, false, false}},
+		"no account ignores a plan":       {false, ptr(Premium), ptr(RetentionPermanent), Spec{"", RetentionStandard, 15, false, false}},
+		"account, no plan":                {true, nil, nil, Spec{"", RetentionStandard, 15, false, false}},
+		"account, empty plan":             {true, ptr(""), ptr(""), Spec{"", RetentionStandard, 15, false, false}},
+		"essential":                       {true, ptr(Essential), nil, Spec{Essential, RetentionProjectPlus1Y, 15, true, true}},
+		"pro":                             {true, ptr(Pro), nil, Spec{Pro, Retention3Y, 1, true, true}},
+		"premium":                         {true, ptr(Premium), nil, Spec{Premium, RetentionPermanent, 1, true, true}},
+		"override wins over the plan":     {true, ptr(Essential), ptr(RetentionPermanent), Spec{Essential, RetentionPermanent, 15, true, true}},
+		"override can shorten":            {true, ptr(Premium), ptr(RetentionStandard), Spec{Premium, RetentionStandard, 1, true, true}},
+		"override with no plan":           {true, nil, ptr(Retention3Y), Spec{"", Retention3Y, 15, false, false}},
+		"a plan this build does not know": {true, ptr("enterprise"), nil, Spec{"enterprise", RetentionUnknown, 15, false, false}},
+		"an unknown override":             {true, ptr(Pro), ptr("10y"), Spec{Pro, RetentionUnknown, 1, true, true}},
 	} {
 		if got := For(tc.hasAccount, tc.plan, tc.override); got != tc.want {
 			t.Errorf("%s: For = %+v, want %+v", name, got, tc.want)
@@ -36,9 +36,9 @@ func TestFor(t *testing.T) {
 // The table is the price list: one row per plan, in order.
 func TestTable(t *testing.T) {
 	want := []Plan{
-		{Essential, "Essential", RetentionProjectPlus1Y, 15, 7900},
-		{Pro, "Pro", Retention3Y, 1, 22900},
-		{Premium, "Premium", RetentionPermanent, 1, 34900},
+		{Essential, "Essential", RetentionProjectPlus1Y, 15, 7900, true},
+		{Pro, "Pro", Retention3Y, 1, 22900, true},
+		{Premium, "Premium", RetentionPermanent, 1, 34900, true},
 	}
 	got := All()
 	if len(got) != len(want) {
@@ -61,6 +61,41 @@ func TestTable(t *testing.T) {
 	got[0].Name = "changed"
 	if All()[0].Name != "Essential" {
 		t.Error("All hands out the table itself")
+	}
+}
+
+// Weather recording (DAN-587) is part of every plan and of nothing else: no
+// account, no plan, a plan this build does not know, and any account whose
+// service is off record nothing.
+func TestWeatherRecording(t *testing.T) {
+	for _, p := range All() {
+		if !p.WeatherRecording {
+			t.Errorf("%s does not record the weather", p.ID)
+		}
+	}
+	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		a    Account
+		want bool
+	}{
+		"no account":                 {Account{}, false},
+		"no account ignores a plan":  {Account{Plan: ptr(Pro)}, false},
+		"account, no plan":           {Account{HasAccount: true}, false},
+		"unknown plan":               {Account{HasAccount: true, Plan: ptr("enterprise")}, false},
+		"essential, exempt":          {Account{HasAccount: true, Plan: ptr(Essential)}, true},
+		"pro, active":                {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusActive}, true},
+		"premium, past due in grace": {Account{HasAccount: true, Plan: ptr(Premium), Status: StatusPastDue, GraceEndsAt: &future}, true},
+		"past due, grace run out":    {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusPastDue, GraceEndsAt: &past}, false},
+		"unpaid with a plan chosen":  {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusUnpaid}, false},
+		"frozen":                     {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusFrozen}, false},
+		"ended":                      {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusEnded}, false},
+		"staff freeze":               {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusActive, Override: OverrideFrozen}, false},
+		"staff hold a frozen one on": {Account{HasAccount: true, Plan: ptr(Pro), Status: StatusFrozen, Override: OverrideActive}, true},
+	} {
+		if got := Resolve(tc.a, now).Spec.WeatherRecording; got != tc.want {
+			t.Errorf("%s: WeatherRecording = %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

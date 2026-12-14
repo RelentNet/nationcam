@@ -1,0 +1,5 @@
+200
+Content-Type: application/json
+Cache-Control: 
+
+{"day":"2026-01-01","timezone":"America/Chicago","data":[]}

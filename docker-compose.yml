@@ -79,6 +79,19 @@ services:
       # S3, no credentials. Set LIGHTNING_ENABLED=false to turn the job off.
       LIGHTNING_ENABLED: ${LIGHTNING_ENABLED:-true}
       LIGHTNING_BUCKET: ${LIGHTNING_BUCKET:-noaa-goes19}
+      # Weather recording (DAN-587): every 15 minutes, what the weather was
+      # at each location of an account whose plan records it. false is the
+      # kill switch; nothing already recorded is touched.
+      WEATHER_RECORDER_ENABLED: ${WEATHER_RECORDER_ENABLED:-true}
+      # A commercial Open-Meteo API key. The recorder calls Open-Meteo only
+      # when this is set (its free API is for non-commercial use only); unset,
+      # it records from the NWS and GOES only, whatever the next line says.
+      OPEN_METEO_API_KEY: ${OPEN_METEO_API_KEY:-}
+      # Which sources the recorder may use: open-meteo, nws, goes-glm.
+      WEATHER_RECORDER_SOURCES: ${WEATHER_RECORDER_SOURCES:-open-meteo,nws,goes-glm}
+      # Who the recorder says it is to api.weather.gov: a site or a shared
+      # mailbox, never a person's own address. Unset: nationcam.com.
+      NWS_USER_AGENT_CONTACT: ${NWS_USER_AGENT_CONTACT:-}
       # HMAC key for signed HLS stream URLs (DAN-242), 32+ random chars. Unset:
       # a random per-process key — streams play, but every issued URL dies on
       # restart. Set it in production.

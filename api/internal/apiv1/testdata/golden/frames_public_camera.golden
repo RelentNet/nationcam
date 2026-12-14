@@ -1,0 +1,5 @@
+200
+Content-Type: application/json
+Cache-Control: 
+
+{"day":"2026-07-01","timezone":"America/Chicago","data":[{"taken_at":"2026-07-01T05:00:00Z","local_time":"00:00","url":"/api/v1/cameras/10/frames/2026-07-01/0000.jpg"},{"taken_at":"2026-07-01T19:30:00Z","local_time":"14:30","url":"/api/v1/cameras/10/frames/2026-07-01/1430.jpg"},{"taken_at":"2026-07-02T04:59:00Z","local_time":"23:59","url":"/api/v1/cameras/10/frames/2026-07-01/2359.jpg"}]}

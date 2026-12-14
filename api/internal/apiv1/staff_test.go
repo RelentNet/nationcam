@@ -328,6 +328,7 @@ func (f *fakeStore) RenameAccount(_ context.Context, arg db.RenameAccountParams)
 func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPlanRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.planLookups++
 	if _, ok := f.apiAccess[id]; !ok {
 		return db.GetAccountPlanRow{}, pgx.ErrNoRows
 	}
@@ -617,7 +618,7 @@ func TestStaffOperationsAreGuarded(t *testing.T) {
 	for _, id := range []string{
 		"get-review-queue", "approve-camera", "reject-camera", "approve-location", "reject-location",
 		"set-camera-visibility", "set-location-visibility", "set-camera-projection", "move-camera", "move-location",
-		"set-camera-capture-interval", "get-archive-stats",
+		"set-camera-capture-interval", "get-archive-stats", "get-weather-recorder", "backfill-location-weather",
 		"list-all-accounts", "create-account", "rename-account", "delete-account", "set-account-api-access",
 		"list-all-cameras", "create-camera", "update-camera-as-staff", "delete-camera-as-staff",
 		"list-all-locations", "create-location", "update-location-as-staff", "delete-location-as-staff",

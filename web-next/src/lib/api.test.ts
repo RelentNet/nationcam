@@ -304,6 +304,223 @@ describe('public reads', () => {
     expect(await api.fetchAlerts('yard')).toEqual([])
   })
 
+  it('read a location by id with the bearer, never by slug', async () => {
+    const base = 'GET /v1/locations/7'
+    routes[`${base}/weather`] = () => ({ temp_f: 68, fetched_at: T })
+    routes[`${base}/conditions`] = () => ({ forecast: null, hourly: null })
+    routes[`${base}/lightning`] = () => ({
+      status: 'caution',
+      nearest_mi: 20.7,
+      strikes_10mi_30min: 0,
+      strikes_30mi_30min: 1,
+      source: 'GOES',
+      updated_at: T,
+    })
+    routes[`${base}/lightning/strikes`] = () => ({
+      data: [{ at: T, distance_mi: 20.7, bearing_deg: 90 }],
+    })
+    routes[`${base}/alerts`] = () => ({
+      data: [{ id: 'a', event: 'Flood', severity: 'Severe' }],
+    })
+    expect(await api.fetchSiteWeather(7, 'tok')).toMatchObject({
+      temp_f: 68,
+      marine: null,
+    })
+    expect(await api.fetchSiteConditions(7, 'tok')).toEqual({
+      forecast: [],
+      hourly: [],
+      tides: null,
+      river: null,
+    })
+    expect(await api.fetchSiteLightning(7, 'tok')).toMatchObject({
+      status: 'caution',
+      all_clear_at: null,
+    })
+    expect(await api.fetchSiteLightningStrikes(7, 'tok')).toEqual([
+      { at: T, distance_mi: 20.7, bearing_deg: 90 },
+    ])
+    expect(await api.fetchSiteAlerts(7, 'tok')).toMatchObject([
+      { id: 'a', instruction: null, ends: null },
+    ])
+    expect(calls).toHaveLength(5)
+    for (const c of calls) {
+      expect(c.headers.get('authorization')).toBe('Bearer tok')
+      expect(c.path).toMatch(/\/v1\/locations\/7\//)
+      expect(c.path).not.toMatch(/catalogue|_site/)
+    }
+  })
+
+  it("read a location's stored history by id with the bearer", async () => {
+    const base = 'GET /v1/locations/7'
+    routes[`${base}/weather-days`] = ({ query }) => {
+      expect(query.get('from')).toBe('2026-12-01')
+      expect(query.get('to')).toBe('2026-12-14')
+      return {
+        location_id: 7,
+        timezone: 'America/Chicago',
+        timezone_known: true,
+        rules: { rain_in: 0.1 },
+        rules_default: true,
+        coverage_threshold: 0.75,
+        note: 'nothing',
+        data: null,
+      }
+    }
+    routes[`${base}/alerts/history`] = ({ query }) => {
+      expect(query.get('cursor')).toBe('c1')
+      return {
+        data: [
+          {
+            id: 'a',
+            source: 'nws',
+            event: 'Flood Watch',
+            severity: 'Severe',
+            first_seen_at: T,
+            last_seen_at: T,
+          },
+        ],
+        next_cursor: 'c2',
+      }
+    }
+    routes[base] = () => v1err(404, 'not_found', 'location not found')
+    const days = await api.fetchSiteWeatherDays(7, 'tok', {
+      from: '2026-12-01',
+      to: '2026-12-14',
+    })
+    expect(days).toMatchObject({
+      data: [],
+      note: 'nothing',
+      rules: { rain_in: 0.1 },
+    })
+    expect(await api.fetchSiteAlertHistory(7, 'tok', { cursor: 'c1' })).toEqual(
+      {
+        data: [
+          {
+            id: 'a',
+            source: 'nws',
+            event: 'Flood Watch',
+            severity: 'Severe',
+            headline: '',
+            onset: null,
+            ends: null,
+            first_seen_at: T,
+            last_seen_at: T,
+          },
+        ],
+        next_cursor: 'c2',
+        note: null,
+      },
+    )
+    expect(await api.fetchSiteLocation(7, 'tok')).toBeNull()
+    for (const c of calls) {
+      expect(c.headers.get('authorization')).toBe('Bearer tok')
+      expect(c.path).not.toMatch(/catalogue|_site/)
+    }
+    // A failure is an error, never an empty record.
+    routes[`${base}/weather-days`] = () => v1err(403, 'forbidden', 'frozen')
+    await expect(api.fetchSiteWeatherDays(7, 'tok')).rejects.toThrow('frozen')
+  })
+
+  it("read and set an account's weather-day rules", async () => {
+    const path = '/v1/accounts/3/weather-day-rules'
+    const answer = {
+      rules: { gust_mph: 45 },
+      is_default: false,
+      defaults: { rain_in: 0.1, gust_mph: 30 },
+    }
+    routes[`GET ${path}`] = () => answer
+    routes[`PUT ${path}`] = ({ body }) => {
+      expect(body).toEqual({ rules: { gust_mph: 45 } })
+      return answer
+    }
+    expect(await api.fetchWeatherDayRules(3, 'tok')).toEqual(answer)
+    expect(await api.setWeatherDayRules(3, { gust_mph: 45 }, 'tok')).toEqual(
+      answer,
+    )
+    // null goes back to the defaults, and is sent as null, not left out.
+    routes[`PUT ${path}`] = ({ body }) => {
+      expect(body).toEqual({ rules: null })
+      return { ...answer, is_default: true }
+    }
+    expect(await api.setWeatherDayRules(3, null, 'tok')).toMatchObject({
+      is_default: true,
+    })
+    routes[`PUT ${path}`] = () =>
+      v1err(
+        403,
+        'forbidden',
+        'only an admin of this account can change its weather-day rules',
+      )
+    await expect(
+      api.setWeatherDayRules(3, { gust_mph: 45 }, 'tok'),
+    ).rejects.toThrow('only an admin')
+  })
+
+  it("keep a member's lightning outcomes apart", async () => {
+    const path = 'GET /v1/locations/7/lightning'
+    routes[path] = () => v1err(404, 'not_found', 'location not found')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBeNull()
+    routes[path] = () => v1err(403, 'forbidden', 'frozen')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBeNull()
+    routes[path] = () => v1err(503, 'unavailable', 'stale')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBe('unavailable')
+    routes[path] = () => v1err(429, 'rate_limited', 'slow down')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBe('unavailable')
+    // A stale strikes feed is an error, never an empty list.
+    routes['GET /v1/locations/7/lightning/strikes'] = () =>
+      v1err(503, 'unavailable', 'stale')
+    await expect(api.fetchSiteLightningStrikes(7, 'tok')).rejects.toThrow()
+  })
+
+  it('fall back to no panel and no alerts for a member', async () => {
+    routes['GET /v1/locations/7/weather'] = () => v1err(404, 'not_found', 'x')
+    routes['GET /v1/locations/7/conditions'] = () =>
+      v1err(403, 'forbidden', 'x')
+    routes['GET /v1/locations/7/alerts'] = () => v1err(404, 'not_found', 'x')
+    expect(await api.fetchSiteWeather(7, 'tok')).toBeNull()
+    expect(await api.fetchSiteConditions(7, 'tok')).toBeNull()
+    expect(await api.fetchSiteAlerts(7, 'tok')).toEqual([])
+  })
+
+  it("read an account's stored site conditions in one call", async () => {
+    routes['GET /v1/accounts/1/site-conditions'] = () => ({
+      data: [
+        {
+          location_id: 7,
+          name: 'Pier',
+          service: 'on',
+          has_coordinates: true,
+          reading: {
+            source: 'open-meteo',
+            kind: 'model',
+            observed_at: T,
+            temp_f: 68.4,
+          },
+          alerts_in_force: 0,
+        },
+        {
+          location_id: 71,
+          name: 'Dock',
+          service: 'on',
+          has_coordinates: false,
+        },
+      ],
+    })
+    const lines = await api.fetchAccountSiteConditions(1, 'tok')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].headers.get('authorization')).toBe('Bearer tok')
+    expect(lines[0]).toMatchObject({
+      location_id: 7,
+      reading: { temp_f: 68.4, distance_mi: null },
+      lightning: null,
+      alerts_in_force: 0,
+    })
+    expect(lines[1]).toMatchObject({ reading: null, alerts_in_force: null })
+    routes['GET /v1/accounts/1/site-conditions'] = () =>
+      v1err(404, 'not_found', 'account not found')
+    await expect(api.fetchAccountSiteConditions(1, 'tok')).rejects.toThrow()
+  })
+
   it('treat 200 {} as no ad, and any failure too', async () => {
     routes['GET /v1/catalogue/ads/next'] = () => ({})
     expect(await api.fetchNextAd(42)).toBeNull()
@@ -580,6 +797,45 @@ describe('the camera page and Overwatch', () => {
       day: '2026-12-01',
       frames: [],
     })
+  })
+
+  it('asks for conditions only when told to', async () => {
+    const asked: Array<string | null> = []
+    routes['GET /v1/cameras/42/frames'] = ({ query }) => {
+      asked.push(query.get('include'))
+      return {
+        day: '2026-12-01',
+        timezone: 'America/Chicago',
+        data: [
+          {
+            taken_at: T,
+            local_time: '04:00',
+            url: '/u',
+            ...(query.get('include') === 'conditions'
+              ? {
+                  conditions: null,
+                  conditions_note: 'location has no coordinates',
+                }
+              : {}),
+          },
+        ],
+      }
+    }
+    const plain = await api.fetchPrivateFrames(42, '2026-12-01', 'tok')
+    expect(Object.keys(plain.frames[0])).toEqual(['time', 'url'])
+    const withConditions = await api.fetchPrivateFrames(
+      42,
+      '2026-12-01',
+      'tok',
+      true,
+    )
+    expect(withConditions.frames[0]).toEqual({
+      time: '04:00',
+      url: '/u',
+      conditions: null,
+      conditions_note: 'location has no coordinates',
+    })
+    expect(asked).toEqual([null, 'conditions'])
   })
 
   it('keeps private stills on their media address', () => {

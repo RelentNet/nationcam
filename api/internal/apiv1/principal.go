@@ -29,6 +29,7 @@ var TokenScopes = []string{
 	"read:cameras", "write:cameras",
 	"read:locations", "write:locations",
 	"read:archive",
+	"read:weather",
 	"read:members", "write:members",
 	"read:tokens",
 	"read:webhooks", "write:webhooks",

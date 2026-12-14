@@ -11,6 +11,7 @@ import type {
   Weather,
 } from '@/lib/types'
 import { fetchAlerts, fetchLightning } from '@/lib/api'
+import { startPoll } from '@/lib/poll'
 
 function clockText(date: Date, timeZone: string): string {
   try {
@@ -66,8 +67,35 @@ function domain(url: string): string {
   }
 }
 
+/** What the panel needs of a place. A public page hands it the whole
+ *  `Sublocation`; a member's page (DAN-588) has only a name and an id. */
+export type NowPanelPlace = Pick<Sublocation, 'name' | 'slug'> &
+  Partial<
+    Pick<
+      Sublocation,
+      | 'lat'
+      | 'lng'
+      | 'host_name'
+      | 'host_url'
+      | 'host_since'
+      | 'sponsor_url'
+      | 'sponsor_link'
+    >
+  >
+
+/**
+ * How the panel refreshes itself on a member's page (DAN-588): the alerts
+ * banner and the lightning card poll through these, which read the location
+ * by id with the caller's bearer token, instead of the public catalogue by
+ * slug. Without it the panel behaves exactly as on the public pages.
+ */
+export interface NowPanelMember {
+  refetchAlerts: () => Promise<Array<Alert>>
+  refetchLightning: () => Promise<LightningResult>
+}
+
 /** Who to credit in the hosted-by row: host fields first, sponsor as fallback. */
-function hostRow(sub: Sublocation) {
+function hostRow(sub: NowPanelPlace) {
   if (sub.host_name) {
     return { name: sub.host_name, url: sub.host_url, logo: '' }
   }
@@ -367,9 +395,12 @@ export function AlertsBanner({
   slug,
   initial,
   standalone = false,
+  refetch,
 }: {
   slug: string
   initial: Array<Alert>
+  /** How to ask again; the public catalogue by `slug` when left out. */
+  refetch?: () => Promise<Array<Alert>>
   /** true for a top-of-page placement (the conditions page) with its own
    *  bordered card; false (default) for a section inside NowPanel's
    *  stacked card, matching its border-bottom/padding rhythm. */
@@ -380,19 +411,29 @@ export function AlertsBanner({
   // A navigation to another sublocation hands the banner a fresh `initial`.
   useEffect(() => setAlerts(initial), [initial, slug])
   useEffect(() => setMounted(true), [])
+  // Read at call time, so a new function identity never restarts the poll.
+  const refetchRef = useRef(refetch)
+  refetchRef.current = refetch
 
+  // On a member's page (`refetch` given) a hidden tab asks for nothing and
+  // asks once when it is shown again; a public page polls as it always has.
   useEffect(() => {
     let cancelled = false
-    const timer = setInterval(() => {
-      void fetchAlerts(slug).then((next) => {
-        if (!cancelled) setAlerts(next)
-      })
-    }, ALERTS_POLL_MS)
+    const stop = startPoll(
+      () => {
+        const load = refetchRef.current ?? (() => fetchAlerts(slug))
+        void load().then((next) => {
+          if (!cancelled) setAlerts(next)
+        })
+      },
+      ALERTS_POLL_MS,
+      refetch !== undefined,
+    )
     return () => {
       cancelled = true
-      clearInterval(timer)
+      stop()
     }
-  }, [slug])
+  }, [slug, refetch !== undefined])
 
   if (alerts.length === 0) return null
 
@@ -470,9 +511,12 @@ export function LightningCard({
   slug,
   initial,
   detail = false,
+  refetch,
 }: {
   slug: string
   initial: LightningResult
+  /** How to ask again; the public catalogue by `slug` when left out. */
+  refetch?: () => Promise<LightningResult>
   /** Also show the two strike counts (the conditions page). */
   detail?: boolean
 }) {
@@ -480,21 +524,31 @@ export function LightningCard({
   const [now, setNow] = useState<Date | null>(null)
   // A navigation to another sublocation hands the card a fresh `initial`.
   useEffect(() => setResult(initial), [initial, slug])
+  // Read at call time, so a new function identity never restarts the poll.
+  const refetchRef = useRef(refetch)
+  refetchRef.current = refetch
+  const load = () => (refetchRef.current ?? (() => fetchLightning(slug)))()
 
-  // Poll every minute while mounted; stop once the API says 404.
+  // Poll every minute while mounted; stop once the API says 404. On a
+  // member's page (`refetch` given) a hidden tab asks for nothing and asks
+  // once when it is shown again; a public page polls as it always has.
   useEffect(() => {
     if (result === null) return
     let cancelled = false
-    const timer = setInterval(() => {
-      void fetchLightning(slug).then((next) => {
-        if (!cancelled) setResult(next)
-      })
-    }, LIGHTNING_POLL_MS)
+    const stop = startPoll(
+      () => {
+        void load().then((next) => {
+          if (!cancelled) setResult(next)
+        })
+      },
+      LIGHTNING_POLL_MS,
+      refetch !== undefined,
+    )
     return () => {
       cancelled = true
-      clearInterval(timer)
+      stop()
     }
-  }, [slug, result === null])
+  }, [slug, result === null, refetch !== undefined])
 
   // Clock: every second while an all-clear countdown is running, every 30s
   // otherwise (the "N min ago" text only changes that often).
@@ -522,7 +576,7 @@ export function LightningCard({
     if (now.getTime() < new Date(allClear).getTime()) return
     if (refetchedFor.current === allClear) return
     refetchedFor.current = allClear
-    void fetchLightning(slug).then(setResult)
+    void load().then(setResult)
   }, [alerting, now, result, slug])
 
   if (result === null) return null
@@ -620,15 +674,21 @@ export default function NowPanel({
   sublocation,
   lightning = null,
   alerts = [],
+  member,
 }: {
   weather: Weather
-  sublocation: Sublocation
+  sublocation: NowPanelPlace
+  /** Set on a member's page: see `NowPanelMember`. */
+  member?: NowPanelMember
   /** The route loader's lightning fetch; `null`/omitted renders no card. */
   lightning?: LightningResult
   /** The route loader's alerts fetch; empty/omitted renders no banner. */
   alerts?: Array<Alert>
 }) {
-  const host = hostRow(sublocation)
+  // A member's page shows the site's conditions only: no public "hosted by"
+  // row, no link to the public conditions page, and no third-party map, which
+  // would hand a private site's coordinates to another company.
+  const host = member ? null : hostRow(sublocation)
   // NowPanel is only ever rendered inside a /locations/$slug/$sublocationSlug
   // route, but it isn't handed the state slug as a prop — reading it off the
   // matched route avoids threading it through every caller.
@@ -697,11 +757,19 @@ export default function NowPanel({
         </div>
       </div>
 
-      <AlertsBanner slug={sublocation.slug} initial={alerts} />
+      <AlertsBanner
+        slug={sublocation.slug}
+        initial={alerts}
+        refetch={member?.refetchAlerts}
+      />
 
       {lightning !== null && (
         <div className="border-b border-border px-5 py-4">
-          <LightningCard slug={sublocation.slug} initial={lightning} />
+          <LightningCard
+            slug={sublocation.slug}
+            initial={lightning}
+            refetch={member?.refetchLightning}
+          />
         </div>
       )}
 
@@ -733,7 +801,7 @@ export default function NowPanel({
         </div>
       )}
 
-      {hasCoords && stateSlug && (
+      {!member && hasCoords && stateSlug && (
         <div className="border-b border-border px-5 py-3">
           <Link
             to="/locations/$slug/$sublocationSlug/conditions"
@@ -763,7 +831,7 @@ export default function NowPanel({
       {/* Windy's embed takes coordinates, not an address — a regional map,
           so the stored lat/lng is plenty precise. Lazy so it never delays
           the live player. */}
-      {sublocation.lat != null && sublocation.lng != null && (
+      {!member && sublocation.lat != null && sublocation.lng != null && (
         <iframe
           title={`Weather map around ${sublocation.name}`}
           src={`https://embed.windy.com/embed.html?type=map&location=coordinates&lat=${sublocation.lat}&lon=${sublocation.lng}&zoom=9&overlay=wind&marker=true&metricWind=mph&metricTemp=%C2%B0F&metricRain=in`}
@@ -803,17 +871,30 @@ export default function NowPanel({
         </div>
       )}
 
-      <p className="mb-0 px-5 pb-4 font-mono text-[11px] text-label">
-        Weather via{' '}
-        <a
-          href="https://open-meteo.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hover:text-accent-ink"
-        >
-          Open-Meteo
-        </a>
-      </p>
+      {member ? (
+        <p className="mb-0 px-5 pt-3 pb-4 font-mono text-[11px] text-label">
+          <a
+            href="https://open-meteo.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-accent-ink"
+          >
+            Weather data by Open-Meteo.com
+          </a>
+        </p>
+      ) : (
+        <p className="mb-0 px-5 pb-4 font-mono text-[11px] text-label">
+          Weather via{' '}
+          <a
+            href="https://open-meteo.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-accent-ink"
+          >
+            Open-Meteo
+          </a>
+        </p>
+      )}
     </aside>
   )
 }

@@ -126,17 +126,98 @@ export interface V1PublicCameraWithRelated {
   related: Array<V1PublicCamera> | null
 }
 
+/** One stored weather sample linked to a frame (`include=conditions`). A
+ *  value the source did not give is absent. */
+export interface V1FrameReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  offset_seconds: number
+  backfilled: boolean
+  distance_mi?: number
+  temp_f?: number
+  feels_f?: number
+  humidity_pct?: number
+  wind_mph?: number
+  gust_mph?: number
+  wind_dir_deg?: number
+  precip_in?: number
+  precip_rate_in_hr?: number
+  visibility_mi?: number
+  weather_code?: number
+  condition?: string
+}
+
+export interface V1FrameConditions {
+  location_id: number
+  primary: V1FrameReading | null
+  readings: Array<V1FrameReading> | null
+  lightning: {
+    status: 'clear' | 'caution' | 'alert'
+    nearest_mi?: number
+    strikes_10mi: number
+    strikes_30mi: number
+    observed_at: string
+    offset_seconds: number
+    source: string
+  } | null
+  alerts: Array<{ event: string; severity: string }> | null
+  unavailable: Array<{
+    source: string
+    observed_at: string
+    offset_seconds: number
+    reason: string
+  }> | null
+}
+
+/** One stored weather sample in a frame list's table: a reading without
+ *  the offset, which belongs to each frame that refers to it. */
+export type V1StoredReading = Omit<V1FrameReading, 'offset_seconds'>
+
+/** A frame list's top-level `conditions` (`include=conditions`): every
+ *  distinct stored value the frames refer to, once each. */
+export interface V1FrameConditionsTable {
+  readings: Array<V1StoredReading> | null
+  lightning: Array<
+    Omit<NonNullable<V1FrameConditions['lightning']>, 'offset_seconds'>
+  > | null
+  unavailable: Array<{
+    source: string
+    observed_at: string
+    reason: string
+  }> | null
+  alerts: Array<{ event: string; severity: string }> | null
+}
+
+/** A listed frame's conditions: each value as an index into the list's
+ *  table, with the frame's own offsets. */
+export interface V1FrameConditionsRefs {
+  location_id: number
+  primary: { reading: number; offset_seconds: number } | null
+  readings: Array<{ reading: number; offset_seconds: number }> | null
+  lightning: { lightning: number; offset_seconds: number } | null
+  alerts: Array<number> | null
+  unavailable: Array<{ unavailable: number; offset_seconds: number }> | null
+}
+
 export interface V1Frame {
   taken_at: string
   /** `HH:MM` on the archive's clock. */
   local_time: string
   url: string
+  /** Only with `include=conditions` (a member's frame list): what was stored
+   *  for the place and time, as indexes into the list's `conditions`, or
+   *  null with `conditions_note` saying why. */
+  conditions?: V1FrameConditionsRefs | null
+  conditions_note?: string
 }
 
 export interface V1FrameList {
   day: string
   timezone: string
   data: Array<V1Frame> | null
+  /** Only with `include=conditions`. */
+  conditions?: V1FrameConditionsTable
 }
 
 export interface V1FrameDayList {
@@ -622,3 +703,141 @@ export interface V1StaffRole {
 
 /** The `placement` an ad may be written with (never ''). */
 export type V1AdPlacement = AdPlacement
+
+/* ──── Site conditions (DAN-588) ──── */
+
+/** A stored weather sample; every value is absent when its source gave none. */
+export interface V1SiteReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  distance_mi?: number
+  temp_f?: number
+  feels_f?: number
+  humidity_pct?: number
+  wind_mph?: number
+  gust_mph?: number
+  wind_dir_deg?: number
+  precip_in?: number
+  visibility_mi?: number
+  cloud_cover_pct?: number
+  weather_code?: number
+}
+
+/** `GET /accounts/{id}/site-conditions`: one location's line. */
+export interface V1SiteConditions {
+  location_id: number
+  name: string
+  service: 'on' | 'frozen'
+  has_coordinates: boolean
+  reading?: V1SiteReading
+  lightning?: {
+    status: 'clear' | 'caution' | 'alert'
+    nearest_mi?: number
+    strikes_10mi: number
+    strikes_30mi: number
+    observed_at: string
+    source: string
+  }
+  alerts_in_force?: number
+}
+
+/* ──── Site history and weather days (DAN-577 step 4) ──── */
+
+export interface V1WeatherDayRules {
+  rain_in?: number
+  gust_mph?: number
+  min_temp_f?: number
+  max_temp_f?: number
+  lightning_alert_minutes?: number
+  nws_severity?: 'Minor' | 'Moderate' | 'Severe' | 'Extreme'
+  hours?: { from: string; to: string }
+}
+
+export interface V1WeatherDayRulesAnswer {
+  rules: V1WeatherDayRules
+  is_default: boolean
+  defaults: V1WeatherDayRules
+}
+
+export interface V1WeatherDaySource {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  rain_in?: number
+  rain_hours?: number
+  max_wind_mph?: number
+  max_gust_mph?: number
+  min_temp_f?: number
+  max_temp_f?: number
+  samples: number
+  expected_samples: number
+  coverage: number
+  /** Absent from an API older than rain coverage. */
+  rain_samples?: number
+  rain_expected?: number
+  rain_coverage?: number
+  /** Readings fetched after the fact (a `backfill:` source). Absent from an
+   *  API older than the gap fill. */
+  backfilled?: boolean
+}
+
+export interface V1WeatherDay {
+  day: string
+  from: string
+  to: string
+  complete: boolean
+  closed: boolean
+  primary_source?: string | null
+  sources: Array<V1WeatherDaySource> | null
+  lightning_alert_minutes?: number
+  lightning_caution_minutes?: number
+  lightning_samples: number
+  lightning_expected_samples: number
+  lightning_coverage: number
+  alerts: Array<{
+    event: string
+    severity: string
+    from: string
+    to: string
+  }> | null
+  weather_day: {
+    flag: 'weather_day' | 'none' | 'unknown'
+    reasons: Array<{
+      rule: string
+      source?: string
+      kind?: 'observed' | 'model' | 'reanalysis'
+      coverage?: number | null
+      detail: string
+    }> | null
+  }
+}
+
+export interface V1WeatherDays {
+  location_id: number
+  timezone: string
+  timezone_known: boolean
+  rules: V1WeatherDayRules
+  rules_account_id?: number | null
+  rules_default: boolean
+  coverage_threshold: number
+  note?: string
+  data: Array<V1WeatherDay> | null
+}
+
+export interface V1AlertRecord {
+  id: string
+  source: string
+  event: string
+  severity: string
+  headline?: string
+  onset?: string
+  ends?: string
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export interface V1AlertHistory {
+  data: Array<V1AlertRecord> | null
+  next_cursor?: string
+  note?: string
+}

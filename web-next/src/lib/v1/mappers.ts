@@ -3,6 +3,8 @@ import type {
   V1AccountBilling,
   V1AccountPlan,
   V1AccountStorage,
+  V1AlertHistory,
+  V1AlertRecord,
   V1ArchiveStats,
   V1BillingConfig,
   V1BillingEvent,
@@ -13,7 +15,11 @@ import type {
   V1CreatedInvite,
   V1CreatedStaffAccount,
   V1Event,
+  V1FrameConditions,
+  V1FrameConditionsRefs,
+  V1FrameConditionsTable,
   V1FrameList,
+  V1FrameReading,
   V1Location,
   V1Member,
   V1OverSeats,
@@ -23,6 +29,7 @@ import type {
   V1PublicLocation,
   V1PublicState,
   V1ServedAd,
+  V1SiteConditions,
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
@@ -33,7 +40,12 @@ import type {
   V1StaffRole,
   V1StaffSubmission,
   V1StaffUser,
+  V1StoredReading,
   V1Stream,
+  V1WeatherDay,
+  V1WeatherDayRules,
+  V1WeatherDayRulesAnswer,
+  V1WeatherDays,
 } from '@/lib/v1/shapes'
 import type {
   AccountBilling,
@@ -48,6 +60,8 @@ import type {
   AdminRole,
   AdminUser,
   Alert,
+  AlertHistoryPage,
+  AlertRecord,
   AudioStation,
   AudioStationInput,
   BillingConfig,
@@ -65,6 +79,9 @@ import type {
   CreatedInvite,
   EventInput,
   EventItem,
+  Frame,
+  FrameConditions,
+  FrameReading,
   FramesResponse,
   Host,
   Lightning,
@@ -80,6 +97,7 @@ import type {
   PostInput,
   RelatedPost,
   ServedAd,
+  SiteConditionsLine,
   StaffBilling,
   State,
   StreamDetail,
@@ -88,6 +106,10 @@ import type {
   UpdateSublocationInput,
   Video,
   Weather,
+  WeatherDay,
+  WeatherDayRules,
+  WeatherDayRulesAnswer,
+  WeatherDays,
 } from '@/lib/types'
 
 /* ════════════════════════════════════════════════
@@ -385,10 +407,107 @@ export function toAccountStorage(s: V1AccountStorage): AccountStorage {
   }
 }
 
+function toFrameReading(r: V1FrameReading): FrameReading {
+  return {
+    source: r.source,
+    kind: r.kind,
+    observed_at: r.observed_at,
+    offset_seconds: r.offset_seconds,
+    backfilled: r.backfilled,
+    distance_mi: r.distance_mi ?? null,
+    temp_f: r.temp_f ?? null,
+    wind_mph: r.wind_mph ?? null,
+    gust_mph: r.gust_mph ?? null,
+    precip_in: r.precip_in ?? null,
+    precip_rate_in_hr: r.precip_rate_in_hr ?? null,
+    condition: r.condition ? r.condition : null,
+  }
+}
+
+export function toFrameConditions(c: V1FrameConditions): FrameConditions {
+  return {
+    location_id: c.location_id,
+    primary: c.primary ? toFrameReading(c.primary) : null,
+    readings: (c.readings ?? []).map(toFrameReading),
+    lightning: c.lightning
+      ? { status: c.lightning.status, observed_at: c.lightning.observed_at }
+      : null,
+    alerts: (c.alerts ?? []).map((a) => ({
+      event: a.event,
+      severity: a.severity,
+    })),
+    unavailable: (c.unavailable ?? []).map((u) => ({
+      source: u.source,
+      reason: u.reason,
+    })),
+  }
+}
+
+/**
+ * A listed frame's conditions, written out from the list's table: the list
+ * sends each stored value once and every frame refers to it by index. An
+ * index the table does not hold is left out, never guessed.
+ */
+export function toFrameConditionsFromRefs(
+  c: V1FrameConditionsRefs,
+  table: V1FrameConditionsTable | undefined,
+): FrameConditions {
+  const readings = table?.readings ?? []
+  const lightning = table?.lightning ?? []
+  const unavailable = table?.unavailable ?? []
+  const alerts = table?.alerts ?? []
+  const reading = (ref: {
+    reading: number
+    offset_seconds: number
+  }): FrameReading | null => {
+    const r = readings[ref.reading] as V1StoredReading | undefined
+    return r
+      ? toFrameReading({ ...r, offset_seconds: ref.offset_seconds })
+      : null
+  }
+  const strike = c.lightning ? lightning[c.lightning.lightning] : undefined
+  return {
+    location_id: c.location_id,
+    primary: c.primary ? reading(c.primary) : null,
+    readings: (c.readings ?? [])
+      .map(reading)
+      .filter((r): r is FrameReading => r !== null),
+    lightning: strike
+      ? { status: strike.status, observed_at: strike.observed_at }
+      : null,
+    alerts: (c.alerts ?? [])
+      .map((i) => alerts[i] as (typeof alerts)[number] | undefined)
+      .filter((a) => a !== undefined)
+      .map((a) => ({ event: a.event, severity: a.severity })),
+    unavailable: (c.unavailable ?? [])
+      .map(
+        (u) =>
+          unavailable[u.unavailable] as
+            (typeof unavailable)[number] | undefined,
+      )
+      .filter((u) => u !== undefined)
+      .map((u) => ({ source: u.source, reason: u.reason })),
+  }
+}
+
+/**
+ * A frame list. A frame only gets `conditions` when the API sent the field
+ * (a member's list asked for with `include=conditions`); a public list, and
+ * an API older than the field, give exactly `{ time, url }`.
+ */
 export function toFrames(f: V1FrameList): FramesResponse {
   return {
     day: f.day,
-    frames: (f.data ?? []).map((x) => ({ time: x.local_time, url: x.url })),
+    frames: (f.data ?? []).map((x) => {
+      const frame: Frame = { time: x.local_time, url: x.url }
+      if (x.conditions !== undefined) {
+        frame.conditions = x.conditions
+          ? toFrameConditionsFromRefs(x.conditions, f.conditions)
+          : null
+        if (x.conditions_note) frame.conditions_note = x.conditions_note
+      }
+      return frame
+    }),
   }
 }
 
@@ -1065,4 +1184,145 @@ export function toAlert(
     Partial<Pick<Alert, 'instruction' | 'ends'>>,
 ): Alert {
   return { ...a, instruction: a.instruction ?? null, ends: a.ends ?? null }
+}
+
+/** A location's stored conditions (DAN-588). What the API leaves out is
+ *  null here: unknown, never "clear" and never zero. */
+export function toSiteConditionsLine(l: V1SiteConditions): SiteConditionsLine {
+  return {
+    location_id: l.location_id,
+    name: l.name,
+    service: l.service,
+    has_coordinates: l.has_coordinates,
+    reading: l.reading
+      ? {
+          source: l.reading.source,
+          kind: l.reading.kind,
+          observed_at: l.reading.observed_at,
+          distance_mi: l.reading.distance_mi ?? null,
+          temp_f: l.reading.temp_f ?? null,
+          wind_mph: l.reading.wind_mph ?? null,
+          gust_mph: l.reading.gust_mph ?? null,
+        }
+      : null,
+    lightning: l.lightning
+      ? {
+          status: l.lightning.status,
+          nearest_mi: l.lightning.nearest_mi ?? null,
+          observed_at: l.lightning.observed_at,
+        }
+      : null,
+    alerts_in_force: l.alerts_in_force ?? null,
+  }
+}
+
+/* ──── Site history and weather days (DAN-577 step 4) ──── */
+
+/** The rules as the screens hold them: only the rules that are set. */
+export function toWeatherDayRules(
+  r: V1WeatherDayRules | null | undefined,
+): WeatherDayRules {
+  const out: WeatherDayRules = {}
+  if (!r) return out
+  if (r.rain_in != null) out.rain_in = r.rain_in
+  if (r.gust_mph != null) out.gust_mph = r.gust_mph
+  if (r.min_temp_f != null) out.min_temp_f = r.min_temp_f
+  if (r.max_temp_f != null) out.max_temp_f = r.max_temp_f
+  if (r.lightning_alert_minutes != null)
+    out.lightning_alert_minutes = r.lightning_alert_minutes
+  if (r.nws_severity) out.nws_severity = r.nws_severity
+  if (r.hours) out.hours = { from: r.hours.from, to: r.hours.to }
+  return out
+}
+
+export function toWeatherDayRulesAnswer(
+  a: V1WeatherDayRulesAnswer,
+): WeatherDayRulesAnswer {
+  return {
+    rules: toWeatherDayRules(a.rules),
+    is_default: a.is_default,
+    defaults: toWeatherDayRules(a.defaults),
+  }
+}
+
+/** A figure the API leaves out is null here: unknown, never zero. */
+export function toWeatherDay(d: V1WeatherDay): WeatherDay {
+  return {
+    day: d.day,
+    from: d.from,
+    to: d.to,
+    complete: d.complete,
+    closed: d.closed,
+    primary_source: d.primary_source ?? null,
+    sources: (d.sources ?? []).map((s) => ({
+      source: s.source,
+      kind: s.kind,
+      rain_in: s.rain_in ?? null,
+      rain_hours: s.rain_hours ?? null,
+      max_wind_mph: s.max_wind_mph ?? null,
+      max_gust_mph: s.max_gust_mph ?? null,
+      min_temp_f: s.min_temp_f ?? null,
+      max_temp_f: s.max_temp_f ?? null,
+      samples: s.samples,
+      expected_samples: s.expected_samples,
+      coverage: s.coverage,
+      // An API older than rain coverage: no rain coverage, so rain unknown.
+      rain_samples: s.rain_samples ?? 0,
+      rain_expected: s.rain_expected ?? 0,
+      rain_coverage: s.rain_coverage ?? 0,
+      backfilled: s.backfilled ?? s.source.startsWith('backfill:'),
+    })),
+    lightning_alert_minutes: d.lightning_alert_minutes ?? null,
+    lightning_caution_minutes: d.lightning_caution_minutes ?? null,
+    lightning_samples: d.lightning_samples,
+    lightning_expected_samples: d.lightning_expected_samples,
+    lightning_coverage: d.lightning_coverage,
+    alerts: d.alerts ?? [],
+    weather_day: {
+      flag: d.weather_day.flag,
+      reasons: (d.weather_day.reasons ?? []).map((r) => ({
+        rule: r.rule,
+        source: r.source || null,
+        kind: r.kind ?? null,
+        coverage: r.coverage ?? null,
+        detail: r.detail,
+      })),
+    },
+  }
+}
+
+export function toWeatherDays(w: V1WeatherDays): WeatherDays {
+  return {
+    location_id: w.location_id,
+    timezone: w.timezone,
+    timezone_known: w.timezone_known,
+    rules: toWeatherDayRules(w.rules),
+    rules_account_id: w.rules_account_id ?? null,
+    rules_default: w.rules_default,
+    coverage_threshold: w.coverage_threshold,
+    note: w.note ?? null,
+    data: (w.data ?? []).map(toWeatherDay),
+  }
+}
+
+export function toAlertRecord(a: V1AlertRecord): AlertRecord {
+  return {
+    id: a.id,
+    source: a.source,
+    event: a.event,
+    severity: a.severity,
+    headline: a.headline ?? '',
+    onset: a.onset ?? null,
+    ends: a.ends ?? null,
+    first_seen_at: a.first_seen_at,
+    last_seen_at: a.last_seen_at,
+  }
+}
+
+export function toAlertHistoryPage(p: V1AlertHistory): AlertHistoryPage {
+  return {
+    data: (p.data ?? []).map(toAlertRecord),
+    next_cursor: p.next_cursor ?? null,
+    note: p.note ?? null,
+  }
 }

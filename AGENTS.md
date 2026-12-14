@@ -241,6 +241,15 @@ OPS_API_KEY=<32+ random chars — X-API-Key for /api/admin/* endpoints>
 LIGHTNING_ENABLED=true          # false turns the job off; the endpoint then answers 503
 LIGHTNING_BUCKET=noaa-goes19    # GOES-East; noaa-goes18 (GOES-West) has the same layout
 
+# Optional — weather recording (DAN-587, see "Weather recording")
+WEATHER_RECORDER_ENABLED=true   # false is the kill switch; nothing recorded is touched
+OPEN_METEO_API_KEY=             # a commercial Open-Meteo key; one key for the recorder AND the live
+                                # weather/conditions/air-quality/marine fetches (customer-* hosts, apikey=).
+                                # Unset: the recorder never calls Open-Meteo; live fetches use the free hosts
+WEATHER_RECORDER_SOURCES=open-meteo,nws,goes-glm   # which sources it may use
+NWS_USER_AGENT_CONTACT=         # who the recorder says it is to api.weather.gov; default nationcam.com.
+                                # A site or a shared mailbox, never a person's own address
+
 # Signed HLS URLs (DAN-242) — set it in production
 HLS_SIGNING_KEY=<32+ random chars — HMAC key for /api/hls tokens and signed URLs>
                                 # unset: random per-process key + one WARN line; streams play,
@@ -361,6 +370,7 @@ new-nationcam/                        # Repo root
         me.sql                        # Owner (/me) queries — DAN-39
         review.sql                    # Admin review queue + reject cascade — DAN-39
         accounts.sql                  # Accounts, members, picks, invites, ownership moves — DAN-381
+        siteweather.sql               # Weather recording: who is recorded, samples, alerts, placements — DAN-587; latest stored readings — DAN-588
     internal/
       config/config.go                # Env var loading
       cache/redis.go                  # Redis client wrapper (GET/SET/Invalidate)
@@ -389,6 +399,17 @@ new-nationcam/                        # Repo root
         sync.go                       # Reconciler: event / re-read → lock → fetch → Apply → ledger → streams
         fake.go                       # In-memory Provider for tests
         testdata/                     # Recorded-shape Stripe events (fake ids), signed in the tests
+      siteweather/                    # Weather recording for paying accounts' locations (DAN-587)
+        model.go                      # Reading, sources, kinds, gap reasons, Precedence, EffectiveSources (the licence rule)
+        link.go                       # Link: a photo's time → the stored conditions of where the camera stood (pure); LocalInstant
+        recorder.go                   # Job: 15-minute passes, every source bounded, gap rows, placements
+        fill.go                       # Gap fill after boot and for staff: NWS history (7 d, once per station), Open-Meteo past_days (92 d, batched), backfill: rows, own pause + lower priority (DAN-577 step 5)
+        openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required; Past (past_days)
+        nws.go                        # NWS client: nearest station per point, a station's latest observation, its history
+        http.go                       # Shared fetch: 15 s, one retry on 5xx, a 429 is never retried
+        stats.go                      # What staff see (get-weather-recorder)
+        pgstore.go                    # The Store on Postgres (sqlc queries)
+        testdata/                     # Recorded Open-Meteo and NWS payloads
       lightning/                      # NOAA GOES GLM satellite lightning (DAN-34)
         lightning.go                  # Flash/Site types, haversine, the 10 mi/30 mi/30 min policy
         reader.go                     # Pure-Go NetCDF4 parser for GLM LCFA files
@@ -418,6 +439,7 @@ new-nationcam/                        # Repo root
         cached.go                     # Response caching wrapper
         lightning.go                  # GET /sublocations/{slug}/lightning
         alerts.go                     # GET /sublocations/{slug}/alerts
+        sitefeed.go                   # sitePoint, strikes, and the by-id feed behind /v1 site conditions — DAN-588
   web/                                # React SPA
     package.json
     Dockerfile                        # Multi-stage: npm build → nginx serve
@@ -503,6 +525,12 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **billing_events**: `event_id` (bigint), `account_id` (nullable FK, `ON DELETE SET NULL`), `provider` (`staff` | `job` | `stripe`), `provider_event_id` (nullable; unique per provider), `kind`, `from_status`, `to_status`, `detail` (JSONB), `actor`, `created_at`
 - **account_review_blocks** (DAN-627): `block_id`, `account_id` (FK, cascade), `kind` (`camera` | `location`), `match_key` (the normalised camera address without credentials, or the lower-cased location name; never empty), `note`, `created_by`, `created_at`; unique on `(account_id, kind, match_key)`. See "Self-serve accounts and the review rule". The same schema section adds `accounts.over_seats_since` (nullable) and `accounts.always_review` (default false), `videos.source_key` and `videos.review_reason`, `sublocations.review_reason` (all `TEXT NOT NULL DEFAULT ''`) and the SQL function `account_seat_cameras(account_id)`
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
+- **site_observations** (DAN-587): one row per location, source and sample time: (`sublocation_id`, `source`, `observed_at`) primary key, `account_id` (the owner at the time), `kind` (`observed` | `model` | `reanalysis`), `recorded_at`, `status` (`ok` | `failed`), `error` (a fixed reason on a gap row), `backfilled`, `lat`/`lng`, `distance_mi`, the readings (`temp_f`, `feels_f`, `humidity_pct`, `wind_mph`, `gust_mph`, `wind_dir_deg`, `precip_in` + `precip_interval_s`, `visibility_mi`, `cloud_cover_pct`, `weather_code`) and the lightning sample (`lightning_status`, `lightning_nearest_mi`, `strikes_10mi`, `strikes_30mi`, `lightning_alert_min`, `lightning_caution_min`), all nullable. No foreign key, never pruned. See "Weather recording"
+- **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
+- **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
+- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `rain_samples`, `rain_expected` (the rain rule's own coverage, in the table since it was first deployed; 0 of 0 reads as rain unknown), `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
+- **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `alerts_checked_at` (when the NWS alerts were last fetched for it and what they listed was stored, a fetch that found none included; never set by a fetch that failed or was not made), `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
+- Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults) — the account's weather-day rules, read and set since DAN-577 step 4
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
 Video slugs are generated from `title` and are unique per `(state_id, sublocation_id)`;
@@ -1366,7 +1394,19 @@ never fails the response.
 - **Sources**: the same Open-Meteo forecast call's `current`/`hourly`/`daily`/
   `minutely_15` blocks, plus one extra call to the Air Quality API
   (`air-quality-api.open-meteo.com`) for `us_aqi` — the only new upstream
-  request DAN-32 adds.
+  request DAN-32 adds. With `OPEN_METEO_API_KEY` set these (and the marine
+  call) go to the `customer-` hosts with the key; see "Weather recording".
+- **Visibility unit**: Open-Meteo has no unit parameter for visibility; it
+  follows `precipitation_unit`. This request asks for inches, so the reading
+  comes in **feet** (`current_units.visibility` is `"ft"`; metres without
+  `precipitation_unit=inch`). `visibilityMiles` in `handler/weather.go` reads
+  the unit from the answer (`ft` or missing: feet; `m`: metres; anything
+  else: no value). Until DAN-588 the reading was taken as metres, so the
+  public `visibility_mi` was 3.28 times too high (10 mi shown for 3.05 mi);
+  `public_weather.golden` was updated for that one field. The recorder's own
+  client (`siteweather/openmeteo.go`) always read the unit, so stored
+  observations were never wrong. The conditions page's forecast and hourly
+  strip do not ask for visibility.
 - **Heat stress** is a standard WBGT flag-condition estimate from wet-bulb
   temperature when the forecast offers it, else apparent ("feels like")
   temperature as a stand-in: low < 80°F, moderate 80–84.9°F, high 85–87.9°F,
@@ -1977,6 +2017,690 @@ prunes by that account's rule.
   `sql/capture_interval_test.go` (the CHECK, both queries;
   `TEST_DATABASE_URL`).
 
+### Weather recording
+
+DAN-587, the first step of Overwatch phase 3. `api/internal/siteweather`
+stores what the weather was at each location of a paying account, every 15
+minutes, for good. A photo is linked to its conditions **by time**, so nothing
+here touches the capture path, a stored frame or any public response: no
+conditions are shown anywhere yet (that is the next steps of the phase).
+Recording ships first because a day not recorded cannot be got back.
+
+- **What is stored.** `site_observations`: one row per location, per source,
+  per sample (see Database Schema). Imperial units, every value nullable (a
+  source that lacks one leaves it NULL). `observed_at` is the upstream's own
+  valid time and `recorded_at` when the row was written. `site_alerts`: each
+  NWS product seen in force at a location, with when it was first and last
+  seen. `camera_placements`: which recorded location a camera stood at, so a
+  camera moved to another site keeps its old site's weather on its old photos.
+  `site_weather_meta`: the location's timezone and nearest NWS station, as
+  the recorder found them. `site_days`: one row per location, local day and
+  source, written by the day-close pass (see "Site history and weather
+  days").
+- **Sources and what each may be called** (the label is stored in `kind`, and
+  every screen and report built on this must keep it):
+
+  | `source` | `kind` | What it is |
+  | --- | --- | --- |
+  | `open-meteo` | `model` | A weather model's value for the location's own coordinates, on 15-minute steps. Not a measurement |
+  | `nws:{station}` | `observed` | A measurement at the nearest National Weather Service station, which is some miles away: `distance_mi` and the station's `lat`/`lng` are stored with it. Stations often report no precipitation; cloud cover and weather code are not stored from this source |
+  | `goes-glm` | `observed` | Satellite-detected lightning from the in-memory GLM buffer (see "Lightning"): status on the quarter hour, nearest strike, the two counts, and the minutes spent in alert and in caution in the 15 minutes up to it. Informational only, never a safety system |
+
+  `siteweather.Precedence` is the one order in which a reading is preferred
+  when several sources have one: a station on the site (a later phase), the
+  model at the site, the nearest NWS station, anything filled in later.
+- **Who is recorded.** A location with coordinates and at least one `active`
+  or `paused` camera whose account `plans.Resolve` says records the weather
+  right now (`Spec.WeatherRecording`: true for Essential, Pro and Premium, in
+  service; `GET /v1/plans` shows it as `weather_recording`). A camera with no
+  account, a free personal account, a company account that never paid, and a
+  frozen or ended account are **never recorded**. `ListRecorderSites`
+  (`sql/queries/siteweather.sql`) returns only cameras of accounts with a
+  plan; `recorderSitesAt` in `cmd/server/retention.go`, beside
+  `archiveSourcesAt`, applies `Resolve` and is the one place the rule lives. A
+  paying location with no coordinates is not recorded and is listed for staff.
+  An account whose billing status this build does not know is **not
+  recorded** (fail closed). That check is in `recorderSitesAt`, not in
+  `plans.Resolve`, which serves such an account like an exempt one so that
+  nothing of a customer's media is switched off or deleted on a guess. The
+  `account_id` stored with a location's rows is the location's own account
+  when it has one, else the lowest account id among its recorded cameras.
+- **The licence rule.** Open-Meteo's free API is for non-commercial use only.
+  The recorder calls Open-Meteo **only when `OPEN_METEO_API_KEY` is set**, and
+  then only the paid host (`customer-api.open-meteo.com`). With no key the
+  sources in use are `nws,goes-glm` whatever `WEATHER_RECORDER_SOURCES` says,
+  and one INFO line at boot says so. The rule is held in two places, each with
+  its own test: `siteweather.EffectiveSources` leaves the source out, and the
+  client itself makes no request without a key.
+- **One key for both.** The same `OPEN_METEO_API_KEY` moves the live
+  weather, conditions, air-quality and marine fetches (`handler/weather.go`,
+  `conditions.go`, public and member routes alike) to Open-Meteo's customer
+  hosts: `customer-api.open-meteo.com`, `customer-air-quality-api.open-meteo.com`
+  and `customer-marine-api.open-meteo.com`, with `apikey=`
+  (`handler/openmeteo.go`: `SetOpenMeteoKey` at boot, `openMeteoURL` for every
+  call). Unset, those URLs are byte for byte what they were (the public
+  goldens pin the bodies). The key is only ever in the request URL: every
+  error `fetchJSON` returns names the URL with `apikey=REDACTED`, so it
+  reaches no log line, error body, cache key or response
+  (`handler/openmeteo_test.go`).
+- **The job** (`siteweather.Job`, started from `main.go` on the root context
+  like the archive and billing jobs): one pass 60 s after boot, then one on
+  every :00/:15/:30/:45. Per pass: Open-Meteo once for all locations, exactly
+  10 `current` variables, 50 coordinates to a request (one call unit per
+  location per pass, 96 a day); NWS `/points` once per location ever (the
+  station, its distance and the location's timezone are stored in
+  `site_weather_meta`, never on the location's own row, and looked up again
+  if the location's coordinates move), then
+  `/stations/{id}/observations/latest` once per **distinct** station; NWS
+  alerts once per location (`NWS.Alerts`: the public route's request, through
+  the recorder's own client and without that route's per-slug cache);
+  lightning from memory. A `/points` lookup that fails is remembered in memory:
+  for 24 hours when the point is outside NWS coverage (`/points` answered
+  404, `UpstreamError.OutsideCoverage`), for 1 hour for anything that passes
+  (a timeout, a 5xx, the network, a bad answer), so an NWS outage does not
+  cost a location a day of observations. A change of the location's
+  coordinates or a restart asks again at once. Until then the location gets
+  its gap row each pass and the NWS is not asked.
+  Two requests in flight per upstream, 15 s each, one retry on a 5xx or a
+  transport failure, the whole pass capped at 5 minutes. A 429 is never
+  retried: it pauses that source for what `Retry-After` asks (10 minutes when
+  it does not say, never more than 30), and the other sources go on. Stations
+  and alerts are one source for this: a 429 on either pauses the NWS, and a
+  paused NWS gets no request at all. Every database write has its own
+  10-second bound, apart from the pass's cap. A panic in a pass or in any of
+  its goroutines is one ERROR line with the stack; the pass's other work goes
+  on, the next pass runs, and the API process is never taken down by it.
+- **Lightning is sampled per quarter hour.** The row sits on the boundary
+  and counts the 15 minutes up to it, from the buffer alone: nothing depends
+  on when a server started, so two servers, or the pass after boot (which
+  samples the quarter hour before it), offer the same key for the same window
+  and no minute is counted twice. Known undercount: a flash reaches the
+  buffer 1 to 2 minutes after it happened, so the pass on the boundary can
+  read the last minute or two as clear when they were not, and they are not
+  counted again.
+- **Gaps are rows.** A sample that could not be taken is stored with `status =
+  'failed'`, no values, and `error` = one of `timeout`, `upstream 5xx`, `rate
+  limited`, `feed stale` (lightning older than 5 minutes: never a recorded
+  "clear"), `station silent` (the station's latest observation is over 2 hours
+  old), `upstream error`, `bad response`. Those fixed words are all that is
+  ever stored: never an upstream's text, never `err.Error()`. So no row at all
+  means the recorder was not running. Gap rows sit on the quarter hour.
+- **A stored value is never changed; only gaps and NULLs are filled.**
+  `InsertSiteObservation` on a key that is already there: a reading (`ok`)
+  over a gap row (`failed`) replaces it, and `recorded_at` becomes the time
+  of the fill, so the lateness shows; a reading over a reading fills only the
+  columns that are NULL in the stored row (the NWS first publishes an
+  observation with values missing) and leaves every stored value and
+  `recorded_at` alone; a gap row over anything changes nothing. So two
+  servers running during a deploy store each sample once, and a failure
+  never hides a reading. Alerts keep their first sighting. A camera's move
+  (old placement closed, new one opened) is one transaction.
+- **Nothing is deleted.** No job prunes these tables and none has a foreign
+  key: the record outlives the photos, the camera, the location and the
+  account. Placements are closed, never removed.
+- **The NWS User-Agent** the recorder sends is `NationCam weather recorder
+  ({NWS_USER_AGENT_CONTACT})`, default `nationcam.com`; never a person's own
+  address. The public alerts route still sends its own older constant
+  (`nwsUserAgent` in `handler/alerts.go`), which this step deliberately did
+  not change.
+- **Staff view.** `get-weather-recorder`, `GET /api/v1/staff/weather/recorder`
+  (admin, sign-in only): whether it is on, the sources in use, whether a
+  commercial Open-Meteo key is set, the last pass, locations and cameras
+  recorded, per source `ok`/`failed`/`last_ok_at`/`paused_until` since the
+  server started, Open-Meteo call units today, locations with failed samples
+  in the last 24 hours (read from the table), and paying locations without
+  coordinates. Each pass also logs one `weather recorder tick` line (`sites`,
+  `ok`, `failed`, `stations`, `calls`, `alerts`, `ms`) and one WARN per failed
+  source, not per location.
+- **Env.** `WEATHER_RECORDER_ENABLED` (default `true`; `false` is the kill
+  switch, and the staff view then answers `enabled: false`),
+  `OPEN_METEO_API_KEY`, `WEATHER_RECORDER_SOURCES` (default
+  `open-meteo,nws,goes-glm`; `goes-glm` also needs the lightning job),
+  `NWS_USER_AGENT_CONTACT`.
+- **Rollback** is redeploying the previous image: it ignores the new tables
+  and columns, no public route changed, and nothing is deleted. Recording
+  stops, which is a permanent gap for those hours (no rows). The schema is
+  additive and idempotent: one nullable column (`accounts.weather_day_rules`)
+  and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
+- **Gap fill** is "Gap fill and staff backfill" below. Day
+  summaries and weather days are "Site history and weather days". Site conditions for members are the next section,
+  conditions on frames the one after.
+- **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
+  the recorded payloads in `testdata/`, a fake store and a fake clock:
+  batching, one call per distinct station, gap rows, the 429 pause, the second
+  write, placements, no key means no call), `review_test.go` beside it (a
+  reading replaces a gap, NULLs filled, alerts and the NWS pause, one lookup
+  for a failing location, the write bound, panics, the one-transaction move,
+  lightning minutes never counted twice), `cmd/server/retention_test.go`
+  (`TestRecorderSites`), `internal/plans` (`TestWeatherRecording`),
+  `apiv1/weather_recorder_test.go`,
+  `lightning` (`TestMinutesIn`) and `sql/siteweather_test.go`
+  (`TEST_DATABASE_URL`).
+
+### Site conditions for members
+
+DAN-588, step 2 of Overwatch phase 3. The weather, forecast, lightning and
+alerts of a location, for the people and tokens of its account, by location
+id. The four public routes (`/sublocations/{slug}/weather` and the rest, and
+`/v1/catalogue/locations/{slug}/…`) read by slug and 404 for a private
+location; nothing about them changed.
+
+- **One core per reading, two ways in.** `handler/weather.go`,
+  `conditions.go`, `alerts.go` and `lightning.go` each keep their public
+  handler, which now only resolves the slug and calls `weatherAt`,
+  `conditionsAt`, `alertsAt` or `lightningAt` with a `sitePoint` (cache key
+  part, coordinates, pinned tide station and river gauge). `handler/sitefeed.go`
+  holds `sitePoint`, `strikesAt` and `v1SiteFeed`, which runs the same cores
+  for `apiv1.Deps.SiteFeed`. The public responses are pinned byte for byte by
+  `handler/site_golden_test.go` and `testdata/golden/*.golden`, written before
+  the refactor: change a public body and those fail. `UPDATE_GOLDEN=1`
+  rewrites them; do that only for a change that is meant.
+- **Operations** (`apiv1/siteconditions.go`, tag "Site conditions", scope
+  `read:weather`, which needs no plan): `get-location-weather`,
+  `get-location-conditions`, `get-location-lightning`,
+  `list-location-lightning-strikes`, `list-location-alerts` under
+  `/v1/locations/{location_id}/…`, and `list-account-site-conditions`,
+  `GET /v1/accounts/{account_id}/site-conditions`. The contract is in
+  `docs/api-v1-conventions.md`, "Site conditions".
+- **The order of the checks is the security of it.** `siteLocation` is the one
+  way in for the five location operations: `oneLocation` first (the membership
+  rule every v1 location operation uses, so a non-member, another account's
+  token and an unknown id get the identical 404). When that says 404,
+  `publicLocationOfACamera` is asked: a location that is **public and
+  approved** is also read by a caller who may view a camera standing there
+  now (`CanViewACameraAt` in `v1_cameras.sql`: a token of the camera's
+  account, or a member of it by the `oneCamera` rule), because a camera can
+  stand at a location of another account or of none and its viewer is shown
+  the conditions where it stands. That gives away nothing the catalogue does
+  not serve by slug; a private or unapproved location is never reached this
+  way, and a caller with no such camera gets `oneLocation`'s own 404
+  unchanged. It opens only these five reads: not the location, not the
+  account's list. Then `siteAllowed` (a
+  private location of an account whose `billing…Resolve().PrivateOn` is false
+  is the 403 `billing.FrozenViewing` the media routes give; staff pass), and
+  only then the coordinates check, whose 404 says coordinates are missing.
+  Checking coordinates earlier would tell a stranger the location exists.
+- **Cache keys.** The member path passes `loc:{id}` where the public path
+  passes the slug: `conditions:loc:{id}`, `conditions:tide-station:loc:{id}`,
+  `conditions:river-site:loc:{id}`, `alerts:loc:{id}`. `generate_slug` strips
+  `:`, so no slug can equal one and no public route can read them
+  (`TestMemberSiteFeedKeepsNoSlug`, `TestPrivateSlugIs404OnEveryPublicRouteDB`).
+  Current weather stays keyed by rounded coordinates
+  (`weather:v2:{lat}:{lng}`, and `stale:weather:v2:{lat}:{lng}` for the last
+  good one, six hours), which names no location. `weatherKeyPrefix` in
+  `weather.go` holds the version: bump it when what is cached changes meaning
+  (v2: visibility read in the right unit), so an older build's entries are
+  never read; keep it starting `weather:` so a `weather:*` flush still
+  matches. Lightning is never cached.
+  Member responses are `Cache-Control: private, no-store` (`no-store` for
+  lightning and strikes).
+- **Strikes**: every flash in the in-memory GLM buffer within
+  `StrikesRadiusMi` (30) of the location in the last `StrikesWindow` (60 min),
+  newest first, with distance and bearing; 503 when the feed is stale. The
+  buffer only holds flashes within 100 km of a location with coordinates, and
+  the job's site list refreshes every 10 minutes, so a location that just got
+  its coordinates reads "clear" with no strikes until then.
+- **`list-account-site-conditions` reads the database only**
+  (`ListLatestSiteObservations`, `CountSiteAlertsInForce` in
+  `sql/queries/siteweather.sql`): no weather service is called, so a wall of
+  locations costs two queries. `siteSummaries` picks, per location, the
+  good sample of the source `siteweather.Rank` prefers among those of the
+  last 30 minutes (when none is that new, the newest of the last 90 minutes,
+  whatever its source, so a preferred source that went quiet never hides a
+  newer reading), the stored lightning status if under 20 minutes old, and
+  the count of alerts seen in the last 35 minutes that have not ended. Each
+  part is left out when not known; a location is only given `alerts_in_force`
+  (even 0) when `site_weather_meta.alerts_checked_at` is within 35 minutes,
+  which the recorder sets only after a successful alerts fetch for that
+  location. A weather sample says nothing about alerts: with the NWS down,
+  paused or not a source the count is absent, never 0. The account's plan is
+  resolved once per call (`privateOff`), not per private location, and staff
+  asking for an account that does not exist get 404. Without
+  `OPEN_METEO_API_KEY` the reading is the nearest NWS station's, with its
+  distance. A frozen location is a row with `service: "frozen"` and nothing
+  else; staff get `service: "frozen"` too (the truth), with its readings.
+- **Web** (`web-next` only): `fetchSiteWeather`, `fetchSiteConditions`,
+  `fetchSiteLightning`, `fetchSiteLightningStrikes`, `fetchSiteAlerts` and
+  `fetchAccountSiteConditions` in `lib/api.ts` go to `/api/v1` with the
+  bearer, never through `/_site`. `NowPanel`, `LightningCard` and
+  `AlertsBanner` take an optional member mode (`member` / `refetch`): they
+  poll through the by-id functions, and the panel drops the hosted-by row, the
+  link to the public conditions page and the Windy map (which would send a
+  private site's coordinates to a third party), and credits "Weather data by
+  Open-Meteo.com". Without it they behave exactly as before.
+  `/dashboard/cameras/$videoId` shows the panel for the camera's location
+  (`SiteConditions`; nothing when the location has no coordinates or the API
+  refuses). Overwatch shows `components/wall/SiteBadge.tsx` on each location
+  heading (temperature, lightning dot, alert count) from one
+  `fetchAccountSiteConditions` call per shown account, refreshed every 5
+  minutes while the tab is visible; `lib/siteBadge.ts` holds the rules: a
+  part that is missing or too old is not drawn, and with nothing to draw
+  there is no badge. The lightning footnote ("Satellite-detected (NOAA GOES).
+  Informational only — not a certified safety system.") shows under the wall
+  whenever a lightning dot does.
+- **Step 4** added the site page, alert history, a location's observations
+  and weather days: "Site history and weather days". None of the new paths
+  is in `siteRoutes.ts`.
+- **Deploy order**: api first, then web-next. An old API 404s the new calls,
+  and the screens then show nothing, not an error.
+- **Tests**: `handler/site_golden_test.go` and `sitefeed_test.go`,
+  `apiv1/siteconditions_test.go`, `sql/siteconditions_test.go`
+  (`TEST_DATABASE_URL`); `web-next/src/lib/siteBadge.test.ts`,
+  `lib/v1/siteConditions.test.ts` and the site cases in `lib/api.test.ts`.
+
+### Conditions on frames
+
+DAN-577 step 3. A member's archived photo says what the weather recorder
+stored for the place and the time it was taken. **Nothing is stored per
+photo and no stored photo is touched**: `handler/snapshot.go`, the capture
+path and the files on disk are exactly as before. The link is made by time,
+in memory, at read.
+
+- **`siteweather.Link(frames, placements, observations, alerts)`**
+  (`internal/siteweather/link.go`) is pure and is the one place the rules
+  live. Per photo time:
+  - **Where.** The `camera_placements` row that covers the time, so a camera
+    moved to another site keeps the old site's conditions on its old photos.
+    A time before the camera's first row gets nothing (`weather was not
+    being recorded yet`): where the camera stands now is **never** used,
+    since a moved camera would then show another site's weather, possibly
+    another account's record. A time after the first row began that no row
+    covers (the account was frozen, the camera stood somewhere unrecorded)
+    has **no location and gets nothing**: it never borrows another site's
+    weather.
+  - **Which sample.** Per source, the latest good sample at or before the
+    photo and no further back than its tolerance, inclusive:
+    `ToleranceModel` 20 minutes for the model, lightning and anything else,
+    `ToleranceStation` 75 minutes for an NWS station. Every NWS station of a
+    location is one series (with the bare `nws` gap rows), so a changed
+    station still gives one NWS answer. A sample from after the photo is
+    never used and **nothing is interpolated**: a reading keeps its own
+    `observed_at` and says how long before the photo that was.
+  - **Gap rows** are never values. A source with no good sample in its
+    window but a gap row there is listed as unavailable, with the stored
+    reason. An older good sample still inside the window is the reading
+    instead (it is real, and labelled with its time).
+  - **Primary** is the good reading of the source `siteweather.Precedence`
+    ranks best **among those not filled in later**. A reading with
+    `backfilled` set, or from a `backfill:` source, is returned last and is
+    never primary, however good its source.
+  - **Lightning** is the `goes-glm` sample by the same rule; none stored
+    means unknown, never clear.
+  - **Alerts in force** come from `site_alerts`: begun (its `onset`, else
+    `first_seen_at`), not past `ends`, and last seen by the recorder no more
+    than `AlertSeenGrace` (20 minutes) before the photo or later, so an
+    alert cancelled early ends when the recorder stopped seeing it. One line
+    per event and severity, most severe first.
+- **Frame times.** The archive names a photo by the wall clock of
+  America/Chicago. On the day the clock is set back, 01:00 to 02:00 happens
+  twice and the file may hold either pass's photo (normally the second's,
+  which replaced the first under the same name). `frameOf` in
+  `apiv1/archive.go` gives the frame **one** moment, used both as its
+  `taken_at` and to link its conditions: for such a name the candidate
+  (`siteweather.LocalCandidates`) nearer the file's modification time
+  (`archive.Store.ModTime`, one stat, made only for a name that happens
+  twice; the single-frame operation reuses the stat it already makes), the
+  later one when that is not known. Every other name's `taken_at` is exactly
+  what it always was (`testdata/golden/frames_*.golden`; only the 01:30 line
+  of `frames_clocks_back.golden` changed). The public catalogue's frame
+  lists are untouched.
+- **Operations** (`apiv1/frame_conditions.go`, tag Archive, `read:archive`):
+  `list-camera-frames?include=conditions` adds `conditions` and
+  `conditions_note` to each frame, and `get-camera-frame-conditions`,
+  `GET /v1/cameras/{camera_id}/frames/{day}/{file}/conditions`, answers one
+  frame the same way (404 for a frame the archive does not hold). Both run
+  `oneCamera` then `mediaAllowed` first, exactly as the frames themselves:
+  whoever may have the photo may have its conditions, a stranger gets the
+  same 404 as for a camera that does not exist, and a frozen private camera
+  is 403 for everyone but staff. The shapes are in
+  `docs/api-v1-conventions.md`, "Archive".
+- **Without `include=conditions` the frame list is byte for byte what it
+  was.** `Frame.Conditions` is a `frameConditionsRefsField` with `omitzero`
+  and the list's table a pointer with `omitempty`: left out unless asked
+  for.
+- **Each stored value once.** With `include=conditions` the list carries a
+  top-level `conditions` table (`FrameConditionsTable`: readings, lightning
+  statuses, gap rows, alerts, each distinct one once) and each frame's
+  `conditions` holds indexes into it with its own `offset_seconds`
+  (`FrameConditionsRefs`, built by `conditionsTable`). Written out on every
+  frame, a 1-minute camera's day was about 2 MB; it is now under 600 KB
+  (`TestFrameConditionsDayOfMinutes`). `get-camera-frame-conditions` answers
+  `FrameWithConditions`, written out in full.
+  `apiv1/frames_golden_test.go` and `testdata/golden/frames_*.golden` pin
+  it; the golden files were written by that test on the commit before this
+  step. The public catalogue's frame lists use `PublicFrame`, which has no
+  such field, and ignore `include`.
+- **Three reads a day, not one per frame.** `Deps.frameConditions` asks for
+  the camera's placements, then one range of `site_observations`
+  (`ListSiteObservationsBetween`: the placements' locations, from 75 minutes
+  before the first frame to the last) and one of `site_alerts`
+  (`ListSiteAlertsBetween`; both halves of its span are ranges on an index,
+  `site_alerts_began` on the expression the query compares and
+  `site_alerts_seen` on `last_seen_at`, pinned by
+  `sql/frame_conditions_test.go` `TestSiteAlertsReadByIndex`). A 1-minute
+  camera's 1,440 frames cost the same three reads as one frame (`TestFrameConditionsDayOfMinutes`;
+  `BenchmarkLinkDay` links such a day in about a millisecond).
+- **Who gets conditions.** A camera that was never recorded has no
+  `camera_placements` row, and gets none, whatever is stored for the location
+  it stands at (a free account's camera beside a paying account's is not
+  given the paying account's record); the samples are then not even read.
+  Reading is not gated by the plan in force now: an account that leaves its
+  plan keeps the conditions of the photos taken while it was recorded.
+- **`conditions: null` always comes with a `conditions_note`**, one of the
+  fixed sentences in `frame_conditions.go`: `camera has no location`,
+  `location has no coordinates`, `weather is not recorded for this camera's
+  account` (those three only for a camera never recorded), `weather was not
+  being recorded yet` (a photo older than the camera's first recorded stay,
+  or a camera the recorder has not reached), `weather was not being recorded
+  at this time` (recorded before, nothing stored then). Conditions that hold
+  only gap rows are an object with `primary: null` and the note `weather
+  service unavailable at this time`.
+- **Web** (`web-next` only): `fetchPrivateFrames(videoId, day, token, true)`
+  asks for conditions; `toFrames` writes each frame's conditions back out
+  from the list's table (`toFrameConditionsFromRefs`; an index the table
+  lacks is dropped, never guessed) and adds `conditions` to a frame only
+  when the API sent the field, so every public frame list is still exactly
+  `{ time, url }`. `SnapshotStrip` in member mode renders
+  `components/FrameConditionsRow.tsx` under the picture for the selected
+  still; without `member` the strip renders and fetches as before. The
+  wording is `lib/frameConditions.ts` (pure, vitest): "Model reading for
+  2:00 PM CDT · Open-Meteo", "Measured at KMSY, 6 mi away, 1:53 PM CDT",
+  "No lightning detected within 30 mi as of 2:00 PM CST", "Weather was not
+  being recorded yet", "Weather service unavailable at this time", "Filled
+  in later from …" for a backfilled reading; reading times are on the
+  archive's clock, beside the still's own, and **always carry the zone
+  abbreviation**, and a lightning status always says when it was for. The lightning footnote shows
+  whenever a lightning status does, and "Weather data by Open-Meteo.com"
+  whenever an Open-Meteo reading does. A value the source did not give is
+  not drawn (a station that reports no precipitation says nothing about
+  rain).
+- **Not here**: the strip printed on a downloaded photo (phase 4.4, which
+  composes it in `handler/snapshot.go` from `Link`'s answer), day summaries.
+  No row is ever written by this step; rows filled in later come from "Gap
+  fill and staff backfill" and show as "Filled in later from …".
+- **Deploy order**: api first, then web-next. An older API ignores
+  `include` and answers plain frames, and the viewer then draws no line.
+- **Tests**: `internal/siteweather/link_test.go` (tolerances to the second,
+  the 1-minute lane, a moved camera, gap rows, backfilled never primary,
+  precedence, alerts in force, both clock-change days),
+  `apiv1/frame_conditions_test.go` (the shape on the wire, who may read,
+  frozen, every reason for null, the three-reads guard, the clocks-back
+  hour), `apiv1/frames_golden_test.go`, `sql/frame_conditions_test.go`
+  (`TEST_DATABASE_URL`); `web-next/src/lib/frameConditions.test.ts` and the
+  frame cases in `lib/v1/mappers.test.ts` and `lib/api.test.ts`.
+
+### Site history and weather days
+
+DAN-577 step 4. What the weather recorder stored for a location, read back
+by members and tokens, and each local day summed up and judged by the
+account's rules for a weather day (delay evidence). No weather service is
+asked by any of it, nothing public changed, and nothing is ever deleted from
+a weather table.
+
+- **`siteweather.Summarise(rows, alerts, day, tz)`** (`internal/siteweather/
+  days.go`, pure) is the one place a day is added up. A day is the
+  location's **own local day**, midnight to midnight in its IANA zone from
+  `site_weather_meta.timezone` (23 or 25 hours when the clocks change), not
+  the archive's Chicago day. A sample belongs to the time it ends at, so a
+  span is `(from, to]` and the midnight sample closes the day before. Per
+  source (the NWS stations of a location are one lane): rain total, hours
+  with rain, max wind and gust, min/max temperature, `samples` (distinct
+  steps with a good sample; gap rows are not samples) and `expected_samples`
+  (steps in the span: 15 minutes for the model, an hour for a station, so
+  92/96/100 and 23/24/25). **Rain has its own coverage**, `rain_samples` of
+  `rain_expected`: a sample with no precipitation value is not a rain sample
+  (stations often send none). The model's rain is bucketed on its lane's
+  fixed 15-minute step (one sample's own interval never moves it). A
+  **station's** rain is one report per clock hour (`stationRain`): the
+  report nearest the top of the hour within ±10 minutes (`RainKeySlack`,
+  ties to the earlier), whose precipitation-last-hour is that hour's rain;
+  an hourly METAR at :51–:59 is its hour's, a SPECI at :20 is no hour's,
+  and a 20-minute station counts only its report nearest :00, so a 0.5 in
+  shower is 0.5 in, not the 1.0 in that summing every rolling-hour report
+  gave. The rows read for a span reach 10 minutes past each end so the hour
+  at either edge has its report. Satellite lightning: alert and caution
+  minutes summed from the samples, with its own coverage; nil (unknown,
+  never 0) with no sample. Alerts in force during the span, merged per event
+  and severity; an alert counts from its **onset** only on a day the
+  location has recorded (not filled-in) ok samples, otherwise from
+  `first_seen_at`, so an alert first seen on the 3rd with an onset on the
+  1st does not mark the 1st when nothing was watching then.
+  `SummariseSpan` is the same for part of a day (working hours);
+  `DaySlices` cuts time-sorted rows into many days in one pass.
+- **The flag** (`Evaluate`, `Rules`, `DefaultRules`, `Rules.Validate`,
+  `Rules.Window` in the same file) is worked out at read time and never
+  stored. **Every source is judged on its own**: a rule met by any source
+  makes `weather_day` however little was recorded, and the reason names the
+  source, its kind ("measured" for a station, "model") and its coverage. A
+  rule not met counts only when some source with `MinCoverage` (75%) of what
+  that rule reads (rain: its rain samples) gave the figure. `none` needs at
+  least one source (or the satellite) with 75% of its samples and no rule
+  met by any; a day with nothing or too little recorded is `unknown`
+  **whatever the rules**, an NWS-only rule set included. `Primary()` (the
+  figures a row shows) is the best-ranked source with 75% of its samples,
+  else none. An unfinished day is `unknown` (`in_progress`) unless a rule is
+  already met. Defaults: 0.10 in rain, 30 mph gust, 30 minutes of lightning
+  alert, NWS `Severe` or worse. Working hours (`hours`) are wall-clock times
+  on the location's clock, placed with `LocalInstant` (the clock-change
+  hours handled there).
+- **Day-close pass** (`closeDays` in `recorder.go`): after each tick, one
+  query (`Store.ChangedDays`, `ListChangedSiteDays`) lists, for every
+  location whose zone is known, each local day of the last
+  `DayCloseLookback` (7) whose newest stored sample or alert
+  (`recorded_at`, `first_seen_at`) is later than its `site_days`
+  `computed_at`, or that has none. Of those, a day before yesterday, or
+  yesterday from 02:00 local (`DayCloseHour`, `closable`), is summarised from
+  the stored samples (`Store.Stored`) and written (`Store.WriteDay`, one
+  transaction, one row per source plus a `goes-glm` row). So a day is closed
+  once, and closed again whenever a row lands in it later (a gap filled in, a
+  late station report); a restart rewrites nothing that has not changed (the
+  old unconditional 7-day catch-up is gone). An in-memory memo (day → newest
+  row offered) keeps a day the never-poorer upsert refused from being
+  offered every pass. Stored and worked-out figures are the same sums
+  (tested). The upsert (`UpsertSiteDay`) only replaces a stored row with one of **at
+  least as many samples**, so two servers, a restart or a second pass leave
+  the same rows and a closed day is never made poorer. A location with no
+  known zone is never closed (its days are worked out at read, in UTC, and
+  said so). A failed write is one WARN and the next tick tries again.
+- **Operations** (`apiv1/sitehistory.go`, tag "Site conditions", scope
+  `read:weather`): `list-location-observations` (31 days a call, gap rows
+  included, cursor paged), `list-location-alert-history` (366 days, cursor
+  paged), `list-location-weather-days` (366 days; timezone, the rules used,
+  per day per source figures, coverage, `weather_day: {flag, reasons}`),
+  `get-account-weather-day-rules`, `set-account-weather-day-rules` (also
+  `write:locations`, and an admin of the account, via `mayManage`; staff
+  pass). The three location operations start with `siteRow` (`siteAccess`
+  also says whether access came through a camera), the first half
+  of the live readings' `siteLocation` (same 404 for a non-member and an
+  unknown id, frozen private 403, staff pass), but do not need coordinates.
+  History reads are not plan-gated; no data is an empty list and a `note`.
+  **Whose rules**: the caller's own account that gives them access
+  (`rulesAccount`), returned as `rules_account_id`: a token's own account;
+  a member of the location's account and staff, the location's account; a
+  caller who reaches another account's public location through a camera of
+  theirs standing there, that camera's account (`ViewableCameraAccountAt`,
+  the lowest). Another account's rules are never used for, or returned to, a
+  non-member. Weather days read the span's samples once (at most
+  `StoredMax`, 250 000; past that a 422 asks for fewer days, never a short
+  answer) and cut them per day with `DaySlices`. Weather days use `site_days` for closed days cut in the location's current
+  zone with whole-day rules, and `Summarise` over the samples for today, any
+  day not closed, and every day when the rules have working hours. The
+  contract is `docs/api-v1-conventions.md`, "History and weather days".
+- **Web** (`web-next` only): `/dashboard/sites/$locationId`
+  (`routes/dashboard_.sites.$locationId.tsx`, `ssr:false`, underscore
+  pattern), linked from each Overwatch location heading and from the member
+  camera page ("Site weather and history"). It shows the live panel
+  (`components/site/SiteConditions.tsx`, moved out of the camera page
+  unchanged), a lightning range plot (`StrikeRangePlot.tsx`: SVG, 10 and 30
+  mile rings, the strikes of `list-location-lightning-strikes`, no map tiles,
+  no outside request), the forecast (`SiteForecast.tsx`), the weather days
+  table with coverage and reasons (`WeatherDaysTable.tsx`; low coverage in
+  the alert colour, a station's rain coverage on its own line, `unknown`
+  never shown as workable), the rules summary headed by whose they are
+  (`rulesOwner`: the response's `rules_account_id`, "Your account's rules",
+  "Acme's rules", "Default rules (… has none of its own)") and, for an admin
+  of that account or staff, the rules dialog (`DayRulesDialog.tsx`); a span
+  that fails to load says so above the table, which keeps the last days
+  loaded,
+  the alert history, and the location's cameras linking to their member
+  pages. Every time is in the site's zone and labelled with it. The logic is
+  `lib/siteHistory.ts` (pure, vitest): zone labels, the plot geometry, the
+  flag and coverage wording, the rules form with the API's ranges. The
+  lightning footnote and "Weather data by Open-Meteo.com" show where that
+  data does. No CSV or PDF (DAN-598).
+- **Filled-in sources.** A day's `sources` carry `backfilled` (the source
+  id starts `backfill:`); such a source is listed after the recorded ones
+  and is primary only on a day no recorded source has 75% of its samples. The table
+  labels it "Filled in later from …" under Coverage, and under the day when
+  the figures are its ("Figures: Filled in later from …").
+- **Not here**: CSV/PDF (6.3), the download strip (4.4). Gap fill is the
+  next section.
+- **Deploy order**: api first, then web-next. An old API 404s the new calls
+  and the site page then says "Site not found".
+- **Tests**: `internal/siteweather/days_test.go` (both clock-change days,
+  local midnight, coverage, per-source figures, lightning and alerts, rules
+  validation, unknown on thin evidence, working hours, the round trip
+  through rows, `closable`, the close pass on a fake clock: before 02:00,
+  once, idempotent, never poorer, retried after a failure),
+  `days_review_test.go` (nothing recorded is unknown whatever the rules,
+  per-source judging and primary, the 20-minute station shower and 3 of 24
+  rain hours, the fixed rain step, alert onset before first seen, a closed
+  day closed again after a fill with one query per pass and no rewrite on
+  restart, stored = worked out, `DaySlices` over 366 days in one pass),
+  `apiv1/sitehistory_review_test.go` (whose rules, a year in one read, the
+  422 cap), `sql/review_days_test.go` (`ListChangedSiteDays`, the rain
+  columns, `ViewableCameraAccountAt`),
+  `apiv1/sitehistory_test.go` (who may read incl. restricted viewer and
+  staff, outsider 404 identical to an unknown id, scope, frozen, paging and
+  span limits, weather days, closed days, unknown zone, rules validation and
+  who may set them, the spec), `sql/sitehistory_test.go`
+  (`TEST_DATABASE_URL`: the pages, the never-poorer upsert, the rules
+  column); `web-next/src/lib/siteHistory.test.ts` and the history cases in
+  `lib/api.test.ts`.
+
+
+### Gap fill and staff backfill
+
+DAN-577 step 5: fetching after the fact what the recorder missed (the server
+was down, a source failed), from the two upstreams that keep a past.
+`internal/siteweather/fill.go`.
+
+- **Sources.** The NWS station history
+  (`/stations/{id}/observations?start=&end=&limit=500`, the last **7 days**,
+  one request per day of missing hours **per station**, read once and shared
+  by every location that uses the station, at most 14 per station), written
+  as `backfill:nws:{station}`, `kind: observed`; and the Open-Meteo forecast
+  API's past 15-minute steps (`minutely_15` with `past_days` up to **92** and
+  `forecast_days=1`, nine of the ten recorded variables: the 15-minute series
+  has no cloud cover), **batched by coordinates** like the live recorder:
+  locations needing the fewest days first, at most `OpenMeteoBatch` (50) to a
+  request and at most `PastBatchLocationDays` (400) location-days (past_days
+  + the forecast day), since a location-day is about 6 KB of JSON and the
+  client reads at most 4 MB of an answer (50 locations after a short outage,
+  4 for the whole 92-day record), written as
+  `backfill:open-meteo`, `kind: model`, **only with `OPEN_METEO_API_KEY`**,
+  on the paid host. Without the key Open-Meteo is never asked: open-meteo is
+  not among the recorder's sources, `PastModel` is not set, and `Past` makes
+  no request without a key. No lightning backfill (the GLM files are not
+  replayed). Every row has `backfilled = true`. A step or observation with
+  no non-null value is no reading: the clients drop it, it is never stored,
+  counts as unanswered and is asked for again by a later fill.
+- **Sanity check.** Every time in an answer must be inside what was asked:
+  for the model on the 15-minute grid, from `past_days` days before today to
+  the end of tomorrow (a day of slack for the location's clock); for a
+  station inside the request's `start`–`end`. An answer that fails is
+  discarded whole with one WARN per fill and upstream, writes nothing, and
+  its source's `note` is `bad response`.
+- **Owner.** A filled-in row's `account_id` is that of the recorder's own row
+  nearest it in time at the location (the owner then), read from the rows
+  of the fill's span and the day before it; only when there is none, the
+  location's owner now. Limitation: an ownership change inside a long gap is
+  placed at its middle (each half takes its nearer side's account), and a
+  gap that reaches further back than any recorded row read takes today's.
+- **What is filled.** Only locations recorded now (the recorder's own
+  `ListSites`: coordinates, a plan that records, in service), only while the
+  location was recorded (its cameras' `camera_placements` stays, which close
+  when an account stops being recorded), never before the first stay nor
+  the first row the recorder stored for it (`FirstSiteRecorded`), never the
+  last 30 minutes (the recorder's next pass covers them). A step is missing
+  when its lane has no good sample in it: 15-minute steps `(t-15m, t]` over
+  `open-meteo` and `backfill:open-meteo`, clock hours over `nws:*` and
+  `backfill:nws:*`. A gap row is not a good sample, so a failed step is
+  filled too, and the gap row stays. Only missing steps are asked for and
+  written; a second run asks for nothing.
+- **Never presented as recorded.** A filled-in row has its own source, so it
+  can never replace or change a recorded row (and `InsertSiteObservation`
+  never replaces a value anyway); `Link` never makes it primary; day
+  summaries list it after the recorded sources. A failed fetch writes
+  nothing (no gap row under a `backfill:` source).
+- **A fill never costs a live reading.** Live recording is irreplaceable
+  evidence; a fill only adds rows labelled backfilled. A fill has its **own
+  pause per upstream** (`fill:nws`, `fill:open-meteo`, `Job.fillPaused`): a
+  429 to a fill pauses only further fill requests to that upstream (for what
+  Retry-After asked, at most `MaxPause`), never the live recorder. The other
+  way round, a fill **never starts while the live recorder has a source
+  paused** (`ErrSourcePaused`; staff get a 503 saying so, the fill after boot
+  tries again after the next pass) and stops asking an upstream the live
+  recorder pauses mid-fill. Fills run at **lower priority**: at most **one
+  request in flight per upstream** whatever number of fills run
+  (`fillCall`), none started while a live pass runs (`Tick` brackets itself
+  with `beginPass`/`endPass`), and one in flight when a pass starts is
+  cancelled and asked again after the pass.
+- **Days.** After fetching, every closed local day (location timezone
+  known, at least 02:00 of the next day) of each location from the fill's
+  earliest window on that has a row stored after its `computed_at`, or no
+  summary (`ChangedDays`), is summarised again and offered to `WriteDay`,
+  which never makes a stored day poorer: the filled-in source is a row of
+  its own. This runs **apart from the caller's context** (its own
+  `FillFinishTimeout`, 2 minutes), and every fetched row is stored whatever
+  happened to the caller, so a staff request that went away or a deploy
+  does not leave rows written and their day stale; and since it looks at
+  every such day of any age, a later fill of the same range finishes the
+  days an interrupted fill left (the recorder's own re-close only looks back
+  7 days).
+- **When.** After the recorder's first pass (`bootFill`, its own
+  goroutine, 10-minute cap, every recorded location), and again after every
+  later pass until one has finished: a fill cut off by its cap or a pause
+  logs how many requests remain (`weather gap fill: not finished`) and the
+  next one picks up from what is still missing. With several servers only
+  one fills: the fill after boot holds a Postgres advisory lock
+  (`TryWeatherGapFillLock`, `pg_try_advisory_xact_lock` in a transaction
+  held open for the fill); the other answers `ErrFillRunning` and tries
+  again after its next pass. And when staff ask: `backfill-location-weather`, `POST
+  /api/v1/staff/locations/{location_id}/weather/backfill` `{from, to}`
+  (admin, sign-in only) → `{location_id, rows_written, requests,
+  days_recomputed, sources: [{source, missing, rows_written, note?}]}`. 422
+  when `to` is not after `from`, `from` is more than 92 days ago or `to` is
+  in the future; 404 unknown location; 409 not recorded now; 429 past 10 an
+  hour (server-wide); 503 while a fill of the **same location** runs (a fill
+  of another location, or the fill after boot on another location, does not
+  block it), while the live recorder has a source paused, or with no
+  recorder. A staff fill is capped at 75 s, inside the server's 90 s
+  write timeout. One `weather gap fill` info line per fill (`trigger`,
+  `sites`, `missing`, `written`, `requests`, `failed`, `days`, `remaining`,
+  `done`, `ms`).
+- **Known limits.** A station that reports more than 500 times in a day
+  (every 3 minutes) loses its oldest observations of that day (`note`
+  says so). Open-Meteo call units for a fill are not counted in the staff
+  view. The 92-day request is the model's own record; older is the
+  Historical API (ERA5, Professional plan), not built.
+- **Tests**: `internal/siteweather/fill_test.go` (fake clock, fake store,
+  fake fetchers: only gaps asked and written, the 7/92-day bounds, stays and
+  the first row, no key means no request, a paused source refused, nothing
+  written on failure, never primary, days worked out again, the second run
+  writes nothing, the recorded-location rule; `fill_review_test.go`: a
+  fill's 429 never pauses the live recorder and pauses only the fill, no
+  fill while the live recorder is paused, fill requests give way to a live
+  pass, one in flight per upstream, all-null steps never stored, rows and
+  days finished when the caller goes away, a later fill closes an
+  interrupted fill's days, one request per station and batched model
+  requests, a cut-short boot fill goes on after the next pass, two servers
+  fill once, a staff fill refused only for the same location, answers
+  outside what was asked discarded, the owner of the time; the two clients
+  on hand-written payloads in `testdata/` from the documented shapes),
+  `apiv1/weather_backfill_test.go` (validation, 404/409/429/503, staff only,
+  no error text in a 500), `cmd/server/weather_test.go` (no key, no
+  Open-Meteo), `sql/gapfill_test.go` (`TEST_DATABASE_URL`).
 ### Still source (cameras on an outside stream)
 
 A camera that is not on our streaming server (an outside HLS stream, such as a
@@ -2100,7 +2824,8 @@ payments" below), through the same guarded paths.
   `GET /videos/{id}/stream-token`; `/private/videos/{id}/snapshot.jpg`,
   `/frames`, `/frames/days`, `/frames/{day}/{file}`; and v1
   `get-camera-still`, `get-camera-frame`, `list-camera-frames`,
-  `list-camera-frame-days` (so the same tools through `POST /v1/mcp`).
+  `list-camera-frame-days`, `get-camera-frame-conditions` (so the same tools
+  through `POST /v1/mcp`).
   `/hls/{id}/index.m3u8` and `/hls/{id}/{segment}` answer **404** to a
   private-scope token or signed URL, within the proxy's 10 s source memo, so a
   player that was already running stops. **NationCam admins still see

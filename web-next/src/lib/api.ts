@@ -13,6 +13,7 @@ import type {
   AdminUserStats,
   AdminUsersResponse,
   Alert,
+  AlertHistoryPage,
   AudioStation,
   AudioStationInput,
   BillingConfig,
@@ -32,6 +33,7 @@ import type {
   EventItem,
   FramesResponse,
   LightningResult,
+  LightningStrike,
   Me,
   MemberSelectionInput,
   MyAccount,
@@ -46,6 +48,7 @@ import type {
   RelatedPost,
   ReviewQueue,
   ServedAd,
+  SiteConditionsLine,
   StaffBilling,
   State,
   StreamDetail,
@@ -61,11 +64,15 @@ import type {
   VideoStatus,
   Visibility,
   Weather,
+  WeatherDayRules,
+  WeatherDayRulesAnswer,
+  WeatherDays,
 } from '@/lib/types'
 import type {
   V1Account,
   V1AccountBilling,
   V1AccountStorage,
+  V1AlertHistory,
   V1ArchiveStats,
   V1BillingConfig,
   V1BillingEvent,
@@ -90,6 +97,7 @@ import type {
   V1Redirect,
   V1ReviewQueue,
   V1ServedAd,
+  V1SiteConditions,
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
@@ -102,6 +110,8 @@ import type {
   V1StaffSubmission,
   V1StaffUser,
   V1Stream,
+  V1WeatherDayRulesAnswer,
+  V1WeatherDays,
 } from '@/lib/v1/shapes'
 import {
   API_BASE,
@@ -137,6 +147,7 @@ import {
   toAdminRole,
   toAdminUser,
   toAlert,
+  toAlertHistoryPage,
   toAudioStation,
   toBillingConfig,
   toBillingEvent,
@@ -156,12 +167,15 @@ import {
   toPost,
   toRelatedPost,
   toServedAd,
+  toSiteConditionsLine,
   toStaffBilling,
   toState,
   toStreamDetail,
   toSublocation,
   toSubmission,
   toWeather,
+  toWeatherDayRulesAnswer,
+  toWeatherDays,
 } from '@/lib/v1/mappers'
 
 /* ════════════════════════════════════════════════
@@ -416,6 +430,204 @@ export async function fetchAlerts(slug: string): Promise<Array<Alert>> {
   )
     .then((r) => (r.data ?? []).map(toAlert))
     .catch(() => [])
+}
+
+/* ──── Site conditions for members, by location id (DAN-588) ────
+   The same readings as the four functions above, for a location the signed-in
+   caller may see through an account, private ones included. They go to
+   `/v1/locations/{id}/…` with the caller's bearer token, never through the
+   public catalogue and never by slug. */
+
+/** Current conditions at one of the caller's locations. Null when it has no
+ *  coordinates, the caller may not see it, or on any failure: no panel. */
+export async function fetchSiteWeather(
+  locationId: number,
+  token?: string | null,
+): Promise<Weather | null> {
+  return v1<Parameters<typeof toWeather>[0]>(
+    'GET',
+    `/locations/${locationId}/weather`,
+    token,
+  )
+    .then(toWeather)
+    .catch(() => null)
+}
+
+/** Forecast, tides and river stage at one of the caller's locations. */
+export async function fetchSiteConditions(
+  locationId: number,
+  token?: string | null,
+): Promise<Conditions | null> {
+  return v1<Parameters<typeof toConditions>[0]>(
+    'GET',
+    `/locations/${locationId}/conditions`,
+    token,
+  )
+    .then(toConditions)
+    .catch(() => null)
+}
+
+/**
+ * Satellite lightning status at one of the caller's locations, with the same
+ * three outcomes as `fetchLightning`: the status; `null` when there is
+ * nothing to show (404: no coordinates or not theirs; 403: the account is
+ * not in service); `'unavailable'` for a stale feed (503) or any other
+ * failure, which must never read as "clear".
+ */
+export async function fetchSiteLightning(
+  locationId: number,
+  token?: string | null,
+): Promise<LightningResult> {
+  try {
+    return toLightning(
+      await v1<Parameters<typeof toLightning>[0]>(
+        'GET',
+        `/locations/${locationId}/lightning`,
+        token,
+      ),
+    )
+  } catch (err) {
+    if (err instanceof ApiV1Error && (err.status === 404 || err.status === 403))
+      return null
+    return 'unavailable'
+  }
+}
+
+/** Each strike seen within 30 miles in the last hour, newest first. Throws
+ *  when the feed is stale (503): an empty list means none were seen. */
+export async function fetchSiteLightningStrikes(
+  locationId: number,
+  token?: string | null,
+): Promise<Array<LightningStrike>> {
+  const res = await v1<V1List<LightningStrike>>(
+    'GET',
+    `/locations/${locationId}/lightning/strikes`,
+    token,
+  )
+  return res.data ?? []
+}
+
+/** NWS alerts in force at one of the caller's locations; `[]` on any failure. */
+export async function fetchSiteAlerts(
+  locationId: number,
+  token?: string | null,
+): Promise<Array<Alert>> {
+  return v1<V1List<Parameters<typeof toAlert>[0]>>(
+    'GET',
+    `/locations/${locationId}/alerts`,
+    token,
+  )
+    .then((r) => (r.data ?? []).map(toAlert))
+    .catch(() => [])
+}
+
+/**
+ * The latest stored conditions of each location of an account the caller
+ * may see: one call for a whole wall, answered from what the recorder
+ * stored. Throws on failure; the caller keeps what it had.
+ */
+export async function fetchAccountSiteConditions(
+  accountId: number,
+  token?: string | null,
+): Promise<Array<SiteConditionsLine>> {
+  const res = await v1<V1List<V1SiteConditions>>(
+    'GET',
+    `/accounts/${accountId}/site-conditions`,
+    token,
+  )
+  return (res.data ?? []).map(toSiteConditionsLine)
+}
+
+/* ──── Site history and weather days (DAN-577 step 4) ────
+   What the recorder stored for a location, read back by id with the bearer.
+   No weather service is asked; a location never recorded answers empty
+   lists with a note. These throw on failure: the page says it could not
+   load rather than showing an empty record. */
+
+/** One location the caller may see, by id (`get-location`); null on 404. */
+export async function fetchSiteLocation(
+  locationId: number,
+  token?: string | null,
+): Promise<OwnerSublocation | null> {
+  try {
+    return toOwnerSublocation(
+      await v1<V1Location>('GET', `/locations/${locationId}`, token),
+    )
+  } catch (err) {
+    if (err instanceof ApiV1Error && err.status === 404) return null
+    throw err
+  }
+}
+
+/** Day by day at a location, newest first, judged by its account's rules.
+ *  `from`/`to` are local days, `YYYY-MM-DD`; left out, the last 14. */
+export async function fetchSiteWeatherDays(
+  locationId: number,
+  token?: string | null,
+  span?: { from?: string; to?: string },
+): Promise<WeatherDays> {
+  const q = new URLSearchParams()
+  if (span?.from) q.set('from', span.from)
+  if (span?.to) q.set('to', span.to)
+  const qs = q.toString()
+  return toWeatherDays(
+    await v1<V1WeatherDays>(
+      'GET',
+      `/locations/${locationId}/weather-days${qs ? `?${qs}` : ''}`,
+      token,
+    ),
+  )
+}
+
+/** One page of the NWS alerts the recorder saw in force at a location,
+ *  newest first; the last 30 days unless `from` says otherwise. */
+export async function fetchSiteAlertHistory(
+  locationId: number,
+  token?: string | null,
+  options?: { from?: string; cursor?: string | null },
+): Promise<AlertHistoryPage> {
+  const q = new URLSearchParams()
+  if (options?.from) q.set('from', options.from)
+  if (options?.cursor) q.set('cursor', options.cursor)
+  const qs = q.toString()
+  return toAlertHistoryPage(
+    await v1<V1AlertHistory>(
+      'GET',
+      `/locations/${locationId}/alerts/history${qs ? `?${qs}` : ''}`,
+      token,
+    ),
+  )
+}
+
+/** An account's weather-day rules, or the defaults when it has set none. */
+export async function fetchWeatherDayRules(
+  accountId: number,
+  token?: string | null,
+): Promise<WeatherDayRulesAnswer> {
+  return toWeatherDayRulesAnswer(
+    await v1<V1WeatherDayRulesAnswer>(
+      'GET',
+      `/accounts/${accountId}/weather-day-rules`,
+      token,
+    ),
+  )
+}
+
+/** Replace an account's rules (an account admin); `null` = the defaults.
+ *  A refused set throws the API's own reason. */
+export async function setWeatherDayRules(
+  accountId: number,
+  rules: WeatherDayRules | null,
+  token?: string | null,
+): Promise<WeatherDayRulesAnswer> {
+  return toWeatherDayRulesAnswer(
+    await v1<V1WeatherDayRulesAnswer>(
+      'PUT',
+      `/accounts/${accountId}/weather-day-rules`,
+      token,
+      { rules },
+    ),
+  )
 }
 
 /** `GET /staff/locations` — every location, any status and visibility. */
@@ -1214,16 +1426,20 @@ export async function fetchPrivateFrameDays(
  * One day's archived stills of a camera the caller can view; an empty day on
  * failure. Each frame's `url` is a `/api/v1/cameras/{id}/frames/...jpg` path
  * that needs the bearer (load it with `fetchPrivateImage`); `?w=320|640`
- * gives a smaller copy.
+ * gives a smaller copy. With `withConditions` each frame also carries what
+ * the weather recorder stored for its place and time (`conditions`, null
+ * with `conditions_note` when nothing was); an API that does not know the
+ * parameter yet answers plain frames.
  */
 export async function fetchPrivateFrames(
   videoId: number,
   day: string,
   token?: string | null,
+  withConditions = false,
 ): Promise<FramesResponse> {
   return v1<V1FrameList>(
     'GET',
-    `/cameras/${videoId}/frames?day=${encodeURIComponent(day)}`,
+    `/cameras/${videoId}/frames?day=${encodeURIComponent(day)}${withConditions ? '&include=conditions' : ''}`,
     token,
   )
     .then(toFrames)

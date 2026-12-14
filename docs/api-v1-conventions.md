@@ -308,6 +308,7 @@ token, answers 403.
 | Set how often a camera is photographed | `PUT /cameras/{camera_id}/capture-interval` |
 | What photographing the cameras costs, the public area's size, storage nothing points at | `GET /staff/archive/stats` |
 | How much disk an account's photos take | `GET /staff/accounts/{account_id}/storage` |
+| Whether the weather is being recorded, per source, and where it is failing | `GET /staff/weather/recorder` |
 | Move a camera, or a location with its cameras, to an account | `PUT /cameras/{camera_id}/account`, `PUT /locations/{location_id}/account` |
 | Every account | `GET /staff/accounts` |
 | Create, delete an account | `POST /staff/accounts`, `DELETE /staff/accounts/{account_id}` |
@@ -487,12 +488,12 @@ What a plan gives is one table in the API (`api/internal/plans`), served by
 `GET /plans`. Nothing else decides it: the retention job, the capture job, the
 account shapes and the gate below all ask the same function.
 
-| Plan | `photo_retention` | `fastest_capture_minutes` |
-| --- | --- | --- |
-| none, and every camera with no account | `standard` | 15 |
-| `essential` | `project_plus_1y` | 15 |
-| `pro` | `3y` | 1 |
-| `premium` | `permanent` | 1 |
+| Plan | `photo_retention` | `fastest_capture_minutes` | `weather_recording` |
+| --- | --- | --- | --- |
+| none, and every camera with no account | `standard` | 15 | no |
+| `essential` | `project_plus_1y` | 15 | yes |
+| `pro` | `3y` | 1 | yes |
+| `premium` | `permanent` | 1 | yes |
 
 | Rule | What is kept |
 | --- | --- |
@@ -524,6 +525,56 @@ account shapes and the gate below all ask the same function.
 - **Not here.** `GET /credential` names a token's account only by `account_id`;
   it has no account object, so the plan is read from `GET /accounts`. A plan
   does not switch `api_access` on. Changing a plan sends no webhook.
+
+### Weather recording
+
+`weather_recording` on a plan (DAN-587) says the weather at the plan's
+locations is recorded: every 15 minutes, a weather model's value for the site
+(only on a server with a commercial Open-Meteo key), a measurement from the
+nearest National Weather Service station, satellite-detected lightning, and
+the NWS alerts in force, each stored with its source and kept for good. It is
+part of every plan and of nothing else: a camera with no account, an account
+with no plan, and an account whose service is off (frozen, ended, never paid)
+are not recorded. Like every other answer about a plan it comes from
+`plans.Resolve`.
+
+`list-account-site-conditions` (see "Site conditions") returns the latest
+stored reading of each location; conditions on a frame, a location's
+observations and weather days are under "Site conditions".
+Two operations here are for staff. The first is `get-weather-recorder`, `GET
+/staff/weather/recorder` (admin, sign-in only). It answers `enabled`,
+`sources`, `open_meteo_commercial_key`, `last_tick_at`, `sites_recorded`,
+`cameras_recorded`, `per_source` (`ok`, `failed`, `last_ok_at`, `paused_until`,
+counted since `started_at`), `open_meteo_call_units_today`, `gaps` (locations
+with failed samples in the last 24 hours) and `locations_without_coordinates`.
+503 `unavailable` on a server with no recorder; 200 with `enabled: false` when
+it is switched off. A sample that could not be taken is stored as a gap with a
+fixed reason, never an upstream's text.
+
+The second is `backfill-location-weather`, `POST
+/staff/locations/{location_id}/weather/backfill` `{from, to}` (admin,
+sign-in only): fetch after the fact what the recorder missed at a recorded
+location, from a National Weather Service station's history (the last 7
+days, `backfill:nws:{station}`) and the weather model's past 15-minute steps
+(the last 92 days, `backfill:open-meteo`, only with a commercial Open-Meteo
+key). Only steps with no good sample are asked for and written, only for
+times the location was recorded, never before its first. It answers
+`{location_id, rows_written, requests, days_recomputed, sources: [{source,
+missing, rows_written, note?}]}`; a second call for the same span writes
+nothing. Filled-in rows carry `backfilled: true` and a `backfill:` source,
+never replace a recorded row and are never a frame's `primary`. 422 when
+`to` is not after `from`, `from` is more than 92 days ago or `to` is in the
+future; 404 unknown location; 409 the location is not recorded now; 429
+past 10 fills an hour; 503 while a fill of the same location runs (a fill
+of another location does not block it), while the live recorder has a source
+paused after a rate limit, or on a server that cannot fill. The same fill
+runs for every recorded location after the server starts, and again after
+each recorder pass until it has finished; with several servers one of them
+does it. A fill never costs a live reading: it has its own pause per upstream
+(a 429 to a fill pauses only further fill requests), at most one request in
+flight per upstream, and none while a live pass runs. A filled-in row takes
+the account of the recorded row nearest it at the location (the owner then),
+else today's owner. Lightning is never filled.
 
 ### The gate for paid settings
 
@@ -967,12 +1018,310 @@ paying is hidden unless `self_serve` is true.
 | Operation | Path | Scope |
 | --- | --- | --- |
 | Days that have frames | `GET /cameras/{camera_id}/frames/days` | `read:archive` |
-| Frames of one day | `GET /cameras/{camera_id}/frames?day=` | `read:archive` |
+| Frames of one day | `GET /cameras/{camera_id}/frames?day=[&include=conditions]` | `read:archive` |
 | One frame (JPEG) | `GET /cameras/{camera_id}/frames/{day}/{file}` | `read:archive` |
+| One frame's conditions | `GET /cameras/{camera_id}/frames/{day}/{file}/conditions` | `read:archive` |
 | The latest still (JPEG) | `GET /cameras/{camera_id}/still.jpg` | `read:archive` |
 
 - The two JPEG operations are the only v1 operations that do not answer in JSON.
   Use the `url` a frame carries; do not build the address.
+
+### Conditions on frames
+
+What the weather recorder stored for the place and the time a photo was
+taken (DAN-577 step 3; see "Weather recording" for what is stored and what
+each source may be called). Nothing is stored with a photo: the link is made
+by time when the frame is read.
+
+- **Two ways to ask.** `list-camera-frames` with `include=conditions` adds
+  two fields to every frame and one table to the list (below);
+  `get-camera-frame-conditions` answers one frame (`taken_at`, `local_time`,
+  `url` and the two fields, written out in full; 404 `frame not found` for a
+  frame the archive does not hold). Without `include` the frame list is byte
+  for byte what it was before the fields existed: none of them is present.
+  The catalogue's frame lists never carry them.
+- **Who may read** is who may read the frame: the same checks, in the same
+  order, as the JPEG. Not allowed to see the camera: 404 `camera not found`.
+  A private camera of an account that is not in service: 403, staff excepted.
+- **The fields.**
+
+  ```
+  conditions: {
+    location_id,                       // where the camera stood then
+    primary: Reading | null,           // the reading to show
+    readings: [Reading],               // every source's, best first
+    lightning: { status, nearest_mi?, strikes_10mi, strikes_30mi,
+                 observed_at, offset_seconds, source } | null,
+    alerts: [{ event, severity }],     // NWS alerts in force, most severe first
+    unavailable: [{ source, observed_at, offset_seconds, reason }]
+  } | null
+  conditions_note: string              // absent when there is nothing to say
+
+  Reading = { source, kind, observed_at, offset_seconds, backfilled,
+              distance_mi?, temp_f?, feels_f?, humidity_pct?, wind_mph?,
+              gust_mph?, wind_dir_deg?, precip_in?, precip_rate_in_hr?,
+              visibility_mi?, weather_code?, condition? }
+  ```
+
+  Imperial units. A value the source did not give is absent, never zero.
+- **The list sends each stored value once.** A day of a 1-minute camera has
+  1,440 frames and about a hundred distinct samples, so written out on every
+  frame the same readings made the list about 2 MB. With
+  `include=conditions` the list has a top-level `conditions` table, and each
+  frame's `conditions` refers into it by index, keeping its own offsets:
+
+  ```
+  { day, timezone,
+    data: [{ taken_at, local_time, url,
+             conditions: { location_id,
+                           primary: { reading, offset_seconds } | null,
+                           readings: [{ reading, offset_seconds }],
+                           lightning: { lightning, offset_seconds } | null,
+                           alerts: [index],
+                           unavailable: [{ unavailable, offset_seconds }] } | null,
+             conditions_note? }],
+    conditions: { readings: [Reading without offset_seconds],
+                  lightning: [{ status, nearest_mi?, strikes_10mi, strikes_30mi,
+                                observed_at, source }],
+                  unavailable: [{ source, observed_at, reason }],
+                  alerts: [{ event, severity }] } }
+  ```
+
+  `primary.reading` and `readings[].reading` index `conditions.readings`, and
+  so on; putting each referenced entry back with the frame's
+  `offset_seconds` gives exactly what `get-camera-frame-conditions` answers
+  for that frame. A 1,440-frame day with two weather sources, lightning and
+  an alert is under 600 KB (`TestFrameConditionsDayOfMinutes`).
+- **"At the time of the photo"** means, per source, the latest sample at or
+  before the photo and no more than 20 minutes before it (75 minutes for an
+  NWS station). `observed_at` is the sample's own time and `offset_seconds`
+  how long before the photo that was; it is never negative. Nothing is
+  interpolated, and a sample from after the photo is never used.
+- **Honest labels.** `kind: model` (`open-meteo`) is a weather model's value
+  for the location's coordinates, not a measurement. `kind: observed` from
+  `nws:{station}` was measured at a station `distance_mi` away. `lightning`
+  is satellite detection (NOAA GOES), informational only, not a safety
+  system; `null` means unknown, never clear. A client that shows these keeps
+  the labels, and shows "Weather data by Open-Meteo.com" with an Open-Meteo
+  reading.
+- **`primary`** is the reading of the best source that had one recorded at
+  the time: a station on the site, then the model for the site, then the
+  nearest NWS station. A reading with `backfilled: true` was fetched after
+  the fact; it is in `readings`, last, and is never `primary`.
+- **`unavailable`** lists sources that were asked at the time and did not
+  answer, with a fixed `reason` (`timeout`, `upstream 5xx`, `rate limited`,
+  `feed stale`, `station silent`, `upstream error`, `bad response`). Such a
+  source has no value anywhere in the response. This field is an addition to
+  the phase design, which had no place for a gap row.
+- **`conditions: null`** always comes with `conditions_note`, one of:
+  `weather was not being recorded yet`, `weather was not being recorded at
+  this time`, `weather is not recorded for this camera's account`, `location
+  has no coordinates`, `camera has no location`. Conditions in which every
+  source was unavailable are an object with `primary: null` and the note
+  `weather service unavailable at this time`. Weather is only recorded for
+  cameras of an account on a plan, and only from when it was; a camera that
+  was never recorded has no conditions whatever is stored for its location.
+- **A moved camera** keeps the conditions of where it stood: `location_id`
+  is the location at the time of the photo, which may not be the camera's
+  location now. A photo older than the camera's first recorded stay has
+  `conditions: null` and `weather was not being recorded yet`; it is never
+  given the weather of where the camera stands now.
+- **Clock changes.** Frame names are wall-clock times in America/Chicago. In
+  the hour the clock is set back each name happens twice and the file can
+  hold either pass's photo (the capture replaces the first with the second).
+  `taken_at` is the moment the file's modification time is nearer to (the
+  later one when it is not known), and the conditions are linked to that
+  same moment, so the two always agree. Every other frame's `taken_at` is
+  what it always was.
+- **Cost.** A whole day is linked from three reads however many frames it
+  has; `get-camera-frame-conditions` is `Cache-Control: private, no-store`.
+
+## Site conditions
+
+What the weather is doing at a location the caller may see through an
+account, a private location included (DAN-588). The catalogue has the same
+readings for public locations by slug; these are by numeric id, for members
+and tokens.
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| `get-location-weather` | `GET /locations/{location_id}/weather` | `read:weather` |
+| `get-location-conditions` | `GET /locations/{location_id}/conditions` | `read:weather` |
+| `get-location-lightning` | `GET /locations/{location_id}/lightning` | `read:weather` |
+| `list-location-lightning-strikes` | `GET /locations/{location_id}/lightning/strikes` | `read:weather` |
+| `list-location-alerts` | `GET /locations/{location_id}/alerts` | `read:weather` |
+| `list-account-site-conditions` | `GET /accounts/{account_id}/site-conditions` | `read:weather` |
+| `list-location-observations` | `GET /locations/{location_id}/observations?from=&to=&source=&limit=&cursor=` | `read:weather` |
+| `list-location-alert-history` | `GET /locations/{location_id}/alerts/history?from=&to=&limit=&cursor=` | `read:weather` |
+| `list-location-weather-days` | `GET /locations/{location_id}/weather-days?from=&to=` | `read:weather` |
+| `get-account-weather-day-rules` | `GET /accounts/{account_id}/weather-day-rules` | `read:weather` |
+| `set-account-weather-day-rules` | `PUT /accounts/{account_id}/weather-day-rules` | `read:weather` + `write:locations`, account admin |
+
+- **Who may read.** The same rule as every other location operation: members
+  of the location's account (a restricted viewer only where one of their
+  picked cameras stands), a token of that account, and staff. Anyone else, and
+  an id that does not exist, gets the one 404 `location not found`. The
+  account list answers 404 `account not found` the same way (for staff too,
+  when there is no such account) and lists only the locations the caller may
+  see.
+- **A camera at someone else's location.** A camera can stand at a location
+  that belongs to another account or to none. A caller who may view such a
+  camera (a token of the camera's account, or a member of it who may view
+  that camera) reads the five location operations for that location while it
+  is **public and approved**: the same readings the catalogue serves by slug.
+  A private location is never read this way; it takes membership of the
+  location's own account. The location does not appear in the caller's
+  account list.
+- **An account that is not in service.** A private location of an account
+  whose private viewing is off (frozen, ended, never paid) answers 403 with
+  the text the camera media operations use. Staff pass. In the account list
+  such a location is a row with `service: "frozen"` and no readings; staff
+  see `service: "frozen"` too, with its readings.
+- **No coordinates.** 404 `this location has no coordinates; set them on the
+  location to turn its site conditions on`. It is checked after the two rules
+  above, so only a caller already allowed to see the location learns it.
+- **The bodies** of the first three and of alerts are the catalogue's
+  (`Weather`, `Conditions`, `Lightning`, `{data: [Alert]}`), built by the same
+  code. Lightning and strikes answer 503 `unavailable` when the satellite feed
+  is more than five minutes old: never read that as "clear". Strikes are each
+  flash within 30 miles in the last 60 minutes, newest first: `at`,
+  `distance_mi`, `bearing_deg` (from the location to the strike, clockwise
+  from north), with `source` and `updated_at`. Lightning is satellite
+  detection, informational only, not a safety system.
+- **`list-account-site-conditions`** is one call for a whole wall, answered
+  from what the recorder stored (see "Weather recording"); it calls no weather
+  service. Each row: `location_id`, `name`, `service` (`on` | `frozen`),
+  `has_coordinates`, and three parts that are each **absent when not known**:
+  `reading` (among the good samples of the last 30 minutes, the one from the
+  source `siteweather.Precedence` prefers; when none is that new, the newest
+  of the last 90 minutes; with its `source`, `kind`, `observed_at` and
+  `distance_mi` for a station), `lightning` (the last stored status, if
+  under 20 minutes old) and `alerts_in_force` (present, possibly 0, only when
+  the recorder fetched the location's alerts from the NWS in the last 35
+  minutes; a failed or skipped fetch leaves it absent). Absent means unknown, never "clear" and
+  never zero. A location that is not recorded (no plan, no coordinates) has
+  none of the three. At most 500 locations.
+- **Caching.** Every response, success or error (a 403, 404 or 503
+  included), is `Cache-Control: private, no-store`, or `no-store` for
+  lightning and strikes. Server-side, a location read this way
+  is cached under its id (`conditions:loc:{id}`, `alerts:loc:{id}`), never its
+  slug, and a slug cannot contain `:`, so no public route can read those keys.
+  Current weather is cached by coordinates rounded to two decimals, as on the
+  public route (`weather:v2:{lat}:{lng}`); that key names no location.
+- **Credit.** A screen that shows a weather or conditions reading, or a
+  stored reading whose `source` is `open-meteo`, shows "Weather data by
+  Open-Meteo.com".
+- **The conditions of a single photo** are under "Archive", "Conditions on
+  frames".
+
+### History and weather days
+
+What the weather recorder stored for a location, read back (DAN-577 step 4).
+The three location operations start with the same check as the live
+readings above (the same 404 for a location the caller may not see as for
+one that does not exist, the same 403 for a frozen private location, staff
+pass) but **do not need coordinates**: the record of a location whose
+coordinates were later removed is still its record. They call no weather
+service and are **not gated by plan**: an account that was never recorded,
+or no longer is, gets what was stored, which may be nothing. Every response
+is `Cache-Control: private, no-store`.
+
+- **`list-location-observations`**: every stored sample in `(from, to]`
+  (a sample belongs to the time it ends at), oldest first, one row per
+  source per time, at most **31 days** a call (422 past that; default the
+  last 24 hours), `limit` 1 to 1000 (default 200), cursor paged on
+  `(observed_at, source)`. Each row: `source`, `kind`, `observed_at`,
+  `recorded_at`, `status` (`ok` | `failed`), `reason` (on a **gap row**: the
+  source was asked and did not answer; the row has no values), `backfilled`,
+  `distance_mi` for a station, the readings, `weather_code` with its
+  `condition` in words, and `lightning` on a `goes-glm` row. `source=` keeps
+  one exact source id. No row at all for a time means the recorder was not
+  running or the location was not recorded then. An empty first page has a
+  `note` saying so.
+- **`list-location-alert-history`**: the NWS products the recorder saw in
+  force at the location, begun (onset or first seen) by `to` and still seen
+  at `from` or later, newest first by `first_seen_at`, at most **366 days**
+  (default 30), `limit` 1 to 200 (default 50), cursor paged. Each: `id`,
+  `source`, `event`, `severity`, `headline`, `onset`, `ends`,
+  `first_seen_at`, `last_seen_at`. The recorder looks every 15 minutes while
+  a location is recorded; an alert from a time it was not is not here, and
+  the empty answer's `note` says so.
+- **`list-location-weather-days`**: one line per **local day** of the
+  location, newest first, `from`/`to` as `YYYY-MM-DD` (default the last 14
+  days; `to` in the future is today; at most **366 days**, 422 past that).
+  The answer carries `timezone` (IANA), `timezone_known` (false: the
+  recorder has not found the zone yet and the days are **UTC days**, said in
+  `note`), `rules` (the rules every flag was judged by), `rules_account_id`
+  (whose: the caller's own account that gives them access, see below; null
+  = the defaults, no account), `rules_default`,
+  `coverage_threshold` (0.75) and `data`. A day: `day`, `from`/`to` (the
+  span judged: the whole day, midnight to midnight on the location's clock,
+  23 or 25 hours on the days the clocks change, or the rules' working hours
+  on it), `complete` (false for today: figures so far), `closed` (true:
+  read from the summary the recorder stored after 02:00 local the next day;
+  false: worked out now by the same function from the samples),
+  `primary_source` (the best-ranked source with at least 75% of its
+  samples; `null` when none has), `sources` (per source `rain_in`,
+  `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`,
+  `samples`, `expected_samples`, `coverage`, `rain_samples`,
+  `rain_expected`, `rain_coverage` (rain's own coverage: a sample with no
+  precipitation value is not a rain sample; for an NWS station each clock
+  hour is one report, the one nearest the top of the hour within 10
+  minutes, so a station reporting a rolling hour every 20 minutes is never
+  counted twice), `backfilled` (true for a source fetched after the fact,
+  `backfill:…`: listed after the recorded ones, primary only on a day no
+  recorded source has 75% of its samples); a figure the source did not
+  give is absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
+  (absent when no lightning status was stored), `lightning_samples`,
+  `lightning_expected_samples`, `lightning_coverage`, `alerts`
+  (`{event, severity, from, to}`, most severe first; an alert counts from
+  its onset only on a day the recorder was recording there, otherwise from
+  when it was first seen) and `weather_day`. Nothing recorded in the whole
+  span: `data: []` and a `note`. The span's samples are read once; a span
+  holding more than one read takes is a 422 asking for fewer days, never a
+  short answer.
+- **`weather_day`** is `{flag, reasons}`, worked out for each answer and
+  **never stored**. Every source is judged on its own. `weather_day` when
+  any source met a rule, however little it recorded: each met rule is a
+  reason `{rule, source, kind, coverage, detail}`, e.g. `0.40 in of rain
+  (rule: 0.10 in or more) from nws:KMSY (measured; rain for 22 of 24 hours,
+  92%)`. `none` only when no rule was met by any source, at least one source
+  (or the satellite) has 75% of its samples, and each rule was judged on a
+  source with 75% of what it reads (rain: `rain_coverage`). Otherwise
+  `unknown`, with the reasons (`coverage`: nothing or too little recorded,
+  **whatever the rules**, an NWS-only rule set included, or no source gave
+  the figure; `in_progress`: the day is not over). A thinly recorded day is
+  never `none`. The lightning rule reads the satellite samples; the NWS rule
+  reads the alerts seen, and an alert missed in an outage cannot be told
+  from none. A closed day is closed again whenever a sample or alert is
+  stored for it later (up to 7 days back), so stored and worked-out
+  figures agree.
+- **Whose rules.** The caller's own account that gives them access: a
+  token's own account; a member of the location's account, and staff, the
+  location's account; a caller who reaches another account's public
+  location through a camera of their own account standing there, that
+  camera's account. Another account's rules are never applied to, or
+  returned to, someone who is not its member.
+- **Rules.** `accounts.weather_day_rules` (JSONB; NULL = the defaults):
+  `rain_in` (0.01 to 20), `gust_mph` (5 to 200), `min_temp_f` (-80 to 130,
+  below `max_temp_f`), `max_temp_f` (-80 to 150), `lightning_alert_minutes`
+  (1 to 1440), `nws_severity` (`Minor`, `Moderate`, `Severe`, `Extreme`: that
+  or worse), `hours` (`{from, to}`, `HH:MM` on the location's clock, `to`
+  after `from`, `24:00` for midnight). **Defaults**: 0.10 in rain, 30 mph
+  gust, 30 minutes of lightning within 10 miles, NWS `Severe` or worse, no
+  temperature rule, the whole day. With `hours` set every figure is worked
+  out from the samples of those hours only (closed day summaries are for
+  whole days and are then not used). `get-account-weather-day-rules` answers
+  `{rules, is_default, defaults}` to any member or token of the account and
+  to staff; anyone else gets the same 404 as for an account that does not
+  exist. `set-account-weather-day-rules` takes `{rules: {...} | null}`: the
+  object is the **whole set** (a rule left out is off, at least one weather
+  rule must be set), `null` goes back to the defaults, a body without
+  `rules` and anything out of range are 422 naming the field. An account
+  admin, a token holding both scopes, or staff; a viewer gets 403. New rules
+  apply to every past day at once, since nothing judged is stored. Stored
+  rules this build cannot read are answered as the defaults, said to be the
+  defaults.
 
 ## Webhooks
 
@@ -1068,6 +1417,7 @@ Only the prose about conventions is written by hand
 | `write:cameras` | Create, edit, pause, resume, delete the account's cameras |
 | `read:locations` / `write:locations` | The account's locations |
 | `read:archive` | Stills and archived frames |
+| `read:weather` | Weather, forecast, lightning and alerts at the account's locations, and what was recorded there: observations, alert history, weather days and the account's weather-day rules. Needs no plan (setting the rules also needs `write:locations`) |
 | `read:members` / `write:members` | Members and invites |
 | `read:tokens` | See the account's API tokens (never the secrets) |
 | `read:webhooks` / `write:webhooks` | Webhook subscriptions |

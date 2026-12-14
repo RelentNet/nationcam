@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +39,24 @@ type Store interface {
 	CountVideosInSublocation(ctx context.Context, sublocationID *int32) (int32, error)
 	DeleteSublocation(ctx context.Context, sublocationID int32) error
 	LockSublocation(ctx context.Context, sublocationID int32) (int32, error)
+
+	// Site conditions (DAN-588): what the weather recorder stored.
+	ListLatestSiteObservations(ctx context.Context, arg db.ListLatestSiteObservationsParams) ([]db.ListLatestSiteObservationsRow, error)
+	CountSiteAlertsInForce(ctx context.Context, arg db.CountSiteAlertsInForceParams) ([]db.CountSiteAlertsInForceRow, error)
+	CanViewACameraAt(ctx context.Context, arg db.CanViewACameraAtParams) (bool, error)
+	ViewableCameraAccountAt(ctx context.Context, arg db.ViewableCameraAccountAtParams) (int32, error)
+	// Conditions on frames (DAN-577 step 3).
+	ListCameraPlacements(ctx context.Context, videoID int32) ([]db.CameraPlacement, error)
+	ListSiteObservationsBetween(ctx context.Context, arg db.ListSiteObservationsBetweenParams) ([]db.ListSiteObservationsBetweenRow, error)
+	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
+	SublocationHasCoordinates(ctx context.Context, sublocationID int32) (bool, error)
+	// History and days (DAN-577 step 4).
+	GetSiteWeatherMeta(ctx context.Context, sublocationID int32) (db.GetSiteWeatherMetaRow, error)
+	ListSiteObservationsPage(ctx context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error)
+	ListSiteAlertHistory(ctx context.Context, arg db.ListSiteAlertHistoryParams) ([]db.SiteAlert, error)
+	ListSiteDays(ctx context.Context, arg db.ListSiteDaysParams) ([]db.SiteDay, error)
+	GetAccountWeatherDayRules(ctx context.Context, accountID int32) (json.RawMessage, error)
+	SetAccountWeatherDayRules(ctx context.Context, arg db.SetAccountWeatherDayRulesParams) (int64, error)
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
