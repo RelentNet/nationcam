@@ -16,18 +16,21 @@ const PLANS: Array<Plan> = [
     name: 'Essential',
     photo_retention: 'project_plus_1y',
     fastest_capture_minutes: 15,
+    monthly_cents: 0,
   },
   {
     id: 'professional',
     name: 'Professional',
     photo_retention: '3y',
     fastest_capture_minutes: 5,
+    monthly_cents: 0,
   },
   {
     id: 'enterprise',
     name: 'Enterprise',
     photo_retention: 'permanent',
     fastest_capture_minutes: 1,
+    monthly_cents: 0,
   },
 ]
 

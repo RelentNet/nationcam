@@ -27,6 +27,18 @@ describe('isSitePath', () => {
     }
   })
 
+  it('forwards the billing config and nothing else of billing', () => {
+    expect(isSitePath('GET', '/billing/config')).toBe(true)
+    expect(isSitePath('POST', '/billing/config')).toBe(false)
+    expect(isSitePath('POST', '/billing/stripe/webhook')).toBe(false)
+    expect(isSitePath('GET', '/billing/stripe/webhook')).toBe(false)
+    expect(isSitePath('GET', '/billing/config/x')).toBe(false)
+    expect(isSitePath('GET', '/accounts/1/billing')).toBe(false)
+    expect(isSitePath('POST', '/accounts/1/billing/checkout')).toBe(false)
+    expect(isSitePath('POST', '/accounts/1/billing/portal')).toBe(false)
+    expect(isSitePath('POST', '/accounts/1/billing/sync')).toBe(false)
+  })
+
   it('forwards only the two public writes', () => {
     expect(isSitePath('POST', '/catalogue/ads/12/impression')).toBe(true)
     expect(isSitePath('POST', '/catalogue/submissions')).toBe(true)

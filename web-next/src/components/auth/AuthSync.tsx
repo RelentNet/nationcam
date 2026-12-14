@@ -13,6 +13,7 @@ import {
 import { tokenIsAdmin } from '@/lib/authConfig'
 import { clearSignedInHint } from '@/lib/authHint'
 import { readStoredInviteToken } from '@/lib/inviteToken'
+import { readParkedPlan } from '@/lib/onboarding'
 import { afterSignInPath } from '@/lib/overwatchHost'
 
 function text(value: unknown): string | null {
@@ -187,14 +188,16 @@ export default function AuthSync({
   }, [pendingLogin, value, onLoginHandled])
 
   // Once the code exchange on /callback has settled: back to /invite when an
-  // invite token is parked in sessionStorage (DAN-382), else the wall on the
-  // Overwatch address (DAN-585), else /dashboard.
+  // invite token is parked in sessionStorage (DAN-382), else the setup
+  // checklist when a plan picked before sign-in is parked (DAN-627), else the
+  // wall on the Overwatch address (DAN-585), else /dashboard.
   useEffect(() => {
     if (isCallback && !value.isLoading) {
       navigate({
         to: afterSignInPath(
           window.location.hostname,
           readStoredInviteToken() !== null,
+          readParkedPlan() !== null,
         ),
         replace: true,
       })

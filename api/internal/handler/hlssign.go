@@ -15,7 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
+	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -78,6 +81,13 @@ const (
 	// and URLs. A file name or "*" never contains a slash, so the two scopes
 	// cannot collide.
 	hlsPrivateScope = "private/"
+	// hlsStaffScope prefixes the signed path of a token or URL issued to
+	// NationCam staff for a private camera whose account is frozen for
+	// non-payment (DAN-627). The proxy refuses a private-scope signature for
+	// such a camera, so a member's token dies with the freeze; staff, who
+	// still support the account, get this scope instead. It is only ever
+	// minted by stream-token for a caller with the admin permission.
+	hlsStaffScope = "staff/"
 	// hlsPrivateMaxLifetime caps a private signature's exp: nothing private
 	// is issued for longer than the native-HLS manifest.
 	hlsPrivateMaxLifetime = hlsNativeTTL + time.Minute
@@ -89,6 +99,19 @@ func hlsScoped(file string, private bool) string {
 		return hlsPrivateScope + file
 	}
 	return file
+}
+
+// hlsScopePrefix is the signed-path prefix for a camera's scope: none for a
+// public camera, hlsPrivateScope for a private one, hlsStaffScope for a
+// private one watched by staff while its account is frozen.
+func hlsScopePrefix(private, staff bool) string {
+	switch {
+	case staff:
+		return hlsStaffScope
+	case private:
+		return hlsPrivateScope
+	}
+	return ""
 }
 
 var (
@@ -178,6 +201,62 @@ func (s *hlsSigner) verifyScoped(videoID int32, file string, exp int64, sig stri
 	return true, nil
 }
 
+// verifyAnyScope is verifyScoped that also accepts the staff scope
+// (DAN-627). A staff signature is a private one (staff implies private) and
+// is held to the same lifetime.
+func (s *hlsSigner) verifyAnyScope(videoID int32, file string, exp int64, sig string, now time.Time) (private, staff bool, err error) {
+	private, err = s.verifyScoped(videoID, file, exp, sig, now)
+	if !errors.Is(err, errHLSBadSig) {
+		return private, false, err
+	}
+	if serr := s.verify(videoID, hlsStaffScope+file, exp, sig, now); serr != nil {
+		if errors.Is(serr, errHLSBadSig) {
+			return false, false, err
+		}
+		return true, true, serr
+	}
+	if time.Unix(exp, 0).After(now.Add(hlsPrivateMaxLifetime)) {
+		return true, true, errHLSBadSig
+	}
+	return true, true, nil
+}
+
+// playerTokenIn and signedURLIn are the two shapes for a scope prefix (see
+// hlsScopePrefix).
+func (s *hlsSigner) playerTokenIn(videoID int32, exp int64, prefix string) string {
+	return strconv.FormatInt(exp, 10) + "." + s.sign(videoID, prefix+hlsScopeAll, exp)
+}
+
+func (s *hlsSigner) signedURLIn(videoID int32, file string, exp int64, prefix string) string {
+	q := url.Values{}
+	q.Set("exp", strconv.FormatInt(exp, 10))
+	q.Set("sig", s.sign(videoID, prefix+file, exp))
+	return fmt.Sprintf("%s/%d/%s?%s", hlsPathPrefix, videoID, file, q.Encode())
+}
+
+// verifyPlayerTokenAnyScope checks a player token of any scope.
+func (s *hlsSigner) verifyPlayerTokenAnyScope(videoID int32, tok string, now time.Time) (private, staff bool, err error) {
+	if tok == "" {
+		return false, false, errHLSUnsigned
+	}
+	expStr, sig, ok := strings.Cut(tok, ".")
+	if !ok {
+		return false, false, errHLSBadSig
+	}
+	exp, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil {
+		return false, false, errHLSBadSig
+	}
+	return s.verifyAnyScope(videoID, hlsScopeAll, exp, sig, now)
+}
+
+// playableService is what a camera's account gets right now (plans.Resolve),
+// read from the columns that come with its source.
+func playableService(src db.GetPlayableVideoSourceRow, now time.Time) plans.Service {
+	return billing.Columns{HasAccount: src.AccountID != nil, Status: src.BillingStatus, GraceEndsAt: src.GraceEndsAt,
+		Override: src.ServiceOverride, OverrideUntil: src.ServiceOverrideUntil}.Resolve(now)
+}
+
 // playerToken is the X-HLS-Token value for a public camera: "{exp}.{sig}"
 // over path "*".
 func (s *hlsSigner) playerToken(videoID int32, exp int64) string {
@@ -251,6 +330,12 @@ func hlsSignedManifestURLScoped(videoID int32, ttl time.Duration, private bool) 
 // cannot tell it exists). Its token and signed manifest URL are private-scope
 // (see the top of this file); they play through /api/hls exactly as a public
 // camera's do.
+//
+// A private camera whose account's service is off (frozen for non-payment,
+// DAN-627) is refused to its members with 403 and the reason: they know the
+// camera exists, and need to know why it stopped. NationCam staff still get
+// a token, in the staff scope, so they can support the account. A public
+// camera is not affected by its account's billing at all.
 func HLSStreamToken(pool *pgxpool.Pool) http.HandlerFunc {
 	return newHLSStreamToken(pgHLSStore{pool})
 }
@@ -279,6 +364,7 @@ func newHLSStreamToken(store hlsStore) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
+		staff := false
 		src, err := store.PlayableVideoSource(ctx, int32(id))
 		if err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
@@ -305,6 +391,13 @@ func newHLSStreamToken(store hlsStore) http.HandlerFunc {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 				return
 			}
+			if !playableService(src, hlsNow()).PrivateOn {
+				if !middleware.IsAdmin(ctx) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "detail": billing.FrozenViewing})
+					return
+				}
+				staff = true
+			}
 		}
 		if !memfsHLS.MatchString(src.Src) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera has no proxied stream"})
@@ -312,14 +405,15 @@ func newHLSStreamToken(store hlsStore) http.HandlerFunc {
 		}
 		signer := currentHLSSigner()
 		exp := hlsNow().Add(hlsTokenTTL)
+		scope := hlsScopePrefix(src.Private, staff)
 		writeJSON(w, http.StatusOK, hlsStreamTokenResponse{
 			VideoID:           int32(id),
-			Token:             signer.playerTokenScoped(int32(id), exp.Unix(), src.Private),
+			Token:             signer.playerTokenIn(int32(id), exp.Unix(), scope),
 			Header:            hlsTokenHeader,
 			ExpiresAt:         exp.UTC().Format(time.RFC3339),
 			TTLSeconds:        int(hlsTokenTTL / time.Second),
 			ManifestURL:       hlsPublicSrc(int32(id), src.Src),
-			SignedManifestURL: hlsSignedManifestURLScoped(int32(id), hlsNativeTTL, src.Private),
+			SignedManifestURL: signer.signedURLIn(int32(id), "index.m3u8", hlsNow().Add(hlsNativeTTL).Unix(), scope),
 			NativeTTLSeconds:  int(hlsNativeTTL / time.Second),
 		})
 	}

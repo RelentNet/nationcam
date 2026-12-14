@@ -19,7 +19,7 @@ func TestLegacyAccountMovesRelocateFrames(t *testing.T) {
 	store := newFakeStore()
 	snaps := &archive.Store{Dir: t.TempDir()}
 	r := chi.NewRouter()
-	mountOwnerRoutes(r, store, newTestCache(t), nil, snaps)
+	mountOwnerRoutes(r, store, newTestCache(t), nil, snaps, nil)
 	h := &ownerHarness{t: t, store: store, h: r}
 
 	first := store.addAccount("First", userA)

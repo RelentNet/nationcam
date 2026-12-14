@@ -53,6 +53,8 @@ type staffCamerasInput struct {
 	Limit  int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"How many to return"`
 	Cursor string `query:"cursor" doc:"The next_cursor of the previous page; leave out for the first page"`
 	Status string `query:"status" enum:"pending,active,paused,rejected,inactive" doc:"Only cameras in this status"`
+	// The "new private cameras" list: what went live without anyone looking.
+	Unreviewed bool `query:"unreviewed" doc:"true: only cameras that went live without a review (a paying account's private cameras). They are watched by their account's members already; staff look them over here and reject what should not be streamed"`
 }
 
 type staffCamerasOutput struct {
@@ -194,7 +196,8 @@ func registerStaffCatalog(api huma.API, d Deps) {
 	// ── Cameras ──────────────────────────────────────────────────────
 
 	huma.Register(api, staffOp("list-all-cameras", http.MethodGet, "/staff/cameras", "List every camera",
-		"Every camera of every account and of none, in any status and visibility, oldest first, with the source its video is read from."),
+		"Every camera of every account and of none, in any status and visibility, oldest first, with the source its video is read from. "+
+			"`unreviewed=true` narrows it to the private cameras of paying accounts that went live without a review."),
 		func(ctx context.Context, in *staffCamerasInput) (*staffCamerasOutput, error) {
 			after, err := decodeCursor(ctx, in.Cursor)
 			if err != nil {
@@ -204,7 +207,7 @@ func registerStaffCatalog(api huma.API, d Deps) {
 			if limit == 0 {
 				limit = defaultPageSize
 			}
-			rows, err := store.ListCamerasV1(ctx, db.ListCamerasV1Params{Status: pgText(in.Status), AfterID: after, RowLimit: int32(limit) + 1})
+			rows, err := store.ListCamerasV1(ctx, db.ListCamerasV1Params{Status: pgText(in.Status), Unreviewed: in.Unreviewed, AfterID: after, RowLimit: int32(limit) + 1})
 			if err != nil {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera list failed", err)
 			}

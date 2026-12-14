@@ -60,9 +60,12 @@ type Camera struct {
 	Projection     json.RawMessage `json:"projection" doc:"How a multi-sensor camera's frame is dewarped by the player: an object with a profile and tuning, or null for none. Set by NationCam staff"`
 	// CaptureIntervalMinutes is the effective interval, not the stored one:
 	// what an account sees must be what it gets.
-	CaptureIntervalMinutes int       `json:"capture_interval_minutes" enum:"1,5,15" doc:"How often the camera is photographed for the archive, in minutes. 15 unless NationCam set it faster on a plan that allows it"`
-	CreatedAt              time.Time `json:"created_at"`
-	UpdatedAt              time.Time `json:"updated_at"`
+	CaptureIntervalMinutes int `json:"capture_interval_minutes" enum:"1,5,15" doc:"How often the camera is photographed for the archive, in minutes. 15 unless NationCam set it faster on a plan that allows it"`
+	// Service is about billing, not about the stream: see Status and the
+	// status operation for those.
+	Service   string    `json:"service" enum:"on,frozen" doc:"frozen: the camera is private and its account is not in service (see the account's billing), so it cannot be watched and is not being photographed until the bill is paid; its photos are kept. on: otherwise, always for a public camera"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // CameraState is the US state a camera is in.
@@ -81,7 +84,7 @@ type CameraLocation struct {
 
 // CameraPlayback says where the live picture is.
 type CameraPlayback struct {
-	URL  string `json:"url" doc:"The live stream. An address starting with / is on the NationCam site itself and is meant for players on NationCam and on licensed embedding sites; a private camera's also needs a short-lived stream token"`
+	URL  string `json:"url" doc:"The live stream. An address starting with / is on the NationCam site itself and is meant for players on NationCam and on licensed embedding sites; a private camera's also needs a short-lived stream token. Empty while the camera's service is frozen"`
 	Type string `json:"type" doc:"The stream's media type" example:"application/x-mpegURL"`
 }
 
@@ -98,14 +101,18 @@ func (d Deps) camera(r db.ListCamerasV1Row) Camera {
 		State:                  CameraState{ID: r.StateID, Name: r.StateName, Slug: r.StateSlug},
 		Playback:               CameraPlayback{URL: r.Src, Type: r.Type},
 		Projection:             r.Projection,
-		CaptureIntervalMinutes: effectiveCaptureMinutes(r),
+		CaptureIntervalMinutes: d.effectiveCaptureMinutes(r),
+		Service:                "on",
 		CreatedAt:              r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
 	if len(c.Projection) == 0 {
 		c.Projection = json.RawMessage("null")
 	}
-	if r.Visibility == "private" || r.SublocationVisibility == "private" {
+	if cameraPrivate(r) {
 		c.Visibility = "private"
+		if d.cameraFrozen(r) {
+			c.Service = "frozen"
+		}
 	}
 	if r.SublocationID != nil {
 		c.Location = &CameraLocation{ID: *r.SublocationID, Name: r.SublocationName, Slug: r.SublocationSlug}
@@ -113,6 +120,14 @@ func (d Deps) camera(r db.ListCamerasV1Row) Camera {
 	}
 	if d.PlaybackURL != nil {
 		c.Playback.URL = d.PlaybackURL(r.VideoID, r.Src)
+	}
+	// A frozen camera's address is withheld (DAN-627): a private camera with
+	// a source outside NationCam's streaming server plays from that address
+	// directly, so refusing the stream token would not stop it. The address
+	// is back the moment the account is in service. Staff read it as `source`
+	// on the staff shape.
+	if c.Service == "frozen" {
+		c.Playback.URL = ""
 	}
 	return c
 }

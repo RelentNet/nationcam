@@ -1,0 +1,30 @@
+{
+  "id": "evt_test_checkout_completed_0001",
+  "object": "event",
+  "api_version": "2025-03-31.basil",
+  "created": 1803902400,
+  "livemode": false,
+  "pending_webhooks": 1,
+  "request": { "id": null, "idempotency_key": null },
+  "type": "checkout.session.completed",
+  "data": {
+    "object": {
+      "id": "cs_test_a1b2c3d4e5f6",
+      "object": "checkout.session",
+      "amount_subtotal": 45800,
+      "amount_total": 45800,
+      "client_reference_id": "1",
+      "currency": "usd",
+      "customer": "cus_test_1",
+      "customer_details": { "email": "buyer@example.test", "name": "Example Builder" },
+      "invoice": "in_test_0001",
+      "livemode": false,
+      "metadata": { "account_id": "1" },
+      "mode": "subscription",
+      "payment_status": "paid",
+      "status": "complete",
+      "subscription": "sub_test_0001",
+      "success_url": "https://nationcam.com/dashboard/billing/1?checkout=done"
+    }
+  }
+}

@@ -38,6 +38,11 @@ const (
 	Rule3Y Rule = "3y"
 	// RulePermanent: every frame, for good.
 	RulePermanent Rule = "permanent"
+	// RuleHold: every frame, while an account is frozen for non-payment
+	// (DAN-627, plans.RetentionHold). Never stored; it is what plans.Resolve
+	// answers for a frozen account, so a lapse deletes nothing until the
+	// billing job has written the account off as ended.
+	RuleHold Rule = "hold"
 )
 
 // Decision is what retention does with one day of one camera.
@@ -96,6 +101,8 @@ func decide(rule Rule, day string, today time.Time, projectEnd *time.Time) Decis
 		if today.Format(DayLayout) > from.AddDate(1, 0, 0).Format(DayLayout) {
 			return DeleteDay
 		}
+		return KeepAll
+	case RuleHold, RulePermanent:
 		return KeepAll
 	}
 	return KeepAll
@@ -253,7 +260,7 @@ func (x Exclusive) Prune(now time.Time, p Policies) PruneResult {
 			continue
 		}
 		switch policy.Rule {
-		case RuleStandard, RuleProjectPlus1Y, Rule3Y, RulePermanent:
+		case RuleStandard, RuleProjectPlus1Y, Rule3Y, RulePermanent, RuleHold:
 		default:
 			res.UnknownRules++
 		}

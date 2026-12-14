@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -95,6 +98,12 @@ func mountPrivateRoutes(r chi.Router, store privateStore, c *cache.Cache, snapsh
 
 // viewableCamera parses {id} and answers 404 (or 500) itself unless the
 // caller can view that camera.
+//
+// A member of a private camera's account is refused with 403 and the reason
+// while that account's service is off (frozen for non-payment, DAN-627):
+// the still and every archive route. NationCam staff are not refused, and a
+// public camera is not affected. Nothing is deleted by the refusal; the
+// frames are served again the moment the account is paid.
 func viewableCamera(w http.ResponseWriter, r *http.Request, store privateStore) (int32, bool) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 32)
 	if err != nil || id <= 0 {
@@ -112,7 +121,26 @@ func viewableCamera(w http.ResponseWriter, r *http.Request, store privateStore) 
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
 		return 0, false
 	}
+	if !mw.IsAdmin(ctx) {
+		owner, err := store.ArchiveOwner(ctx, int32(id))
+		if err != nil && !isNotFound(err) {
+			slog.Warn("private: billing lookup failed", "video_id", id, "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lookup failed"})
+			return 0, false
+		}
+		if err == nil && owner.Private && !archiveOwnerService(owner, hlsNow()).PrivateOn {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "detail": billing.FrozenViewing})
+			return 0, false
+		}
+	}
 	return int32(id), true
+}
+
+// archiveOwnerService is what a camera's account gets right now
+// (plans.Resolve), from the columns that come with its archive owner.
+func archiveOwnerService(o db.GetVideoArchiveOwnerRow, now time.Time) plans.Service {
+	return billing.Columns{HasAccount: o.AccountID != nil, Status: o.BillingStatus, GraceEndsAt: o.GraceEndsAt,
+		Override: o.ServiceOverride, OverrideUntil: o.ServiceOverrideUntil}.Resolve(now)
 }
 
 // privateSnapshot handles GET /private/videos/{id}/snapshot.jpg — the
@@ -297,29 +325,51 @@ func privateFrameFile(store privateStore, snapshots *archive.Store) http.Handler
 type visibilityStore interface {
 	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
 	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
+	IsVideoUnreviewed(ctx context.Context, videoID int32) (bool, error)
+	IsSublocationUnreviewed(ctx context.Context, sublocationID int32) (bool, error)
 }
 
 type visibilityRequest struct {
 	Visibility string `json:"visibility"`
+	// ConfirmUnreviewed is needed to make public a camera or location that
+	// went live privately without a review (DAN-627); 422 without it.
+	ConfirmUnreviewed bool `json:"confirm_unreviewed"`
+}
+
+// unreviewedMessage is the 422 for publishing an unreviewed row unconfirmed.
+const unreviewedMessage = "it went live privately without a review; look at it, then send confirm_unreviewed: true to make it public"
+
+// visibilityMiss answers for a visibility update that matched no row: 404 for
+// a row that does not exist, 422 for an unreviewed one not confirmed.
+func visibilityMiss(w http.ResponseWriter, r *http.Request, kind string, unreviewed func() (bool, error)) {
+	if _, err := unreviewed(); err != nil {
+		if isNotFound(err) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": kind + " not found"})
+			return
+		}
+		writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "this " + kind + " is unreviewed: " + unreviewedMessage})
 }
 
 // readVisibility parses {id} and the body, answering 404/400 itself.
-func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32, string, bool) {
+func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32, visibilityRequest, bool) {
+	var req visibilityRequest
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 32)
 	if err != nil || id <= 0 {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": kind + " not found"})
-		return 0, "", false
+		return 0, req, false
 	}
-	var req visibilityRequest
 	if err := readJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
-		return 0, "", false
+		return 0, req, false
 	}
 	if req.Visibility != visibilityPublic && req.Visibility != visibilityPrivate {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "visibility must be public or private"})
-		return 0, "", false
+		return 0, req, false
 	}
-	return int32(id), req.Visibility, true
+	return int32(id), req, true
 }
 
 // SetVideoVisibility handles PUT /videos/{id}/visibility — { visibility:
@@ -327,17 +377,19 @@ func readVisibility(w http.ResponseWriter, r *http.Request, kind string) (int32,
 // camera leaves (or joins) every public list at once.
 func SetVideoVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, vis, ok := readVisibility(w, r, "camera")
+		id, req, ok := readVisibility(w, r, "camera")
 		if !ok {
 			return
 		}
-		n, err := store.SetVideoVisibility(r.Context(), db.SetVideoVisibilityParams{VideoID: id, Visibility: vis})
+		vis := req.Visibility
+		n, err := store.SetVideoVisibility(r.Context(), db.SetVideoVisibilityParams{
+			VideoID: id, Visibility: vis, ConfirmUnreviewed: req.ConfirmUnreviewed})
 		if err != nil {
 			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "camera not found"})
+			visibilityMiss(w, r, "camera", func() (bool, error) { return store.IsVideoUnreviewed(r.Context(), id) })
 			return
 		}
 		invalidateCatalog(r.Context(), c)
@@ -349,17 +401,19 @@ func SetVideoVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc 
 // private location hides itself and every camera in it.
 func SetSublocationVisibility(store visibilityStore, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, vis, ok := readVisibility(w, r, "sublocation")
+		id, req, ok := readVisibility(w, r, "sublocation")
 		if !ok {
 			return
 		}
-		n, err := store.SetSublocationVisibility(r.Context(), db.SetSublocationVisibilityParams{SublocationID: id, Visibility: vis})
+		vis := req.Visibility
+		n, err := store.SetSublocationVisibility(r.Context(), db.SetSublocationVisibilityParams{
+			SublocationID: id, Visibility: vis, ConfirmUnreviewed: req.ConfirmUnreviewed})
 		if err != nil {
 			writeInternalError(w, r, err)
 			return
 		}
 		if n == 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "sublocation not found"})
+			visibilityMiss(w, r, "sublocation", func() (bool, error) { return store.IsSublocationUnreviewed(r.Context(), id) })
 			return
 		}
 		invalidateCatalog(r.Context(), c)
@@ -447,4 +501,95 @@ func redactOwnerVideos(rows []db.ListOwnerVideosRow) []db.ListOwnerVideosRow {
 		}
 	}
 	return rows
+}
+
+// ── Member responses while the account is frozen (DAN-627) ────────
+
+// A camera as /me returns it: the row, and whether billing has it switched
+// off. service is "frozen" for a private camera of an account whose private
+// service is off (see plans.Resolve) and "on" otherwise, as on a /v1 camera.
+type memberVideo struct {
+	db.GetVideoForOwnerRow
+	Service string `json:"service"`
+}
+
+type memberListVideo struct {
+	db.ListOwnerVideosRow
+	Service string `json:"service"`
+}
+
+const (
+	serviceOn     = "on"
+	serviceFrozen = "frozen"
+)
+
+// frozenAccounts says which of the accounts have their private service off.
+// NationCam staff are told none: they support the account and still see its
+// sources.
+func frozenAccounts(ctx context.Context, store ownerQueries, ids []*int32) (map[int32]bool, error) {
+	off := map[int32]bool{}
+	if mw.IsAdmin(ctx) {
+		return off, nil
+	}
+	now := hlsNow()
+	for _, id := range ids {
+		if id == nil {
+			continue
+		}
+		if _, seen := off[*id]; seen {
+			continue
+		}
+		row, err := store.GetAccountPlan(ctx, *id)
+		if isNotFound(err) {
+			off[*id] = false
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		off[*id] = !billing.OfPlan(row).Resolve(now).PrivateOn
+	}
+	return off, nil
+}
+
+// memberVideoOf is one camera for an account member: redactOwnerVideo, and
+// while the camera's account is frozen its src and stream id are withheld
+// altogether. A private camera whose source is outside NationCam's streaming
+// server plays straight from that address, so handing it out would leave the
+// camera watchable through a freeze.
+func memberVideoOf(ctx context.Context, store ownerQueries, v db.GetVideoForOwnerRow) (memberVideo, error) {
+	out := memberVideo{GetVideoForOwnerRow: redactOwnerVideo(v), Service: serviceOn}
+	if !isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+		return out, nil
+	}
+	off, err := frozenAccounts(ctx, store, []*int32{v.AccountID})
+	if err != nil {
+		return out, err
+	}
+	if v.AccountID != nil && off[*v.AccountID] {
+		out.Src, out.StreamID, out.Service = "", pgtype.Text{}, serviceFrozen
+	}
+	return out, nil
+}
+
+func memberVideosOf(ctx context.Context, store ownerQueries, rows []db.ListOwnerVideosRow) ([]memberListVideo, error) {
+	rows = redactOwnerVideos(rows)
+	ids := make([]*int32, 0, len(rows))
+	for _, v := range rows {
+		if isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+			ids = append(ids, v.AccountID)
+		}
+	}
+	off, err := frozenAccounts(ctx, store, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memberListVideo, len(rows))
+	for i, v := range rows {
+		out[i] = memberListVideo{ListOwnerVideosRow: v, Service: serviceOn}
+		if v.AccountID != nil && off[*v.AccountID] && isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+			out[i].Src, out[i].StreamID, out[i].Service = "", pgtype.Text{}, serviceFrozen
+		}
+	}
+	return out, nil
 }

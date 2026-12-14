@@ -1,0 +1,43 @@
+{
+  "id": "evt_test_invoice_payment_failed_0006",
+  "object": "event",
+  "api_version": "2025-03-31.basil",
+  "created": 1806580800,
+  "livemode": false,
+  "pending_webhooks": 1,
+  "request": {
+    "id": null,
+    "idempotency_key": null
+  },
+  "type": "invoice.payment_failed",
+  "data": {
+    "object": {
+      "id": "in_test_0006",
+      "object": "invoice",
+      "amount_due": 45800,
+      "amount_paid": 0,
+      "attempt_count": 2,
+      "billing_reason": "subscription_cycle",
+      "currency": "usd",
+      "customer": "cus_test_1",
+      "customer_email": "buyer@example.test",
+      "livemode": false,
+      "metadata": {},
+      "parent": {
+        "type": "subscription_details",
+        "subscription_details": {
+          "subscription": "sub_test_0001",
+          "metadata": {
+            "account_id": "1"
+          }
+        }
+      },
+      "status": "open",
+      "subscription_details": {
+        "metadata": {
+          "account_id": "1"
+        }
+      }
+    }
+  }
+}

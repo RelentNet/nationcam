@@ -9,6 +9,7 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 	"github.com/go-chi/chi/v5"
 )
@@ -166,6 +167,14 @@ func RejectVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client) http.H
 			return
 		}
 		if err := store.SetVideoStatus(ctx, db.SetVideoStatusParams{VideoID: id, Status: to, ReviewNote: note}); err != nil {
+			writeReviewError(w, r, err, "camera")
+			return
+		}
+		// A camera that had gone live with no review: its account must not
+		// be able to add the same one back the same way (DAN-627, as
+		// reject-camera in /api/v1). Writes nothing for any other camera.
+		if err := store.BlockUnreviewedVideo(ctx, db.BlockUnreviewedVideoParams{
+			VideoID: id, Note: note, CreatedBy: middleware.UserID(ctx)}); err != nil {
 			writeReviewError(w, r, err, "camera")
 			return
 		}

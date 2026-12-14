@@ -7,6 +7,7 @@ import { SummaryBar, SummarySidebar } from './QuoteSummary'
 import HowItWorks from './HowItWorks'
 import QuoteForm from './QuoteForm'
 import type { Acquisition, QuoteConfig } from '@/lib/constructionPricing'
+import StartNow from '@/components/billing/StartNow'
 import SectionHead from '@/components/ui/SectionHead'
 import {
   FOREVER_VIDEO_MONTHLY,
@@ -64,6 +65,8 @@ export default function QuoteBuilder() {
               <AddOnsStep config={config} set={set} />
             </div>
             <SummaryBar config={config} />
+            {/* Only while card payment is on; otherwise nothing renders. */}
+            <StartNow plan={config.plan} />
           </div>
           <SummarySidebar config={config} />
         </div>

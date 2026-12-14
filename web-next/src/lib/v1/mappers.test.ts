@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type {
+  V1AccountBilling,
   V1Camera,
   V1PublicCamera,
   V1StaffAccount,
@@ -12,21 +13,27 @@ import {
   coordinatesBody,
   eventBody,
   hostBody,
+  newCustomerBody,
   ownerLocationBody,
   staffCameraBody,
   staffLocationBody,
   staffToSublocation,
   staffToVideo,
+  toAccountBilling,
   toAccountMember,
   toAccountPlan,
   toAccountStorage,
   toAd,
   toAdminAccount,
   toAdminUser,
+  toBillingConfig,
+  toBillingEvent,
+  toBillingSummary,
   toCamera,
   toCaptureHealth,
   toCaptureInterval,
   toConditions,
+  toCreatedCustomer,
   toCreatedInvite,
   toEvent,
   toFrames,
@@ -37,12 +44,13 @@ import {
   toPlan,
   toPost,
   toServedAd,
+  toStaffBilling,
   toState,
   toStreamDetail,
   toSublocation,
   withoutNulls,
 } from '@/lib/v1/mappers'
-import { isPrivateCamera } from '@/lib/types'
+import { canPlay, isPrivateCamera } from '@/lib/types'
 
 const T = '2026-12-01T10:00:00Z'
 const state = { id: 3, name: 'Louisiana', slug: 'louisiana' }
@@ -448,6 +456,12 @@ describe('states and locations', () => {
   it('maps the project end date of a location, null when not set', () => {
     expect(staffToSublocation(staffLocation).project_end_date).toBeNull()
     expect(toOwnerSublocation(staffLocation).project_end_date).toBeNull()
+    // Why a location is held for review reaches staff (DAN-627).
+    expect(toOwnerSublocation(staffLocation).review_reason).toBe('')
+    expect(
+      toOwnerSublocation({ ...staffLocation, review_reason: 'Held.' })
+        .review_reason,
+    ).toBe('Held.')
     const dated = { ...staffLocation, project_end_date: '2027-03-31' }
     expect(staffToSublocation(dated).project_end_date).toBe('2027-03-31')
     expect(toOwnerSublocation(dated).project_end_date).toBe('2027-03-31')
@@ -502,7 +516,14 @@ describe('accounts', () => {
       all_cameras: true,
       sublocation_count: 2,
       video_count: 3,
-      limits: { max_cameras: 10, per_day: 5 },
+      limits: { max_cameras: 10, per_day: 5, from_plan: false },
+      // No billing in the answer (an older API): not billed.
+      billing: {
+        state: 'exempt',
+        grace_ends_at: null,
+        hold_ends_at: null,
+        over_seats: null,
+      },
     })
     const member = {
       user_id: 'u',
@@ -557,6 +578,7 @@ describe('accounts', () => {
       photo_retention: 'project_plus_1y',
       project_end_date: '2027-03-31',
       fastest_capture_minutes: 15,
+      monthly_cents: 0,
     })
     // The date is absent while the project is running.
     expect(
@@ -579,6 +601,7 @@ describe('accounts', () => {
       name: 'Premium',
       photo_retention: 'permanent',
       fastest_capture_minutes: 1,
+      monthly_cents: 0,
     })
   })
 
@@ -857,5 +880,560 @@ describe('withoutNulls', () => {
     expect(
       withoutNulls({ a: null, b: undefined, c: false, d: 0, e: '' }),
     ).toEqual({ c: false, d: 0, e: '' })
+  })
+})
+
+describe('billing', () => {
+  const account = {
+    id: 5,
+    name: 'Acme',
+    personal: false,
+    role: 'admin' as const,
+    all_cameras: true,
+    location_count: 2,
+    camera_count: 3,
+  }
+
+  it("maps an account's billing summary and its dates", () => {
+    expect(
+      toMyAccount({
+        ...account,
+        billing: { state: 'past_due', grace_ends_at: T },
+      }).billing,
+    ).toEqual({
+      state: 'past_due',
+      grace_ends_at: T,
+      hold_ends_at: null,
+      over_seats: null,
+    })
+    expect(
+      toMyAccount({ ...account, billing: { state: 'frozen', hold_ends_at: T } })
+        .billing,
+    ).toEqual({
+      state: 'frozen',
+      grace_ends_at: null,
+      hold_ends_at: T,
+      over_seats: null,
+    })
+    expect(
+      toMyAccount({ ...account, billing: { state: 'exempt' } }).billing,
+    ).toEqual({
+      state: 'exempt',
+      grace_ends_at: null,
+      hold_ends_at: null,
+      over_seats: null,
+    })
+  })
+
+  it('reads a missing summary as exempt and an unheard-of state as unknown', () => {
+    expect(toBillingSummary(undefined).state).toBe('exempt')
+    expect(
+      toBillingSummary({ state: 'suspended' as unknown as 'frozen' }).state,
+    ).toBe('unknown')
+  })
+
+  it("maps a camera's service, on when the API says nothing", () => {
+    expect(toOwnerVideo(memberCamera).service).toBe('on')
+    expect(toOwnerVideo({ ...memberCamera, service: 'on' }).service).toBe('on')
+    expect(toOwnerVideo({ ...memberCamera, service: 'frozen' }).service).toBe(
+      'frozen',
+    )
+    expect(toOwnerVideo({ ...staffCamera, service: 'frozen' }).service).toBe(
+      'frozen',
+    )
+  })
+
+  const staffAccount: V1StaffAccount = {
+    ...account,
+    api_access: false,
+    photo_retention: 'standard',
+    fastest_capture_minutes: 15,
+    member_count: 0,
+    created_by: 'staff',
+    created_at: T,
+    updated_at: T,
+  }
+
+  it("maps a staff account's billing columns", () => {
+    expect(
+      toAdminAccount({
+        ...staffAccount,
+        photo_retention: 'hold',
+        billing_state: 'frozen',
+        billing_source: 'invoice',
+        camera_seats: 4,
+        paid_through: T,
+        hold_ends_at: T,
+      }),
+    ).toMatchObject({
+      photo_retention: 'hold',
+      billing_state: 'frozen',
+      billing_source: 'invoice',
+      camera_seats: 4,
+      paid_through: T,
+      grace_ends_at: null,
+      hold_ends_at: T,
+    })
+  })
+
+  it('reads a staff account from an API older than billing as exempt', () => {
+    expect(toAdminAccount(staffAccount)).toMatchObject({
+      billing_state: 'exempt',
+      billing_source: null,
+      camera_seats: null,
+      paid_through: null,
+      grace_ends_at: null,
+      hold_ends_at: null,
+    })
+  })
+
+  const full: V1AccountBilling = {
+    state: 'frozen',
+    plan: 'pro',
+    message: 'This account is frozen.',
+    can_checkout: false,
+    can_manage: false,
+    status: 'past_due',
+    source: 'invoice',
+    camera_seats: 4,
+    cameras_used: 3,
+    paid_through: T,
+    grace_ends_at: T,
+    cancel_at_period_end: false,
+    override: { mode: 'frozen', until: T },
+  }
+
+  it('maps the billing an account admin sees', () => {
+    expect(toAccountBilling(full)).toEqual({
+      state: 'frozen',
+      plan: 'pro',
+      message: 'This account is frozen.',
+      full: true,
+      status: 'past_due',
+      source: 'invoice',
+      camera_seats: 4,
+      cameras_used: 3,
+      paid_through: T,
+      grace_ends_at: T,
+      frozen_at: null,
+      hold_ends_at: null,
+      override: { mode: 'frozen', until: T, note: '' },
+      can_checkout: false,
+      can_manage: false,
+      cancel_at_period_end: false,
+      over_seats: null,
+    })
+  })
+
+  it('maps the billing a viewer sees: the state, plan and message only', () => {
+    expect(
+      toAccountBilling({
+        state: 'past_due',
+        plan: 'pro',
+        message: 'A payment is overdue.',
+        can_checkout: false,
+        can_manage: false,
+      }),
+    ).toEqual({
+      state: 'past_due',
+      plan: 'pro',
+      message: 'A payment is overdue.',
+      full: false,
+      status: null,
+      source: null,
+      camera_seats: null,
+      cameras_used: null,
+      paid_through: null,
+      grace_ends_at: null,
+      frozen_at: null,
+      hold_ends_at: null,
+      override: null,
+      can_checkout: false,
+      can_manage: false,
+      cancel_at_period_end: false,
+      over_seats: null,
+    })
+  })
+
+  it('maps an account over its seats, with the dates of its grace', () => {
+    const over = {
+      seats: 2,
+      cameras: 3,
+      message:
+        'You are paying for 2 cameras and have 3. Remove cameras or add seats.',
+    }
+    // On the account list (the banner): no dates there.
+    expect(
+      toBillingSummary({ state: 'active', over_seats: over }).over_seats,
+    ).toEqual({ ...over, since: null, stops_at: null })
+    // On the billing page: when it was first seen over, and when cameras stop.
+    expect(
+      toAccountBilling({
+        ...full,
+        over_seats: { ...over, since: T, stops_at: '2027-03-17T18:00:00Z' },
+      }).over_seats,
+    ).toEqual({ ...over, since: T, stops_at: '2027-03-17T18:00:00Z' })
+    // Within its seats, or an API older than seat enforcement: nothing.
+    expect(toAccountBilling(full).over_seats).toBeNull()
+    expect(toBillingSummary(undefined).over_seats).toBeNull()
+  })
+
+  it('maps the seat columns and the review switch of a staff account', () => {
+    expect(
+      toAdminAccount({
+        ...staffAccount,
+        billing_state: 'active',
+        camera_seats: 2,
+        over_seats: true,
+        seat_cameras: 3,
+        over_seats_since: T,
+        always_review: true,
+      }),
+    ).toMatchObject({
+      camera_seats: 2,
+      over_seats: true,
+      seat_cameras: 3,
+      over_seats_since: T,
+      always_review: true,
+    })
+    // An older API sends none of them.
+    expect(toAdminAccount(staffAccount)).toMatchObject({
+      over_seats: false,
+      seat_cameras: 0,
+      over_seats_since: null,
+      always_review: false,
+    })
+    expect(toStaffBilling({ ...full, account_id: 5 }).always_review).toBe(false)
+    expect(
+      toStaffBilling({ ...full, account_id: 5, always_review: true })
+        .always_review,
+    ).toBe(true)
+  })
+
+  it('carries why a row is held for review, to staff only', () => {
+    const why = 'A camera at this address was turned down on Mar 3, 2027.'
+    expect(
+      toOwnerVideo({ ...staffCamera, review_reason: why }).review_reason,
+    ).toBe(why)
+    expect(toOwnerVideo(staffCamera).review_reason).toBe('')
+    // A member's row never has one, even if the answer carried the field.
+    expect(
+      toOwnerVideo({ ...memberCamera, review_reason: why }).review_reason,
+    ).toBe('')
+  })
+
+  it('maps the payment flags and the plan price', () => {
+    expect(
+      toAccountBilling({
+        ...full,
+        can_checkout: true,
+        can_manage: true,
+        cancel_at_period_end: true,
+      }),
+    ).toMatchObject({
+      can_checkout: true,
+      can_manage: true,
+      cancel_at_period_end: true,
+    })
+    expect(
+      toPlan({
+        id: 'pro',
+        name: 'Pro',
+        photo_retention: '3y',
+        fastest_capture_minutes: 1,
+        monthly_cents: 22900,
+      }).monthly_cents,
+    ).toBe(22900)
+    expect(
+      toBillingConfig({
+        self_serve: true,
+        provider: 'stripe',
+        currency: 'usd',
+        grace_days: 14,
+        hold_days: 90,
+      }),
+    ).toEqual({
+      self_serve: true,
+      currency: 'usd',
+      grace_days: 14,
+      hold_days: 90,
+    })
+    // Anything but a plain true is off.
+    expect(toBillingConfig(null).self_serve).toBe(false)
+    expect(toBillingConfig({}).self_serve).toBe(false)
+    expect(toBillingConfig({ self_serve: 'yes' } as never).self_serve).toBe(
+      false,
+    )
+  })
+
+  it('maps the staff billing with the override note and the stream mark', () => {
+    const b = toStaffBilling({
+      ...full,
+      account_id: 5,
+      override: { mode: 'active', note: 'Cheque in the post' },
+      streams_stopped_at: T,
+    })
+    expect(b).toMatchObject({
+      account_id: 5,
+      full: true,
+      override: { mode: 'active', until: null, note: 'Cheque in the post' },
+      stripe_customer_id: null,
+      stripe_subscription_id: null,
+      streams_stopped_at: T,
+    })
+    expect(
+      toStaffBilling({ ...full, account_id: 5, stripe_customer_id: 'cus_1' })
+        .stripe_customer_id,
+    ).toBe('cus_1')
+  })
+
+  it('maps a ledger row', () => {
+    expect(
+      toBillingEvent({
+        id: 9,
+        provider: 'staff',
+        kind: 'state.changed',
+        from_status: 'exempt',
+        to_status: 'active',
+        detail: { source: 'invoice' },
+        actor: 'user-1',
+        created_at: T,
+      }),
+    ).toEqual({
+      event_id: 9,
+      provider: 'staff',
+      kind: 'state.changed',
+      from_status: 'exempt',
+      to_status: 'active',
+      detail: { source: 'invoice' },
+      actor: 'user-1',
+      created_at: T,
+    })
+    expect(
+      toBillingEvent({
+        id: 10,
+        provider: 'job',
+        kind: 'notice.grace_ending',
+        detail: null,
+        created_at: T,
+      }),
+    ).toMatchObject({ from_status: '', to_status: '', detail: {}, actor: '' })
+  })
+
+  it('builds the one call that sets up a customer', () => {
+    expect(
+      newCustomerBody({
+        name: ' Harbour Build ',
+        plan: 'pro',
+        invoice: true,
+        camera_seats: 4,
+        paid_through: T,
+        role: 'admin',
+      }),
+    ).toEqual({
+      name: 'Harbour Build',
+      plan: 'pro',
+      billing: { source: 'invoice', camera_seats: 4, paid_through: T },
+      invite: { role: 'admin' },
+    })
+  })
+
+  it('leaves out what the dialog did not set, and always asks for the invite', () => {
+    expect(
+      newCustomerBody({
+        name: 'Docks',
+        plan: '',
+        invoice: true,
+        camera_seats: null,
+        paid_through: null,
+        role: 'viewer',
+      }),
+    ).toEqual({
+      name: 'Docks',
+      billing: { source: 'invoice' },
+      invite: { role: 'viewer' },
+    })
+    // Not billed by invoice: no billing at all, whatever the fields hold.
+    expect(
+      newCustomerBody({
+        name: 'Docks',
+        plan: 'essential',
+        invoice: false,
+        camera_seats: 4,
+        paid_through: T,
+        role: 'admin',
+      }),
+    ).toEqual({ name: 'Docks', plan: 'essential', invite: { role: 'admin' } })
+  })
+
+  it('maps the created customer and its one-time invite', () => {
+    const made = toCreatedCustomer({
+      ...staffAccount,
+      plan: 'pro',
+      billing_state: 'active',
+      billing_source: 'invoice',
+      invite_token: 'tok',
+      invite_expires_at: T,
+    })
+    expect(made.invite_token).toBe('tok')
+    expect(made.invite_expires_at).toBe(T)
+    expect(made.account).toMatchObject({
+      account_id: 5,
+      plan: 'pro',
+      billing_state: 'active',
+      member_count: 0,
+    })
+    expect(made.account).not.toHaveProperty('invite_token')
+  })
+
+  it('refuses a created customer that came back without an invite', () => {
+    expect(() => toCreatedCustomer(staffAccount)).toThrow(/no invite link/)
+  })
+})
+
+/* Self-serve accounts and the review rule (DAN-627), and the shapes a frozen
+   account's rows come in. */
+describe('self-serve and frozen shapes', () => {
+  const frozen: V1Camera = {
+    ...memberCamera,
+    visibility: 'private',
+    service: 'frozen',
+    playback: { ...memberCamera.playback, url: '' },
+  }
+
+  it('gives a frozen camera no address and no stream id', () => {
+    const v = toOwnerVideo(frozen)
+    expect(v.service).toBe('frozen')
+    expect(v.src).toBe('')
+    expect(v.stream_id).toBeNull()
+    expect(canPlay(v)).toBe(false)
+  })
+
+  it('never keeps an address on a frozen camera, even if one was sent', () => {
+    const v = toOwnerVideo({ ...memberCamera, service: 'frozen' })
+    expect(memberCamera.playback.url).not.toBe('')
+    expect(v.src).toBe('')
+    expect(canPlay(v)).toBe(false)
+  })
+
+  it('builds nothing from an empty address, whatever the service says', () => {
+    expect(canPlay({ src: '', service: 'on' })).toBe(false)
+    expect(canPlay({ src: '' })).toBe(false)
+    expect(canPlay({})).toBe(false)
+    expect(canPlay({ src: '/api/hls/5/index.m3u8', service: 'frozen' })).toBe(
+      false,
+    )
+    expect(canPlay({ src: '/api/hls/5/index.m3u8', service: 'on' })).toBe(true)
+    expect(canPlay(toOwnerVideo(memberCamera))).toBe(true)
+  })
+
+  it('leaves a staff row its stored source when frozen', () => {
+    const v = toOwnerVideo({ ...staffCamera, service: 'frozen' })
+    expect(v.src).toBe(staffCamera.source)
+  })
+
+  it('gives every member the two dates on the billing page', () => {
+    // A viewer: no status, yet the dates their banner shows are there.
+    const viewer = toAccountBilling({
+      state: 'past_due',
+      plan: 'pro',
+      message: 'A payment is overdue.',
+      can_checkout: false,
+      can_manage: false,
+      grace_ends_at: T,
+    })
+    expect(viewer.full).toBe(false)
+    expect(viewer.grace_ends_at).toBe(T)
+    expect(viewer.hold_ends_at).toBeNull()
+    expect(viewer.camera_seats).toBeNull()
+    const held = toAccountBilling({
+      state: 'frozen',
+      message: 'This account is frozen.',
+      can_checkout: false,
+      can_manage: false,
+      hold_ends_at: T,
+    })
+    expect(held.full).toBe(false)
+    expect(held.hold_ends_at).toBe(T)
+    expect(held.frozen_at).toBeNull()
+  })
+
+  it('says when the camera limit is the cameras paid for', () => {
+    const base = {
+      id: 5,
+      name: 'Acme',
+      personal: false,
+      all_cameras: true,
+      location_count: 0,
+      camera_count: 0,
+    }
+    expect(
+      toMyAccount({
+        ...base,
+        limits: { max_cameras: 3, cameras_per_day: 5, from_plan: true },
+      }).limits,
+    ).toEqual({ max_cameras: 3, per_day: 5, from_plan: true })
+    expect(
+      toMyAccount({
+        ...base,
+        limits: { max_cameras: 10, cameras_per_day: 5, from_plan: false },
+      }).limits?.from_plan,
+    ).toBe(false)
+    // An unpaid shell: billed, no plan.
+    expect(
+      toMyAccount({ ...base, billing: { state: 'unpaid' } }).billing,
+    ).toEqual({
+      state: 'unpaid',
+      grace_ends_at: null,
+      hold_ends_at: null,
+      over_seats: null,
+    })
+  })
+
+  it('sends visibility on a new location only when it was chosen', () => {
+    const input = { name: 'Yard', state_id: 3 }
+    expect(ownerLocationBody(input, false)).not.toHaveProperty('visibility')
+    expect(
+      ownerLocationBody({ ...input, visibility: 'private' }, false),
+    ).toMatchObject({ visibility: 'private' })
+    expect(
+      ownerLocationBody({ ...input, visibility: 'public' }, false),
+    ).toMatchObject({ visibility: 'public' })
+    // Never on an edit: a customer cannot change it.
+    expect(
+      ownerLocationBody({ ...input, visibility: 'public' }, true),
+    ).not.toHaveProperty('visibility')
+  })
+
+  it('carries visibility on a member location and the unreviewed mark for staff', () => {
+    const loc = {
+      id: 7,
+      name: 'Yard',
+      slug: 'yard',
+      description: '',
+      address: '',
+      status: 'approved' as const,
+      visibility: 'private' as const,
+      state: memberCamera.state,
+      camera_count: 0,
+      created_at: T,
+      updated_at: T,
+    }
+    expect(toOwnerSublocation(loc).visibility).toBe('private')
+    const staffLoc = {
+      ...loc,
+      about: '',
+      branding: {},
+      noaa_station_id: '',
+      usgs_site_id: '',
+    }
+    expect(staffToSublocation(staffLoc).unreviewed).toBe(false)
+    expect(
+      staffToSublocation({ ...staffLoc, unreviewed: true }).unreviewed,
+    ).toBe(true)
+    expect(staffToVideo(staffCamera).unreviewed).toBe(false)
+    expect(staffToVideo({ ...staffCamera, unreviewed: true }).unreviewed).toBe(
+      true,
+    )
   })
 })

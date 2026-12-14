@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Landmark, Pencil, Trash2 } from 'lucide-react'
+import { Ban, Landmark, Pencil, Trash2 } from 'lucide-react'
 import type {
   ConditionsOverride,
   Host,
@@ -14,6 +14,7 @@ import {
   BrandingFields,
   ClearableDateField,
   ConfirmDeleteDialog,
+  ConfirmUnreviewedDialog,
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
@@ -24,9 +25,11 @@ import {
   PER_PAGE,
   PaginationBar,
   PanelHeader,
+  RejectUnreviewedDialog,
   SelectField,
   ShorterRetentionConfirm,
   StatusBanner,
+  UnreviewedTag,
   VisibilitySwitch,
   staggerStyle,
   useAutoHide,
@@ -35,11 +38,13 @@ import {
 import {
   createSublocation,
   deleteSublocation,
+  rejectSublocation,
   setSublocationVisibility,
   updateSublocation,
 } from '@/lib/api'
 import { errorText } from '@/lib/v1/http'
 import { needsRetentionConfirm } from '@/lib/plans'
+import { canRejectUnreviewed } from '@/lib/review'
 
 /* ════════════════════════════════════════════════
    Sublocations Panel — moved from routes/dashboard.tsx
@@ -296,12 +301,25 @@ export default function SublocationsPanel({
   const [listMsg, setListMsg] = useState<FormMsg>(null)
   useAutoHide(listMsg, setListMsg)
 
-  const handleVisibility = async (s: Sublocation, next: Visibility) => {
+  // A row that was never reviewed (DAN-627) is made public only from the
+  // confirm dialog, which is what sends `confirm_unreviewed`.
+  const [confirmPublic, setConfirmPublic] = useState<Sublocation | null>(null)
+
+  const handleVisibility = async (
+    s: Sublocation,
+    next: Visibility,
+    confirmed = false,
+  ) => {
+    if (next === 'public' && s.unreviewed && !confirmed) {
+      setConfirmPublic(s)
+      return
+    }
     setVisBusy(s.sublocation_id)
     setListMsg(null)
     try {
       const token = await getToken()
-      await setSublocationVisibility(s.sublocation_id, next, token)
+      await setSublocationVisibility(s.sublocation_id, next, token, confirmed)
+      setConfirmPublic(null)
       setListMsg({
         text:
           next === 'private'
@@ -318,6 +336,32 @@ export default function SublocationsPanel({
       })
     } finally {
       setVisBusy(null)
+    }
+  }
+
+  // Rejecting a location that was approved with no review (DAN-627): its
+  // unreviewed cameras are rejected with it and their streams stop.
+  const [rejecting, setRejecting] = useState<Sublocation | null>(null)
+  const [rejectBusy, setRejectBusy] = useState(false)
+  const handleReject = async (s: Sublocation, note: string) => {
+    setRejectBusy(true)
+    setListMsg(null)
+    try {
+      await rejectSublocation(s.sublocation_id, note, await getToken())
+      setRejecting(null)
+      setListMsg({
+        text: `${s.name} was rejected, with the cameras in it that were never reviewed.`,
+        ok: true,
+      })
+      onSuccess()
+    } catch (err) {
+      setRejecting(null)
+      setListMsg({
+        text: err instanceof Error ? err.message : 'Failed to reject.',
+        ok: false,
+      })
+    } finally {
+      setRejectBusy(false)
     }
   }
 
@@ -531,6 +575,7 @@ export default function SublocationsPanel({
                   index={i}
                   visibilityBusy={visBusy === s.sublocation_id}
                   onVisibility={(next) => handleVisibility(s, next)}
+                  onReject={() => setRejecting(s)}
                   onEdit={() => setEditing(s)}
                   onDelete={() =>
                     setConfirmDelete({ id: s.sublocation_id, name: s.name })
@@ -548,6 +593,24 @@ export default function SublocationsPanel({
         </DataList>
       </div>
 
+      {confirmPublic && (
+        <ConfirmUnreviewedDialog
+          name={confirmPublic.name}
+          kind="location"
+          busy={visBusy === confirmPublic.sublocation_id}
+          onConfirm={() => handleVisibility(confirmPublic, 'public', true)}
+          onCancel={() => setConfirmPublic(null)}
+        />
+      )}
+      {rejecting && (
+        <RejectUnreviewedDialog
+          name={rejecting.name}
+          kind="location"
+          busy={rejectBusy}
+          onConfirm={(note) => void handleReject(rejecting, note)}
+          onCancel={() => setRejecting(null)}
+        />
+      )}
       {confirmDelete && (
         <ConfirmDeleteDialog
           name={confirmDelete.name}
@@ -579,6 +642,7 @@ function SublocationRow({
   index,
   visibilityBusy,
   onVisibility,
+  onReject,
   onEdit,
   onDelete,
 }: {
@@ -586,6 +650,7 @@ function SublocationRow({
   index: number
   visibilityBusy: boolean
   onVisibility: (next: Visibility) => void
+  onReject: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -607,6 +672,7 @@ function SublocationRow({
             {sublocation.video_count} cam
             {sublocation.video_count !== 1 ? 's' : ''}
           </span>
+          {sublocation.unreviewed && <UnreviewedTag />}
         </div>
       </div>
       <VisibilitySwitch
@@ -616,6 +682,14 @@ function SublocationRow({
         label={sublocation.name}
       />
       <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+        {canRejectUnreviewed(sublocation) && (
+          <ActionBtn
+            icon={Ban}
+            onClick={onReject}
+            label="Reject"
+            variant="danger"
+          />
+        )}
         <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
         <ActionBtn
           icon={Trash2}

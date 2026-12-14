@@ -6,25 +6,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 // retentionPolicies turns the database's view of every account and every
 // account-owned camera into what the archive's reconcile and retention
-// passes take. The rule itself comes from plans.For, the one place that says
-// what a plan gives.
+// passes take, as of now.
 func retentionPolicies(accounts []db.ListAccountRetentionRow, cameras []db.ListCameraRetentionRow) archive.Policies {
-	rule := func(plan, override pgtype.Text) archive.Rule {
-		var p, o *string
-		if plan.Valid {
-			p = &plan.String
-		}
-		if override.Valid {
-			o = &override.String
-		}
-		return archive.Rule(plans.For(true, p, o).Retention)
-	}
+	return retentionPoliciesAt(accounts, cameras, time.Now())
+}
+
+// retentionPoliciesAt is retentionPolicies at a given time. The rule comes
+// from plans.Resolve, the one place that says what an account gets: its
+// plan's rule while its service is on, "hold" (keep every photo) while it is
+// frozen for non-payment, and the standard rule only once the billing job
+// has written it off as ended (DAN-627).
+func retentionPoliciesAt(accounts []db.ListAccountRetentionRow, cameras []db.ListCameraRetentionRow, now time.Time) archive.Policies {
 	end := func(d pgtype.Date) *time.Time {
 		if !d.Valid {
 			return nil
@@ -37,31 +36,43 @@ func retentionPolicies(accounts []db.ListAccountRetentionRow, cameras []db.ListC
 		Cameras:  make(map[int32]archive.Policy, len(cameras)),
 	}
 	for _, a := range accounts {
-		out.Accounts[a.AccountID] = archive.AccountPolicy{Rule: rule(a.Plan, a.PhotoRetention), ProjectEnd: end(a.ProjectEndDate)}
+		rule := billing.Columns{HasAccount: true, Plan: a.Plan, PhotoRetention: a.PhotoRetention, Status: a.BillingStatus,
+			GraceEndsAt: a.GraceEndsAt, Override: a.ServiceOverride, OverrideUntil: a.ServiceOverrideUntil}.Resolve(now).Spec.Retention
+		out.Accounts[a.AccountID] = archive.AccountPolicy{Rule: archive.Rule(rule), ProjectEnd: end(a.ProjectEndDate)}
 	}
 	for _, r := range cameras {
-		out.Cameras[r.VideoID] = archive.Policy{AccountID: r.AccountID, Rule: rule(r.Plan, r.PhotoRetention), ProjectEnd: end(r.ProjectEndDate)}
+		rule := billing.Columns{HasAccount: true, Plan: r.Plan, PhotoRetention: r.PhotoRetention, Status: r.BillingStatus,
+			GraceEndsAt: r.GraceEndsAt, Override: r.ServiceOverride, OverrideUntil: r.ServiceOverrideUntil}.Resolve(now).Spec.Retention
+		out.Cameras[r.VideoID] = archive.Policy{AccountID: r.AccountID, Rule: archive.Rule(rule), ProjectEnd: end(r.ProjectEndDate)}
 	}
 	return out
 }
 
 // archiveSources turns the database's list of cameras to capture into the
-// job's. How often each is captured is plans' answer, not the row's: the
-// stored interval, or the plan's fastest when that is slower (DAN-208), so a
-// camera set to one minute whose account has lost its plan is captured every
-// 15 without the row being touched.
+// job's, as of now.
 func archiveSources(rows []db.ListArchiveSourcesRow) []archive.Source {
+	return archiveSourcesAt(rows, time.Now())
+}
+
+// archiveSourcesAt is archiveSources at a given time. How often each camera
+// is captured is plans' answer, not the row's: the stored interval, or the
+// fastest its account is entitled to when that is slower (DAN-208), so a
+// camera set to one minute whose account has lost its plan is captured every
+// 15 without the row being touched. A private camera of an account whose
+// service is off (frozen, DAN-627) is not captured at all; its public
+// cameras still are, at the standard interval.
+func archiveSourcesAt(rows []db.ListArchiveSourcesRow, now time.Time) []archive.Source {
 	sources := make([]archive.Source, 0, len(rows))
 	for _, v := range rows {
-		var plan *string
-		if v.AccountPlan.Valid {
-			plan = &v.AccountPlan.String
+		svc := billing.Columns{HasAccount: v.AccountID != nil, Plan: v.AccountPlan, Status: v.BillingStatus,
+			GraceEndsAt: v.GraceEndsAt, Override: v.ServiceOverride, OverrideUntil: v.ServiceOverrideUntil}.Resolve(now)
+		if v.Private && !svc.PrivateOn {
+			continue
 		}
-		spec := plans.For(v.AccountID != nil, plan, nil)
 		sources = append(sources, archive.Source{
 			VideoID: v.VideoID, AccountID: archive.KeyOf(v.VideoID, v.AccountID).AccountID,
 			Src: v.Src, StillSrc: v.StillSrc, Projection: v.Projection,
-			IntervalMinutes: plans.EffectiveCaptureMinutes(int(v.CaptureIntervalMinutes), spec),
+			IntervalMinutes: plans.EffectiveCaptureMinutes(int(v.CaptureIntervalMinutes), svc.Spec),
 		})
 	}
 	return sources

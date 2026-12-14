@@ -22,6 +22,35 @@ ORDER BY a.name, a.account_id;
 INSERT INTO accounts (name, created_by) VALUES ($1, $2)
 RETURNING account_id;
 
+-- CreateCompanyAccount is an account a customer makes for themselves
+-- (DAN-627): 'unpaid' when self-serve payment is on, 'exempt' otherwise.
+-- name: CreateCompanyAccount :one
+INSERT INTO accounts (name, created_by, billing_status)
+VALUES (sqlc.arg(name), sqlc.arg(created_by), sqlc.arg(billing_status))
+RETURNING account_id;
+
+-- CountAccountsCreatedBy backs the per-person limits on making company
+-- accounts: how many this person made that still stand idle (never paid for:
+-- unpaid, or exempt with no plan), and how many they made since `since`.
+-- Counts rows that exist, so a deleted account frees a slot.
+-- name: CountAccountsCreatedBy :one
+SELECT COUNT(*) FILTER (WHERE billing_status = 'unpaid'
+                           OR (billing_status = 'exempt' AND plan IS NULL))::int AS idle,
+       COUNT(*) FILTER (WHERE created_at > sqlc.arg(since)::timestamptz)::int AS recent
+FROM accounts
+WHERE created_by = sqlc.arg(created_by)::text AND personal_owner_id IS NULL;
+
+-- LockUser makes one person's account-making one at a time: a transaction
+-- that holds it is the only one counting and inserting for that person, so
+-- parallel calls cannot all pass the limit. Released when the transaction
+-- ends.
+-- name: LockUser :exec
+SELECT pg_advisory_xact_lock(hashtextextended('nc:user:' || sqlc.arg(user_id)::text, 0));
+
+-- name: CountPendingInvites :one
+SELECT COUNT(*)::int FROM account_invites
+WHERE account_id = $1 AND accepted_at IS NULL AND expires_at > now();
+
 -- name: RenameAccount :execrows
 UPDATE accounts SET name = $2 WHERE account_id = $1;
 
@@ -155,8 +184,18 @@ WHERE v.video_id = mv.video_id AND v.account_id IS DISTINCT FROM mv.account_id;
 
 -- ── Plans and photo retention (DAN-586) ──────────────────────
 
+-- With the plan come the billing columns plans.Resolve reads (DAN-627): an
+-- account's plan is only worth what its billing state leaves of it.
 -- name: GetAccountPlan :one
-SELECT plan, photo_retention, project_end_date FROM accounts WHERE account_id = $1;
+SELECT plan, photo_retention, project_end_date,
+       billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until,
+       -- What plans.Creating reads on top (DAN-627): cameras paid for, and
+       -- whether this is a person's own account.
+       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal,
+       -- How many of its cameras count against those seats (private, in
+       -- service), and whether everything it adds is reviewed.
+       account_seat_cameras(account_id)::int AS seat_cameras, always_review
+FROM accounts WHERE account_id = $1;
 
 -- SetAccountPlan writes all three; the caller reads them first and passes
 -- back what it does not change.

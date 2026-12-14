@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 // ── The staff half of the fake store ─────────────────────────────────
@@ -62,20 +63,43 @@ func (f *fakeStore) SetVideoVisibility(_ context.Context, arg db.SetVideoVisibil
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if c := f.camera(arg.VideoID); c != nil {
+		if arg.Visibility == "public" && c.AutoApproved && !arg.ConfirmUnreviewed {
+			return 0, nil
+		}
 		c.Visibility = arg.Visibility
+		c.AutoApproved = c.AutoApproved && arg.Visibility != "public"
 		return 1, nil
 	}
 	return 0, nil
+}
+
+func (f *fakeStore) IsVideoUnreviewed(_ context.Context, id int32) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.camera(id); c != nil {
+		return c.AutoApproved, nil
+	}
+	return false, pgx.ErrNoRows
+}
+
+func (f *fakeStore) IsSublocationUnreviewed(_ context.Context, id int32) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if l := f.loc(id); l != nil {
+		return l.AutoApproved, nil
+	}
+	return false, pgx.ErrNoRows
 }
 
 func (f *fakeStore) SetSublocationVisibility(_ context.Context, arg db.SetSublocationVisibilityParams) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	l := f.loc(arg.SublocationID)
-	if l == nil {
+	if l == nil || (arg.Visibility == "public" && l.AutoApproved && !arg.ConfirmUnreviewed) {
 		return 0, nil
 	}
 	l.Visibility = arg.Visibility
+	l.AutoApproved = l.AutoApproved && arg.Visibility != "public"
 	for i := range f.cameras {
 		if c := &f.cameras[i]; c.SublocationID != nil && *c.SublocationID == arg.SublocationID {
 			c.SublocationVisibility = arg.Visibility
@@ -186,6 +210,10 @@ func (f *fakeStore) ListAccountsStaffV1(_ context.Context, arg db.ListAccountsSt
 		}
 		p := f.plans[id]
 		r.Plan, r.PhotoRetention, r.ProjectEndDate = p.Plan, p.PhotoRetention, p.ProjectEndDate
+		b := f.billingLocked(id)
+		r.BillingStatus, r.BillingSource, r.CameraSeats, r.PaidThrough = b.BillingStatus, b.BillingSource, b.CameraSeats, b.PaidThrough
+		r.GraceEndsAt, r.HoldEndsAt, r.ServiceOverride, r.ServiceOverrideUntil = b.GraceEndsAt, b.HoldEndsAt, b.ServiceOverride, b.ServiceOverrideUntil
+		r.SeatCameras, r.OverSeatsSince, r.AlwaysReview = int32(len(f.seatCamsLocked(id))), b.OverSeatsSince, b.AlwaysReview
 		for _, c := range f.cameras {
 			if c.AccountID != nil && *c.AccountID == id {
 				r.VideoCount++
@@ -218,6 +246,72 @@ func (f *fakeStore) CreateAccount(_ context.Context, arg db.CreateAccountParams)
 	return id, nil
 }
 
+// A company account a customer made: who made it and when, for the limits.
+type madeAccount struct {
+	by string
+	at time.Time
+}
+
+func (f *fakeStore) CreateCompanyAccount(_ context.Context, arg db.CreateCompanyAccountParams) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := int32(50 + len(f.apiAccess))
+	f.apiAccess[id] = false
+	f.members[id] = map[string]string{}
+	if f.names == nil {
+		f.names = map[int32]string{}
+	}
+	f.names[id] = arg.Name
+	if f.billing == nil {
+		f.billing = map[int32]*db.GetAccountBillingRow{}
+	}
+	f.billing[id] = &db.GetAccountBillingRow{AccountID: id, BillingStatus: arg.BillingStatus}
+	if f.made == nil {
+		f.made = map[int32]madeAccount{}
+	}
+	at := time.Now()
+	if f.clock != nil {
+		at = f.clock()
+	}
+	f.made[id] = madeAccount{by: arg.CreatedBy, at: at}
+	return id, nil
+}
+
+func (f *fakeStore) CountAccountsCreatedBy(_ context.Context, arg db.CountAccountsCreatedByParams) (db.CountAccountsCreatedByRow, error) {
+	f.mu.Lock()
+	var out db.CountAccountsCreatedByRow
+	for id, m := range f.made {
+		if m.by != arg.CreatedBy {
+			continue
+		}
+		b := f.billingLocked(id)
+		if b.BillingStatus == plans.StatusUnpaid || (b.BillingStatus == plans.StatusExempt && !f.plans[id].Plan.Valid) {
+			out.Idle++
+		}
+		if m.at.After(arg.Since) {
+			out.Recent++
+		}
+	}
+	f.mu.Unlock()
+	// Between the count and whatever the caller does with it.
+	if f.onCount != nil {
+		f.onCount()
+	}
+	return out, nil
+}
+
+func (f *fakeStore) CountPendingInvites(_ context.Context, id int32) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int32
+	for _, inv := range f.invites {
+		if inv.AccountID == id && !inv.AcceptedAt.Valid && inv.ExpiresAt.After(time.Now()) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeStore) RenameAccount(_ context.Context, arg db.RenameAccountParams) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -237,7 +331,13 @@ func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPl
 	if _, ok := f.apiAccess[id]; !ok {
 		return db.GetAccountPlanRow{}, pgx.ErrNoRows
 	}
-	return f.plans[id], nil
+	// The query reads the billing columns with the plan.
+	p, b := f.plans[id], f.billingLocked(id)
+	p.BillingStatus, p.GraceEndsAt, p.HoldEndsAt = b.BillingStatus, b.GraceEndsAt, b.HoldEndsAt
+	p.ServiceOverride, p.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
+	p.CameraSeats, p.Personal = b.CameraSeats, f.personal[id]
+	p.SeatCameras, p.AlwaysReview = int32(len(f.seatCamsLocked(id))), b.AlwaysReview
+	return p, nil
 }
 
 func (f *fakeStore) SetAccountPlan(_ context.Context, arg db.SetAccountPlanParams) (int64, error) {

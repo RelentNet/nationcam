@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,8 +12,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
@@ -42,11 +45,10 @@ type Streams interface {
 	Delete(ctx context.Context, streamID string) error
 }
 
-// Limits are the per-account bounds on cameras. Zero means no bound.
-type Limits struct {
-	MaxCameras    int // at once, in any status
-	CamerasPerDay int // created in any 24 hours
-}
+// Limits are the bounds on the cameras of an account that has no number of
+// cameras paid for. Zero means no bound. What one account's limits are is
+// plans.Creating's answer (Deps.creating).
+type Limits = plans.Limits
 
 // streamFailed answers for a streaming-server failure: the cause is logged,
 // the caller is told only that the streaming server did not do it.
@@ -162,11 +164,19 @@ func registerCameraWrites(api huma.API, d Deps) {
 		DefaultStatus: http.StatusCreated,
 		Description: "Starts reading the camera's video and adds the camera to the account at one of its locations. " +
 			"A new camera is `pending`: it is not shown publicly until NationCam has reviewed it. " +
-			"An account has a limit on how many cameras it holds and how many it may add in 24 hours; past either, the answer is 429.",
+			"The one exception: on an account that pays for private cameras, a camera added to one of its private locations is `active` and `private` at once, with no review, and its members can watch it straight away; it is on no public page, and only NationCam staff can make it public. " +
+			"An account has a limit on how many cameras it holds and how many it may add in 24 hours (see the account's `limits`: the number of cameras its plan covers when it has one); past either, the answer is 429. " +
+			"An account that has not been paid for yet, or is frozen for non-payment, cannot add one (403), and nothing is started on the streaming server for it. " +
+			"An account that has more private cameras in service than it pays for (see `over_seats` in its billing) cannot add one either (429) until cameras are removed or seats added. " +
+			"A camera NationCam turned down before on this account, or any camera of an account NationCam has set to review everything, is `pending` like any other.",
 		Tags:     tags,
 		Security: requires(scopeWriteCameras),
 	}, func(ctx context.Context, in *createCameraInput) (*createCameraOutput, error) {
 		if err := mayWriteAccount(ctx, store, in.AccountID); err != nil {
+			return nil, err
+		}
+		rule, err := d.creating(ctx, in.AccountID)
+		if err != nil {
 			return nil, err
 		}
 		if d.Streams == nil {
@@ -192,27 +202,22 @@ func registerCameraWrites(api huma.API, d Deps) {
 
 		// Limits before anything is started on the streaming server.
 		account := &in.AccountID
-		if d.Limits.MaxCameras > 0 {
-			n, err := store.CountAccountVideos(ctx, account)
-			if err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
-			}
-			if int(n) >= d.Limits.MaxCameras {
-				return nil, fail(ctx, http.StatusTooManyRequests,
-					fmt.Sprintf("camera limit reached: this account may have at most %d cameras", d.Limits.MaxCameras))
-			}
+		total, err := store.CountAccountVideos(ctx, account)
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
 		}
-		if d.Limits.CamerasPerDay > 0 {
-			n, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
-				AccountID: account, CreatedAt: time.Now().Add(-24 * time.Hour),
-			})
-			if err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
-			}
-			if int(n) >= d.Limits.CamerasPerDay {
-				return nil, fail(ctx, http.StatusTooManyRequests,
-					fmt.Sprintf("daily limit reached: at most %d cameras may be added in 24 hours", d.Limits.CamerasPerDay))
-			}
+		lastDay, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
+			AccountID: account, CreatedAt: d.now().Add(-24 * time.Hour),
+		})
+		if err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "camera count failed", err)
+		}
+		// Over its seats: nothing is added until it is back within them.
+		if why := rule.OverSeats(); why != "" {
+			return nil, fail(ctx, http.StatusTooManyRequests, why)
+		}
+		if why := rule.OverLimit(int(total), int(lastDay)); why != "" {
+			return nil, fail(ctx, http.StatusTooManyRequests, why)
 		}
 		if !creates.Allow() {
 			return nil, fail(ctx, http.StatusTooManyRequests, "too many cameras are being added right now; try again in a minute")
@@ -222,19 +227,41 @@ func registerCameraWrites(api huma.API, d Deps) {
 		if err != nil {
 			return nil, streamFailed(ctx, "start", 0, err)
 		}
+		// The row, under the account's lock: the checks above were made
+		// without it, so cameras added in parallel could each have passed
+		// them. billing.AddCamera counts again and decides how the camera is
+		// stored: pending, or live at once in a private location of a paying
+		// account, unless the account's switch or a block holds it for review.
 		who := actor(caller(ctx))
 		locID := loc.SublocationID
-		id, err := store.CreateOwnerVideo(ctx, db.CreateOwnerVideoParams{
-			Title: name, Src: src, Type: "application/x-mpegURL",
-			StateID: loc.StateID, SublocationID: &locID, About: about,
-			OwnerID: who, AccountID: account,
-			StreamID: pgtype.Text{String: streamID, Valid: true}, CreatedBy: who,
+		var id int32
+		err = d.Tx(ctx, func(q Store) error {
+			var err error
+			id, err = billing.AddCamera(ctx, q, d.Limits, d.now(), billing.NewCamera{
+				LocationVisibility: loc.Visibility, LocationStatus: loc.Status,
+				SourceAddress: in.Body.RTSPURL, Staff: caller(ctx).Admin,
+				Row: db.CreateOwnerVideoParams{
+					Title: name, Src: src, Type: "application/x-mpegURL",
+					StateID: loc.StateID, SublocationID: &locID, About: about,
+					OwnerID: who, AccountID: account,
+					StreamID: pgtype.Text{String: streamID, Valid: true}, CreatedBy: who,
+				},
+			})
+			return err
 		})
 		if err != nil {
-			// The row failed after the stream was started: take the stream
-			// back down so it does not run unowned.
+			// The row was not stored after the stream was started: take the
+			// stream back down so it does not run unowned.
 			if derr := d.Streams.Delete(ctx, streamID); derr != nil {
 				slog.Error("orphaned stream after failed camera insert", "stream_id", streamID, "error", derr)
+			}
+			var refused *billing.Refused
+			if errors.As(err, &refused) {
+				status := http.StatusTooManyRequests
+				if refused.Forbidden {
+					status = http.StatusForbidden
+				}
+				return nil, fail(ctx, status, refused.Why)
 			}
 			return nil, fail(ctx, http.StatusInternalServerError, "camera insert failed", err)
 		}
@@ -292,6 +319,21 @@ func registerCameraWrites(api huma.API, d Deps) {
 			if !ok {
 				return nil, fail(ctx, http.StatusConflict, fmt.Sprintf("a %s camera cannot be %sd", row.Status, name))
 			}
+			// Resuming a private camera would start the stream a freeze
+			// stopped (DAN-627). Pausing, and a public camera, are not affected.
+			if name == "resume" && row.AccountID != nil && cameraPrivate(row) {
+				if err := d.accountInService(ctx, *row.AccountID); err != nil {
+					return nil, err
+				}
+				// An account over its seats resumes no private camera.
+				if r, err := store.GetAccountPlan(ctx, *row.AccountID); err == nil {
+					if why := billing.CreationOf(r, d.Limits, d.now()).Seats.Message(); why != "" {
+						return nil, fail(ctx, http.StatusForbidden, why)
+					}
+				} else if !isNotFound(err) {
+					return nil, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
+				}
+			}
 			if row.StreamID.Valid {
 				if d.Streams == nil {
 					return nil, noStreams(ctx)
@@ -323,7 +365,7 @@ func registerCameraWrites(api huma.API, d Deps) {
 		Method:      http.MethodPost,
 		Path:        "/cameras/{camera_id}/resume",
 		Summary:     "Resume a camera",
-		Description: "Starts reading a paused camera's video again. Only a `paused` camera can be resumed; any other status answers 409.",
+		Description: "Starts reading a paused camera's video again. Only a `paused` camera can be resumed; any other status answers 409. A private camera of an account that is frozen for non-payment, or that has more private cameras in service than it pays for, cannot be resumed (403).",
 		Tags:        tags,
 		Security:    requires(scopeWriteCameras),
 	}, action("resume", "start"))

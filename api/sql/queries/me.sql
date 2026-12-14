@@ -24,7 +24,8 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 JOIN account_members m ON m.account_id = sub.account_id AND m.user_id = sqlc.arg(user_id)::text
@@ -44,16 +45,21 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 LEFT JOIN videos v ON v.sublocation_id = sub.sublocation_id
 WHERE sub.sublocation_id = $1
 GROUP BY sub.sublocation_id, s.name, s.slug;
 
+-- status, visibility and auto_approved are what plans.Creation decided
+-- (DAN-627): pending + public, or, for a private location of a paying
+-- account, approved + private + auto_approved. No caller chooses them freely.
 -- name: CreateOwnerSublocation :one
-INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')
+INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved),
+        sqlc.arg(review_reason))
 RETURNING sublocation_id;
 
 -- UpdateOwnerSublocation leaves status alone: an owner edit never re-enters
@@ -102,9 +108,14 @@ JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1;
 
+-- status, visibility and auto_approved: as CreateOwnerSublocation. A camera
+-- that skips review is stored private itself, not only through its location:
+-- its location is ON DELETE SET NULL, and a camera with none stands on its
+-- own setting.
 -- name: CreateOwnerVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved, source_key, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved),
+        sqlc.arg(source_key), sqlc.arg(review_reason))
 RETURNING video_id;
 
 -- name: UpdateOwnerVideo :exec

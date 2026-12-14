@@ -1,6 +1,8 @@
 import type { Projection } from '@/lib/dewarp/projection'
 import type { AccountPlanChange } from '@/lib/plans'
+import type { BillingChange } from '@/lib/billing'
 import type {
+  AccountBilling,
   AccountMember,
   AccountStorage,
   Ad,
@@ -13,6 +15,8 @@ import type {
   Alert,
   AudioStation,
   AudioStationInput,
+  BillingConfig,
+  BillingEvent,
   CameraDetail,
   CaptureHealth,
   CaptureInterval,
@@ -22,6 +26,7 @@ import type {
   CreateStreamInput,
   CreateSublocationInput,
   CreateVideoInput,
+  CreatedCustomer,
   CreatedInvite,
   EventInput,
   EventItem,
@@ -30,6 +35,7 @@ import type {
   Me,
   MemberSelectionInput,
   MyAccount,
+  NewCustomerInput,
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
@@ -40,6 +46,7 @@ import type {
   RelatedPost,
   ReviewQueue,
   ServedAd,
+  StaffBilling,
   State,
   StreamDetail,
   StreamResponse,
@@ -57,12 +64,16 @@ import type {
 } from '@/lib/types'
 import type {
   V1Account,
+  V1AccountBilling,
   V1AccountStorage,
   V1ArchiveStats,
+  V1BillingConfig,
+  V1BillingEvent,
   V1Camera,
   V1CameraStatus,
   V1CaptureInterval,
   V1CreatedInvite,
+  V1CreatedStaffAccount,
   V1Credential,
   V1Event,
   V1FrameDayList,
@@ -76,11 +87,13 @@ import type {
   V1PublicCameraWithRelated,
   V1PublicLocation,
   V1PublicState,
+  V1Redirect,
   V1ReviewQueue,
   V1ServedAd,
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
+  V1StaffBilling,
   V1StaffCamera,
   V1StaffLocation,
   V1StaffPost,
@@ -108,12 +121,14 @@ import {
   brandingBody,
   eventBody,
   memberSelectionBody,
+  newCustomerBody,
   ownerLocationBody,
   postBody,
   staffCameraBody,
   staffLocationBody,
   staffToSublocation,
   staffToVideo,
+  toAccountBilling,
   toAccountMember,
   toAccountStorage,
   toAd,
@@ -123,10 +138,13 @@ import {
   toAdminUser,
   toAlert,
   toAudioStation,
+  toBillingConfig,
+  toBillingEvent,
   toCamera,
   toCaptureHealth,
   toCaptureInterval,
   toConditions,
+  toCreatedCustomer,
   toCreatedInvite,
   toEvent,
   toFrames,
@@ -138,6 +156,7 @@ import {
   toPost,
   toRelatedPost,
   toServedAd,
+  toStaffBilling,
   toState,
   toStreamDetail,
   toSublocation,
@@ -450,10 +469,26 @@ export function setSublocationVisibility(
   id: number,
   visibility: Visibility,
   token?: string | null,
+  confirmUnreviewed = false,
 ): Promise<unknown> {
-  return v1<unknown>('PUT', `/locations/${id}/visibility`, token, {
-    visibility,
-  })
+  return v1<unknown>(
+    'PUT',
+    `/locations/${id}/visibility`,
+    token,
+    visibilityBody(visibility, confirmUnreviewed),
+  )
+}
+
+/**
+ * Making public a camera or location that went live with no review (a
+ * paying account's private one, DAN-627) is the review: the API answers 422
+ * unless `confirm_unreviewed` is sent. It is sent only when the person
+ * confirmed, never by default.
+ */
+function visibilityBody(visibility: Visibility, confirmUnreviewed: boolean) {
+  return confirmUnreviewed
+    ? { visibility, confirm_unreviewed: true }
+    : { visibility }
 }
 
 /* ──── Videos ──── */
@@ -568,8 +603,14 @@ export function setVideoVisibility(
   id: number,
   visibility: Visibility,
   token?: string | null,
+  confirmUnreviewed = false,
 ): Promise<unknown> {
-  return v1<unknown>('PUT', `/cameras/${id}/visibility`, token, { visibility })
+  return v1<unknown>(
+    'PUT',
+    `/cameras/${id}/visibility`,
+    token,
+    visibilityBody(visibility, confirmUnreviewed),
+  )
 }
 
 /**
@@ -1200,6 +1241,19 @@ export async function fetchMyAccounts(
 }
 
 /**
+ * A company account of the caller's own (`POST /accounts`, DAN-627): they
+ * become its admin. 429 with the reason past 3 accounts that are not on a
+ * plan, or 3 made in 24 hours. Until it is on a plan it holds people and
+ * invitations only.
+ */
+export async function createCompanyAccount(
+  name: string,
+  token?: string | null,
+): Promise<MyAccount> {
+  return toMyAccount(await v1<V1Account>('POST', '/accounts', token, { name }))
+}
+
+/**
  * Who the caller is (`GET /credential`) and the accounts they belong to
  * (`GET /accounts`). `limits` are the personal account's (every account has
  * the same ones today), null for someone with no account yet.
@@ -1498,6 +1552,165 @@ export async function createAccount(
   return toAdminAccount(
     await v1<V1StaffAccount>('POST', '/staff/accounts', token, input),
   )
+}
+
+/**
+ * A customer NationCam sold to, set up in one call (DAN-627): the account,
+ * its plan, invoice billing, and the invitation for its first person. The
+ * account starts with no member; `invite_token` is returned this once.
+ */
+export async function createCustomer(
+  input: NewCustomerInput,
+  token?: string | null,
+): Promise<CreatedCustomer> {
+  return toCreatedCustomer(
+    await v1<V1CreatedStaffAccount>(
+      'POST',
+      '/staff/accounts',
+      token,
+      newCustomerBody(input),
+    ),
+  )
+}
+
+/* ──── Billing (DAN-627) ──── */
+
+/** Where one of the caller's accounts stands with its payments. A viewer
+ *  gets the state, plan and message only (`full` is false). */
+export async function fetchAccountBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<AccountBilling> {
+  return toAccountBilling(
+    await v1<V1AccountBilling>('GET', `/accounts/${accountId}/billing`, token),
+  )
+}
+
+/* ──── Card payments (DAN-627) ──── */
+
+/** Whether card payment is on (`GET /billing/config`), for a signed-in
+ *  page. Any failure reads as off: the page then offers "Talk to us". */
+export async function fetchBillingConfig(
+  token?: string | null,
+): Promise<BillingConfig> {
+  try {
+    return toBillingConfig(
+      await v1<V1BillingConfig>('GET', '/billing/config', token),
+    )
+  } catch {
+    return toBillingConfig(null)
+  }
+}
+
+/**
+ * The same question from a public page, asked as the website itself (the
+ * visitor may be signed out). False on any failure, so a marketing page
+ * stays exactly as it is unless the API plainly says card payment is on.
+ */
+export async function fetchSelfServe(): Promise<boolean> {
+  try {
+    const res = await catalogueFetch('/billing/config')
+    if (!res.ok) return false
+    return toBillingConfig((await res.json()) as V1BillingConfig).self_serve
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Starts a card payment for a plan and a number of cameras and answers the
+ * payment provider's page to send the browser to. The API builds the
+ * addresses the customer comes back to; nothing here names one.
+ */
+export async function startAccountCheckout(
+  accountId: number,
+  plan: string,
+  cameras: number,
+  token?: string | null,
+): Promise<string> {
+  const res = await v1<V1Redirect>(
+    'POST',
+    `/accounts/${accountId}/billing/checkout`,
+    token,
+    { plan, cameras },
+  )
+  return res.url
+}
+
+/** The payment provider's own page for the account: card, invoices, plan
+ *  and camera count, cancelling. */
+export async function openBillingPortal(
+  accountId: number,
+  token?: string | null,
+): Promise<string> {
+  const res = await v1<V1Redirect>(
+    'POST',
+    `/accounts/${accountId}/billing/portal`,
+    token,
+  )
+  return res.url
+}
+
+/** Asks the payment provider where the account stands now and answers its
+ *  billing: what the page calls when a customer comes back from paying. */
+export async function syncAccountBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<AccountBilling> {
+  return toAccountBilling(
+    await v1<V1AccountBilling>(
+      'POST',
+      `/accounts/${accountId}/billing/sync`,
+      token,
+    ),
+  )
+}
+
+/** Everything about an account's billing (NationCam staff). */
+export async function fetchStaffBilling(
+  accountId: number,
+  token?: string | null,
+): Promise<StaffBilling> {
+  return toStaffBilling(
+    await v1<V1StaffBilling>(
+      'GET',
+      `/staff/accounts/${accountId}/billing`,
+      token,
+    ),
+  )
+}
+
+/**
+ * Changes an account's billing (staff): only the fields in `change` are
+ * sent, `null` clears one. See `lib/billing.ts` for the changes the dialog
+ * makes. The API refuses what does not fit (409, 422) with the reason.
+ */
+export async function updateStaffBilling(
+  accountId: number,
+  change: BillingChange,
+  token?: string | null,
+): Promise<StaffBilling> {
+  return toStaffBilling(
+    await v1<V1StaffBilling>(
+      'PATCH',
+      `/staff/accounts/${accountId}/billing`,
+      token,
+      change,
+    ),
+  )
+}
+
+/** The newest 50 rows of an account's billing ledger (staff). */
+export async function fetchBillingEvents(
+  accountId: number,
+  token?: string | null,
+): Promise<Array<BillingEvent>> {
+  const res = await v1<V1Page<V1BillingEvent>>(
+    'GET',
+    `/staff/accounts/${accountId}/billing/events?limit=50`,
+    token,
+  )
+  return (res.data ?? []).map(toBillingEvent)
 }
 
 /** 409 for a personal account. */

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,24 @@ type fakeHLSStore struct {
 	projections map[int32]json.RawMessage
 	// accounts is videos.account_id per camera (DAN-585); absent = NULL.
 	accounts map[int32]int32
+	// billing is the billing columns per account (DAN-627); absent = exempt.
+	// Pointers, so a test can freeze and reactivate an account in place.
+	billing map[int32]*billing.Columns
+	// stillSrcs is videos.still_src per camera; absent = ''.
+	stillSrcs map[int32]string
+}
+
+// bill fills a row's billing columns from its camera's account.
+func (f fakeHLSStore) bill(id int32) (account *int32, c billing.Columns) {
+	c.Status = "exempt"
+	a, ok := f.accounts[id]
+	if !ok {
+		return nil, c
+	}
+	if b := f.billing[a]; b != nil {
+		c = *b
+	}
+	return &a, c
 }
 
 func (f fakeHLSStore) ArchiveOwner(_ context.Context, id int32) (db.GetVideoArchiveOwnerRow, error) {
@@ -34,25 +53,31 @@ func (f fakeHLSStore) ArchiveOwner(_ context.Context, id int32) (db.GetVideoArch
 		return db.GetVideoArchiveOwnerRow{}, pgx.ErrNoRows
 	}
 	row := db.GetVideoArchiveOwnerRow{Private: private}
-	if a, ok := f.accounts[id]; ok {
-		row.AccountID = &a
-	}
+	var c billing.Columns
+	row.AccountID, c = f.bill(id)
+	row.BillingStatus, row.GraceEndsAt, row.ServiceOverride, row.ServiceOverrideUntil = c.Status, c.GraceEndsAt, c.Override, c.OverrideUntil
 	return row, nil
 }
 
 func (f fakeHLSStore) PublicVideoSource(_ context.Context, id int32) (db.GetPublicVideoSourceRow, error) {
 	if s, ok := f.srcs[id]; ok {
-		return db.GetPublicVideoSourceRow{Src: s, Projection: f.projections[id]}, nil
+		return db.GetPublicVideoSourceRow{Src: s, Projection: f.projections[id], StillSrc: f.stillSrcs[id]}, nil
 	}
 	return db.GetPublicVideoSourceRow{}, pgx.ErrNoRows
 }
 
 func (f fakeHLSStore) PlayableVideoSource(_ context.Context, id int32) (db.GetPlayableVideoSourceRow, error) {
+	row := db.GetPlayableVideoSourceRow{Projection: f.projections[id], StillSrc: f.stillSrcs[id]}
+	var c billing.Columns
+	row.AccountID, c = f.bill(id)
+	row.BillingStatus, row.GraceEndsAt, row.ServiceOverride, row.ServiceOverrideUntil = c.Status, c.GraceEndsAt, c.Override, c.OverrideUntil
 	if s, ok := f.srcs[id]; ok {
-		return db.GetPlayableVideoSourceRow{Src: s, Projection: f.projections[id]}, nil
+		row.Src = s
+		return row, nil
 	}
 	if s, ok := f.private[id]; ok {
-		return db.GetPlayableVideoSourceRow{Src: s, Private: true, Projection: f.projections[id]}, nil
+		row.Src, row.Private = s, true
+		return row, nil
 	}
 	return db.GetPlayableVideoSourceRow{}, pgx.ErrNoRows
 }

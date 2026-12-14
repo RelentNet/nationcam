@@ -29,9 +29,14 @@ const listAccountsStaffV1 = `-- name: ListAccountsStaffV1 :many
 SELECT a.account_id, a.name, a.personal_owner_id, a.api_access,
        a.created_by, a.created_at, a.updated_at,
        a.plan, a.photo_retention, a.project_end_date,
+       a.billing_status, a.billing_source, a.camera_seats, a.paid_through,
+       a.grace_ends_at, a.hold_ends_at, a.service_override, a.service_override_until,
        (SELECT COUNT(*) FROM account_members m WHERE m.account_id = a.account_id)::int AS member_count,
        (SELECT COUNT(*) FROM sublocations sub WHERE sub.account_id = a.account_id)::int AS sublocation_count,
-       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS video_count
+       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS video_count,
+       -- Seats (DAN-627): the cameras that count against camera_seats, and
+       -- since when the account has had more of them than it pays for.
+       account_seat_cameras(a.account_id)::int AS seat_cameras, a.over_seats_since, a.always_review
 FROM accounts a
 WHERE ($1::int IS NULL OR a.account_id = $1::int)
   AND a.account_id > $2::int
@@ -46,19 +51,30 @@ type ListAccountsStaffV1Params struct {
 }
 
 type ListAccountsStaffV1Row struct {
-	AccountID        int32       `json:"account_id"`
-	Name             string      `json:"name"`
-	PersonalOwnerID  pgtype.Text `json:"personal_owner_id"`
-	ApiAccess        bool        `json:"api_access"`
-	CreatedBy        string      `json:"created_by"`
-	CreatedAt        time.Time   `json:"created_at"`
-	UpdatedAt        time.Time   `json:"updated_at"`
-	Plan             pgtype.Text `json:"plan"`
-	PhotoRetention   pgtype.Text `json:"photo_retention"`
-	ProjectEndDate   pgtype.Date `json:"project_end_date"`
-	MemberCount      int32       `json:"member_count"`
-	SublocationCount int32       `json:"sublocation_count"`
-	VideoCount       int32       `json:"video_count"`
+	AccountID            int32              `json:"account_id"`
+	Name                 string             `json:"name"`
+	PersonalOwnerID      pgtype.Text        `json:"personal_owner_id"`
+	ApiAccess            bool               `json:"api_access"`
+	CreatedBy            string             `json:"created_by"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	BillingSource        pgtype.Text        `json:"billing_source"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	PaidThrough          pgtype.Timestamptz `json:"paid_through"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	MemberCount          int32              `json:"member_count"`
+	SublocationCount     int32              `json:"sublocation_count"`
+	VideoCount           int32              `json:"video_count"`
+	SeatCameras          int32              `json:"seat_cameras"`
+	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
+	AlwaysReview         bool               `json:"always_review"`
 }
 
 // Queries only the /api/v1 staff operations use (DAN-584).
@@ -85,9 +101,20 @@ func (q *Queries) ListAccountsStaffV1(ctx context.Context, arg ListAccountsStaff
 			&i.Plan,
 			&i.PhotoRetention,
 			&i.ProjectEndDate,
+			&i.BillingStatus,
+			&i.BillingSource,
+			&i.CameraSeats,
+			&i.PaidThrough,
+			&i.GraceEndsAt,
+			&i.HoldEndsAt,
+			&i.ServiceOverride,
+			&i.ServiceOverrideUntil,
 			&i.MemberCount,
 			&i.SublocationCount,
 			&i.VideoCount,
+			&i.SeatCameras,
+			&i.OverSeatsSince,
+			&i.AlwaysReview,
 		); err != nil {
 			return nil, err
 		}

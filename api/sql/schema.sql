@@ -775,3 +775,158 @@ ALTER TABLE videos ADD COLUMN IF NOT EXISTS capture_interval_minutes SMALLINT NO
 ALTER TABLE videos DROP CONSTRAINT IF EXISTS videos_capture_interval_check;
 ALTER TABLE videos ADD CONSTRAINT videos_capture_interval_check
   CHECK (capture_interval_minutes IN (1, 5, 15));
+
+-- ── Billing state (DAN-627) ─────────────────────────────────
+-- Where an account stands with its payments. What each state gives is one
+-- function, plans.Resolve in api/internal/plans; nothing here decides it.
+-- Every column is nullable or defaulted and every existing account is
+-- 'exempt' (the plan alone decides, as before), so the previous image runs
+-- unchanged against this schema. accounts.plan is never cleared by billing:
+-- a lapse changes the status, not the plan.
+--   billing_status    exempt | unpaid | active | past_due | frozen | ended
+--   billing_source    NULL | 'stripe' | 'invoice': who drives the status
+--   camera_seats      cameras paid for; NULL = the fixed limit
+--   paid_through      end of the paid period; NULL = open-ended
+--   grace_ends_at     set on entering past_due; service stops then
+--   frozen_at, hold_ends_at   set on entering frozen; photos are kept whole until the hold ends
+--   service_override  NULL | 'active' | 'frozen': staff's word over the status,
+--                     until service_override_until (NULL = until cleared)
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_status TEXT NOT NULL DEFAULT 'exempt';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_source TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS camera_seats   INTEGER;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS paid_through   TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS grace_ends_at  TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS frozen_at      TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS hold_ends_at   TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override       TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_until TIMESTAMPTZ;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_note  TEXT NOT NULL DEFAULT '';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_customer_id     TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
+
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_status_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_status_check
+  CHECK (billing_status IN ('exempt', 'unpaid', 'active', 'past_due', 'frozen', 'ended'));
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_source_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_source_check
+  CHECK (billing_source IN ('stripe', 'invoice'));
+-- A billed status needs someone to drive it.
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_managed_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_managed_check
+  CHECK (billing_status IN ('exempt', 'unpaid') OR billing_source IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_grace_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_grace_check
+  CHECK (billing_status <> 'past_due' OR grace_ends_at IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_hold_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_billing_hold_check
+  CHECK (billing_status <> 'frozen' OR hold_ends_at IS NOT NULL);
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_service_override_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_service_override_check
+  CHECK (service_override IN ('active', 'frozen'));
+ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_camera_seats_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_camera_seats_check
+  CHECK (camera_seats BETWEEN 1 AND 500);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_stripe_customer
+  ON accounts(stripe_customer_id) WHERE stripe_customer_id IS NOT NULL;
+
+-- The ledger of everything billing did to an account, and the idempotency
+-- table: a provider's event id (or a once-only notice's key) can be recorded
+-- only once. detail holds ids, plan, seats and dates; never card data and
+-- never a raw provider payload. A deleted account's rows stay, unowned.
+CREATE TABLE IF NOT EXISTS billing_events (
+  event_id          BIGSERIAL PRIMARY KEY,
+  account_id        INTEGER REFERENCES accounts(account_id) ON DELETE SET NULL,
+  provider          TEXT NOT NULL CHECK (provider IN ('stripe', 'staff', 'job')),
+  provider_event_id TEXT,
+  kind              TEXT NOT NULL,
+  from_status       TEXT,
+  to_status         TEXT,
+  detail            JSONB NOT NULL DEFAULT '{}',
+  actor             TEXT NOT NULL DEFAULT '',
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_provider
+  ON billing_events(provider, provider_event_id) WHERE provider_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_billing_events_account ON billing_events(account_id, event_id DESC);
+
+-- A camera whose process on the streaming server a freeze stopped. Set when
+-- the stop is sent, cleared when the camera is started again (or found
+-- paused, rejected or gone). On the camera, not the account, so a camera
+-- moved to another account, or made public, while stopped is still found and
+-- started. NULL for every existing camera.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS billing_stopped_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_videos_billing_stopped
+  ON videos(video_id) WHERE billing_stopped_at IS NOT NULL;
+
+-- A private location or camera of a paying account that went live without a
+-- review (DAN-627): it was inserted approved/active and private. Review
+-- exists to keep unvetted video off the public pages, and every public query
+-- needs visibility = 'public', so such a row reaches none of them. The flag
+-- is what makes going public the review: staff setting an auto_approved row
+-- public must confirm it, and that clears the flag. FALSE for every existing
+-- row; never set after insert.
+ALTER TABLE videos       ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS auto_approved BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_videos_auto_approved
+  ON videos(video_id) WHERE auto_approved;
+-- Who made a company account, for the per-person limits on making them.
+CREATE INDEX IF NOT EXISTS idx_accounts_created_by
+  ON accounts(created_by) WHERE personal_owner_id IS NULL;
+
+-- ── Billing review findings (DAN-627) ───────────────────────
+-- Seats. An account billed for a number of cameras (camera_seats) that has
+-- more private cameras in service than that is "over its seats". The first
+-- time the hourly job sees it over, it writes over_seats_since; when the
+-- account is back within its seats (cameras removed, or seats added) the
+-- column is cleared. plans.SeatGraceDays after it, the newest private
+-- cameras beyond the seat count are stopped through billing.Syncer
+-- (videos.billing_stopped_at) and started again when the seats cover them.
+-- NULL for every existing account.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS over_seats_since TIMESTAMPTZ;
+
+-- The cameras that count against an account's seats: private (the camera's
+-- own setting or its location's) and in service (active or paused). A public
+-- camera never counts; nor does one that is pending, rejected or switched
+-- off. The one place this is written.
+CREATE OR REPLACE FUNCTION account_seat_cameras(acct INTEGER) RETURNS INTEGER
+LANGUAGE sql STABLE AS $$
+  SELECT COUNT(*)::int FROM videos v
+  LEFT JOIN sublocations sl ON sl.sublocation_id = v.sublocation_id
+  WHERE v.account_id = acct AND v.status IN ('active', 'paused')
+    AND (v.visibility = 'private' OR COALESCE(sl.visibility, 'public') = 'private')
+$$;
+
+-- Review. always_review turns off, for one account, the rule that lets a
+-- paying account's private cameras and locations go live without a review:
+-- everything it adds is stored pending. Staff set it; FALSE for every
+-- existing account.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS always_review BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- The address a camera's video is read from, normalised (plans.SourceKey:
+-- host, port and path, never the user name or password), kept so that a
+-- camera staff turned down is recognised when the account adds it again. ''
+-- for every existing camera and for one staff added.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS source_key TEXT NOT NULL DEFAULT '';
+-- Why a row that would have gone live without a review was held for one: the
+-- account's always_review switch, or a block. For staff, in the review queue;
+-- never shown to the account. '' otherwise.
+ALTER TABLE videos       ADD COLUMN IF NOT EXISTS review_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS review_reason TEXT NOT NULL DEFAULT '';
+
+-- What staff turned down on an account without ever having approved it: a
+-- camera by its source address, a location by its name (both normalised, see
+-- plans.SourceKey and plans.LocationKey). The account adding the same thing
+-- again gets it stored pending, for a normal review, instead of live.
+CREATE TABLE IF NOT EXISTS account_review_blocks (
+  block_id   BIGSERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('camera', 'location')),
+  match_key  TEXT NOT NULL CHECK (match_key <> ''),
+  note       TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (account_id, kind, match_key)
+);

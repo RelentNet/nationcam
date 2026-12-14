@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/config"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -181,7 +182,12 @@ func run() error {
 		slog.Info("snapshot archive: last disk-use measurement loaded")
 	}
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage)
+	// ── Card payments (DAN-627, optional) ──────────────────────────
+	// nil unless STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and STRIPE_PRICES
+	// are all set: the server then runs exactly as it does without them.
+	payments := newPayments(cfg)
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin))
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes (every 1 or 5
@@ -237,6 +243,32 @@ func run() error {
 	// Delivers events /api/v1 queued in webhook_deliveries. It stops with
 	// ctx; a delivery cut off mid-send is retried after its lease runs out.
 	go (&webhooks.Sender{Q: db.New(pool), Client: webhooks.SafeClient()}).Run(ctx)
+
+	// ── Billing job (DAN-627) ──────────────────────────────────────
+	// Once an hour: invoice accounts whose paid period ended go past due,
+	// past-due accounts past their grace are frozen, frozen accounts past
+	// their hold are ended; a frozen account's private streams are stopped
+	// and a reactivated one's started. It stops with ctx. Each move is its
+	// own short transaction, so nothing is left half done.
+	go (&billing.Job{
+		Store:    db.New(pool),
+		Tx:       billingTx(pool),
+		Streams:  billingStreams(rc),
+		Notifier: billing.LogNotifier{Q: db.New(pool)},
+	}).Run(ctx)
+
+	// With a payment provider: check its prices against the plan table (which
+	// is what turns self-serve on), then re-read every card account once, so
+	// events missed while the server was down are caught up with.
+	if payments.Configured() {
+		go startPayments(ctx, payments, billing.Reconciler{
+			Store:    db.New(pool),
+			Tx:       reconcileTx(pool),
+			Provider: payments.Provider,
+			Streams:  billingStreams(rc),
+			Notifier: billing.LogNotifier{Q: db.New(pool)},
+		}, 5*time.Minute)
+	}
 
 	// ── Lightning job (DAN-34) ─────────────────────────────────────
 	// Every minute: list the current GLM hour prefix on NOAA's public S3

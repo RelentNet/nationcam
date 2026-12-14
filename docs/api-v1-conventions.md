@@ -26,6 +26,11 @@ Background: `docs/api-audit.md`. Tracking: DAN-575, DAN-584.
   visitor. Visitors' browsers never hold a token.
 - This stops anonymous use of the documented API. It does not stop someone reading
   what the public website shows; rate limits are what bound that.
+- **One operation takes no credential**: `POST /billing/stripe/webhook`,
+  where the payment provider sends its events. The provider's signature on
+  the exact body is the check, made before anything is read (see "Card
+  payments"). It is the only entry in the code's `openOperations` list, and a
+  test fails if another operation is open.
 - The web app has moved to v1. The older unversioned JSON routes still answer
   but are deprecated and can be switched off; media keeps its unversioned
   addresses (see "The older unversioned routes").
@@ -323,7 +328,9 @@ token, answers 403.
   adds `about`, `branding`, `noaa_station_id`, `usgs_site_id` and `owner_id`.
   These are the only v1 responses that carry a camera's source.
 - **Review.** `pending → active` on approve; `pending`, `active` or `paused →
-  rejected` on reject; a location goes `pending → approved` or `rejected`.
+  rejected` on reject; a location goes `pending → approved` or `rejected`,
+  and one that is `approved` and `unreviewed` can be rejected too (see
+  "Self-serve accounts and the review rule").
   Anything else answers 409. Approving a camera approves its still-pending
   location in the same step; a camera at a turned-down location cannot be
   approved. Turning a location down turns down its still-pending cameras with
@@ -447,6 +454,7 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 | The accounts this credential reaches | `GET /accounts` | any credential |
 | The plans an account can be on | `GET /plans` | any credential |
 | Your own account, made if needed | `POST /accounts/personal` | sign-in only |
+| A company account of your own | `POST /accounts` | sign-in only |
 | List members | `GET /accounts/{account_id}/members` | `read:members` |
 | Set a member's role and cameras | `PUT /accounts/{account_id}/members/{user_id}` | `write:members` |
 | Remove a member | `DELETE /accounts/{account_id}/members/{user_id}` | `write:members` |
@@ -458,9 +466,10 @@ is not staff and for any token. The public side of the same rows is the Catalogu
 - An account keeps at least one admin: removing or demoting the last answers 409.
   The check and the change run in one transaction with the account locked.
 - An invitation is single-use, lasts 7 days, and its token is shown once.
-- Each account carries `limits` (`max_cameras`, `cameras_per_day`): the bounds
-  that make adding a camera answer 429. They are the same for every account
-  today.
+- Each account carries `limits` (`max_cameras`, `cameras_per_day`,
+  `from_plan`): the bounds that make adding a camera answer 429. With
+  `from_plan` they are the cameras the account pays for; otherwise the fixed
+  10 and 5. See "Self-serve accounts and the review rule".
 - Each account carries `plan` when it is on one: `{ id, name, photo_retention,
   project_end_date, fastest_capture_minutes }`, absent with no plan. It is
   read-only here; see "Plans and photo retention".
@@ -597,6 +606,362 @@ free camera by mistake.
   `account_deleted` or `camera_not_in_account`.
 - Customers do not see their storage figure yet.
 
+## Billing state
+
+An account has a billing state, and one function in the API
+(`plans.Resolve`, `api/internal/plans/service.go`) says what that state gives.
+Every operation that depends on it asks that function; none reads the columns
+itself.
+
+| `state` | Meaning | Private cameras |
+| --- | --- | --- |
+| `exempt` | Not billed here. Every account that existed before billing. | on |
+| `active` | Paid up. | on |
+| `past_due` | A payment is overdue; everything works until `grace_ends_at` (14 days). | on |
+| `frozen` | Unpaid past the grace, or frozen by staff. Every photo is kept until `hold_ends_at` (90 days). | off |
+| `ended` | The hold ran out. Photos follow the standard rule from here. | off |
+| `unpaid` | Signed up, never paid. | off |
+
+The state shown is the one **in effect**: a `past_due` account reads `frozen`
+from the moment its grace runs out, and a staff override reads as `active` or
+`frozen` while it lasts. The stored value is `status` on the full shapes.
+
+- **What "off" means.** For a private camera of the account (its own
+  visibility or its location's), `get-camera-still`, `get-camera-frame`,
+  `list-camera-frames` and `list-camera-frame-days` answer **403** to a member
+  and to the account's tokens, with a message that says why. The camera itself
+  still reads, with `"service": "frozen"` and an **empty `playback.url`**:
+  the address is withheld while the camera is frozen, because a private
+  camera whose source is outside NationCam's streaming server plays from that
+  address with no token. `service` is `on` otherwise. A public camera of the
+  same account is not affected anywhere. Staff are never refused, and read the
+  address as `source` on the staff camera shape.
+- **Writes while off.** `create-account-location`, `create-account-camera`
+  and `resume-camera` on a private camera answer 403. Reading, editing,
+  pausing, deleting and member management keep working. Staff are not refused,
+  except on an `unpaid` account, where nobody adds a location or camera (see
+  "Self-serve accounts and the review rule").
+- **Paid settings.** An account whose state is not `exempt`, `active` or
+  `past_due` in grace has no plan in effect: the gate for paid settings
+  refuses, and `capture_interval_minutes` reads 15. The staff account shape
+  shows `photo_retention` as `hold` while frozen.
+- **Who sees what, in every shape.** Every member of an account, and a token
+  of it, sees the **state and the two dates**: `grace_ends_at` (when a
+  past-due account's private cameras stop) and `hold_ends_at` (until when a
+  frozen account's photos are all kept). They need to know when their cameras
+  stop. Each date is present only while it applies: `grace_ends_at` while the
+  state is `past_due`, `hold_ends_at` while the account is frozen by its own
+  status; neither under a staff override. Only the account's **admins and
+  NationCam staff** see who bills it, the seats, the paid period, the stored
+  status, the freeze date and the override; only staff see the override's
+  note and any provider id. `Account.billing`, `get-account-billing` and its
+  `message` all follow this one rule (`memberDates` in `apiv1/billing.go`).
+- **`Account.billing`** on every account in `GET /accounts`:
+  `{ state, grace_ends_at?, hold_ends_at? }`. Always present; an exempt
+  account's is `{"state":"exempt"}`.
+- **`GET /accounts/{account_id}/billing`** (`get-account-billing`, sign-in
+  only; a token reads the same state and dates from `Account.billing`). Any
+  member gets `state`, `plan`, `message`, `grace_ends_at` and `hold_ends_at`
+  (as above), `can_checkout` and `can_manage` (false for a viewer and whenever
+  card payment is off; see "Card payments"). An admin of the account and staff also get `status`, `source`,
+  `camera_seats`, `cameras_used`, `paid_through`, `frozen_at`,
+  `cancel_at_period_end` and `override` (`{ mode, until? }`, never the note),
+  and the two dates as stored (an ended account keeps the dates of its
+  freeze). No provider id is in this shape.
+- **Staff** (all `staffOp`, tag Billing):
+  - `GET /staff/accounts/{account_id}/billing` (`get-staff-account-billing`):
+    the full shape plus `account_id`, the override's `note`, the provider ids
+    and `streams_stopped_at`.
+  - `PATCH /staff/accounts/{account_id}/billing` (`update-account-billing`).
+    Every field is optional and a field left out is left alone; at least one
+    must be sent (422). `source` (`invoice` or `null`), `status`,
+    `camera_seats` (1–500 or `null`), `paid_through`, `grace_ends_at`,
+    `hold_ends_at` (RFC 3339 or `null`), `confirm_end_hold` (boolean),
+    `override` (`{ mode: active|frozen|null, until?, note? }`),
+    `always_review` (boolean; see "Self-serve accounts and the review
+    rule"). The answer carries `always_review` and, while it applies,
+    `over_seats`.
+    - Moving to `past_due` without a date sets grace to now + 14 days; to
+      `frozen`, hold to now + 90 days and `frozen_at` to now.
+    - **No single call brings deletion nearer.** A `grace_ends_at` or
+      `hold_ends_at` that is given must be in the future. `status: "ended"`
+      cannot be set (422 on `body.status`): an account ends only when its
+      hold runs out, and only the hourly job writes it. A new freeze cannot
+      start with less than 90 days of hold. `status: "unpaid"` is refused
+      (422) for an account that has a plan, a camera or a location.
+    - **Ending a hold sooner** takes two calls and a day: on an account that
+      is already `frozen`, `confirm_end_hold: true` with an earlier
+      `hold_ends_at` (never less than 24 hours from now), or with
+      `status: "ended"` (24 hours from now). The account stays `frozen`; the
+      job ends it when the date comes. Sending a later `hold_ends_at`, with
+      no key, undoes it. Moving a hold later never needs the key.
+    - **Time held active does not count.** When an `active` override ends,
+      by `mode: null`, by a `frozen` override replacing it, or by its `until`
+      passing (the hourly job then clears it and writes `override.ended`),
+      a `past_due` account's grace restarts in full (14 days from that
+      moment) and a `frozen` account's hold restarts in full (90 days), never
+      to an earlier date than it had. The job does not move an account while
+      an `active` override is on it. A `frozen` override restarts nothing.
+    - **Recording a payment**: a `paid_through` in the future on a
+      `past_due`, `frozen` or `ended` invoice account makes it `active` at
+      once and clears the grace and hold dates.
+    - What the table would refuse is a 422 naming the field: a billed status
+      with no source (`body.source`), `past_due` with grace cleared
+      (`body.grace_ends_at`), `frozen` with hold cleared
+      (`body.hold_ends_at`), a grace or hold date on a state that has none, an
+      `active` status with a `paid_through` already past (`body.paid_through`),
+      an override `until` that is not in the future, `until` or `note` with no
+      override, and the refusals above (`body.status`, `body.grace_ends_at`,
+      `body.hold_ends_at`, `body.confirm_end_hold`).
+    - An account billed by card (`source` `stripe`) has its source and status
+      set by the payment provider: changing either is 409. Its override can
+      always be set.
+    - Each change writes one row to the ledger with the staff user as `actor`:
+      `state.changed` (with `from_status` and `to_status`), `override.set`,
+      or `billing.updated` for an edit that changes neither (a shortened hold
+      carries `"confirm_end_hold": true` in its detail).
+    - After the change: the account's private streams are stopped, or the
+      ones a freeze had stopped are started, to match (best effort; never
+      fails the request), the
+      `account.billing_changed` event is sent, and the catalogue caches are
+      flushed when private service went on or off.
+  - `GET /staff/accounts/{account_id}/billing/events`
+    (`list-account-billing-events`): the ledger, newest first, cursor paged.
+  - `list-all-accounts` takes `billing_state=` (the state in effect) and
+    `over_seats=true`, and each row carries `billing_state`,
+    `billing_source`, `camera_seats`, `paid_through`, `grace_ends_at`,
+    `hold_ends_at`, `over_seats`, `seat_cameras`, `over_seats_since` and
+    `always_review`.
+- **Seats.** `camera_seats` is the number of **private cameras in service**
+  an account pays for: private itself or through its location, `active` or
+  `paused`. Public cameras never count. (The limit on *adding*,
+  `limits.max_cameras`, counts every camera, as before.) It applies to a
+  company account with seats recorded whose stored status is `active` or
+  `past_due`. An account with more is **over its seats**:
+  - `create-account-camera` answers 429 and `resume-camera` of a private
+    camera 403, both with `"You are paying for N cameras and have M. Remove
+    cameras or add seats."` Staff are refused the same. Pausing, editing and
+    deleting still work, and a public camera still resumes.
+  - `get-account-billing` (account admins) and the staff billing carry
+    `over_seats: { seats, cameras, message, since?, stops_at? }` and the
+    sentence is added to `message`; `Account.billing.over_seats` on
+    `GET /accounts` carries `{ seats, cameras, message }` for the account's
+    admins. Absent when within its seats and for a viewer.
+  - `since` is when the hourly job first saw the account over; `stops_at` is
+    14 days later. After that the newest private cameras beyond the seat
+    count are stopped (their streams go offline; no status changes and
+    `service` stays `on`, since the account is in service) and start again
+    by themselves when seats cover them. Nothing is ever
+    deleted. The ledger gets `seats.over` (`camera_seats`, `cameras`,
+    `stops_at`), `seats.within` and `notice.over_seats` rows.
+- **Streams.** `StaffBilling.streams_stopped_at` is the earliest time a
+  freeze stopped one of the account's cameras that is still held stopped
+  (absent when none is). The mark is kept per camera: `move-camera`,
+  `move-location`, `set-camera-visibility` and `set-location-visibility`
+  start a camera a freeze had stopped when it is now in service.
+  - **`create-account`** (`POST /staff/accounts`, tag Staff) sets up a
+    customer NationCam sold to in one call. Besides `name` and
+    `admin_user_id` it takes three optional parts, each on its own or
+    together:
+    - `plan` (`essential` | `pro` | `premium`): the account starts on it.
+    - `billing: { source: "invoice", camera_seats?, paid_through? }`: the
+      account starts `active`, billed by invoice. It is written by the same
+      code as `update-account-billing` applied to a new (`exempt`) account,
+      so the columns and the one ledger row (`state.changed`,
+      `exempt` → `active`, the staff user as `actor`) are the same. No
+      `paid_through` means open-ended.
+    - `invite: { role, all_cameras? }`: an invitation is made for the
+      customer's first person and the account starts with **no member** (the
+      caller is not added; staff do not appear in a customer's member list).
+      The answer then carries `invite_token` and `invite_expires_at`; the
+      token is in that response only (stored hashed, 7 days, single use, as
+      `create-account-invite`). Accepting it (`accept-invite`) makes the
+      first member with the invite's role.
+    - Everything is one transaction. 422 naming the field:
+      `body.admin_user_id` together with `invite`; `body.invite.camera_ids`
+      (a new account has no cameras) and `body.invite.all_cameras` false for
+      an admin; `body.billing.paid_through` not in the future;
+      `body.billing.source` other than `invoice`; `body.plan` unknown.
+    - With none of the three the operation does exactly what it did before:
+      one admin member (`admin_user_id` or the caller), no plan, `exempt`,
+      no ledger row, and an answer without the two invite fields.
+- **The webhook event** `account.billing_changed` carries
+  `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
+  sent by the staff operation when the state or the stored status changed,
+  and by the hourly job that moves invoice accounts by date.
+- Card payments, checkout and the customer portal are "Card payments"
+  below. `GET /credential` still names a token's account only by `account_id`.
+
+## Card payments
+
+Card payment is optional server configuration and **ships switched off**.
+`GET /billing/config` says which: build a client so that everything about
+paying is hidden unless `self_serve` is true.
+
+- **`GET /billing/config`** (`get-billing-config`, tags Billing and
+  Catalogue, any credential including the website's): `{ self_serve,
+  provider?, currency, grace_days, hold_days }`. `self_serve` is true only
+  when a payment provider is configured **and** its prices were checked
+  against the plan table at boot. `provider` (`stripe`) is present whenever
+  one is configured.
+- **`monthly_cents`** on each `list-plans` row: US cents for one camera for
+  one month. A subscription is plan × cameras.
+- **`POST /accounts/{account_id}/billing/checkout`**
+  (`start-account-checkout`, sign-in only, an admin of the account).
+  `{ plan: essential|pro|premium, cameras: 1..100 }` → `{ url }`, the payment
+  provider's page; send the browser there. The body takes no address: the
+  customer comes back to `{BILLING_RETURN_ORIGIN}/dashboard/billing/{id}`
+  with `?checkout=done` or `?checkout=cancelled`, built by the server. 409
+  when the account does not pay by card here (personal; billed by invoice;
+  exempt, arranged with NationCam), **while a checkout page started in the
+  last 30 minutes is still open**, and **while the customer has any
+  subscription that is not over** (`incomplete`, `trialing`, `active`,
+  `past_due`, `unpaid`, `paused`), on the first call as on any other. Only a
+  `canceled` or `incomplete_expired` one leaves the way open. 422 for an unknown
+  plan or a camera count out of range. 429 past 10 checkouts a day for one
+  account. 502 when the provider fails. 503 when `self_serve` is false.
+- **`POST /accounts/{account_id}/billing/portal`**
+  (`open-account-billing-portal`, sign-in only, an account admin or staff) →
+  `{ url }`: the provider's own page for the card, invoices, plan, camera
+  count and cancelling. 409 when the account has no customer at the provider.
+- **`POST /accounts/{account_id}/billing/sync`** (`sync-account-billing`,
+  sign-in only, an account admin or staff) → the same body as
+  `get-account-billing`, after asking the provider where the subscription
+  stands now. Call it once when the customer returns from checkout, then
+  read `get-account-billing` until `state` is `active`. 429 past 6 a minute
+  for one account.
+- **`can_checkout` / `can_manage`** on `get-account-billing` say which of the
+  two a caller may do right now; show a button only for a true one.
+- **`POST /billing/stripe/webhook`** (`receive-stripe-webhook`). For the
+  payment provider only, and the one operation with no credential. The
+  request must carry the provider's signature of its exact body
+  (`Stripe-Signature`: `t=<unix>,v1=<hex HMAC-SHA256 of "t.body">`, any `v1`
+  may match, at most 5 minutes old). 200 `{ "received": true }`: dealt with,
+  including a repeat and an event about a customer no account has. 400: no
+  signature, a wrong or stale one, or a body that is not an event; the answer
+  never repeats anything that was sent. 413: over 1 MB. 429: over 600 signed
+  events a minute. 500: could not be applied (not recorded, so the provider
+  sends it again). 503: not set up. The spec marks it `x-session-only`, the
+  AI connector never offers it, and the website's `/_site` forwarder never
+  passes it.
+- **What an event does.** It only names a customer. The account is the one
+  whose customer that is, and a customer is put on an account **only** by
+  `start-account-checkout`: nothing in an event ever binds or moves one. An
+  event about a customer no account has is recorded and changes nothing,
+  whatever account it names; a completed checkout naming another account
+  than its customer's is recorded on that account with the flag
+  `account_reference_mismatch` and changes nothing. The server then reads
+  that customer's subscriptions from the provider and applies where the one
+  the account **follows** stands now, so a late, repeated or out-of-order
+  event has the same effect as any other. Each event id is recorded and
+  acted on once.
+
+  The account follows the subscription it is recorded on until that one is
+  over; then the newest live one (`active`, `trialing`, `past_due`,
+  `unpaid`) on a price that is one of the three plans'; then none. One whose
+  first payment never went through (`incomplete`, `incomplete_expired`) is
+  never followed and never hides another.
+
+  | Followed subscription | Account before | Account after |
+  | --- | --- | --- |
+  | `active`, `trialing` | `unpaid`, or billed by card | `active`; plan, `camera_seats`, `paid_through` follow |
+  | `past_due`, `unpaid` | `active` | `past_due`, `grace_ends_at` = now + 14 days |
+  | `past_due`, `unpaid` | anything else | unchanged (a running grace is never moved) |
+  | none live (`canceled`, `paused`, never completed, on a price that is not a plan's, or no subscription) | `active` or `past_due`, by card | `frozen`, `hold_ends_at` = now + 90 days |
+  | none live | anything else | unchanged |
+  | a status the server does not know | any | unchanged, flagged |
+
+  A subscription on a price that is not one of the plans' never puts an
+  account in service (flag `price_not_in_map`).
+
+  An event never puts an account into `ended` (only the hourly job does,
+  when a hold runs out), never moves an account billed by invoice, an
+  `exempt` one or a
+  personal account, and never takes service from an account staff are
+  holding `active`. Going back to `active` from `past_due`, `frozen` or
+  `ended` restarts the private streams a freeze stopped.
+- **A downgrade keeps the photos.** Moving to a plan with a shorter photo
+  rule pins the old rule on the account (`photo_retention`); only staff
+  shorten it, with `confirm_shorter_retention`.
+- **The ledger** (`list-account-billing-events`) gains provider `stripe`
+  rows: `kind` is the provider's event type, or `checkout.started` and
+  `subscription.synced` for the two things the API does itself. `detail`
+  holds `customer`, `subscription`, `subscription_status`, `price`, `plan`,
+  `quantity`, `monthly_cents`, `cancel_at_period_end`, the dates set and
+  `flags` (`price_not_in_map`, `retention_kept`, `plan_not_applied`,
+  `quantity_capped`, `not_billed_by_card`, `customer_mismatch`,
+  `account_reference_mismatch`, `overdue_before_first_payment`,
+  `unknown_subscription_status`). Never a
+  card, an address, an email or a payload.
+- **`account.billing_changed`** is sent for these moves as for any other.
+
+## Self-serve accounts and the review rule
+
+- **`POST /accounts`** (`create-company-account`, tag Accounts, sign-in only:
+  a token gets 403). `{ name }` (1 to 120 characters after trimming) → 201
+  with the account as `GET /accounts` lists it, the caller its `admin`.
+  429 when the caller already has 3 company accounts they made that are not
+  on a plan, or has made 3 in the last 24 hours; staff are not bound. The
+  count and the insert happen under a lock on the person, so calls made at
+  the same moment cannot pass the limit together.
+  One switch in the server (card payment configured and its prices
+  verified, `self_serve` in `get-billing-config`; off as shipped) decides how
+  it starts: off, `exempt` with no plan, exactly like an account staff make;
+  on, `unpaid`.
+- **An unpaid account holds people and invitations only.**
+  `create-account-location` and `create-account-camera` answer 403 with
+  "choose a plan first: ..." for everyone, staff included, and nothing is
+  started on the streaming server. `create-account-invite` answers 429 past
+  20 invitations waiting on an unpaid account. A frozen or ended account is
+  refused additions with its own message (staff may still add).
+- **`visibility` on `create-account-location`** (`public` | `private`,
+  optional). Left out, the account's default applies: `private` on a paying
+  account, `public` anywhere else. `private` on an account that is not paying
+  is 403. No other member operation takes or changes `visibility`.
+- **The review rule.** On a paying account (on a plan, and in service) a
+  private location is `approved` at once, and a camera added to a private,
+  approved location is `active` at once and private itself: no review, and
+  only the account's people can see it. Anything public is `pending` until
+  staff approve it, on every account. A personal account is never paying.
+- **`confirm_unreviewed`** on `set-camera-visibility` and
+  `set-location-visibility` (staff). A row that went live without review
+  carries `unreviewed: true` in the staff shapes; making it public is the
+  review, and is refused with 422 (`fields: [{field:
+  "body.confirm_unreviewed"}]`) unless `confirm_unreviewed: true` is sent.
+  The confirmed call clears `unreviewed`. A location and its cameras are
+  confirmed one by one. `GET /staff/cameras?unreviewed=true` lists them.
+- **Limits.** `limits` on an account is `{ max_cameras, cameras_per_day,
+  from_plan }`. With `from_plan` true, `max_cameras` is the number of cameras
+  the account pays for and `cameras_per_day` is `max(5, max_cameras)`;
+  otherwise they are the fixed 10 and 5. Past either,
+  `create-account-camera` answers 429 before a stream is created. The row is
+  written under a lock on the account after counting again, so parallel
+  calls cannot pass a limit together: the one that lost gets the 429 and its
+  stream is removed.
+- **Rejecting something unreviewed sticks.**
+  - `reject-camera` on a camera that is `unreviewed` also records, on its
+    account, that this camera address was turned down (the address without
+    its credentials). `reject-location` accepts a location that is
+    `approved` and `unreviewed`: it is rejected with the cameras in it that
+    are pending or `unreviewed` (their streams stopped, reviewed cameras
+    left alone), and the location's name and those cameras' addresses are
+    recorded the same way. A reviewed, approved location still answers 409.
+  - When the account adds a camera at a recorded address, or a location
+    with a recorded name, that would have gone live with no review, it is
+    stored `pending` instead. The member sees an ordinary pending row; the
+    staff shapes (`list-all-cameras`, `list-all-locations`, the review
+    queue) carry `review_reason`, for example "a camera at this address was
+    turned down on this account on 3 March 2027: not a job site". Approving
+    it is the review.
+  - `always_review` on an account (staff, `update-account-billing`): while
+    true, everything the account adds is stored `pending` with a
+    `review_reason`, whatever it pays for. What it already has is unchanged.
+- **Where the rule lives.** `plans.Creating` in
+  `api/internal/plans/creation.go`; the seat rule in `plans/seats.go`; the
+  locked camera insert and the block lookup in `billing/create.go` and
+  `billing/account.go` (`AddCamera`, `Reviewed`). The unversioned `/me` create routes ask
+  the same function, so they refuse and store exactly as `/v1` does.
+
 ## Archive
 
 | Operation | Path | Scope |
@@ -624,8 +989,9 @@ free camera by mistake.
 - The address must be https and public. The signing secret (`whsec_…`) is shown
   once, at creation.
 - **proposed** first events: `camera.created|updated|paused|resumed|deleted`,
-  `location.created|updated|deleted`, `member.joined|updated|removed`. They are
-  also listed in the spec's `webhooks` section.
+  `location.created|updated|deleted`, `member.joined|updated|removed`, and
+  `account.billing_changed` (see "Billing state"). They are also listed in the
+  spec's `webhooks` section.
 - An event is sent when the change is made through `/api/v1`, which is how
   the web app makes every change. The deprecated unversioned routes never
   send one.
@@ -729,6 +1095,10 @@ A token's scopes can never exceed what its creator could do.
   `x-session-uncounted: true`. In the code this is the operation's
   `Metadata` (`session_uncounted`, read by the rate-limit step), not a path
   match; a new image operation opts in the same way.
+- The payment provider's webhook has no credential to count by: it allows 600
+  signed events a minute in all, and a request whose signature fails is
+  refused before it is counted. `start-account-checkout` (10 a day) and
+  `sync-account-billing` (6 a minute) are also limited per account.
 - The website credential is counted per visitor, not per credential (see
   Catalogue); its requests that name no visitor share one allowance of ten
   times the per-visitor number. Public form submissions also share the unversioned route's

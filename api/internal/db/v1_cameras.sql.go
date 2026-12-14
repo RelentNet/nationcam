@@ -24,7 +24,10 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        COALESCE(sub.visibility, '') AS sublocation_visibility,
        COALESCE(sub.status, '') AS sublocation_status,
        v.owner_id, v.projection, v.still_src,
-       v.capture_interval_minutes, a.plan AS account_plan
+       v.capture_interval_minutes, a.plan AS account_plan,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until,
+       v.auto_approved, v.source_key, v.review_reason
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -32,52 +35,61 @@ LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE ($1::int IS NULL OR v.account_id = $1::int)
   AND ($2::int IS NULL OR v.video_id = $2::int)
   AND ($3::text IS NULL OR v.status = $3::text)
-  AND v.video_id > $4::int
-  AND ($5::text = '' OR EXISTS (
+  AND (NOT $4::bool OR v.auto_approved)
+  AND v.video_id > $5::int
+  AND ($6::text = '' OR EXISTS (
         SELECT 1 FROM account_member_videos mv
         WHERE mv.account_id = v.account_id
-          AND mv.user_id = $5::text
+          AND mv.user_id = $6::text
           AND mv.video_id = v.video_id))
 ORDER BY v.video_id
-LIMIT $6::int
+LIMIT $7::int
 `
 
 type ListCamerasV1Params struct {
-	AccountID *int32      `json:"account_id"`
-	CameraID  *int32      `json:"camera_id"`
-	Status    pgtype.Text `json:"status"`
-	AfterID   int32       `json:"after_id"`
-	PickedFor string      `json:"picked_for"`
-	RowLimit  int32       `json:"row_limit"`
+	AccountID  *int32      `json:"account_id"`
+	CameraID   *int32      `json:"camera_id"`
+	Status     pgtype.Text `json:"status"`
+	Unreviewed bool        `json:"unreviewed"`
+	AfterID    int32       `json:"after_id"`
+	PickedFor  string      `json:"picked_for"`
+	RowLimit   int32       `json:"row_limit"`
 }
 
 type ListCamerasV1Row struct {
-	VideoID                int32           `json:"video_id"`
-	Title                  string          `json:"title"`
-	Slug                   string          `json:"slug"`
-	Src                    string          `json:"src"`
-	Type                   string          `json:"type"`
-	Status                 string          `json:"status"`
-	AccountID              *int32          `json:"account_id"`
-	StreamID               pgtype.Text     `json:"stream_id"`
-	ReviewNote             string          `json:"review_note"`
-	About                  string          `json:"about"`
-	CreatedAt              time.Time       `json:"created_at"`
-	UpdatedAt              time.Time       `json:"updated_at"`
-	Visibility             string          `json:"visibility"`
-	StateID                int32           `json:"state_id"`
-	StateName              string          `json:"state_name"`
-	StateSlug              string          `json:"state_slug"`
-	SublocationID          *int32          `json:"sublocation_id"`
-	SublocationName        string          `json:"sublocation_name"`
-	SublocationSlug        string          `json:"sublocation_slug"`
-	SublocationVisibility  string          `json:"sublocation_visibility"`
-	SublocationStatus      string          `json:"sublocation_status"`
-	OwnerID                string          `json:"owner_id"`
-	Projection             json.RawMessage `json:"projection"`
-	StillSrc               string          `json:"still_src"`
-	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
-	AccountPlan            pgtype.Text     `json:"account_plan"`
+	VideoID                int32              `json:"video_id"`
+	Title                  string             `json:"title"`
+	Slug                   string             `json:"slug"`
+	Src                    string             `json:"src"`
+	Type                   string             `json:"type"`
+	Status                 string             `json:"status"`
+	AccountID              *int32             `json:"account_id"`
+	StreamID               pgtype.Text        `json:"stream_id"`
+	ReviewNote             string             `json:"review_note"`
+	About                  string             `json:"about"`
+	CreatedAt              time.Time          `json:"created_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
+	Visibility             string             `json:"visibility"`
+	StateID                int32              `json:"state_id"`
+	StateName              string             `json:"state_name"`
+	StateSlug              string             `json:"state_slug"`
+	SublocationID          *int32             `json:"sublocation_id"`
+	SublocationName        string             `json:"sublocation_name"`
+	SublocationSlug        string             `json:"sublocation_slug"`
+	SublocationVisibility  string             `json:"sublocation_visibility"`
+	SublocationStatus      string             `json:"sublocation_status"`
+	OwnerID                string             `json:"owner_id"`
+	Projection             json.RawMessage    `json:"projection"`
+	StillSrc               string             `json:"still_src"`
+	CaptureIntervalMinutes int16              `json:"capture_interval_minutes"`
+	AccountPlan            pgtype.Text        `json:"account_plan"`
+	BillingStatus          string             `json:"billing_status"`
+	GraceEndsAt            pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride        pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil   pgtype.Timestamptz `json:"service_override_until"`
+	AutoApproved           bool               `json:"auto_approved"`
+	SourceKey              string             `json:"source_key"`
+	ReviewReason           string             `json:"review_reason"`
 }
 
 // Cameras as /api/v1 serves them (DAN-584). One query backs the list, the
@@ -93,16 +105,21 @@ type ListCamerasV1Row struct {
 //	            them. '' for everyone who sees the whole account.
 //	status      only cameras in that status (the staff lists and the review
 //	            queue).
+//	unreviewed  true: only cameras that went live without a review
+//	            (auto_approved, DAN-627), for staff's "new private cameras".
 //
 // Paging is by id: after_id is the last id of the previous page (0 to start).
 // sublocation_status, owner_id and projection are for the staff operations.
 // capture_interval_minutes is what is stored; with account_plan it gives the
 // interval the camera is really photographed at (plans.EffectiveCaptureMinutes).
+// The four billing columns are what plans.Resolve reads (DAN-627): whether the
+// account's private cameras can be watched, and what its plan is worth now.
 func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([]ListCamerasV1Row, error) {
 	rows, err := q.db.Query(ctx, listCamerasV1,
 		arg.AccountID,
 		arg.CameraID,
 		arg.Status,
+		arg.Unreviewed,
 		arg.AfterID,
 		arg.PickedFor,
 		arg.RowLimit,
@@ -141,6 +158,13 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.StillSrc,
 			&i.CaptureIntervalMinutes,
 			&i.AccountPlan,
+			&i.BillingStatus,
+			&i.GraceEndsAt,
+			&i.ServiceOverride,
+			&i.ServiceOverrideUntil,
+			&i.AutoApproved,
+			&i.SourceKey,
+			&i.ReviewReason,
 		); err != nil {
 			return nil, err
 		}

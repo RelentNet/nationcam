@@ -37,10 +37,16 @@ type ownerQueries interface {
 	ListPendingSublocations(ctx context.Context) ([]db.ListPendingSublocationsRow, error)
 	ListPendingVideos(ctx context.Context) ([]db.ListPendingVideosRow, error)
 	RejectPendingVideosInSublocation(ctx context.Context, arg db.RejectPendingVideosInSublocationParams) ([]db.RejectPendingVideosInSublocationRow, error)
+	// Review blocks (DAN-627): what staff turned down on an account that had
+	// gone live with no review, read when the account adds something.
+	GetReviewBlock(ctx context.Context, arg db.GetReviewBlockParams) (db.AccountReviewBlock, error)
+	BlockUnreviewedVideo(ctx context.Context, arg db.BlockUnreviewedVideoParams) error
 
 	// Accounts, members and invites (DAN-381).
 	GetAccount(ctx context.Context, accountID int32) (db.GetAccountRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
+	// GetAccountPlan carries the billing columns plans.Resolve reads (DAN-627).
+	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
 	ListAccounts(ctx context.Context) ([]db.ListAccountsRow, error)
 	CreateAccount(ctx context.Context, arg db.CreateAccountParams) (int32, error)
 	RenameAccount(ctx context.Context, arg db.RenameAccountParams) (int64, error)

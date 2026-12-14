@@ -12,16 +12,31 @@ import (
 )
 
 type Account struct {
-	AccountID       int32       `json:"account_id"`
-	Name            string      `json:"name"`
-	PersonalOwnerID pgtype.Text `json:"personal_owner_id"`
-	CreatedBy       string      `json:"created_by"`
-	CreatedAt       time.Time   `json:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at"`
-	ApiAccess       bool        `json:"api_access"`
-	Plan            pgtype.Text `json:"plan"`
-	PhotoRetention  pgtype.Text `json:"photo_retention"`
-	ProjectEndDate  pgtype.Date `json:"project_end_date"`
+	AccountID            int32              `json:"account_id"`
+	Name                 string             `json:"name"`
+	PersonalOwnerID      pgtype.Text        `json:"personal_owner_id"`
+	CreatedBy            string             `json:"created_by"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	ApiAccess            bool               `json:"api_access"`
+	Plan                 pgtype.Text        `json:"plan"`
+	PhotoRetention       pgtype.Text        `json:"photo_retention"`
+	ProjectEndDate       pgtype.Date        `json:"project_end_date"`
+	BillingStatus        string             `json:"billing_status"`
+	BillingSource        pgtype.Text        `json:"billing_source"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	PaidThrough          pgtype.Timestamptz `json:"paid_through"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	FrozenAt             pgtype.Timestamptz `json:"frozen_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+	CancelAtPeriodEnd    bool               `json:"cancel_at_period_end"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	ServiceOverrideNote  string             `json:"service_override_note"`
+	StripeCustomerID     pgtype.Text        `json:"stripe_customer_id"`
+	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
+	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
+	AlwaysReview         bool               `json:"always_review"`
 }
 
 type AccountInvite struct {
@@ -51,6 +66,16 @@ type AccountMemberVideo struct {
 	AccountID int32  `json:"account_id"`
 	UserID    string `json:"user_id"`
 	VideoID   int32  `json:"video_id"`
+}
+
+type AccountReviewBlock struct {
+	BlockID   int64     `json:"block_id"`
+	AccountID int32     `json:"account_id"`
+	Kind      string    `json:"kind"`
+	MatchKey  string    `json:"match_key"`
+	Note      string    `json:"note"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Ad struct {
@@ -107,6 +132,19 @@ type AudioStation struct {
 	SublocationID  *int32    `json:"sublocation_id"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type BillingEvent struct {
+	EventID         int64           `json:"event_id"`
+	AccountID       *int32          `json:"account_id"`
+	Provider        string          `json:"provider"`
+	ProviderEventID pgtype.Text     `json:"provider_event_id"`
+	Kind            string          `json:"kind"`
+	FromStatus      pgtype.Text     `json:"from_status"`
+	ToStatus        pgtype.Text     `json:"to_status"`
+	Detail          json.RawMessage `json:"detail"`
+	Actor           string          `json:"actor"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 type Event struct {
@@ -190,6 +228,8 @@ type Sublocation struct {
 	Visibility     string        `json:"visibility"`
 	AccountID      *int32        `json:"account_id"`
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
+	AutoApproved   bool          `json:"auto_approved"`
+	ReviewReason   string        `json:"review_reason"`
 }
 
 type Submission struct {
@@ -208,27 +248,31 @@ type Submission struct {
 }
 
 type Video struct {
-	VideoID                int32           `json:"video_id"`
-	Title                  string          `json:"title"`
-	Src                    string          `json:"src"`
-	Type                   string          `json:"type"`
-	StateID                int32           `json:"state_id"`
-	SublocationID          *int32          `json:"sublocation_id"`
-	Status                 string          `json:"status"`
-	CreatedBy              string          `json:"created_by"`
-	CreatedAt              time.Time       `json:"created_at"`
-	UpdatedAt              time.Time       `json:"updated_at"`
-	Slug                   string          `json:"slug"`
-	ViewCount              int64           `json:"view_count"`
-	About                  string          `json:"about"`
-	OwnerID                string          `json:"owner_id"`
-	StreamID               pgtype.Text     `json:"stream_id"`
-	ReviewNote             string          `json:"review_note"`
-	Visibility             string          `json:"visibility"`
-	Projection             json.RawMessage `json:"projection"`
-	StillSrc               string          `json:"still_src"`
-	AccountID              *int32          `json:"account_id"`
-	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
+	VideoID                int32              `json:"video_id"`
+	Title                  string             `json:"title"`
+	Src                    string             `json:"src"`
+	Type                   string             `json:"type"`
+	StateID                int32              `json:"state_id"`
+	SublocationID          *int32             `json:"sublocation_id"`
+	Status                 string             `json:"status"`
+	CreatedBy              string             `json:"created_by"`
+	CreatedAt              time.Time          `json:"created_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
+	Slug                   string             `json:"slug"`
+	ViewCount              int64              `json:"view_count"`
+	About                  string             `json:"about"`
+	OwnerID                string             `json:"owner_id"`
+	StreamID               pgtype.Text        `json:"stream_id"`
+	ReviewNote             string             `json:"review_note"`
+	Visibility             string             `json:"visibility"`
+	Projection             json.RawMessage    `json:"projection"`
+	StillSrc               string             `json:"still_src"`
+	AccountID              *int32             `json:"account_id"`
+	CaptureIntervalMinutes int16              `json:"capture_interval_minutes"`
+	BillingStoppedAt       pgtype.Timestamptz `json:"billing_stopped_at"`
+	AutoApproved           bool               `json:"auto_approved"`
+	SourceKey              string             `json:"source_key"`
+	ReviewReason           string             `json:"review_reason"`
 }
 
 type Webhook struct {
