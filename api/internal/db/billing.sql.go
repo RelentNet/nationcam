@@ -13,13 +13,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const billingEndOverride = `-- name: BillingEndOverride :execrows
+UPDATE accounts
+SET grace_ends_at = CASE WHEN billing_status = 'past_due'
+                         THEN GREATEST(grace_ends_at, $1::timestamptz) ELSE grace_ends_at END,
+    hold_ends_at = CASE WHEN billing_status = 'frozen'
+                        THEN GREATEST(hold_ends_at, $2::timestamptz) ELSE hold_ends_at END,
+    service_override = NULL, service_override_until = NULL, service_override_note = '',
+    updated_at = now()
+WHERE account_id = $3
+  AND billing_status = $4
+  AND service_override = 'active'
+  AND service_override_until = $5::timestamptz
+  AND service_override_until <= $6::timestamptz
+`
+
+type BillingEndOverrideParams struct {
+	GraceEndsAt   time.Time `json:"grace_ends_at"`
+	HoldEndsAt    time.Time `json:"hold_ends_at"`
+	AccountID     int32     `json:"account_id"`
+	BillingStatus string    `json:"billing_status"`
+	OverrideUntil time.Time `json:"override_until"`
+	Now           time.Time `json:"now"`
+}
+
+// BillingEndOverride clears an expired 'active' override and writes the
+// restarted date of the state the account is in: grace_ends_at for past_due,
+// hold_ends_at for frozen (the caller passes both; neither is ever moved
+// earlier). It repeats what the list saw, so it matches nothing when staff
+// changed the account in between.
+func (q *Queries) BillingEndOverride(ctx context.Context, arg BillingEndOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, billingEndOverride,
+		arg.GraceEndsAt,
+		arg.HoldEndsAt,
+		arg.AccountID,
+		arg.BillingStatus,
+		arg.OverrideUntil,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const billingToEnded = `-- name: BillingToEnded :execrows
 UPDATE accounts
 SET billing_status = 'ended', updated_at = now()
 WHERE account_id = $1
   AND billing_status = 'frozen' AND hold_ends_at <= $2::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= $2::timestamptz))
+  AND service_override IS DISTINCT FROM 'active'
 `
 
 type BillingToEndedParams struct {
@@ -27,6 +70,7 @@ type BillingToEndedParams struct {
 	Now       time.Time `json:"now"`
 }
 
+// BillingToEnded is the only statement that writes 'ended'.
 func (q *Queries) BillingToEnded(ctx context.Context, arg BillingToEndedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, billingToEnded, arg.AccountID, arg.Now)
 	if err != nil {
@@ -41,8 +85,7 @@ SET billing_status = 'frozen', frozen_at = $1::timestamptz,
     hold_ends_at = $2::timestamptz, updated_at = now()
 WHERE account_id = $3
   AND billing_status = 'past_due' AND grace_ends_at <= $1::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= $1::timestamptz))
+  AND service_override IS DISTINCT FROM 'active'
 `
 
 type BillingToFrozenParams struct {
@@ -65,8 +108,7 @@ SET billing_status = 'past_due', grace_ends_at = $1::timestamptz, updated_at = n
 WHERE account_id = $2
   AND billing_status = 'active' AND billing_source = 'invoice'
   AND paid_through IS NOT NULL AND paid_through <= $3::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= $3::timestamptz))
+  AND service_override IS DISTINCT FROM 'active'
 `
 
 type BillingToPastDueParams struct {
@@ -93,8 +135,13 @@ SELECT a.account_id, a.name, (a.personal_owner_id IS NOT NULL)::bool AS personal
        a.billing_status, a.billing_source, a.camera_seats, a.paid_through,
        a.grace_ends_at, a.frozen_at, a.hold_ends_at, a.cancel_at_period_end,
        a.service_override, a.service_override_until, a.service_override_note,
-       a.stripe_customer_id, a.stripe_subscription_id, a.streams_stopped_at,
-       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used
+       a.stripe_customer_id, a.stripe_subscription_id,
+       -- Since when a freeze has been holding any of its streams stopped.
+       (SELECT v.billing_stopped_at FROM videos v
+        WHERE v.account_id = a.account_id AND v.billing_stopped_at IS NOT NULL
+        ORDER BY v.billing_stopped_at LIMIT 1) AS streams_stopped_at,
+       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used,
+       (SELECT COUNT(*) FROM sublocations sl WHERE sl.account_id = a.account_id)::int AS locations_used
 FROM accounts a
 WHERE a.account_id = $1
 `
@@ -120,6 +167,7 @@ type GetAccountBillingRow struct {
 	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
 	StreamsStoppedAt     pgtype.Timestamptz `json:"streams_stopped_at"`
 	CamerasUsed          int32              `json:"cameras_used"`
+	LocationsUsed        int32              `json:"locations_used"`
 }
 
 // Billing state (DAN-627). What a state gives is plans.Resolve's answer; the
@@ -149,6 +197,54 @@ func (q *Queries) GetAccountBilling(ctx context.Context, accountID int32) (GetAc
 		&i.StripeSubscriptionID,
 		&i.StreamsStoppedAt,
 		&i.CamerasUsed,
+		&i.LocationsUsed,
+	)
+	return i, err
+}
+
+const getCameraStream = `-- name: GetCameraStream :one
+SELECT v.video_id, v.account_id, v.status, v.stream_id, v.billing_stopped_at,
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       a.plan, COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
+FROM videos v
+LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
+WHERE v.video_id = $1
+`
+
+type GetCameraStreamRow struct {
+	VideoID              int32              `json:"video_id"`
+	AccountID            *int32             `json:"account_id"`
+	Status               string             `json:"status"`
+	StreamID             pgtype.Text        `json:"stream_id"`
+	BillingStoppedAt     pgtype.Timestamptz `json:"billing_stopped_at"`
+	Private              bool               `json:"private"`
+	Plan                 pgtype.Text        `json:"plan"`
+	BillingStatus        string             `json:"billing_status"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	ServiceOverride      pgtype.Text        `json:"service_override"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+}
+
+// One camera as billing.Syncer reads it, immediately before it stops or
+// starts the camera's process: where it is now, and what its account gets
+// now (the columns plans.Resolve reads).
+func (q *Queries) GetCameraStream(ctx context.Context, videoID int32) (GetCameraStreamRow, error) {
+	row := q.db.QueryRow(ctx, getCameraStream, videoID)
+	var i GetCameraStreamRow
+	err := row.Scan(
+		&i.VideoID,
+		&i.AccountID,
+		&i.Status,
+		&i.StreamID,
+		&i.BillingStoppedAt,
+		&i.Private,
+		&i.Plan,
+		&i.BillingStatus,
+		&i.GraceEndsAt,
+		&i.ServiceOverride,
+		&i.ServiceOverrideUntil,
 	)
 	return i, err
 }
@@ -192,11 +288,14 @@ func (q *Queries) InsertBillingEvent(ctx context.Context, arg InsertBillingEvent
 }
 
 const listAccountStreams = `-- name: ListAccountStreams :many
+
 SELECT v.video_id, v.stream_id::text AS stream_id,
-       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       (v.billing_stopped_at IS NOT NULL)::bool AS stopped
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
-WHERE v.account_id = $1::int AND v.status = 'active' AND v.stream_id IS NOT NULL
+WHERE v.account_id = $1::int AND v.stream_id IS NOT NULL
+  AND (v.status = 'active' OR v.billing_stopped_at IS NOT NULL)
 ORDER BY v.video_id
 `
 
@@ -204,10 +303,16 @@ type ListAccountStreamsRow struct {
 	VideoID  int32  `json:"video_id"`
 	StreamID string `json:"stream_id"`
 	Private  bool   `json:"private"`
+	Stopped  bool   `json:"stopped"`
 }
 
-// The running cameras of an account that have a process on the streaming
-// server, and whether each is private (its own visibility or its location's).
+// ── Streams ──────────────────────────────────────────────────
+// videos.billing_stopped_at marks a camera whose process a freeze stopped. It
+// is on the camera, not the account, so it follows the camera to another
+// account and is settled one camera at a time.
+// The cameras of an account that a freeze may have to stop (running, with a
+// process on the streaming server) or has stopped; whether each is private
+// (its own visibility or its location's) and whether it is marked.
 func (q *Queries) ListAccountStreams(ctx context.Context, accountID int32) ([]ListAccountStreamsRow, error) {
 	rows, err := q.db.Query(ctx, listAccountStreams, accountID)
 	if err != nil {
@@ -217,7 +322,12 @@ func (q *Queries) ListAccountStreams(ctx context.Context, accountID int32) ([]Li
 	items := []ListAccountStreamsRow{}
 	for rows.Next() {
 		var i ListAccountStreamsRow
-		if err := rows.Scan(&i.VideoID, &i.StreamID, &i.Private); err != nil {
+		if err := rows.Scan(
+			&i.VideoID,
+			&i.StreamID,
+			&i.Private,
+			&i.Stopped,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -229,11 +339,9 @@ func (q *Queries) ListAccountStreams(ctx context.Context, accountID int32) ([]Li
 }
 
 const listBillingDue = `-- name: ListBillingDue :many
-
 SELECT a.account_id, a.billing_status
 FROM accounts a
-WHERE (a.service_override IS DISTINCT FROM 'active'
-       OR (a.service_override_until IS NOT NULL AND a.service_override_until <= $1::timestamptz))
+WHERE a.service_override IS DISTINCT FROM 'active'
   AND ((a.billing_status = 'active' AND a.billing_source = 'invoice'
         AND a.paid_through IS NOT NULL AND a.paid_through <= $1::timestamptz)
     OR (a.billing_status = 'past_due' AND a.grace_ends_at <= $1::timestamptz)
@@ -246,11 +354,10 @@ type ListBillingDueRow struct {
 	BillingStatus string `json:"billing_status"`
 }
 
-// ── The hourly job ───────────────────────────────────────────
 // ListBillingDue is every account the clock has a move for: an invoice
 // account whose paid period ended, a past-due one whose grace ran out, a
-// frozen one whose hold ran out. An account staff are holding active
-// (service_override) is left where it is until the override ends.
+// frozen one whose hold ran out. An account with an 'active' override on it,
+// expired or not, is not listed: see above.
 func (q *Queries) ListBillingDue(ctx context.Context, now time.Time) ([]ListBillingDueRow, error) {
 	rows, err := q.db.Query(ctx, listBillingDue, now)
 	if err != nil {
@@ -319,13 +426,63 @@ func (q *Queries) ListBillingEvents(ctx context.Context, arg ListBillingEventsPa
 	return items, nil
 }
 
+const listBillingOverridesEnded = `-- name: ListBillingOverridesEnded :many
+
+SELECT a.account_id, a.billing_status, a.service_override_until, a.grace_ends_at, a.hold_ends_at
+FROM accounts a
+WHERE a.service_override = 'active'
+  AND a.service_override_until IS NOT NULL AND a.service_override_until <= $1::timestamptz
+ORDER BY a.account_id
+`
+
+type ListBillingOverridesEndedRow struct {
+	AccountID            int32              `json:"account_id"`
+	BillingStatus        string             `json:"billing_status"`
+	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
+	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
+}
+
+// ── The hourly job ───────────────────────────────────────────
+// An account staff are holding active (service_override = 'active') is never
+// moved by the clock, and the time it spends held does not count against its
+// grace or its hold: when the override ends, the clock it was on restarts in
+// full. An override that ran out by its date is ended by the job, which is
+// these two queries; one staff clear by hand is ended by the staff edit. Until
+// then the override stays on the row, expired, and the moves below leave the
+// account alone, so no account is ever moved before its dates were put right.
+func (q *Queries) ListBillingOverridesEnded(ctx context.Context, now time.Time) ([]ListBillingOverridesEndedRow, error) {
+	rows, err := q.db.Query(ctx, listBillingOverridesEnded, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBillingOverridesEndedRow{}
+	for rows.Next() {
+		var i ListBillingOverridesEndedRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.BillingStatus,
+			&i.ServiceOverrideUntil,
+			&i.GraceEndsAt,
+			&i.HoldEndsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBillingWatched = `-- name: ListBillingWatched :many
 SELECT a.account_id, a.plan, a.photo_retention, a.billing_status, a.grace_ends_at, a.hold_ends_at,
-       a.service_override, a.service_override_until, a.streams_stopped_at
+       a.service_override, a.service_override_until
 FROM accounts a
 WHERE a.billing_status NOT IN ('exempt', 'active')
    OR a.service_override IS NOT NULL
-   OR a.streams_stopped_at IS NOT NULL
 ORDER BY a.account_id
 `
 
@@ -338,13 +495,12 @@ type ListBillingWatchedRow struct {
 	HoldEndsAt           pgtype.Timestamptz `json:"hold_ends_at"`
 	ServiceOverride      pgtype.Text        `json:"service_override"`
 	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
-	StreamsStoppedAt     pgtype.Timestamptz `json:"streams_stopped_at"`
 }
 
-// ListBillingWatched is every account whose streams the job may have to stop
-// or start again, or that is due a notice: any that is not plainly in
-// service, plus any whose streams a freeze stopped. The job asks plans.Resolve
-// about each; this only keeps the untouched majority out of the pass.
+// ListBillingWatched is every account whose streams the job may have to
+// stop, or that is due a notice: any that is not plainly in service. The job
+// asks plans.Resolve about each; this only keeps the untouched majority out
+// of the pass.
 func (q *Queries) ListBillingWatched(ctx context.Context) ([]ListBillingWatchedRow, error) {
 	rows, err := q.db.Query(ctx, listBillingWatched)
 	if err != nil {
@@ -363,11 +519,35 @@ func (q *Queries) ListBillingWatched(ctx context.Context) ([]ListBillingWatchedR
 			&i.HoldEndsAt,
 			&i.ServiceOverride,
 			&i.ServiceOverrideUntil,
-			&i.StreamsStoppedAt,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoppedStreams = `-- name: ListStoppedStreams :many
+SELECT video_id FROM videos WHERE billing_stopped_at IS NOT NULL ORDER BY video_id
+`
+
+// Every camera a freeze stopped, whatever account it is in now.
+func (q *Queries) ListStoppedStreams(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listStoppedStreams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var video_id int32
+		if err := rows.Scan(&video_id); err != nil {
+			return nil, err
+		}
+		items = append(items, video_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -424,16 +604,16 @@ func (q *Queries) SetAccountBilling(ctx context.Context, arg SetAccountBillingPa
 	return result.RowsAffected(), nil
 }
 
-const setAccountStreamsStopped = `-- name: SetAccountStreamsStopped :exec
-UPDATE accounts SET streams_stopped_at = $1 WHERE account_id = $2
+const setCameraStreamStopped = `-- name: SetCameraStreamStopped :exec
+UPDATE videos SET billing_stopped_at = $1 WHERE video_id = $2
 `
 
-type SetAccountStreamsStoppedParams struct {
-	StreamsStoppedAt pgtype.Timestamptz `json:"streams_stopped_at"`
-	AccountID        int32              `json:"account_id"`
+type SetCameraStreamStoppedParams struct {
+	StoppedAt pgtype.Timestamptz `json:"stopped_at"`
+	VideoID   int32              `json:"video_id"`
 }
 
-func (q *Queries) SetAccountStreamsStopped(ctx context.Context, arg SetAccountStreamsStoppedParams) error {
-	_, err := q.db.Exec(ctx, setAccountStreamsStopped, arg.StreamsStoppedAt, arg.AccountID)
+func (q *Queries) SetCameraStreamStopped(ctx context.Context, arg SetCameraStreamStoppedParams) error {
+	_, err := q.db.Exec(ctx, setCameraStreamStopped, arg.StoppedAt, arg.VideoID)
 	return err
 }

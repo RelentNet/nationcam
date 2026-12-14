@@ -486,6 +486,7 @@ func registerStaff(api huma.API, d Deps) {
 			if n == 0 {
 				return nil, fail(ctx, http.StatusNotFound, "camera not found")
 			}
+			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)
 			return d.cameraChanged(ctx, in.CameraID)
 		})
@@ -500,6 +501,7 @@ func registerStaff(api huma.API, d Deps) {
 			if n == 0 {
 				return nil, fail(ctx, http.StatusNotFound, "location not found")
 			}
+			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)
 			return d.locationChanged(ctx, in.LocationID)
 		})
@@ -561,6 +563,7 @@ func registerStaff(api huma.API, d Deps) {
 				return nil, fail(ctx, http.StatusInternalServerError, "camera move failed", err)
 			}
 			d.relocateFrames(in.CameraID, before.AccountID, account)
+			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)
 			return d.cameraChanged(ctx, in.CameraID)
 		})
@@ -597,6 +600,7 @@ func registerStaff(api huma.API, d Deps) {
 			for _, cam := range before {
 				d.relocateFrames(cam.VideoID, cam.AccountID, account)
 			}
+			d.streamsFollow(ctx) // a camera a freeze stopped may be in service now (DAN-627)
 			d.catalogChanged(ctx)
 			return d.locationChanged(ctx, in.LocationID)
 		})

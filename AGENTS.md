@@ -1913,8 +1913,9 @@ and self-service sign-up are later steps of the same issue.
   `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`,
   `cancel_at_period_end`, `service_override` (`active` | `frozen`, NULL) with
   `service_override_until` and `service_override_note`, `stripe_customer_id`,
-  `stripe_subscription_id` (both unused until the Stripe step) and
-  `streams_stopped_at`. CHECKs: a status other than `exempt`/`unpaid` needs a
+  `stripe_subscription_id` (both unused until the Stripe step). On `videos`:
+  `billing_stopped_at` (nullable; set while a freeze holds that camera's
+  stream stopped, see Streams). CHECKs: a status other than `exempt`/`unpaid` needs a
   source, `past_due` needs `grace_ends_at`, `frozen` needs `hold_ends_at`.
   **Every account that existed before is `exempt` and behaves exactly as
   before**; no backfill.
@@ -1942,13 +1943,38 @@ and self-service sign-up are later steps of the same issue.
   keep everything); only `ended`, which the job alone writes, falls to
   `standard`. A billing read that fails deletes nothing (the retention job
   already skips an area whose policy it cannot read).
+- **The rule that must hold**: photos are never deleted under a shorter rule
+  than the customer was promised; `ended` is reached only after a full 90-day
+  hold that actually ran with the account out of service, and only by the
+  job (`BillingToEnded` is the one statement that writes it). Everything in
+  "Time held active" and "No single staff call" below exists for this rule; a
+  change that touches dates, overrides or the staff edit is checked against
+  it.
+- **Time held active does not count** against the grace or the hold. When an
+  `active` override ends, the clock of the state the account is in restarts
+  in full from that moment: `grace_ends_at` = end + 14 days for `past_due`,
+  `hold_ends_at` = end + 90 days for `frozen`, never earlier than the date
+  already there (`billing.OverrideEnded`, the one place). Three ways it ends:
+  its `service_override_until` passes (the job's first step each pass,
+  `ListBillingOverridesEnded` + `BillingEndOverride`, clears it and writes an
+  `override.ended` ledger row); staff clear it; staff replace it with a
+  `frozen` override (both in `planBillingEdit`, from now, or from the
+  override's own end if it had already run out). A `frozen` override held
+  nothing active and restarts nothing. **An account with an `active` override
+  on its row is never moved by the job, expired or not** (`ListBillingDue`
+  and the three moves all require `service_override IS DISTINCT FROM
+  'active'`), so no account is moved before its dates were put right; and
+  `plans.Resolve` gives a `past_due` account the restarted grace from the
+  moment the override runs out, so it is not frozen for the hour until the
+  job writes the date.
 - **Readers**, each calling `Resolve` and nothing else: the retention policies
   and the capture list (`cmd/server/retention.go`: a private camera of an
   account whose private service is off is not captured; its interval is the
   standard one), the paid-setting gate and capture interval
   (`apiv1/entitlement.go`), `Camera.service` (`on` | `frozen`),
   `Account.billing`, `StaffAccount` (`billing_state`, `photo_retention` may
-  read `hold`), and every route that serves a private camera's media (below).
+  read `hold`), every route that serves a private camera's media (below),
+  and the stream sync.
 - **What freeze does to viewing.** For a **private** camera (its own
   visibility or its location's) of an account whose private service is off,
   an account member gets **403** with the reason from:
@@ -1964,17 +1990,46 @@ and self-service sign-up are later steps of the same issue.
   whatever its account's state and which is never issued to anyone else.
   **Public cameras of a frozen account are untouched** on every route, and so
   is a camera with no account.
+- **A frozen camera's address is withheld** from members and tokens: v1
+  `Camera.playback.url` is `""` and `/me/videos` (list and the single-camera
+  responses) returns `src: ""` and `stream_id: null`, both with
+  `service: "frozen"` (`/me` rows now carry `service`, `on` | `frozen`). A
+  private camera whose `src` is not on Restreamer plays from that address
+  with no stream token, so refusing the token alone would leave it
+  watchable. Staff read the source on the v1 staff camera shape (`source`)
+  and unredacted under `/me`. Public cameras keep their address.
 - **What freeze does to writes.** Adding a location or a camera, and resuming
   a private camera, answer 403 (`/me` and v1; an API token is refused like a
   member, NationCam staff are not). Reading, editing, pausing, deleting and
   member management keep working.
-- **Streams.** When an account's private service goes off, the Restreamer
-  process of each of its private, `active` cameras is stopped (best effort;
-  the camera's `status` is never changed) and `streams_stopped_at` is set;
-  when service returns, the account's active streams are started and the mark
-  cleared. A failure leaves the mark for the next hourly pass. With Restreamer
-  not configured nothing is attempted. `billing.SyncStreams` is the one
-  place.
+- **Streams** (`billing.Syncer`, `api/internal/billing/streams.go`, the one
+  place a freeze stops a stream or starts one again). Per camera: a private,
+  `active` camera of an account whose private service is off has its
+  Restreamer process stopped (the camera's `status` is never changed) and
+  `videos.billing_stopped_at` is set; a marked camera that is no longer in
+  that position (account back in service, camera moved to an account that
+  is, camera or its location made public) is started and unmarked. A public
+  camera is never stopped and an unmarked camera is never started; a marked
+  camera that was paused or rejected meanwhile is unmarked without a start.
+  - **It never acts on a listed row.** For each camera it takes
+    `LockAccount` on the camera's account (the lock the staff edit takes),
+    re-reads the camera and its account's billing state (`GetCameraStream`)
+    and sends the command before releasing the lock, one short transaction
+    per camera. A job pass that listed an account as frozen therefore cannot
+    stop streams staff reactivated in between.
+  - **Who calls it**: the job each pass (`Account` for every account whose
+    service is off, then `Stopped` for every marked camera wherever it is
+    now); the staff billing PATCH (`Account`); and after a move or a
+    visibility change, `Stopped`: v1 `move-camera`, `move-location`,
+    `set-camera-visibility`, `set-location-visibility` (`d.streamsFollow`)
+    and the four unversioned routes (`thenStreamsFollow` in
+    `handler/billing_streams.go`).
+  - **Failures are per camera.** A failed `start` keeps that camera's mark
+    for the next pass; a **404** on `start` (the process no longer exists)
+    clears the mark and logs one WARN, so it is not retried forever. With
+    Restreamer not configured nothing is attempted and nothing is marked.
+  - `StaffBilling.streams_stopped_at` is the earliest mark among the
+    account's cameras.
 - **The job** (`api/internal/billing/job.go`, started from `main.go`, first
   pass a minute after boot and then hourly, stops with the root context,
   clock injected): an **invoice** account whose `paid_through` has passed
@@ -1983,21 +2038,39 @@ and self-service sign-up are later steps of the same issue.
   `frozen` account past its hold becomes `ended`. Each move is one conditional
   `UPDATE` plus one `billing_events` row in one transaction, so a move that
   lost a race (staff recorded the payment meanwhile) writes nothing, and a
-  second pass is a no-op. One step per account per pass. An account under an
-  unexpired staff `active` override is left alone. The job also sends the
+  second pass is a no-op. One step per account per pass. Before any of that
+  it ends `active` overrides that ran out (see "Time held active"); an
+  account with an `active` override on its row is left alone. The job also sends the
   "grace ending" (3 days before) and "hold ending" (14 days before) notices,
   once each, and fires the `account.billing_changed` webhook event.
 - **Staff operations** (v1, tag Billing, sign-in only, see
   `docs/api-v1-conventions.md`): `GET /accounts/{account_id}/billing` (any
-  member: state, plan and a plain message; account admins and staff also get
-  the source, seats and dates), `GET` and `PATCH
+  member: state, plan, a plain message and the two dates; account admins and
+  staff also get the source, seats, paid period and override), `GET` and `PATCH
   /staff/accounts/{account_id}/billing`, and `GET
-  /staff/accounts/{account_id}/billing/events`. The PATCH sets source, status,
+  /staff/accounts/{account_id}/billing/events`. **Who sees what** is one
+  rule in every shape (`memberDates`): every member, and a token through
+  `Account.billing`, sees the state and the two dates while they apply (they
+  need to know when their cameras stop); only account admins and staff see
+  source, seats, paid-through, the stored status and the override; only staff
+  the note and ids. The PATCH sets source, status,
   seats, `paid_through`, grace and hold dates and the override; moving
   `paid_through` into the future on a lapsed account restores service at
   once. Every change writes a ledger row with the staff user as actor. A
   `stripe` account's source and status are not staff's to change (409); the
   override always is.
+- **No single staff call brings deletion nearer** (`planBillingEdit`, all
+  422 naming the field): a `grace_ends_at` or `hold_ends_at` that is given
+  must be in the future; `status: ended` cannot be set ("ended is reached
+  only when the hold runs out; shorten hold_ends_at with confirm_end_hold to
+  end it sooner"); a new freeze cannot start with less than 90 days of hold;
+  `unpaid` is refused for an account that has a plan or owns any camera or
+  location. To end a hold sooner, the account must already be `frozen` and
+  the call must carry `confirm_end_hold: true` with an earlier `hold_ends_at`
+  (never less than now + 24 hours) or `status: ended` (now + 24 hours): the
+  account stays `frozen`, the job ends it when the date comes, and a later
+  `hold_ends_at` undoes it. Every such edit writes its ledger row (a
+  shortened hold with `confirm_end_hold: true` in the detail).
 - **Notices** go through `billing.Notifier`. Today that is `LogNotifier`: a
   ledger row and a log line, no mail.
 - **Rollback fails open and deletes nothing extra.** The previous image reads
@@ -2009,7 +2082,11 @@ and self-service sign-up are later steps of the same issue.
   `camera_seats` as a limit, auto-approval of private cameras.
 - **Tests**: `plans/service_test.go` (the whole state table),
   `billing/job_test.go` (day 13/14/15 and 89/90/91, lost race, idempotence,
-  streams with Restreamer down and absent), `archive/retention_test.go`
+  streams with Restreamer down and absent), `billing/review_test.go`,
+  `apiv1/billing_review_test.go` and `handler/billing_review_test.go` (the
+  review findings: overrides expiring, cleared and repeated; no deleting in
+  one call; the stream race, moves, visibility and a stream that is gone;
+  withheld addresses; the same dates in every shape), `archive/retention_test.go`
   (frozen kept whole, ended thinned, failed read deletes nothing),
   `cmd/server/billing_test.go`, `handler/billing_freeze_test.go` and
   `apiv1/billing_test.go` (each media route: member refused, allowed after

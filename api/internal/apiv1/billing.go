@@ -83,7 +83,43 @@ func (d Deps) accountInService(ctx context.Context, accountID int32) error {
 	return fail(ctx, http.StatusForbidden, billing.FrozenWrites)
 }
 
+// streamSyncer is billing.Syncer over this API's store, transaction and
+// streaming server: the one thing that stops a frozen account's streams and
+// starts them again.
+func (d Deps) streamSyncer() billing.Syncer {
+	s := billing.Syncer{Store: d.Store, Now: d.Now}
+	if d.Streams != nil {
+		s.Streams = d.Streams
+	}
+	if d.Tx != nil {
+		s.Tx = func(ctx context.Context, fn func(q billing.StreamStore) error) error {
+			return d.Tx(ctx, func(q Store) error { return fn(q) })
+		}
+	}
+	return s
+}
+
+// streamsFollow is called after a camera or a location moved to another
+// account or changed visibility: a camera a freeze had stopped is started if
+// it is now in service (in an account that is paid up, or public). It never
+// fails its caller; the hourly job does the same.
+func (d Deps) streamsFollow(ctx context.Context) {
+	d.streamSyncer().Stopped(ctx)
+}
+
 // ── Shapes ───────────────────────────────────────────────────────────
+
+// Who sees what of an account's billing, in every shape (the account's
+// `billing`, get-account-billing and its `message`):
+//
+//   - every member of the account, and a token of it: the state, and the two
+//     dates while they apply (when its private cameras stop, until when its
+//     photos are all kept). They need to know when their cameras stop;
+//   - the account's admins and NationCam staff also: the stored status, who
+//     bills it, seats, the paid period, the freeze date and any override;
+//   - staff only: the override's note and the payment provider's ids.
+//
+// memberDates is the one place the two dates are chosen.
 
 // AccountBillingSummary is the billing part of an account, as every member
 // sees it.
@@ -101,8 +137,8 @@ type BillingOverride struct {
 }
 
 // AccountBilling is an account's billing, as its members see it. A viewer
-// gets state, plan, message and the two can_ flags; the rest is for the
-// account's admins and NationCam staff.
+// gets state, plan, message, the two dates while they apply and the two can_
+// flags; the rest is for the account's admins and NationCam staff.
 type AccountBilling struct {
 	State   string `json:"state" enum:"exempt,unpaid,active,past_due,frozen,ended,unknown" doc:"What the account gets right now: its status, or what a lapsed grace or a staff override makes of it. See the account's billing.state"`
 	Plan    string `json:"plan,omitempty" enum:"essential,pro,premium" doc:"The plan the account is on; absent with none. A lapse does not take the plan away"`
@@ -116,9 +152,9 @@ type AccountBilling struct {
 	CameraSeats       *int32           `json:"camera_seats,omitempty" doc:"Cameras paid for; absent when not set. Account admins and staff only"`
 	CamerasUsed       *int32           `json:"cameras_used,omitempty" doc:"Cameras the account has, in any status. Account admins and staff only"`
 	PaidThrough       *time.Time       `json:"paid_through,omitempty" doc:"The end of the period paid for; absent when open-ended. Account admins and staff only"`
-	GraceEndsAt       *time.Time       `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop. Account admins and staff only"`
+	GraceEndsAt       *time.Time       `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop; absent otherwise. Every member sees it"`
 	FrozenAt          *time.Time       `json:"frozen_at,omitempty" doc:"When the account was frozen. Account admins and staff only"`
-	HoldEndsAt        *time.Time       `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept. Account admins and staff only"`
+	HoldEndsAt        *time.Time       `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept; absent otherwise. Every member sees it. Account admins and staff are also shown the date kept on an account that has ended"`
 	CancelAtPeriodEnd *bool            `json:"cancel_at_period_end,omitempty" doc:"Whether the subscription ends when the paid period does. Account admins and staff only"`
 	Override          *BillingOverride `json:"override,omitempty" doc:"Set while NationCam staff are holding the account active or frozen; absent otherwise. Account admins and staff only"`
 }
@@ -144,35 +180,54 @@ type BillingEvent struct {
 	CreatedAt  time.Time       `json:"created_at"`
 }
 
-// billingSummary is the billing part of the account shape. The two dates are
-// shown only while they mean something.
+// memberDates is the two dates every member of an account may see, each only
+// while it means something: when a past-due account's private cameras stop,
+// and until when a frozen account's photos are all kept. Both are nil for an
+// account in any other state, and for one staff are holding active or frozen
+// (the dates do not apply while they do). An "active" override that has run
+// out restarts the clock from its end; the job writes that to the row within
+// the hour, and this shows the same date until it has.
+func memberDates(svc plans.Service, status string, grace, hold pgtype.Timestamptz, override pgtype.Text, until pgtype.Timestamptz, now time.Time) (graceEnds, holdEnds *time.Time) {
+	if override.String == plans.OverrideActive && until.Valid && !until.Time.After(now) {
+		switch field, date, ok := billing.OverrideEnded(status, until.Time, grace, hold); {
+		case ok && field == "grace_ends_at":
+			grace = pgtype.Timestamptz{Time: date, Valid: true}
+		case ok:
+			hold = pgtype.Timestamptz{Time: date, Valid: true}
+		}
+	}
+	switch {
+	case svc.State == plans.StatusPastDue:
+		graceEnds = timePtr(grace)
+	case svc.State == plans.StatusFrozen && status == plans.StatusFrozen:
+		holdEnds = timePtr(hold)
+	}
+	return graceEnds, holdEnds
+}
+
+// billingSummary is the billing part of the account shape.
 func billingSummary(r db.GetAccountPlanRow, now time.Time) AccountBillingSummary {
 	svc := billing.OfPlan(r).Resolve(now)
 	out := AccountBillingSummary{State: svc.State}
-	if svc.State == plans.StatusPastDue {
-		out.GraceEndsAt = timePtr(r.GraceEndsAt)
-	}
-	if svc.State == plans.StatusFrozen && r.BillingStatus == plans.StatusFrozen {
-		out.HoldEndsAt = timePtr(r.HoldEndsAt)
-	}
+	out.GraceEndsAt, out.HoldEndsAt = memberDates(svc, r.BillingStatus, r.GraceEndsAt, r.HoldEndsAt, r.ServiceOverride, r.ServiceOverrideUntil, now)
 	return out
 }
 
-// billingMessage is the state in a sentence.
-func billingMessage(svc plans.Service, r db.GetAccountBillingRow) string {
-	day := func(t pgtype.Timestamptz) string { return t.Time.UTC().Format("2 January 2006") }
+// billingMessage is the state in a sentence, with the dates a member sees.
+func billingMessage(svc plans.Service, graceEnds, holdEnds *time.Time) string {
+	day := func(t *time.Time) string { return t.UTC().Format("2 January 2006") }
 	switch svc.State {
 	case plans.StatusActive:
 		return "This account is paid up."
 	case plans.StatusPastDue:
-		if r.GraceEndsAt.Valid {
-			return "A payment is overdue. Everything keeps working until " + day(r.GraceEndsAt) + "; after that, private cameras stop until the bill is paid."
+		if graceEnds != nil {
+			return "A payment is overdue. Everything keeps working until " + day(graceEnds) + "; after that, private cameras stop until the bill is paid."
 		}
 		return "A payment is overdue."
 	case plans.StatusFrozen:
 		msg := "This account is frozen: its private cameras cannot be watched and are not being photographed. Nothing has been deleted."
-		if r.BillingStatus == plans.StatusFrozen && r.HoldEndsAt.Valid {
-			msg += " Every photo is kept until " + day(r.HoldEndsAt) + "; paying the bill brings everything back."
+		if holdEnds != nil {
+			msg += " Every photo is kept until " + day(holdEnds) + "; paying the bill brings everything back."
 		}
 		return msg
 	case plans.StatusEnded:
@@ -184,14 +239,18 @@ func billingMessage(svc plans.Service, r db.GetAccountBillingRow) string {
 }
 
 func (d Deps) accountBilling(r db.GetAccountBillingRow, full bool) AccountBilling {
-	svc := billing.ColumnsOf(r).Resolve(d.now())
-	out := AccountBilling{State: svc.State, Message: billingMessage(svc, r)}
+	now := d.now()
+	svc := billing.ColumnsOf(r).Resolve(now)
+	graceEnds, holdEnds := memberDates(svc, r.BillingStatus, r.GraceEndsAt, r.HoldEndsAt, r.ServiceOverride, r.ServiceOverrideUntil, now)
+	out := AccountBilling{State: svc.State, Message: billingMessage(svc, graceEnds, holdEnds), GraceEndsAt: graceEnds, HoldEndsAt: holdEnds}
 	if _, ok := plans.Lookup(r.Plan.String); ok {
 		out.Plan = r.Plan.String
 	}
 	if !full {
 		return out
 	}
+	// Admins and staff: everything stored, the two dates as they are on the
+	// row (an ended account keeps the dates of the freeze it came from).
 	used, cancel := r.CamerasUsed, r.CancelAtPeriodEnd
 	out.Status, out.Source = r.BillingStatus, r.BillingSource.String
 	out.CameraSeats, out.CamerasUsed, out.CancelAtPeriodEnd = r.CameraSeats, &used, &cancel
@@ -227,13 +286,16 @@ type billingOverrideInput struct {
 type updateBillingInput struct {
 	AccountID int32 `path:"account_id" minimum:"1" doc:"The account"`
 	Body      struct {
-		Source      optional[string]      `json:"source,omitempty" enum:"invoice" doc:"invoice: NationCam bills the account and the hourly job follows paid_through. null: no one moves the status (only for exempt and unpaid)"`
-		Status      *string               `json:"status,omitempty" enum:"exempt,unpaid,active,past_due,frozen,ended" doc:"The status to put the account in. active restores service at once"`
-		CameraSeats optional[int32]       `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for; null clears it. Recorded only: it is not yet a limit"`
-		PaidThrough optional[time.Time]   `json:"paid_through,omitempty" doc:"The end of the period paid for; null: open-ended, the account never lapses. Moving it into the future on an account that is past due, frozen or ended records the payment and makes it active"`
-		GraceEndsAt optional[time.Time]   `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop. Left out when moving to past_due: 14 days from now"`
-		HoldEndsAt  optional[time.Time]   `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept. Left out when moving to frozen: 90 days from now"`
-		Override    *billingOverrideInput `json:"override,omitempty" doc:"Hold the account active or frozen whatever its status says"`
+		Source      optional[string]    `json:"source,omitempty" enum:"invoice" doc:"invoice: NationCam bills the account and the hourly job follows paid_through. null: no one moves the status (only for exempt and unpaid)"`
+		Status      *string             `json:"status,omitempty" enum:"exempt,unpaid,active,past_due,frozen,ended" doc:"The status to put the account in. active restores service at once. ended cannot be set: an account ends only when its hold runs out (with confirm_end_hold on a frozen account, ended asks for that sooner: the account stays frozen and its hold is moved to 24 hours from now, or to hold_ends_at). unpaid is only for an account with no plan, camera or location"`
+		CameraSeats optional[int32]     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for; null clears it. Recorded only: it is not yet a limit"`
+		PaidThrough optional[time.Time] `json:"paid_through,omitempty" doc:"The end of the period paid for; null: open-ended, the account never lapses. Moving it into the future on an account that is past due, frozen or ended records the payment and makes it active"`
+		GraceEndsAt optional[time.Time] `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop, in the future. Left out when moving to past_due: 14 days from now"`
+		HoldEndsAt  optional[time.Time] `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept, in the future. Left out when moving to frozen: 90 days from now. A later date is always accepted. An earlier one than the account has needs confirm_end_hold, and a new freeze cannot start with less than 90 days"`
+		// ConfirmEndHold is the second key on ending a hold early: the
+		// only staff edit that brings the deletion of photos nearer.
+		ConfirmEndHold bool                  `json:"confirm_end_hold,omitempty" doc:"Send true to end a frozen account's hold sooner than it has: with an earlier hold_ends_at, or with status ended for 24 hours from now. The date can never be less than 24 hours away, so there is always a day to undo it, and the account is ended by the hourly job when the date comes, never by this call"`
+		Override       *billingOverrideInput `json:"override,omitempty" doc:"Hold the account active or frozen whatever its status says"`
 	}
 }
 
@@ -365,6 +427,34 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 		(!next.PaidThrough.Valid || next.PaidThrough.Time.After(now)):
 		status = plans.StatusActive
 	}
+
+	// Three edits could bring deletion nearer in one call, and are refused.
+	//
+	// ended is never written here: it is the one state under which photos
+	// fall to the standard rule, and it is reached only when a hold has run
+	// out, by the hourly job. Staff who mean it ask for the hold of an
+	// account that is already frozen to end sooner, with a second key, and
+	// never sooner than a day from now.
+	endHold := false
+	if b.Status != nil && *b.Status == plans.StatusEnded && cur.BillingStatus != plans.StatusEnded {
+		if !b.ConfirmEndHold || cur.BillingStatus != plans.StatusFrozen {
+			return none, invalid(ctx, "body.status", "ended is reached only when the hold runs out; shorten hold_ends_at with confirm_end_hold to end it sooner")
+		}
+		status, endHold = plans.StatusFrozen, true
+	}
+	if b.ConfirmEndHold {
+		if cur.BillingStatus != plans.StatusFrozen || status != plans.StatusFrozen {
+			return none, invalid(ctx, "body.confirm_end_hold", "only the hold of an account that is frozen, and stays frozen, can be ended sooner")
+		}
+		if !endHold && (!b.HoldEndsAt.Sent || b.HoldEndsAt.Null) {
+			return none, invalid(ctx, "body.confirm_end_hold", "goes with hold_ends_at, or with status ended")
+		}
+	}
+	// unpaid gives no plan and the standard photo rule: right for an account
+	// that never had service, and a deletion for one that did.
+	if status == plans.StatusUnpaid && cur.BillingStatus != plans.StatusUnpaid && (cur.Plan.Valid || cur.CamerasUsed > 0 || cur.LocationsUsed > 0) {
+		return none, invalid(ctx, "body.status", "unpaid is for an account that has never had service; this one has a plan, a camera or a location, and its photos would fall to the standard rule at once. Use frozen, which keeps them")
+	}
 	next.BillingStatus = status
 
 	if billed(status) && !next.BillingSource.Valid {
@@ -374,13 +464,18 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 		return none, invalid(ctx, "body.paid_through", "is in the past: an active account paid through then would go past due within the hour. Send a later date, or null for open-ended")
 	}
 
-	// The two dates belong to their states.
+	// The two dates belong to their states. One that staff give is in the
+	// future: a date in the past would act within the hour.
+	shortened := false
 	switch status {
 	case plans.StatusPastDue:
 		switch {
 		case b.GraceEndsAt.Sent && b.GraceEndsAt.Null:
 			return none, invalid(ctx, "body.grace_ends_at", "a past_due account needs a grace date; leave it out for 14 days from now")
 		case b.GraceEndsAt.Sent:
+			if !b.GraceEndsAt.Value.After(now) {
+				return none, invalid(ctx, "body.grace_ends_at", "must be in the future")
+			}
 			next.GraceEndsAt = pgtype.Timestamptz{Time: b.GraceEndsAt.Value, Valid: true}
 		case cur.BillingStatus != plans.StatusPastDue || !cur.GraceEndsAt.Valid:
 			next.GraceEndsAt = pgtype.Timestamptz{Time: plans.GraceEnd(now), Valid: true}
@@ -399,8 +494,35 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 		switch {
 		case b.HoldEndsAt.Sent && b.HoldEndsAt.Null:
 			return none, invalid(ctx, "body.hold_ends_at", "a frozen account needs a hold date; leave it out for 90 days from now")
-		case b.HoldEndsAt.Sent:
-			next.HoldEndsAt = pgtype.Timestamptz{Time: b.HoldEndsAt.Value, Valid: true}
+		case b.HoldEndsAt.Sent || endHold:
+			// A day from now is the nearest a hold can ever be moved to.
+			soonest := now.Add(24 * time.Hour)
+			to := soonest
+			if b.HoldEndsAt.Sent {
+				to = b.HoldEndsAt.Value
+			}
+			if !to.After(now) {
+				return none, invalid(ctx, "body.hold_ends_at", "must be in the future")
+			}
+			// What the account is promised today: the hold it has, or the
+			// full 90 days of a freeze that starts now.
+			wasFrozen := cur.BillingStatus == plans.StatusFrozen && cur.HoldEndsAt.Valid
+			promised := plans.HoldEnd(now)
+			if wasFrozen {
+				promised = cur.HoldEndsAt.Time
+			}
+			if to.Before(promised) {
+				switch {
+				case !wasFrozen:
+					return none, invalid(ctx, "body.hold_ends_at", "a freeze keeps every photo for at least 90 days from when it starts; freeze the account first, then shorten its hold with confirm_end_hold")
+				case !b.ConfirmEndHold:
+					return none, invalid(ctx, "body.hold_ends_at", "is earlier than the hold this account has ("+promised.UTC().Format(time.RFC3339)+"); send confirm_end_hold: true to end it sooner")
+				case to.Before(soonest):
+					return none, invalid(ctx, "body.hold_ends_at", "cannot be less than 24 hours from now, so that there is always a day to undo it")
+				}
+				shortened = true
+			}
+			next.HoldEndsAt = pgtype.Timestamptz{Time: to, Valid: true}
 		case cur.BillingStatus != plans.StatusFrozen || !cur.HoldEndsAt.Valid:
 			next.HoldEndsAt = pgtype.Timestamptz{Time: plans.HoldEnd(next.FrozenAt.Time), Valid: true}
 		}
@@ -447,6 +569,24 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 		}
 	}
 
+	// An "active" override that ends here (cleared, or replaced by a freeze)
+	// did not use up the grace or the hold while it held the account active:
+	// the clock restarts in full from now, or from when the override ran out
+	// if the job has not ended it yet. A date staff gave in this same edit
+	// stands. (One that runs out by its date is ended by the hourly job.)
+	if cur.ServiceOverride.String == plans.OverrideActive && next.ServiceOverride.String != plans.OverrideActive {
+		ended := now
+		if cur.ServiceOverrideUntil.Valid && cur.ServiceOverrideUntil.Time.Before(now) {
+			ended = cur.ServiceOverrideUntil.Time
+		}
+		switch field, date, ok := billing.OverrideEnded(next.BillingStatus, ended, next.GraceEndsAt, next.HoldEndsAt); {
+		case ok && field == "grace_ends_at" && !b.GraceEndsAt.Sent:
+			next.GraceEndsAt = pgtype.Timestamptz{Time: date, Valid: true}
+		case ok && field == "hold_ends_at" && !b.HoldEndsAt.Sent && !endHold:
+			next.HoldEndsAt = pgtype.Timestamptz{Time: date, Valid: true}
+		}
+	}
+
 	// The ledger: one row per thing that changed.
 	change := billingChange{next: next}
 	add := func(kind string, from, to pgtype.Text, detail map[string]any) error {
@@ -475,6 +615,9 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 	}
 	if !sameTime(next.HoldEndsAt, cur.HoldEndsAt) {
 		fields["hold_ends_at"] = rfc(next.HoldEndsAt)
+	}
+	if shortened {
+		fields["confirm_end_hold"] = true
 	}
 	if status != cur.BillingStatus {
 		if err := add(billing.KindStateChanged, pgText(cur.BillingStatus), pgText(status), fields); err != nil {
@@ -515,8 +658,9 @@ func registerBilling(api huma.API, d Deps) {
 	}
 
 	huma.Register(api, billingOp("get-account-billing", http.MethodGet, "/accounts/{account_id}/billing", "See where an account stands with its payments",
-		"Any member of the account can read `state`, `plan` and `message`: whether the account is in service, and why not if it is not. "+
-			"The status, the dates, the seats and any staff override are shown to the account's admins and to NationCam staff only. "+
+		"Any member of the account can read `state`, `plan`, `message` and, while they apply, `grace_ends_at` (when a past-due account's private cameras stop) and `hold_ends_at` (until when a frozen account's photos are all kept): whether the account is in service, why not if it is not, and when that changes. "+
+			"The stored status, who bills the account, the seats, the paid period and any staff override are shown to the account's admins and to NationCam staff only. "+
+			"The account's own `billing` (get-account) carries the same state and the same two dates, for members and tokens alike. "+
 			"A token cannot call this."),
 		func(ctx context.Context, in *accountPath) (*accountBillingOutput, error) {
 			p := caller(ctx)
@@ -551,8 +695,10 @@ func registerBilling(api huma.API, d Deps) {
 		"Changes the fields given; a field left out is left alone. Every change is written to the account's billing ledger with who made it.\n\n"+
 			"- **Bill an account by invoice**: `source: \"invoice\"`, `status: \"active\"` and, for a fixed term, `paid_through`. The hourly job then moves it to `past_due` when the period ends (14 days of grace), to `frozen` after that (every photo kept for 90 days) and to `ended` after that.\n"+
 			"- **Record a payment**: move `paid_through` forward (or send null for open-ended), or send `status: \"active\"`. An account that was past due, frozen or ended is back in service at once and its private camera streams are started again.\n"+
-			"- **Hold an account active or frozen** whatever its status: `override: {mode, until?, note?}`; `mode: null` clears it. While an account is held active the hourly job does not move it.\n\n"+
-			"409: `source` or `status` on an account billed by card (use `override`). 422, naming the field: a status of active, past_due, frozen or ended without a source; `grace_ends_at` on an account that is not past_due, or cleared on one that is; `hold_ends_at` likewise for frozen; an active account with `paid_through` in the past; an override `until` that is not in the future or has no mode."),
+			"- **Hold an account active or frozen** whatever its status: `override: {mode, until?, note?}`; `mode: null` clears it. While an account is held active the hourly job does not move it, and the time does not count against its grace or its hold: when an `active` override ends (cleared here, or run out), a past-due account gets its 14 days again and a frozen one its 90, from that moment.\n"+
+			"- **End a hold sooner**: only on an account that is already frozen, with `confirm_end_hold: true` and either an earlier `hold_ends_at` (never less than 24 hours from now) or `status: \"ended\"` (24 hours from now). The account stays frozen until the date; the hourly job ends it then. Moving `hold_ends_at` later undoes it.\n\n"+
+			"Nothing here deletes at once: `ended` cannot be set directly, a date given must be in the future, a new freeze always holds at least 90 days, and `unpaid` is refused for an account that has a plan, a camera or a location.\n\n"+
+			"409: `source` or `status` on an account billed by card (use `override`). 422, naming the field: a status of active, past_due, frozen or ended without a source; `grace_ends_at` on an account that is not past_due, or cleared on one that is; `hold_ends_at` likewise for frozen; an active account with `paid_through` in the past; an override `until` that is not in the future or has no mode; `grace_ends_at` or `hold_ends_at` not in the future; `status: ended` without `confirm_end_hold` on a frozen account; a `hold_ends_at` earlier than the account has without `confirm_end_hold`, or less than 24 hours away with it; `confirm_end_hold` on an account that is not frozen; `status: unpaid` on an account with a plan, a camera or a location."),
 		func(ctx context.Context, in *updateBillingInput) (*staffBillingOutput, error) {
 			now := d.now()
 			var before, after db.GetAccountBillingRow
@@ -589,11 +735,9 @@ func registerBilling(api huma.API, d Deps) {
 			// webhooks, and the notice. None of it can fail the edit, which
 			// is already committed; the hourly job repeats the stream work.
 			was, is := billing.ColumnsOf(before).Resolve(now), billing.ColumnsOf(after).Resolve(now)
-			var streams billing.Streams
-			if d.Streams != nil {
-				streams = d.Streams
-			}
-			billing.SyncStreams(ctx, store, streams, in.AccountID, is.PrivateOn, after.StreamsStoppedAt, now)
+			// The streams are settled from the account as it is under its
+			// lock, not from what this request read: see billing.Syncer.
+			d.streamSyncer().Account(ctx, in.AccountID)
 			if was.State != is.State || before.BillingStatus != after.BillingStatus {
 				billing.Changed(ctx, store, in.AccountID, now)
 			}

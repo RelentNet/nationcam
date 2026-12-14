@@ -220,6 +220,10 @@ func TestBillingState(t *testing.T) {
 	heldActive := billed("staff hold", db.SetAccountBillingParams{BillingStatus: "frozen", HoldEndsAt: ts(now.Add(-day)), ServiceOverride: text("active")})
 	holdExpired := billed("staff hold over", db.SetAccountBillingParams{BillingStatus: "past_due", GraceEndsAt: ts(now.Add(-day)),
 		ServiceOverride: text("active"), ServiceOverrideUntil: ts(now)})
+	// Frozen with its hold long over, held active until a day ago: the hold
+	// restarts from the end of the override, it is not ended.
+	holdHeld := billed("staff hold over, frozen", db.SetAccountBillingParams{BillingStatus: "frozen", FrozenAt: ts(now.Add(-120 * day)), HoldEndsAt: ts(now.Add(-30 * day)),
+		ServiceOverride: text("active"), ServiceOverrideUntil: ts(now.Add(-day)), ServiceOverrideNote: "cheque"})
 	staffFrozen := billed("staff freeze", db.SetAccountBillingParams{BillingStatus: "past_due", GraceEndsAt: ts(now.Add(-day)), ServiceOverride: text("frozen")})
 	ended := billed("ended", db.SetAccountBillingParams{BillingStatus: "ended", HoldEndsAt: ts(now.Add(-day))})
 	unpaid := billed("unpaid", db.SetAccountBillingParams{BillingStatus: "unpaid"})
@@ -232,7 +236,10 @@ func TestBillingState(t *testing.T) {
 	for _, d := range due {
 		gotDue[d.AccountID] = d.BillingStatus
 	}
-	wantDue := map[int32]string{lapsed: "active", graceOver: "past_due", holdOver: "frozen", holdExpired: "past_due", staffFrozen: "past_due"}
+	// Not holdExpired or holdHeld: an account with an "active" override on its
+	// row is never due, run out or not. It is ended first (below), which
+	// restarts its grace or its hold.
+	wantDue := map[int32]string{lapsed: "active", graceOver: "past_due", holdOver: "frozen", staffFrozen: "past_due"}
 	if len(gotDue) != len(wantDue) {
 		t.Errorf("due = %v, want %v", gotDue, wantDue)
 	}
@@ -266,7 +273,7 @@ func TestBillingState(t *testing.T) {
 	}
 	for _, id := range []int32{graceOver, inGrace, holdExpired, staffFrozen, lapsed, holdOver, old, ended} {
 		n, err := q.BillingToFrozen(ctx, db.BillingToFrozenParams{AccountID: id, Now: now, HoldEndsAt: hold})
-		want := id == graceOver || id == holdExpired || id == staffFrozen
+		want := id == graceOver || id == staffFrozen
 		if err != nil || (n == 1) != want {
 			t.Errorf("BillingToFrozen(%d) = %d, %v", id, n, err)
 		}
@@ -277,7 +284,7 @@ func TestBillingState(t *testing.T) {
 	if n, _ := q.BillingToFrozen(ctx, db.BillingToFrozenParams{AccountID: graceOver, Now: now, HoldEndsAt: hold.Add(day)}); n != 0 {
 		t.Error("the move to frozen ran twice")
 	}
-	for _, id := range []int32{holdOver, held, heldActive, graceOver, old, ended} {
+	for _, id := range []int32{holdOver, held, heldActive, holdHeld, graceOver, old, ended} {
 		n, err := q.BillingToEnded(ctx, db.BillingToEndedParams{AccountID: id, Now: now})
 		if err != nil || (n == 1) != (id == holdOver) {
 			t.Errorf("BillingToEnded(%d) = %d, %v", id, n, err)
@@ -286,6 +293,76 @@ func TestBillingState(t *testing.T) {
 	if r := status(holdOver); r.BillingStatus != "ended" || !r.HoldEndsAt.Valid {
 		t.Errorf("ended account = %+v", r)
 	}
+	// Overrides that ran out: exactly the two "active" ones with a date that
+	// has passed. Ending one clears it and restarts the clock of the state the
+	// account is in, never moving a date earlier, once.
+	over, err := q.ListBillingOverridesEnded(ctx, now)
+	if err != nil || len(over) != 2 {
+		t.Fatalf("ListBillingOverridesEnded = %+v, %v", over, err)
+	}
+	for _, o := range over {
+		if (o.AccountID != holdExpired || o.BillingStatus != "past_due") && (o.AccountID != holdHeld || o.BillingStatus != "frozen") {
+			t.Errorf("override listed as ended: %+v", o)
+		}
+		arg := db.BillingEndOverrideParams{AccountID: o.AccountID, BillingStatus: o.BillingStatus, OverrideUntil: o.ServiceOverrideUntil.Time, Now: now,
+			GraceEndsAt: o.ServiceOverrideUntil.Time.Add(14 * day), HoldEndsAt: o.ServiceOverrideUntil.Time.Add(90 * day)}
+		// Not when the account changed since the list (another status, another date).
+		stale := arg
+		stale.BillingStatus = "active"
+		if n, _ := q.BillingEndOverride(ctx, stale); n != 0 {
+			t.Error("BillingEndOverride matched a status the account is not in")
+		}
+		stale = arg
+		stale.OverrideUntil = arg.OverrideUntil.Add(time.Hour)
+		if n, _ := q.BillingEndOverride(ctx, stale); n != 0 {
+			t.Error("BillingEndOverride matched another override")
+		}
+		if n, err := q.BillingEndOverride(ctx, arg); err != nil || n != 1 {
+			t.Fatalf("BillingEndOverride(%d) = %d, %v", o.AccountID, n, err)
+		}
+		if n, _ := q.BillingEndOverride(ctx, arg); n != 0 {
+			t.Error("an override was ended twice")
+		}
+	}
+	if r := status(holdExpired); r.BillingStatus != "past_due" || !r.GraceEndsAt.Time.Equal(now.Add(14*day)) || r.HoldEndsAt.Valid ||
+		r.ServiceOverride.Valid || r.ServiceOverrideUntil.Valid {
+		t.Errorf("past-due account after its override ended = %+v", r)
+	}
+	if r := status(holdHeld); r.BillingStatus != "frozen" || !r.HoldEndsAt.Time.Equal(now.Add(89*day)) || r.GraceEndsAt.Valid ||
+		r.ServiceOverride.Valid || r.ServiceOverrideNote != "" || !r.FrozenAt.Time.Equal(now.Add(-120*day)) {
+		t.Errorf("frozen account after its override ended = %+v", r)
+	}
+	// An override with no end date, a frozen one, and one not yet over are not ended.
+	notOver := billed("held a while yet", db.SetAccountBillingParams{BillingStatus: "frozen", HoldEndsAt: ts(now.Add(-day)),
+		ServiceOverride: text("active"), ServiceOverrideUntil: ts(now.Add(time.Second))})
+	frozenOver := billed("staff freeze over", db.SetAccountBillingParams{BillingStatus: "frozen", HoldEndsAt: ts(now.Add(day)),
+		ServiceOverride: text("frozen"), ServiceOverrideUntil: ts(now.Add(-day))})
+	if over, _ := q.ListBillingOverridesEnded(ctx, now); len(over) != 0 {
+		t.Errorf("still listed as ended: %+v", over)
+	}
+	for _, id := range []int32{notOver, frozenOver, heldActive} {
+		if n, _ := q.BillingEndOverride(ctx, db.BillingEndOverrideParams{AccountID: id, BillingStatus: "frozen", OverrideUntil: now.Add(-day), Now: now,
+			GraceEndsAt: now.Add(14 * day), HoldEndsAt: now.Add(900 * day)}); n != 0 {
+			t.Errorf("BillingEndOverride touched account %d", id)
+		}
+	}
+	// A restart never shortens: a hold staff set further out stays.
+	long := billed("long hold", db.SetAccountBillingParams{BillingStatus: "frozen", HoldEndsAt: ts(now.Add(365 * day)),
+		ServiceOverride: text("active"), ServiceOverrideUntil: ts(now.Add(-day))})
+	if n, _ := q.BillingEndOverride(ctx, db.BillingEndOverrideParams{AccountID: long, BillingStatus: "frozen", OverrideUntil: now.Add(-day), Now: now,
+		GraceEndsAt: now.Add(13 * day), HoldEndsAt: now.Add(89 * day)}); n != 1 || !status(long).HoldEndsAt.Time.Equal(now.Add(365*day)) {
+		t.Errorf("long hold after its override ended = %+v", status(long))
+	}
+	// And the two whose clocks restarted are not due anything.
+	for _, id := range []int32{holdExpired, holdHeld} {
+		if n, _ := q.BillingToFrozen(ctx, db.BillingToFrozenParams{AccountID: id, Now: now, HoldEndsAt: hold}); n != 0 {
+			t.Errorf("account %d was frozen right after its override ended", id)
+		}
+		if n, _ := q.BillingToEnded(ctx, db.BillingToEndedParams{AccountID: id, Now: now}); n != 0 {
+			t.Errorf("account %d was ended right after its override ended", id)
+		}
+	}
+
 	// A lost race: staff record the payment after the job listed the account.
 	raced := billed("raced", db.SetAccountBillingParams{BillingStatus: "past_due", GraceEndsAt: ts(now)})
 	if err := set(db.SetAccountBillingParams{AccountID: raced, BillingStatus: "active", BillingSource: inv, PaidThrough: ts(now.Add(30 * day))}); err != nil {
@@ -337,7 +414,7 @@ func TestBillingState(t *testing.T) {
 	pub := camera("bpub", site, &held, "active", "public", "s-pub")
 	priv := camera("bpriv", site, &held, "active", "private", "s-priv")
 	inClosed := camera("bclosed", closed, &held, "active", "public", "s-closed")
-	camera("bpaused", site, &held, "paused", "private", "s-paused")
+	paused := camera("bpaused", site, &held, "paused", "private", "s-paused")
 	camera("bexternal", site, &held, "active", "private", "")
 	unowned := camera("bunowned", site, nil, "active", "public", "s-unowned")
 
@@ -350,8 +427,64 @@ func TestBillingState(t *testing.T) {
 			t.Errorf("stream %d = %+v, want %+v", i, streams[i], want)
 		}
 	}
-	if err := q.SetAccountStreamsStopped(ctx, db.SetAccountStreamsStoppedParams{AccountID: held, StreamsStoppedAt: ts(now)}); err != nil || !status(held).StreamsStoppedAt.Time.Equal(now) {
-		t.Errorf("mark streams stopped: %v", err)
+	// The mark is on the camera. No camera is marked to begin with.
+	if ids, err := q.ListStoppedStreams(ctx); err != nil || len(ids) != 0 || status(held).StreamsStoppedAt.Valid {
+		t.Errorf("stopped streams before any freeze = %v, %v", ids, err)
+	}
+	mark := func(id int32, at pgtype.Timestamptz) {
+		t.Helper()
+		if err := q.SetCameraStreamStopped(ctx, db.SetCameraStreamStoppedParams{VideoID: id, StoppedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark(priv, ts(now))
+	mark(paused, ts(now.Add(-time.Hour)))
+	mark(unowned, ts(now.Add(-2*time.Hour)))
+	if ids, _ := q.ListStoppedStreams(ctx); len(ids) != 3 {
+		t.Errorf("stopped streams = %v", ids)
+	}
+	// The account reads the earliest mark of its own cameras; a marked camera
+	// is listed for its account even when it is no longer running.
+	if r := status(held); !r.StreamsStoppedAt.Time.Equal(now.Add(-time.Hour)) {
+		t.Errorf("streams_stopped_at = %+v", r.StreamsStoppedAt)
+	}
+	streams, _ = q.ListAccountStreams(ctx, held)
+	if len(streams) != 4 || streams[1] != (db.ListAccountStreamsRow{VideoID: priv, StreamID: "s-priv", Private: true, Stopped: true}) ||
+		streams[3] != (db.ListAccountStreamsRow{VideoID: paused, StreamID: "s-paused", Private: true, Stopped: true}) || streams[0].Stopped {
+		t.Errorf("ListAccountStreams with marks = %+v", streams)
+	}
+	// One camera as the syncer reads it: where it is, and its account's state.
+	cs, err := q.GetCameraStream(ctx, priv)
+	if err != nil || cs.AccountID == nil || *cs.AccountID != held || cs.Status != "active" || cs.StreamID.String != "s-priv" || !cs.Private ||
+		!cs.BillingStoppedAt.Time.Equal(now) || cs.BillingStatus != "frozen" || cs.ServiceOverride.Valid {
+		t.Errorf("GetCameraStream(private) = %+v, %v", cs, err)
+	}
+	if cs, err := q.GetCameraStream(ctx, inClosed); err != nil || !cs.Private || cs.BillingStoppedAt.Valid {
+		t.Errorf("GetCameraStream(private through its location) = %+v, %v", cs, err)
+	}
+	if cs, err := q.GetCameraStream(ctx, unowned); err != nil || cs.AccountID != nil || cs.BillingStatus != "exempt" || cs.Private || !cs.BillingStoppedAt.Valid {
+		t.Errorf("GetCameraStream(no account) = %+v, %v", cs, err)
+	}
+	if _, err := q.GetCameraStream(ctx, 0); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("GetCameraStream(unknown) = %v", err)
+	}
+	// The mark follows the camera to another account.
+	exec(t, ctx, tx, `UPDATE videos SET account_id = $2 WHERE video_id = $1`, priv, other)
+	if cs, _ := q.GetCameraStream(ctx, priv); *cs.AccountID != other || cs.BillingStatus != "exempt" || !cs.BillingStoppedAt.Valid {
+		t.Errorf("GetCameraStream after a move = %+v", cs)
+	}
+	if got, _ := q.ListAccountStreams(ctx, other); len(got) != 1 || got[0].VideoID != priv || !got[0].Stopped {
+		t.Errorf("the new account's streams = %+v", got)
+	}
+	exec(t, ctx, tx, `UPDATE videos SET account_id = $2 WHERE video_id = $1`, priv, held)
+	mark(paused, pgtype.Timestamptz{})
+	mark(unowned, pgtype.Timestamptz{})
+	mark(priv, pgtype.Timestamptz{})
+	if ids, _ := q.ListStoppedStreams(ctx); len(ids) != 0 || status(held).StreamsStoppedAt.Valid {
+		t.Errorf("after clearing: %v", ids)
+	}
+	if r := status(held); r.LocationsUsed != 2 || status(unpaid).LocationsUsed != 0 {
+		t.Errorf("locations_used = %d, want 2", r.LocationsUsed)
 	}
 	if r := status(held); r.CamerasUsed != 5 {
 		t.Errorf("cameras_used = %d, want 5", r.CamerasUsed)

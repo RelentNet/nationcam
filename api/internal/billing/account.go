@@ -30,8 +30,11 @@ const (
 const (
 	KindStateChanged = "state.changed"
 	KindOverrideSet  = "override.set"
-	KindUpdated      = "billing.updated"
-	KindNotice       = "notice." // + the notice's kind
+	// KindOverrideEnded: an "active" override ran out and the job cleared it,
+	// restarting the grace or the hold. detail has the new date.
+	KindOverrideEnded = "override.ended"
+	KindUpdated       = "billing.updated"
+	KindNotice        = "notice." // + the notice's kind
 )
 
 // Columns are the account columns plans.Resolve reads, as the queries return
@@ -91,3 +94,30 @@ func OfPlan(r PlanRow) Columns {
 
 // PlanRow is db.GetAccountPlanRow.
 type PlanRow = db.GetAccountPlanRow
+
+// OverrideEnded is the rule for the end of an "active" staff override: the
+// time an account was held active does not count against the clock it was on.
+// For an account whose status is past_due it returns the grace date, and for
+// a frozen one the hold date, that the account has from then on: the full
+// length from `ended` (when the override stopped applying), or the date it
+// already had when that is later. ok is false for any other status, which has
+// no clock.
+//
+// The job calls it for an override that ran out by its date, and the staff
+// edit for one cleared (or replaced by a freeze) by hand; a "frozen" override
+// held nothing active and restarts nothing.
+func OverrideEnded(status string, ended time.Time, grace, hold pgtype.Timestamptz) (field string, date time.Time, ok bool) {
+	later := func(restart time.Time, cur pgtype.Timestamptz) time.Time {
+		if cur.Valid && cur.Time.After(restart) {
+			return cur.Time
+		}
+		return restart
+	}
+	switch status {
+	case plans.StatusPastDue:
+		return "grace_ends_at", later(plans.GraceEnd(ended), grace), true
+	case plans.StatusFrozen:
+		return "hold_ends_at", later(plans.HoldEnd(ended), hold), true
+	}
+	return "", time.Time{}, false
+}

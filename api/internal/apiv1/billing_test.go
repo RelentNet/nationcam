@@ -363,11 +363,13 @@ func TestGetAccountBilling(t *testing.T) {
 	})
 	path := "/v1/accounts/1/billing"
 
-	// A viewer: the state in plain fields, no ids, no dates.
+	// A viewer: the state in plain fields and the date their cameras stop
+	// (review finding 6: every member sees the two dates, in every shape);
+	// no ids, no source, seats, paid period or override.
 	rec := call(t, b.h, http.MethodGet, path, as("victor"), nil)
 	var raw map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &raw)
-	if rec.Code != 200 || len(raw) != 5 || raw["state"] != "past_due" || raw["plan"] != "pro" || raw["can_checkout"] != false || raw["can_manage"] != false ||
+	if rec.Code != 200 || len(raw) != 6 || raw["grace_ends_at"] != "2027-03-13T12:00:00Z" || raw["state"] != "past_due" || raw["plan"] != "pro" || raw["can_checkout"] != false || raw["can_manage"] != false ||
 		!strings.Contains(raw["message"].(string), "overdue") {
 		t.Errorf("viewer: %d %s", rec.Code, rec.Body.String())
 	}
@@ -489,7 +491,9 @@ func TestUpdateAccountBilling(t *testing.T) {
 	if code != 200 || got.State != "active" || got.Status != "active" || got.FrozenAt != nil || got.HoldEndsAt != nil || got.StreamsStoppedAt != nil {
 		t.Fatalf("record payment: %d %+v", code, got)
 	}
-	if fmt.Sprint(b.store.fs.calls) != "[start stream-10 start stream-11]" {
+	// Only what the freeze stopped is started: the public camera's stream
+	// (stream-10) was never touched.
+	if fmt.Sprint(b.store.fs.calls) != "[start stream-11]" {
 		t.Errorf("reactivation started %v", b.store.fs.calls)
 	}
 	if media() != 200 {
@@ -572,7 +576,7 @@ func TestUpdateAccountBillingOverride(t *testing.T) {
 	if code, got, _ = patchBilling(t, b, 1, `{"override":{"mode":null}}`); code != 200 || got.Override != nil || got.State != "exempt" {
 		t.Fatalf("clear override: %d %+v", code, got)
 	}
-	if media() != 200 || fmt.Sprint(b.store.fs.calls) != "[start stream-10 start stream-11]" {
+	if media() != 200 || fmt.Sprint(b.store.fs.calls) != "[start stream-11]" {
 		t.Errorf("after clearing: member %d, streams %v", media(), b.store.fs.calls)
 	}
 	// Hold a frozen account active.
@@ -612,32 +616,32 @@ func TestUpdateAccountBillingRefusals(t *testing.T) {
 		body  string
 		field string
 	}{
-		"nothing":                         {nil, `{}`, "body"},
-		"active with no source":           {nil, `{"status":"active"}`, "body.source"},
-		"past_due with no source":         {nil, `{"status":"past_due"}`, "body.source"},
-		"frozen with no source":           {nil, `{"status":"frozen"}`, "body.source"},
-		"ended with no source":            {nil, `{"status":"ended"}`, "body.source"},
-		"source cleared on a billed one":  {onStates()["paid"], `{"source":null}`, "body.source"},
-		"a source that is not invoice":    {nil, `{"source":"stripe"}`, "body.source"},
-		"a status that does not exist":    {nil, `{"status":"suspended"}`, "body.status"},
-		"past_due with grace cleared":     {onStates()["paid"], `{"status":"past_due","grace_ends_at":null}`, "body.grace_ends_at"},
-		"grace cleared while past due":    {onStates()["past due, in grace"], `{"grace_ends_at":null}`, "body.grace_ends_at"},
-		"grace on an active account":      {onStates()["paid"], `{"grace_ends_at":"` + future + `"}`, "body.grace_ends_at"},
-		"frozen with hold cleared":        {onStates()["paid"], `{"status":"frozen","hold_ends_at":null}`, "body.hold_ends_at"},
-		"hold cleared while frozen":       {offStates()["frozen"], `{"hold_ends_at":null}`, "body.hold_ends_at"},
-		"hold on an active account":       {onStates()["paid"], `{"hold_ends_at":"` + future + `"}`, "body.hold_ends_at"},
-		"hold on an ended account":        {offStates()["ended"], `{"hold_ends_at":"` + future + `"}`, "body.hold_ends_at"},
-		"active but paid through earlier": {onStates()["paid"], `{"paid_through":"` + past + `"}`, "body.paid_through"},
-		"reactivated into the past":       {offStates()["frozen"], `{"status":"active","paid_through":"` + past + `"}`, "body.paid_through"},
-		"no seats":                        {nil, `{"camera_seats":0}`, "body.camera_seats"},
-		"too many seats":                  {nil, `{"camera_seats":501}`, "body.camera_seats"},
-		"an empty override":               {nil, `{"override":{}}`, "body.override"},
-		"an override mode not known":      {nil, `{"override":{"mode":"paused"}}`, "body.override.mode"},
-		"until with no override":          {nil, `{"override":{"until":"` + future + `"}}`, "body.override.until"},
-		"until in the past":               {nil, `{"override":{"mode":"frozen","until":"` + past + `"}}`, "body.override.until"},
-		"until now":                       {nil, `{"override":{"mode":"frozen","until":"` + testNow.Format(time.RFC3339) + `"}}`, "body.override.until"},
-		"a note with no override":         {nil, `{"override":{"note":"why"}}`, "body.override.note"},
-		"until after clearing":            {nil, `{"override":{"mode":null,"until":"` + future + `"}}`, "body.override.until"},
+		"nothing":                          {nil, `{}`, "body"},
+		"active with no source":            {nil, `{"status":"active"}`, "body.source"},
+		"past_due with no source":          {nil, `{"status":"past_due"}`, "body.source"},
+		"frozen with no source":            {nil, `{"status":"frozen"}`, "body.source"},
+		"ended, which only the job writes": {nil, `{"status":"ended"}`, "body.status"},
+		"source cleared on a billed one":   {onStates()["paid"], `{"source":null}`, "body.source"},
+		"a source that is not invoice":     {nil, `{"source":"stripe"}`, "body.source"},
+		"a status that does not exist":     {nil, `{"status":"suspended"}`, "body.status"},
+		"past_due with grace cleared":      {onStates()["paid"], `{"status":"past_due","grace_ends_at":null}`, "body.grace_ends_at"},
+		"grace cleared while past due":     {onStates()["past due, in grace"], `{"grace_ends_at":null}`, "body.grace_ends_at"},
+		"grace on an active account":       {onStates()["paid"], `{"grace_ends_at":"` + future + `"}`, "body.grace_ends_at"},
+		"frozen with hold cleared":         {onStates()["paid"], `{"status":"frozen","hold_ends_at":null}`, "body.hold_ends_at"},
+		"hold cleared while frozen":        {offStates()["frozen"], `{"hold_ends_at":null}`, "body.hold_ends_at"},
+		"hold on an active account":        {onStates()["paid"], `{"hold_ends_at":"` + future + `"}`, "body.hold_ends_at"},
+		"hold on an ended account":         {offStates()["ended"], `{"hold_ends_at":"` + future + `"}`, "body.hold_ends_at"},
+		"active but paid through earlier":  {onStates()["paid"], `{"paid_through":"` + past + `"}`, "body.paid_through"},
+		"reactivated into the past":        {offStates()["frozen"], `{"status":"active","paid_through":"` + past + `"}`, "body.paid_through"},
+		"no seats":                         {nil, `{"camera_seats":0}`, "body.camera_seats"},
+		"too many seats":                   {nil, `{"camera_seats":501}`, "body.camera_seats"},
+		"an empty override":                {nil, `{"override":{}}`, "body.override"},
+		"an override mode not known":       {nil, `{"override":{"mode":"paused"}}`, "body.override.mode"},
+		"until with no override":           {nil, `{"override":{"until":"` + future + `"}}`, "body.override.until"},
+		"until in the past":                {nil, `{"override":{"mode":"frozen","until":"` + past + `"}}`, "body.override.until"},
+		"until now":                        {nil, `{"override":{"mode":"frozen","until":"` + testNow.Format(time.RFC3339) + `"}}`, "body.override.until"},
+		"a note with no override":          {nil, `{"override":{"note":"why"}}`, "body.override.note"},
+		"until after clearing":             {nil, `{"override":{"mode":null,"until":"` + future + `"}}`, "body.override.until"},
 	} {
 		b := newBillingHarness(t)
 		if tc.setup != nil {
@@ -671,7 +675,9 @@ func TestUpdateAccountBillingRefusals(t *testing.T) {
 	if code, got, _ := patchBilling(t, b, 1, `{"paid_through":"`+past+`"}`); code != 200 || got.Status != "past_due" {
 		t.Errorf("an old payment date on a past-due account: %d %+v", code, got)
 	}
-	hold := testNow.AddDate(0, 0, 30)
+	// (A new freeze holds at least 90 days; a shorter hold is a second,
+	// confirmed step: TestUpdateAccountBillingCannotDeleteInOneCall.)
+	hold := testNow.AddDate(0, 0, 120)
 	if code, got, _ := patchBilling(t, b, 1, `{"status":"frozen","hold_ends_at":"`+hold.Format(time.RFC3339)+`"}`); code != 200 || !got.HoldEndsAt.Equal(hold) || !got.FrozenAt.Equal(testNow) {
 		t.Errorf("explicit hold: %d %+v", code, got)
 	}

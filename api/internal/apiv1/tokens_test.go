@@ -50,6 +50,7 @@ type fakeStore struct {
 	// exempt, as every account was before billing), and the ledger.
 	billing map[int32]*db.GetAccountBillingRow
 	ledger  []db.BillingEvent
+	stopped map[int32]pgtype.Timestamptz // videos.billing_stopped_at, by camera
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

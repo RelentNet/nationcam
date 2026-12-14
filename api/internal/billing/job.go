@@ -15,6 +15,8 @@ import (
 
 // Store is the database access the job needs. *db.Queries satisfies it.
 type Store interface {
+	ListBillingOverridesEnded(ctx context.Context, now time.Time) ([]db.ListBillingOverridesEndedRow, error)
+	BillingEndOverride(ctx context.Context, arg db.BillingEndOverrideParams) (int64, error)
 	ListBillingDue(ctx context.Context, now time.Time) ([]db.ListBillingDueRow, error)
 	BillingToPastDue(ctx context.Context, arg db.BillingToPastDueParams) (int64, error)
 	BillingToFrozen(ctx context.Context, arg db.BillingToFrozenParams) (int64, error)
@@ -28,6 +30,10 @@ type Store interface {
 
 // Job is the clock of billing. Once an hour it:
 //
+//   - ends every "active" staff override that has run out, restarting the
+//     grace or the hold of the account it was on in full from the override's
+//     end (time held active does not count against either), before anything
+//     below looks at the account;
 //   - moves an invoice account whose paid period has ended to past_due, with
 //     a grace date plans.GraceDays ahead;
 //   - moves a past-due account whose grace has run out to frozen, with a hold
@@ -35,9 +41,14 @@ type Store interface {
 //   - moves a frozen account whose hold has run out to ended, the only state
 //     under which photos are deleted early, and so the only one that exists
 //     only because this job wrote it;
-//   - stops the streams of every account whose private service is off, and
-//     starts them again for one that is back;
+//   - stops the private streams of every account whose private service is
+//     off, and starts every stream a freeze stopped that is back in service
+//     (Syncer);
 //   - tells accounts whose grace or hold is about to end.
+//
+// An account with an "active" override on its row is never moved, whether the
+// override has run out or not: one that has is ended first, and only then,
+// with its dates put right, can the account be due anything.
 //
 // One account moves at most one step per pass. Each move is one transaction:
 // an UPDATE that repeats the whole condition (so it matches nothing when
@@ -63,6 +74,8 @@ type Job struct {
 // Result is what one pass did.
 type Result struct {
 	ToPastDue, ToFrozen, ToEnded int
+	// OverridesEnded counts "active" overrides that ran out and were cleared.
+	OverridesEnded int
 	// Lost counts moves that matched no row: the account changed between the
 	// list and the update.
 	Lost int
@@ -105,10 +118,44 @@ func (j *Job) Run(ctx context.Context) {
 	}
 }
 
+func (j *Job) tx() func(ctx context.Context, fn func(q Store) error) error {
+	if j.Tx != nil {
+		return j.Tx
+	}
+	return func(ctx context.Context, fn func(q Store) error) error { return fn(j.Store) }
+}
+
+// syncer is the job's Syncer: same store, transaction, streaming server and
+// clock.
+func (j *Job) syncer() Syncer {
+	s := Syncer{Store: j.Store, Streams: j.Streams, Now: j.Now}
+	if j.Tx != nil {
+		s.Tx = func(ctx context.Context, fn func(q StreamStore) error) error {
+			return j.Tx(ctx, func(q Store) error { return fn(q) })
+		}
+	}
+	return s
+}
+
 // RunOnce is one pass.
 func (j *Job) RunOnce(ctx context.Context) Result {
 	var res Result
 	now := j.now()
+
+	// First, before any account is looked at for a move: overrides that ran
+	// out.
+	ended, err := j.Store.ListBillingOverridesEnded(ctx, now)
+	if err != nil {
+		slog.Warn("billing: could not list overrides that ended", "error", err)
+		res.Failed++
+	}
+	for _, a := range ended {
+		if ctx.Err() != nil {
+			return res
+		}
+		j.endOverride(ctx, a, now, &res)
+	}
+
 	due, err := j.Store.ListBillingDue(ctx, now)
 	if err != nil {
 		slog.Warn("billing: could not list accounts due a move", "error", err)
@@ -126,24 +173,77 @@ func (j *Job) RunOnce(ctx context.Context) Result {
 		slog.Warn("billing: could not list watched accounts", "error", err)
 		res.Failed++
 	}
+	sync, done := j.syncer(), map[int32]bool{}
 	for _, a := range watched {
 		if ctx.Err() != nil {
 			return res
 		}
 		svc := Columns{HasAccount: true, Plan: a.Plan, PhotoRetention: a.PhotoRetention, Status: a.BillingStatus,
 			GraceEndsAt: a.GraceEndsAt, Override: a.ServiceOverride, OverrideUntil: a.ServiceOverrideUntil}.Resolve(now)
-		s := SyncStreams(ctx, j.Store, j.Streams, a.AccountID, svc.PrivateOn, a.StreamsStoppedAt, now)
-		res.Streams.Stopped += s.Stopped
-		res.Streams.Started += s.Started
-		res.Streams.Failed += s.Failed
+		// This row only says which accounts are worth a look. What is done to
+		// each camera is decided by Syncer from the account as it is when it
+		// holds the account's lock.
+		if !svc.PrivateOn {
+			res.Streams.add(sync.account(ctx, a.AccountID, done))
+		}
 		j.endingSoon(ctx, a, svc, now, &res)
 	}
+	// Every camera a freeze stopped, wherever it is now: started if it is
+	// back in service.
+	res.Streams.add(sync.stopped(ctx, done))
+
 	if res != (Result{}) {
-		slog.Info("billing pass", "to_past_due", res.ToPastDue, "to_frozen", res.ToFrozen, "to_ended", res.ToEnded,
+		slog.Info("billing pass", "overrides_ended", res.OverridesEnded, "to_past_due", res.ToPastDue, "to_frozen", res.ToFrozen, "to_ended", res.ToEnded,
 			"lost", res.Lost, "failed", res.Failed, "streams_stopped", res.Streams.Stopped,
-			"streams_started", res.Streams.Started, "streams_failed", res.Streams.Failed, "notices", res.Notices)
+			"streams_started", res.Streams.Started, "streams_failed", res.Streams.Failed, "streams_gone", res.Streams.Gone, "notices", res.Notices)
 	}
 	return res
+}
+
+// endOverride clears an "active" override that ran out and restarts the
+// clock of the account it was holding: one conditional UPDATE and one ledger
+// row, in one transaction.
+func (j *Job) endOverride(ctx context.Context, a db.ListBillingOverridesEndedRow, now time.Time, res *Result) {
+	until := a.ServiceOverrideUntil.Time
+	detail := map[string]any{"mode": plans.OverrideActive, "until": until.UTC().Format(time.RFC3339)}
+	arg := db.BillingEndOverrideParams{AccountID: a.AccountID, BillingStatus: a.BillingStatus, OverrideUntil: until, Now: now,
+		// Only the one for the account's status is written.
+		GraceEndsAt: plans.GraceEnd(until), HoldEndsAt: plans.HoldEnd(until)}
+	if field, date, ok := OverrideEnded(a.BillingStatus, until, a.GraceEndsAt, a.HoldEndsAt); ok {
+		detail[field] = date.UTC().Format(time.RFC3339)
+	}
+	done := false
+	err := j.tx()(ctx, func(q Store) error {
+		n, err := q.BillingEndOverride(ctx, arg)
+		if err != nil || n == 0 {
+			return err
+		}
+		body, err := json.Marshal(detail)
+		if err != nil {
+			return err
+		}
+		if _, err := q.InsertBillingEvent(ctx, db.InsertBillingEventParams{
+			AccountID: &a.AccountID, Provider: ProviderJob, Kind: KindOverrideEnded, Detail: body, Actor: "billing-job",
+		}); err != nil {
+			return err
+		}
+		done = true
+		return nil
+	})
+	switch {
+	case err != nil:
+		// The override stays on the row, so the account is not moved either.
+		slog.Warn("billing: could not end an override", "account_id", a.AccountID, "error", err)
+		res.Failed++
+	case !done:
+		res.Lost++
+	default:
+		res.OverridesEnded++
+		slog.Info("billing: override ended", "account_id", a.AccountID, "status", a.BillingStatus, "detail", detail)
+		if a.BillingStatus != plans.StatusActive && a.BillingStatus != plans.StatusExempt {
+			Changed(ctx, j.Store, a.AccountID, now)
+		}
+	}
 }
 
 // move takes one account one step.
@@ -153,10 +253,7 @@ func (j *Job) move(ctx context.Context, a db.ListBillingDueRow, now time.Time, r
 		detail = map[string]any{}
 		notice string
 	)
-	tx := j.Tx
-	if tx == nil {
-		tx = func(ctx context.Context, fn func(q Store) error) error { return fn(j.Store) }
-	}
+	tx := j.tx()
 	moved := false
 	err := tx(ctx, func(q Store) error {
 		var n int64

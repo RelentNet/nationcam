@@ -304,7 +304,12 @@ func ListMyVideos(store ownerStore) http.HandlerFunc {
 			writeInternalError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, redactOwnerVideos(rows))
+		out, err := memberVideosOf(r.Context(), store, rows)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -435,7 +440,12 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusCreated, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, out)
 	}
 }
 
@@ -479,7 +489,12 @@ func UpdateMyVideo(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusOK, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -543,7 +558,12 @@ func ownerVideoAction(store ownerStore, c *cache.Cache, rc *restreamer.Client, a
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusOK, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 

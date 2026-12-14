@@ -647,7 +647,7 @@ func newOwnerHarness(t *testing.T, withRestreamer bool) *ownerHarness {
 		rs = newFakeRestreamer(t)
 		rc = rs.client()
 	}
-	mountOwnerRoutes(r, store, c, rc, nil)
+	mountOwnerRoutes(r, store, c, rc, nil, nil)
 	return &ownerHarness{t: t, store: store, rs: rs, h: r, cache: c}
 }
 

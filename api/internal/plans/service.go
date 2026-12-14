@@ -112,6 +112,10 @@ type Service struct {
 //	frozen, past_due at or past grace        nothing paid, every photo held, private off
 //	ended                                    no plan (standard retention), private off
 //
+// Time under an "active" override does not count against the grace or the
+// hold: when one ends, the clock the account was on restarts in full
+// (billing.OverrideEnded; the job and the staff edit write it).
+//
 // A camera with no account, and an account with no status, get exactly what
 // For gives. "Deleting never follows a clock alone": a past-due account past
 // its grace is frozen here at once, but ended exists only once the billing
@@ -148,13 +152,25 @@ func Resolve(a Account, now time.Time) Service {
 	case StatusActive:
 		return full(StatusActive)
 	case StatusPastDue:
-		if a.GraceEndsAt != nil && !now.Before(*a.GraceEndsAt) {
+		grace := a.GraceEndsAt
+		// Time held active by staff does not count against the grace: when
+		// such an override has run out, the grace runs in full from its end.
+		// (An unexpired override returned above. The billing job writes the
+		// same date to the row within the hour; this is what holds until
+		// then, so the account is not frozen for an hour and then served
+		// again.)
+		if a.Override == OverrideActive && a.OverrideUntil != nil {
+			if g := GraceEnd(*a.OverrideUntil); grace == nil || g.After(*grace) {
+				grace = &g
+			}
+		}
+		if grace != nil && !now.Before(*grace) {
 			return frozen()
 		}
 		s := full(StatusPastDue)
 		s.Warn = "payment is overdue"
-		if a.GraceEndsAt != nil {
-			s.Warn += "; private cameras stop on " + a.GraceEndsAt.UTC().Format("2006-01-02")
+		if grace != nil {
+			s.Warn += "; private cameras stop on " + grace.UTC().Format("2006-01-02")
 		}
 		return s
 	case StatusUnpaid:

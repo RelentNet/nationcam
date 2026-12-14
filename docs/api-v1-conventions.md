@@ -621,9 +621,12 @@ from the moment its grace runs out, and a staff override reads as `active` or
   visibility or its location's), `get-camera-still`, `get-camera-frame`,
   `list-camera-frames` and `list-camera-frame-days` answer **403** to a member
   and to the account's tokens, with a message that says why. The camera itself
-  still reads, with `"service": "frozen"`; `service` is `on` otherwise. A
-  public camera of the same account is not affected anywhere. Staff are never
-  refused.
+  still reads, with `"service": "frozen"` and an **empty `playback.url`**:
+  the address is withheld while the camera is frozen, because a private
+  camera whose source is outside NationCam's streaming server plays from that
+  address with no token. `service` is `on` otherwise. A public camera of the
+  same account is not affected anywhere. Staff are never refused, and read the
+  address as `source` on the staff camera shape.
 - **Writes while off.** `create-account-location`, `create-account-camera`
   and `resume-camera` on a private camera answer 403. Reading, editing,
   pausing, deleting and member management keep working. Staff are not refused.
@@ -631,16 +634,29 @@ from the moment its grace runs out, and a staff override reads as `active` or
   `past_due` in grace has no plan in effect: the gate for paid settings
   refuses, and `capture_interval_minutes` reads 15. The staff account shape
   shows `photo_retention` as `hold` while frozen.
+- **Who sees what, in every shape.** Every member of an account, and a token
+  of it, sees the **state and the two dates**: `grace_ends_at` (when a
+  past-due account's private cameras stop) and `hold_ends_at` (until when a
+  frozen account's photos are all kept). They need to know when their cameras
+  stop. Each date is present only while it applies: `grace_ends_at` while the
+  state is `past_due`, `hold_ends_at` while the account is frozen by its own
+  status; neither under a staff override. Only the account's **admins and
+  NationCam staff** see who bills it, the seats, the paid period, the stored
+  status, the freeze date and the override; only staff see the override's
+  note and any provider id. `Account.billing`, `get-account-billing` and its
+  `message` all follow this one rule (`memberDates` in `apiv1/billing.go`).
 - **`Account.billing`** on every account in `GET /accounts`:
   `{ state, grace_ends_at?, hold_ends_at? }`. Always present; an exempt
   account's is `{"state":"exempt"}`.
 - **`GET /accounts/{account_id}/billing`** (`get-account-billing`, sign-in
-  only). Any member gets `state`, `plan`, `message`, `can_checkout` and
-  `can_manage` (both false until card payments exist). An admin of the account
-  and staff also get `status`, `source`, `camera_seats`, `cameras_used`,
-  `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`,
-  `cancel_at_period_end` and `override` (`{ mode, until? }`, never the note).
-  No provider id is in this shape.
+  only; a token reads the same state and dates from `Account.billing`). Any
+  member gets `state`, `plan`, `message`, `grace_ends_at` and `hold_ends_at`
+  (as above), `can_checkout` and `can_manage` (both false until card payments
+  exist). An admin of the account and staff also get `status`, `source`,
+  `camera_seats`, `cameras_used`, `paid_through`, `frozen_at`,
+  `cancel_at_period_end` and `override` (`{ mode, until? }`, never the note),
+  and the two dates as stored (an ended account keeps the dates of its
+  freeze). No provider id is in this shape.
 - **Staff** (all `staffOp`, tag Billing):
   - `GET /staff/accounts/{account_id}/billing` (`get-staff-account-billing`):
     the full shape plus `account_id`, the override's `note`, the provider ids
@@ -649,10 +665,29 @@ from the moment its grace runs out, and a staff override reads as `active` or
     Every field is optional and a field left out is left alone; at least one
     must be sent (422). `source` (`invoice` or `null`), `status`,
     `camera_seats` (1–500 or `null`), `paid_through`, `grace_ends_at`,
-    `hold_ends_at` (RFC 3339 or `null`), `override`
-    (`{ mode: active|frozen|null, until?, note? }`).
+    `hold_ends_at` (RFC 3339 or `null`), `confirm_end_hold` (boolean),
+    `override` (`{ mode: active|frozen|null, until?, note? }`).
     - Moving to `past_due` without a date sets grace to now + 14 days; to
       `frozen`, hold to now + 90 days and `frozen_at` to now.
+    - **No single call brings deletion nearer.** A `grace_ends_at` or
+      `hold_ends_at` that is given must be in the future. `status: "ended"`
+      cannot be set (422 on `body.status`): an account ends only when its
+      hold runs out, and only the hourly job writes it. A new freeze cannot
+      start with less than 90 days of hold. `status: "unpaid"` is refused
+      (422) for an account that has a plan, a camera or a location.
+    - **Ending a hold sooner** takes two calls and a day: on an account that
+      is already `frozen`, `confirm_end_hold: true` with an earlier
+      `hold_ends_at` (never less than 24 hours from now), or with
+      `status: "ended"` (24 hours from now). The account stays `frozen`; the
+      job ends it when the date comes. Sending a later `hold_ends_at`, with
+      no key, undoes it. Moving a hold later never needs the key.
+    - **Time held active does not count.** When an `active` override ends,
+      by `mode: null`, by a `frozen` override replacing it, or by its `until`
+      passing (the hourly job then clears it and writes `override.ended`),
+      a `past_due` account's grace restarts in full (14 days from that
+      moment) and a `frozen` account's hold restarts in full (90 days), never
+      to an earlier date than it had. The job does not move an account while
+      an `active` override is on it. A `frozen` override restarts nothing.
     - **Recording a payment**: a `paid_through` in the future on a
       `past_due`, `frozen` or `ended` invoice account makes it `active` at
       once and clears the grace and hold dates.
@@ -662,15 +697,18 @@ from the moment its grace runs out, and a staff override reads as `active` or
       (`body.hold_ends_at`), a grace or hold date on a state that has none, an
       `active` status with a `paid_through` already past (`body.paid_through`),
       an override `until` that is not in the future, `until` or `note` with no
-      override.
+      override, and the refusals above (`body.status`, `body.grace_ends_at`,
+      `body.hold_ends_at`, `body.confirm_end_hold`).
     - An account billed by card (`source` `stripe`) has its source and status
       set by the payment provider: changing either is 409. Its override can
       always be set.
     - Each change writes one row to the ledger with the staff user as `actor`:
       `state.changed` (with `from_status` and `to_status`), `override.set`,
-      or `billing.updated` for an edit that changes neither.
-    - After the change: the account's private streams are stopped or started
-      to match (best effort; never fails the request), the
+      or `billing.updated` for an edit that changes neither (a shortened hold
+      carries `"confirm_end_hold": true` in its detail).
+    - After the change: the account's private streams are stopped, or the
+      ones a freeze had stopped are started, to match (best effort; never
+      fails the request), the
       `account.billing_changed` event is sent, and the catalogue caches are
       flushed when private service went on or off.
   - `GET /staff/accounts/{account_id}/billing/events`
@@ -678,6 +716,11 @@ from the moment its grace runs out, and a staff override reads as `active` or
   - `list-all-accounts` takes `billing_state=` (the state in effect), and each
     row carries `billing_state`, `billing_source`, `camera_seats`,
     `paid_through`, `grace_ends_at`, `hold_ends_at`.
+- **Streams.** `StaffBilling.streams_stopped_at` is the earliest time a
+  freeze stopped one of the account's cameras that is still held stopped
+  (absent when none is). The mark is kept per camera: `move-camera`,
+  `move-location`, `set-camera-visibility` and `set-location-visibility`
+  start a camera a freeze had stopped when it is now in service.
 - **The webhook event** `account.billing_changed` carries
   `{ state, plan?, camera_seats? }`, the state being the one in effect. It is
   sent by the staff operation when the state or the stored status changed,

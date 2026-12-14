@@ -15,12 +15,23 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
+	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
 // memAccount is one row of accounts, as far as billing reads it.
 type memAccount struct {
 	db.GetAccountBillingRow
-	streams []db.ListAccountStreamsRow
+	streams []db.ListAccountStreamsRow // its cameras at the start; see newJob
+}
+
+// memCam is one row of videos, as far as billing reads it.
+type memCam struct {
+	id       int32
+	account  *int32
+	status   string
+	streamID string
+	private  bool
+	stopped  pgtype.Timestamptz // videos.billing_stopped_at
 }
 
 // memStore applies the same conditions as the SQL in sql/queries/billing.sql
@@ -28,8 +39,12 @@ type memAccount struct {
 type memStore struct {
 	mu       sync.Mutex
 	accounts map[int32]*memAccount
-	events   []db.InsertBillingEventParams
-	hooks    []db.EnqueueWebhookEventParams
+	cams     map[int32]*memCam
+	// onLock runs when LockAccount is called, before the lock is "taken": to
+	// play a staff edit that commits between the job's list and its lock.
+	onLock func(id int32)
+	events []db.InsertBillingEventParams
+	hooks  []db.EnqueueWebhookEventParams
 	// beforeMove runs between the job's list and its update, to play staff
 	// (or another instance) getting there first.
 	beforeMove func(id int32)
@@ -39,13 +54,10 @@ type memStore struct {
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 func text(s string) pgtype.Text         { return pgtype.Text{String: s, Valid: s != ""} }
 
-func heldActive(a *memAccount, now time.Time) bool {
-	return a.ServiceOverride.String == plans.OverrideActive &&
-		(!a.ServiceOverrideUntil.Valid || a.ServiceOverrideUntil.Time.After(now))
-}
-
+// An account with an "active" override on its row is never due a move,
+// expired or not: an expired one is ended first (BillingEndOverride).
 func due(a *memAccount, now time.Time) bool {
-	if heldActive(a, now) {
+	if a.ServiceOverride.String == plans.OverrideActive {
 		return false
 	}
 	switch a.BillingStatus {
@@ -66,6 +78,50 @@ func (m *memStore) ids() []int32 {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids
+}
+
+func (m *memStore) ListBillingOverridesEnded(_ context.Context, now time.Time) ([]db.ListBillingOverridesEndedRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var rows []db.ListBillingOverridesEndedRow
+	for _, id := range m.ids() {
+		a := m.accounts[id]
+		if a.ServiceOverride.String == plans.OverrideActive && a.ServiceOverrideUntil.Valid && !a.ServiceOverrideUntil.Time.After(now) {
+			rows = append(rows, db.ListBillingOverridesEndedRow{AccountID: id, BillingStatus: a.BillingStatus,
+				ServiceOverrideUntil: a.ServiceOverrideUntil, GraceEndsAt: a.GraceEndsAt, HoldEndsAt: a.HoldEndsAt})
+		}
+	}
+	return rows, nil
+}
+
+func (m *memStore) BillingEndOverride(_ context.Context, arg db.BillingEndOverrideParams) (int64, error) {
+	if m.beforeMove != nil {
+		m.beforeMove(arg.AccountID)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failTx != nil {
+		return 0, m.failTx
+	}
+	a := m.accounts[arg.AccountID]
+	if a == nil || a.BillingStatus != arg.BillingStatus || a.ServiceOverride.String != plans.OverrideActive ||
+		!a.ServiceOverrideUntil.Valid || !a.ServiceOverrideUntil.Time.Equal(arg.OverrideUntil) || a.ServiceOverrideUntil.Time.After(arg.Now) {
+		return 0, nil
+	}
+	greatest := func(cur pgtype.Timestamptz, t time.Time) pgtype.Timestamptz {
+		if cur.Valid && cur.Time.After(t) {
+			return cur
+		}
+		return ts(t)
+	}
+	switch a.BillingStatus {
+	case plans.StatusPastDue:
+		a.GraceEndsAt = greatest(a.GraceEndsAt, arg.GraceEndsAt)
+	case plans.StatusFrozen:
+		a.HoldEndsAt = greatest(a.HoldEndsAt, arg.HoldEndsAt)
+	}
+	a.ServiceOverride, a.ServiceOverrideUntil, a.ServiceOverrideNote = pgtype.Text{}, pgtype.Timestamptz{}, ""
+	return 1, nil
 }
 
 func (m *memStore) ListBillingDue(_ context.Context, now time.Time) ([]db.ListBillingDueRow, error) {
@@ -134,7 +190,84 @@ func (m *memStore) GetAccountBilling(_ context.Context, id int32) (db.GetAccount
 	if a == nil {
 		return db.GetAccountBillingRow{}, pgx.ErrNoRows
 	}
-	return a.GetAccountBillingRow, nil
+	row := a.GetAccountBillingRow
+	row.StreamsStoppedAt = m.stoppedLocked(id)
+	return row, nil
+}
+
+// stoppedLocked is since when a freeze has held any of the account's streams.
+func (m *memStore) stoppedLocked(account int32) pgtype.Timestamptz {
+	var out pgtype.Timestamptz
+	for _, c := range m.cams {
+		if c.account != nil && *c.account == account && c.stopped.Valid && (!out.Valid || c.stopped.Time.Before(out.Time)) {
+			out = c.stopped
+		}
+	}
+	return out
+}
+
+func (m *memStore) stoppedAt(account int32) pgtype.Timestamptz {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stoppedLocked(account)
+}
+
+func (m *memStore) LockAccount(_ context.Context, id int32) (int32, error) {
+	if m.onLock != nil {
+		m.onLock(id)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.accounts[id] == nil {
+		return 0, pgx.ErrNoRows
+	}
+	return id, nil
+}
+
+func (m *memStore) camIDs() []int32 {
+	ids := make([]int32, 0, len(m.cams))
+	for id := range m.cams {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (m *memStore) GetCameraStream(_ context.Context, id int32) (db.GetCameraStreamRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.cams[id]
+	if c == nil {
+		return db.GetCameraStreamRow{}, pgx.ErrNoRows
+	}
+	row := db.GetCameraStreamRow{VideoID: id, AccountID: c.account, Status: c.status, StreamID: text(c.streamID),
+		BillingStoppedAt: c.stopped, Private: c.private, BillingStatus: plans.StatusExempt}
+	if c.account != nil {
+		if a := m.accounts[*c.account]; a != nil {
+			row.Plan, row.BillingStatus, row.GraceEndsAt = a.Plan, a.BillingStatus, a.GraceEndsAt
+			row.ServiceOverride, row.ServiceOverrideUntil = a.ServiceOverride, a.ServiceOverrideUntil
+		}
+	}
+	return row, nil
+}
+
+func (m *memStore) ListStoppedStreams(context.Context) ([]int32, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []int32
+	for _, id := range m.camIDs() {
+		if m.cams[id].stopped.Valid {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (m *memStore) SetCameraStreamStopped(_ context.Context, arg db.SetCameraStreamStoppedParams) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cams[arg.VideoID].stopped = arg.StoppedAt
+	return nil
 }
 
 func (m *memStore) ListBillingWatched(context.Context) ([]db.ListBillingWatchedRow, error) {
@@ -143,14 +276,12 @@ func (m *memStore) ListBillingWatched(context.Context) ([]db.ListBillingWatchedR
 	var rows []db.ListBillingWatchedRow
 	for _, id := range m.ids() {
 		a := m.accounts[id]
-		if a.BillingStatus == plans.StatusExempt || a.BillingStatus == plans.StatusActive {
-			if !a.ServiceOverride.Valid && !a.StreamsStoppedAt.Valid {
-				continue
-			}
+		if (a.BillingStatus == plans.StatusExempt || a.BillingStatus == plans.StatusActive) && !a.ServiceOverride.Valid {
+			continue
 		}
 		rows = append(rows, db.ListBillingWatchedRow{AccountID: id, Plan: a.Plan, PhotoRetention: a.PhotoRetention,
 			BillingStatus: a.BillingStatus, GraceEndsAt: a.GraceEndsAt, HoldEndsAt: a.HoldEndsAt,
-			ServiceOverride: a.ServiceOverride, ServiceOverrideUntil: a.ServiceOverrideUntil, StreamsStoppedAt: a.StreamsStoppedAt})
+			ServiceOverride: a.ServiceOverride, ServiceOverrideUntil: a.ServiceOverrideUntil})
 	}
 	return rows, nil
 }
@@ -165,14 +296,15 @@ func (m *memStore) EnqueueWebhookEvent(_ context.Context, arg db.EnqueueWebhookE
 func (m *memStore) ListAccountStreams(_ context.Context, id int32) ([]db.ListAccountStreamsRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]db.ListAccountStreamsRow(nil), m.accounts[id].streams...), nil
-}
-
-func (m *memStore) SetAccountStreamsStopped(_ context.Context, arg db.SetAccountStreamsStoppedParams) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.accounts[arg.AccountID].StreamsStoppedAt = arg.StreamsStoppedAt
-	return nil
+	var rows []db.ListAccountStreamsRow
+	for _, cid := range m.camIDs() {
+		c := m.cams[cid]
+		if c.account == nil || *c.account != id || c.streamID == "" || (c.status != "active" && !c.stopped.Valid) {
+			continue
+		}
+		rows = append(rows, db.ListAccountStreamsRow{VideoID: cid, StreamID: c.streamID, Private: c.private, Stopped: c.stopped.Valid})
+	}
+	return rows, nil
 }
 
 func (m *memStore) status(id int32) string {
@@ -187,13 +319,28 @@ type fakeStreams struct {
 	calls   []string
 	down    bool
 	failFor map[string]bool
+	// gone: streams the server no longer has (404), and how often each was asked for.
+	gone  map[string]bool
+	asked map[string]int
+	// before runs before each command, to play something happening meanwhile.
+	before func(command, id string)
 }
 
 func (f *fakeStreams) Command(_ context.Context, id, command string) error {
+	if f.before != nil {
+		f.before(command, id)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.asked == nil {
+		f.asked = map[string]int{}
+	}
+	f.asked[command+" "+id]++
 	if f.down || f.failFor[id] {
 		return errors.New("streaming server is down")
+	}
+	if f.gone[id] {
+		return fmt.Errorf("command: %w", &restreamer.Error{StatusCode: 404, Message: "process not found"})
 	}
 	f.calls = append(f.calls, command+" "+id)
 	return nil
@@ -225,9 +372,13 @@ func invoice(id int32, status string, mut ...func(*memAccount)) *memAccount {
 }
 
 func newJob(accounts ...*memAccount) (*Job, *memStore, *fakeStreams, *clock) {
-	st := &memStore{accounts: map[int32]*memAccount{}}
+	st := &memStore{accounts: map[int32]*memAccount{}, cams: map[int32]*memCam{}}
 	for _, a := range accounts {
 		st.accounts[a.AccountID] = a
+		for _, c := range a.streams {
+			id := a.AccountID
+			st.cams[c.VideoID] = &memCam{id: c.VideoID, account: &id, status: "active", streamID: c.StreamID, private: c.Private}
+		}
 	}
 	fs, c := &fakeStreams{}, &clock{t: t0}
 	return &Job{Store: st, Streams: fs, Notifier: LogNotifier{Q: st}, Now: c.now}, st, fs, c
@@ -449,18 +600,19 @@ func TestJobLeavesTheRestAlone(t *testing.T) {
 			t.Errorf("account %d: %s, want %s", id, got, want)
 		}
 	}
-	// A staff freeze does not stop the clock, and an expired hold-active does
-	// not either.
+	// A staff freeze does not stop the clock. An "active" override that ran out
+	// is ended, and the grace it was holding off runs in full from its end
+	// (TestJobOverride*), so that account is not frozen by this pass.
 	j, st, _, _ = newJob(
 		invoice(8, plans.StatusPastDue, func(a *memAccount) { a.GraceEndsAt, a.ServiceOverride = past, text(plans.OverrideFrozen) }),
 		invoice(9, plans.StatusPastDue, func(a *memAccount) {
 			a.GraceEndsAt, a.ServiceOverride, a.ServiceOverrideUntil = past, text(plans.OverrideActive), ts(t0)
 		}),
 	)
-	if res := j.RunOnce(context.Background()); res.ToFrozen != 2 {
+	if res := j.RunOnce(context.Background()); res.ToFrozen != 1 || res.OverridesEnded != 1 {
 		t.Fatalf("pass = %+v", res)
 	}
-	if st.status(8) != plans.StatusFrozen || st.status(9) != plans.StatusFrozen {
+	if st.status(8) != plans.StatusFrozen || st.status(9) != plans.StatusPastDue {
 		t.Errorf("statuses %s %s", st.status(8), st.status(9))
 	}
 }
@@ -516,7 +668,7 @@ func TestJobStopsAndStartsStreams(t *testing.T) {
 
 	// Within grace: nothing is stopped.
 	j.RunOnce(ctx)
-	if calls := fs.take(); len(calls) != 0 || st.accounts[1].StreamsStoppedAt.Valid {
+	if calls := fs.take(); len(calls) != 0 || st.stoppedAt(1).Valid {
 		t.Fatalf("within grace: %v", calls)
 	}
 	// The pass that freezes the account stops its private streams.
@@ -525,25 +677,26 @@ func TestJobStopsAndStartsStreams(t *testing.T) {
 	if calls := fs.take(); fmt.Sprint(calls) != "[stop priv-a stop priv-b]" || res.Streams.Stopped != 2 {
 		t.Fatalf("freeze: %v, %+v", calls, res)
 	}
-	if got := st.accounts[1].StreamsStoppedAt; !got.Valid || !got.Time.Equal(c.t) {
+	if got := st.stoppedAt(1); !got.Valid || !got.Time.Equal(c.t) || st.cams[2].stopped.Valid {
 		t.Errorf("streams_stopped_at = %+v", got)
 	}
 	// Every later pass stops them again (someone may have started one), and
 	// the mark keeps its first time.
 	c.t = t0.Add(2 * day)
 	j.RunOnce(ctx)
-	if calls := fs.take(); fmt.Sprint(calls) != "[stop priv-a stop priv-b]" || !st.accounts[1].StreamsStoppedAt.Time.Equal(t0.Add(day)) {
+	if calls := fs.take(); fmt.Sprint(calls) != "[stop priv-a stop priv-b]" || !st.stoppedAt(1).Time.Equal(t0.Add(day)) {
 		t.Fatalf("second frozen pass: %v", calls)
 	}
-	// Staff record the payment: the next pass starts every active camera and
-	// clears the mark; the pass after that does nothing.
+	// Staff record the payment: the next pass starts the cameras the freeze
+	// stopped (not the public one, which it never touched) and clears their
+	// marks; the pass after that does nothing.
 	a := st.accounts[1]
 	a.BillingStatus, a.GraceEndsAt, a.FrozenAt, a.HoldEndsAt = plans.StatusActive, pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.Timestamptz{}
 	res = j.RunOnce(ctx)
-	if calls := fs.take(); fmt.Sprint(calls) != "[start priv-a start pub start priv-b]" || res.Streams.Started != 3 {
+	if calls := fs.take(); fmt.Sprint(calls) != "[start priv-a start priv-b]" || res.Streams.Started != 2 {
 		t.Fatalf("reactivation: %v", calls)
 	}
-	if a.StreamsStoppedAt.Valid {
+	if st.stoppedAt(1).Valid {
 		t.Error("the mark was not cleared")
 	}
 	j.RunOnce(ctx)
@@ -563,8 +716,8 @@ func TestJobStreamsBestEffort(t *testing.T) {
 	if res.ToFrozen != 1 || res.Streams.Failed != 2 || st.status(1) != plans.StatusFrozen {
 		t.Fatalf("freeze with the streaming server down: %+v, %s", res, st.status(1))
 	}
-	if !st.accounts[1].StreamsStoppedAt.Valid {
-		t.Error("the account is not marked, so a later reactivation would not start its streams")
+	if !st.cams[1].stopped.Valid || !st.cams[2].stopped.Valid {
+		t.Error("the cameras are not marked, so a later reactivation would not start its streams")
 	}
 	// It comes back: the next pass stops them.
 	fs.down = false
@@ -572,17 +725,17 @@ func TestJobStreamsBestEffort(t *testing.T) {
 	if j.RunOnce(ctx); fmt.Sprint(fs.take()) != "[stop a stop b]" {
 		t.Error("the stop was not retried")
 	}
-	// Reactivated while one stream cannot be started: the mark stays until
-	// every one has.
+	// Reactivated while one stream cannot be started: that camera keeps its
+	// mark and is the only one tried again.
 	st.accounts[1].BillingStatus = plans.StatusActive
 	fs.failFor = map[string]bool{"b": true}
 	res = j.RunOnce(ctx)
-	if fmt.Sprint(fs.take()) != "[start a]" || res.Streams.Failed != 1 || !st.accounts[1].StreamsStoppedAt.Valid {
+	if fmt.Sprint(fs.take()) != "[start a]" || res.Streams.Failed != 1 || st.cams[1].stopped.Valid || !st.cams[2].stopped.Valid {
 		t.Fatalf("partial start: %+v", res)
 	}
 	fs.failFor = nil
 	j.RunOnce(ctx)
-	if fmt.Sprint(fs.take()) != "[start a start b]" || st.accounts[1].StreamsStoppedAt.Valid {
+	if fmt.Sprint(fs.take()) != "[start b]" || st.stoppedAt(1).Valid {
 		t.Fatal("the start was not retried, or the mark not cleared")
 	}
 
@@ -590,7 +743,7 @@ func TestJobStreamsBestEffort(t *testing.T) {
 	j, st, _, _ = newJob(invoice(2, plans.StatusPastDue, func(a *memAccount) { a.GraceEndsAt = ts(t0) }, cams))
 	j.Streams = nil
 	res = j.RunOnce(ctx)
-	if res.ToFrozen != 1 || res.Streams != (StreamResult{}) || st.accounts[2].StreamsStoppedAt.Valid {
+	if res.ToFrozen != 1 || res.Streams != (StreamResult{}) || st.stoppedAt(2).Valid {
 		t.Fatalf("no streaming server: %+v", res)
 	}
 	st.accounts[2].BillingStatus = plans.StatusActive
@@ -610,7 +763,7 @@ func TestSyncStreamsFollowsTheOverride(t *testing.T) {
 	}
 	st.accounts[1].ServiceOverride = pgtype.Text{}
 	j.RunOnce(context.Background())
-	if fmt.Sprint(fs.take()) != "[start priv start pub]" {
+	if fmt.Sprint(fs.take()) != "[start priv]" {
 		t.Fatal("clearing the override did not start the streams")
 	}
 }

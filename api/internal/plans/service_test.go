@@ -24,7 +24,11 @@ type want struct {
 
 // expected is the state table of the design, written out by hand rather than
 // derived, so the test does not repeat the code it checks.
-func expected(status, override string, overrideLive bool, grace string) want {
+//
+// heldUntilLately: an "active" override that has run out less than the grace
+// ago. Time under such an override does not count against the grace, which
+// runs in full from the override's end (DAN-627 review, finding 1).
+func expected(status, override string, overrideLive, heldUntilLately bool, grace string) want {
 	if overrideLive {
 		switch override {
 		case OverrideActive:
@@ -39,7 +43,7 @@ func expected(status, override string, overrideLive bool, grace string) want {
 	case StatusActive:
 		return want{StatusActive, true, "plan", false}
 	case StatusPastDue:
-		if grace == "at" || grace == "after" {
+		if (grace == "at" || grace == "after") && !heldUntilLately {
 			return want{StatusFrozen, false, "hold", false}
 		}
 		return want{StatusPastDue, true, "plan", true}
@@ -93,7 +97,7 @@ func TestResolveTable(t *testing.T) {
 					name := fmt.Sprintf("%q/%s/grace %s/%s", status, o.name, graceName, p.name)
 					got := Resolve(Account{HasAccount: true, Plan: p.plan, RetentionOverride: p.override,
 						Status: status, GraceEndsAt: grace, Override: o.mode, OverrideUntil: o.until}, resolveNow)
-					w := expected(status, o.mode, o.live, graceName)
+					w := expected(status, o.mode, o.live, o.mode == OverrideActive && !o.live, graceName)
 					if got.State != w.state || got.PrivateOn != w.privateOn || (got.Warn != "") != w.warn {
 						t.Errorf("%s: state %q private %v warn %q, want %q %v warn=%v", name, got.State, got.PrivateOn, got.Warn, w.state, w.privateOn, w.warn)
 					}
@@ -167,6 +171,26 @@ func TestResolveEdges(t *testing.T) {
 	got = Resolve(Account{HasAccount: true, Status: StatusPastDue, GraceEndsAt: tp(resolveNow.AddDate(0, 0, 2))}, resolveNow)
 	if got.Warn != "payment is overdue; private cameras stop on 2027-03-03" {
 		t.Errorf("warn = %q", got.Warn)
+	}
+	// Time held active by staff does not count against the grace: it runs in
+	// full from the end of an override that has run out, and not a day more.
+	held := Account{HasAccount: true, Plan: sp(Pro), Status: StatusPastDue, GraceEndsAt: tp(resolveNow.AddDate(0, 0, -30)),
+		Override: OverrideActive, OverrideUntil: tp(resolveNow.AddDate(0, 0, -GraceDays).Add(time.Second))}
+	if got = Resolve(held, resolveNow); got.State != StatusPastDue || !got.PrivateOn || got.Warn != "payment is overdue; private cameras stop on 2027-03-01" {
+		t.Errorf("a grace restarted by an override that ended 14 days less a second ago: %+v", got)
+	}
+	held.OverrideUntil = tp(resolveNow.AddDate(0, 0, -GraceDays))
+	if got = Resolve(held, resolveNow); got.State != StatusFrozen || got.PrivateOn {
+		t.Errorf("14 days after the override ended: %+v", got)
+	}
+	// A later stored grace date still wins, and a frozen override restarts nothing.
+	held.GraceEndsAt = tp(resolveNow.Add(time.Hour))
+	if got = Resolve(held, resolveNow); got.State != StatusPastDue {
+		t.Errorf("stored grace later than the restarted one: %+v", got)
+	}
+	held.GraceEndsAt, held.Override, held.OverrideUntil = tp(resolveNow.Add(-time.Hour)), OverrideFrozen, tp(resolveNow.Add(-time.Minute))
+	if got = Resolve(held, resolveNow); got.State != StatusFrozen {
+		t.Errorf("an expired frozen override restarted the grace: %+v", got)
 	}
 	// The frozen spec still names the plan bought, so it can be shown.
 	got = Resolve(Account{HasAccount: true, Plan: sp(Premium), Status: StatusFrozen}, resolveNow)

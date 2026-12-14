@@ -52,6 +52,11 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// 410 for them). Last, so everything above behaves as it always has.
 	r.Use(deprecatedRoutes(legacyRoutes))
 
+	// After a camera or a location changes account or visibility, a stream a
+	// billing freeze had stopped is started if the camera is now in service
+	// (DAN-627): see billing.Syncer.
+	follow := streamsFollow(pool, rc)
+
 	// Health.
 	r.Get("/health", Health(pool, c))
 
@@ -211,8 +216,8 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// and /hls like a public camera. Admins set visibility and list every
 	// camera (GET /videos/paginated carries visibility).
 	mountPrivateRoutes(r, pgHLSStore{pool}, c, snapshots, NewSnapshotClient())
-	r.With(mw.RequireAdmin).Put("/videos/{id}/visibility", SetVideoVisibility(db.New(pool), c))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", SetSublocationVisibility(db.New(pool), c))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/visibility", thenStreamsFollow(SetVideoVisibility(db.New(pool), c), follow))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", thenStreamsFollow(SetSublocationVisibility(db.New(pool), c), follow))
 	// Camera projection (DAN-567): how a multi-sensor camera is dewarped.
 	r.With(mw.RequireAdmin).Put("/videos/{id}/projection", SetVideoProjection(db.New(pool), c))
 
@@ -268,14 +273,14 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// not configured): creating a camera then answers 503, and pause/resume/
 	// delete on a camera that has a stream id do too.
 	owners := newOwnerStore(pool)
-	mountOwnerRoutes(r, owners, c, rc, snapshots)
+	mountOwnerRoutes(r, owners, c, rc, snapshots, follow)
 
 	return r
 }
 
 // mountOwnerRoutes wires the /me and review endpoints; split out so the
 // handler tests can mount them on a fake store without the rest of NewRouter.
-func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store) {
+func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store, follow func(context.Context)) {
 	r.Route("/me", func(r chi.Router) {
 		r.Use(mw.RequireUser)
 		r.Get("/", GetMe(owners))
@@ -307,8 +312,8 @@ func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restr
 	r.With(mw.RequireAdmin).Post("/accounts", CreateAccount(owners))
 	r.With(mw.RequireAdmin).Put("/accounts/{id}", RenameAccount(owners))
 	r.With(mw.RequireAdmin).Delete("/accounts/{id}", DeleteAccount(owners))
-	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c, snapshots))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c, snapshots))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/account", thenStreamsFollow(AssignVideoAccount(owners, c, snapshots), follow))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", thenStreamsFollow(AssignSublocationAccount(owners, c, snapshots), follow))
 
 	r.With(mw.RequireAdmin).Get("/review", ReviewQueue(owners))
 	r.With(mw.RequireAdmin).Post("/videos/{id}/approve", ApproveVideo(owners, c))

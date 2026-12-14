@@ -476,3 +476,94 @@ func redactOwnerVideos(rows []db.ListOwnerVideosRow) []db.ListOwnerVideosRow {
 	}
 	return rows
 }
+
+// ── Member responses while the account is frozen (DAN-627) ────────
+
+// A camera as /me returns it: the row, and whether billing has it switched
+// off. service is "frozen" for a private camera of an account whose private
+// service is off (see plans.Resolve) and "on" otherwise, as on a /v1 camera.
+type memberVideo struct {
+	db.GetVideoForOwnerRow
+	Service string `json:"service"`
+}
+
+type memberListVideo struct {
+	db.ListOwnerVideosRow
+	Service string `json:"service"`
+}
+
+const (
+	serviceOn     = "on"
+	serviceFrozen = "frozen"
+)
+
+// frozenAccounts says which of the accounts have their private service off.
+// NationCam staff are told none: they support the account and still see its
+// sources.
+func frozenAccounts(ctx context.Context, store ownerQueries, ids []*int32) (map[int32]bool, error) {
+	off := map[int32]bool{}
+	if mw.IsAdmin(ctx) {
+		return off, nil
+	}
+	now := hlsNow()
+	for _, id := range ids {
+		if id == nil {
+			continue
+		}
+		if _, seen := off[*id]; seen {
+			continue
+		}
+		row, err := store.GetAccountPlan(ctx, *id)
+		if isNotFound(err) {
+			off[*id] = false
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		off[*id] = !billing.OfPlan(row).Resolve(now).PrivateOn
+	}
+	return off, nil
+}
+
+// memberVideoOf is one camera for an account member: redactOwnerVideo, and
+// while the camera's account is frozen its src and stream id are withheld
+// altogether. A private camera whose source is outside NationCam's streaming
+// server plays straight from that address, so handing it out would leave the
+// camera watchable through a freeze.
+func memberVideoOf(ctx context.Context, store ownerQueries, v db.GetVideoForOwnerRow) (memberVideo, error) {
+	out := memberVideo{GetVideoForOwnerRow: redactOwnerVideo(v), Service: serviceOn}
+	if !isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+		return out, nil
+	}
+	off, err := frozenAccounts(ctx, store, []*int32{v.AccountID})
+	if err != nil {
+		return out, err
+	}
+	if v.AccountID != nil && off[*v.AccountID] {
+		out.Src, out.StreamID, out.Service = "", pgtype.Text{}, serviceFrozen
+	}
+	return out, nil
+}
+
+func memberVideosOf(ctx context.Context, store ownerQueries, rows []db.ListOwnerVideosRow) ([]memberListVideo, error) {
+	rows = redactOwnerVideos(rows)
+	ids := make([]*int32, 0, len(rows))
+	for _, v := range rows {
+		if isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+			ids = append(ids, v.AccountID)
+		}
+	}
+	off, err := frozenAccounts(ctx, store, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memberListVideo, len(rows))
+	for i, v := range rows {
+		out[i] = memberListVideo{ListOwnerVideosRow: v, Service: serviceOn}
+		if v.AccountID != nil && off[*v.AccountID] && isPrivateVisibility(v.Visibility, v.SublocationVisibility) {
+			out[i].Src, out[i].StreamID, out[i].Service = "", pgtype.Text{}, serviceFrozen
+		}
+	}
+	return out, nil
+}

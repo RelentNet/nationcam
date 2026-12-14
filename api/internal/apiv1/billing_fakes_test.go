@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
@@ -45,12 +46,27 @@ func (f *fakeStore) GetAccountBilling(_ context.Context, id int32) (db.GetAccoun
 	b := f.billingLocked(id)
 	b.AccountID, b.Personal = id, f.personal[id]
 	b.Plan, b.PhotoRetention = f.plans[id].Plan, f.plans[id].PhotoRetention
-	b.CamerasUsed = 0
+	b.CamerasUsed, b.LocationsUsed, b.StreamsStoppedAt = 0, 0, pgtype.Timestamptz{}
 	for _, c := range f.cameras {
 		if c.AccountID != nil && *c.AccountID == id {
 			b.CamerasUsed++
+			if at := f.stopped[c.VideoID]; at.Valid && (!b.StreamsStoppedAt.Valid || at.Time.Before(b.StreamsStoppedAt.Time)) {
+				b.StreamsStoppedAt = at
+			}
 		}
 	}
+	locs := map[int32]bool{} // the fake keeps locations in two shapes
+	for _, l := range f.locs {
+		if l.AccountID != nil && *l.AccountID == id {
+			locs[l.SublocationID] = true
+		}
+	}
+	for _, l := range f.locations {
+		if l.AccountID != nil && *l.AccountID == id {
+			locs[l.SublocationID] = true
+		}
+	}
+	b.LocationsUsed = int32(len(locs))
 	return b, nil
 }
 
@@ -121,23 +137,52 @@ func (f *fakeStore) ListAccountStreams(_ context.Context, id int32) ([]db.ListAc
 	defer f.mu.Unlock()
 	rows := []db.ListAccountStreamsRow{}
 	for _, c := range f.cameras {
-		if c.AccountID != nil && *c.AccountID == id && c.Status == "active" && c.StreamID.Valid {
-			rows = append(rows, db.ListAccountStreamsRow{VideoID: c.VideoID, StreamID: c.StreamID.String, Private: cameraPrivate(c)})
+		marked := f.stopped[c.VideoID].Valid
+		if c.AccountID != nil && *c.AccountID == id && c.StreamID.Valid && (c.Status == "active" || marked) {
+			rows = append(rows, db.ListAccountStreamsRow{VideoID: c.VideoID, StreamID: c.StreamID.String, Private: cameraPrivate(c), Stopped: marked})
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].VideoID < rows[j].VideoID })
 	return rows, nil
 }
 
-func (f *fakeStore) SetAccountStreamsStopped(_ context.Context, arg db.SetAccountStreamsStoppedParams) error {
+func (f *fakeStore) ListStoppedStreams(context.Context) ([]int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	b := f.billingLocked(arg.AccountID)
-	b.StreamsStoppedAt = arg.StreamsStoppedAt
-	if f.billing == nil {
-		f.billing = map[int32]*db.GetAccountBillingRow{}
+	ids := []int32{}
+	for id, at := range f.stopped {
+		if at.Valid {
+			ids = append(ids, id)
+		}
 	}
-	f.billing[arg.AccountID] = &b
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
+}
+
+func (f *fakeStore) GetCameraStream(_ context.Context, id int32) (db.GetCameraStreamRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.camera(id)
+	if c == nil {
+		return db.GetCameraStreamRow{}, pgx.ErrNoRows
+	}
+	row := db.GetCameraStreamRow{VideoID: id, AccountID: c.AccountID, Status: c.Status, StreamID: c.StreamID,
+		BillingStoppedAt: f.stopped[id], Private: cameraPrivate(*c), BillingStatus: plans.StatusExempt}
+	if c.AccountID != nil {
+		b := f.billingLocked(*c.AccountID)
+		row.Plan, row.BillingStatus, row.GraceEndsAt = f.plans[*c.AccountID].Plan, b.BillingStatus, b.GraceEndsAt
+		row.ServiceOverride, row.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
+	}
+	return row, nil
+}
+
+func (f *fakeStore) SetCameraStreamStopped(_ context.Context, arg db.SetCameraStreamStoppedParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped == nil {
+		f.stopped = map[int32]pgtype.Timestamptz{}
+	}
+	f.stopped[arg.VideoID] = arg.StoppedAt
 	return nil
 }
 

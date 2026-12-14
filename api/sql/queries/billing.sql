@@ -8,8 +8,13 @@ SELECT a.account_id, a.name, (a.personal_owner_id IS NOT NULL)::bool AS personal
        a.billing_status, a.billing_source, a.camera_seats, a.paid_through,
        a.grace_ends_at, a.frozen_at, a.hold_ends_at, a.cancel_at_period_end,
        a.service_override, a.service_override_until, a.service_override_note,
-       a.stripe_customer_id, a.stripe_subscription_id, a.streams_stopped_at,
-       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used
+       a.stripe_customer_id, a.stripe_subscription_id,
+       -- Since when a freeze has been holding any of its streams stopped.
+       (SELECT v.billing_stopped_at FROM videos v
+        WHERE v.account_id = a.account_id AND v.billing_stopped_at IS NOT NULL
+        ORDER BY v.billing_stopped_at LIMIT 1) AS streams_stopped_at,
+       (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used,
+       (SELECT COUNT(*) FROM sublocations sl WHERE sl.account_id = a.account_id)::int AS locations_used
 FROM accounts a
 WHERE a.account_id = $1;
 
@@ -49,15 +54,47 @@ LIMIT sqlc.arg(row_limit)::int;
 
 -- ── The hourly job ───────────────────────────────────────────
 
+-- An account staff are holding active (service_override = 'active') is never
+-- moved by the clock, and the time it spends held does not count against its
+-- grace or its hold: when the override ends, the clock it was on restarts in
+-- full. An override that ran out by its date is ended by the job, which is
+-- these two queries; one staff clear by hand is ended by the staff edit. Until
+-- then the override stays on the row, expired, and the moves below leave the
+-- account alone, so no account is ever moved before its dates were put right.
+-- name: ListBillingOverridesEnded :many
+SELECT a.account_id, a.billing_status, a.service_override_until, a.grace_ends_at, a.hold_ends_at
+FROM accounts a
+WHERE a.service_override = 'active'
+  AND a.service_override_until IS NOT NULL AND a.service_override_until <= sqlc.arg(now)::timestamptz
+ORDER BY a.account_id;
+
+-- BillingEndOverride clears an expired 'active' override and writes the
+-- restarted date of the state the account is in: grace_ends_at for past_due,
+-- hold_ends_at for frozen (the caller passes both; neither is ever moved
+-- earlier). It repeats what the list saw, so it matches nothing when staff
+-- changed the account in between.
+-- name: BillingEndOverride :execrows
+UPDATE accounts
+SET grace_ends_at = CASE WHEN billing_status = 'past_due'
+                         THEN GREATEST(grace_ends_at, sqlc.arg(grace_ends_at)::timestamptz) ELSE grace_ends_at END,
+    hold_ends_at = CASE WHEN billing_status = 'frozen'
+                        THEN GREATEST(hold_ends_at, sqlc.arg(hold_ends_at)::timestamptz) ELSE hold_ends_at END,
+    service_override = NULL, service_override_until = NULL, service_override_note = '',
+    updated_at = now()
+WHERE account_id = sqlc.arg(account_id)
+  AND billing_status = sqlc.arg(billing_status)
+  AND service_override = 'active'
+  AND service_override_until = sqlc.arg(override_until)::timestamptz
+  AND service_override_until <= sqlc.arg(now)::timestamptz;
+
 -- ListBillingDue is every account the clock has a move for: an invoice
 -- account whose paid period ended, a past-due one whose grace ran out, a
--- frozen one whose hold ran out. An account staff are holding active
--- (service_override) is left where it is until the override ends.
+-- frozen one whose hold ran out. An account with an 'active' override on it,
+-- expired or not, is not listed: see above.
 -- name: ListBillingDue :many
 SELECT a.account_id, a.billing_status
 FROM accounts a
-WHERE (a.service_override IS DISTINCT FROM 'active'
-       OR (a.service_override_until IS NOT NULL AND a.service_override_until <= sqlc.arg(now)::timestamptz))
+WHERE a.service_override IS DISTINCT FROM 'active'
   AND ((a.billing_status = 'active' AND a.billing_source = 'invoice'
         AND a.paid_through IS NOT NULL AND a.paid_through <= sqlc.arg(now)::timestamptz)
     OR (a.billing_status = 'past_due' AND a.grace_ends_at <= sqlc.arg(now)::timestamptz)
@@ -73,8 +110,7 @@ SET billing_status = 'past_due', grace_ends_at = sqlc.arg(grace_ends_at)::timest
 WHERE account_id = sqlc.arg(account_id)
   AND billing_status = 'active' AND billing_source = 'invoice'
   AND paid_through IS NOT NULL AND paid_through <= sqlc.arg(now)::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= sqlc.arg(now)::timestamptz));
+  AND service_override IS DISTINCT FROM 'active';
 
 -- name: BillingToFrozen :execrows
 UPDATE accounts
@@ -82,39 +118,62 @@ SET billing_status = 'frozen', frozen_at = sqlc.arg(now)::timestamptz,
     hold_ends_at = sqlc.arg(hold_ends_at)::timestamptz, updated_at = now()
 WHERE account_id = sqlc.arg(account_id)
   AND billing_status = 'past_due' AND grace_ends_at <= sqlc.arg(now)::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= sqlc.arg(now)::timestamptz));
+  AND service_override IS DISTINCT FROM 'active';
 
+-- BillingToEnded is the only statement that writes 'ended'.
 -- name: BillingToEnded :execrows
 UPDATE accounts
 SET billing_status = 'ended', updated_at = now()
 WHERE account_id = sqlc.arg(account_id)
   AND billing_status = 'frozen' AND hold_ends_at <= sqlc.arg(now)::timestamptz
-  AND (service_override IS DISTINCT FROM 'active'
-       OR (service_override_until IS NOT NULL AND service_override_until <= sqlc.arg(now)::timestamptz));
+  AND service_override IS DISTINCT FROM 'active';
 
--- ListBillingWatched is every account whose streams the job may have to stop
--- or start again, or that is due a notice: any that is not plainly in
--- service, plus any whose streams a freeze stopped. The job asks plans.Resolve
--- about each; this only keeps the untouched majority out of the pass.
+-- ListBillingWatched is every account whose streams the job may have to
+-- stop, or that is due a notice: any that is not plainly in service. The job
+-- asks plans.Resolve about each; this only keeps the untouched majority out
+-- of the pass.
 -- name: ListBillingWatched :many
 SELECT a.account_id, a.plan, a.photo_retention, a.billing_status, a.grace_ends_at, a.hold_ends_at,
-       a.service_override, a.service_override_until, a.streams_stopped_at
+       a.service_override, a.service_override_until
 FROM accounts a
 WHERE a.billing_status NOT IN ('exempt', 'active')
    OR a.service_override IS NOT NULL
-   OR a.streams_stopped_at IS NOT NULL
 ORDER BY a.account_id;
 
--- The running cameras of an account that have a process on the streaming
--- server, and whether each is private (its own visibility or its location's).
+-- ── Streams ──────────────────────────────────────────────────
+-- videos.billing_stopped_at marks a camera whose process a freeze stopped. It
+-- is on the camera, not the account, so it follows the camera to another
+-- account and is settled one camera at a time.
+
+-- The cameras of an account that a freeze may have to stop (running, with a
+-- process on the streaming server) or has stopped; whether each is private
+-- (its own visibility or its location's) and whether it is marked.
 -- name: ListAccountStreams :many
 SELECT v.video_id, v.stream_id::text AS stream_id,
-       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       (v.billing_stopped_at IS NOT NULL)::bool AS stopped
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
-WHERE v.account_id = sqlc.arg(account_id)::int AND v.status = 'active' AND v.stream_id IS NOT NULL
+WHERE v.account_id = sqlc.arg(account_id)::int AND v.stream_id IS NOT NULL
+  AND (v.status = 'active' OR v.billing_stopped_at IS NOT NULL)
 ORDER BY v.video_id;
 
--- name: SetAccountStreamsStopped :exec
-UPDATE accounts SET streams_stopped_at = sqlc.narg(streams_stopped_at) WHERE account_id = sqlc.arg(account_id);
+-- Every camera a freeze stopped, whatever account it is in now.
+-- name: ListStoppedStreams :many
+SELECT video_id FROM videos WHERE billing_stopped_at IS NOT NULL ORDER BY video_id;
+
+-- One camera as billing.Syncer reads it, immediately before it stops or
+-- starts the camera's process: where it is now, and what its account gets
+-- now (the columns plans.Resolve reads).
+-- name: GetCameraStream :one
+SELECT v.video_id, v.account_id, v.status, v.stream_id, v.billing_stopped_at,
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       a.plan, COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
+FROM videos v
+LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
+WHERE v.video_id = $1;
+
+-- name: SetCameraStreamStopped :exec
+UPDATE videos SET billing_stopped_at = sqlc.narg(stopped_at) WHERE video_id = sqlc.arg(video_id);

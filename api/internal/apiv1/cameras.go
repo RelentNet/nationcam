@@ -84,7 +84,7 @@ type CameraLocation struct {
 
 // CameraPlayback says where the live picture is.
 type CameraPlayback struct {
-	URL  string `json:"url" doc:"The live stream. An address starting with / is on the NationCam site itself and is meant for players on NationCam and on licensed embedding sites; a private camera's also needs a short-lived stream token"`
+	URL  string `json:"url" doc:"The live stream. An address starting with / is on the NationCam site itself and is meant for players on NationCam and on licensed embedding sites; a private camera's also needs a short-lived stream token. Empty while the camera's service is frozen"`
 	Type string `json:"type" doc:"The stream's media type" example:"application/x-mpegURL"`
 }
 
@@ -120,6 +120,14 @@ func (d Deps) camera(r db.ListCamerasV1Row) Camera {
 	}
 	if d.PlaybackURL != nil {
 		c.Playback.URL = d.PlaybackURL(r.VideoID, r.Src)
+	}
+	// A frozen camera's address is withheld (DAN-627): a private camera with
+	// a source outside NationCam's streaming server plays from that address
+	// directly, so refusing the stream token would not stop it. The address
+	// is back the moment the account is in service. Staff read it as `source`
+	// on the staff shape.
+	if c.Service == "frozen" {
+		c.Playback.URL = ""
 	}
 	return c
 }

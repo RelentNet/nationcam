@@ -785,7 +785,6 @@ ALTER TABLE videos ADD CONSTRAINT videos_capture_interval_check
 --   frozen_at, hold_ends_at   set on entering frozen; photos are kept whole until the hold ends
 --   service_override  NULL | 'active' | 'frozen': staff's word over the status,
 --                     until service_override_until (NULL = until cleared)
---   streams_stopped_at  set while a freeze holds the account's private streams stopped
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_status TEXT NOT NULL DEFAULT 'exempt';
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS billing_source TEXT;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS camera_seats   INTEGER;
@@ -799,7 +798,6 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_until TIMESTAMPTZ
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS service_override_note  TEXT NOT NULL DEFAULT '';
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_customer_id     TEXT;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS streams_stopped_at     TIMESTAMPTZ;
 
 ALTER TABLE accounts DROP CONSTRAINT IF EXISTS accounts_billing_status_check;
 ALTER TABLE accounts ADD CONSTRAINT accounts_billing_status_check
@@ -847,3 +845,12 @@ CREATE TABLE IF NOT EXISTS billing_events (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_events_provider
   ON billing_events(provider, provider_event_id) WHERE provider_event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_billing_events_account ON billing_events(account_id, event_id DESC);
+
+-- A camera whose process on the streaming server a freeze stopped. Set when
+-- the stop is sent, cleared when the camera is started again (or found
+-- paused, rejected or gone). On the camera, not the account, so a camera
+-- moved to another account, or made public, while stopped is still found and
+-- started. NULL for every existing camera.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS billing_stopped_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_videos_billing_stopped
+  ON videos(video_id) WHERE billing_stopped_at IS NOT NULL;
