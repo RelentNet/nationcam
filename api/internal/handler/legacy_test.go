@@ -251,7 +251,7 @@ func TestLegacyRoutesOffAnswers410(t *testing.T) {
 func TestLegacyRouteClasses(t *testing.T) {
 	// Nothing is called, so the router can be built on no database. A
 	// Restreamer client and key so /streams is mounted too.
-	r := NewRouter(nil, nil, &mw.Auth{}, nil, &restreamer.Client{}, "key", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, true, nil, nil, nil, "")
+	r := NewRouter(nil, nil, &mw.Auth{}, nil, &restreamer.Client{}, "key", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, true, nil, nil, nil, "", nil, nil)
 	media := map[string]bool{}
 	deprecated := map[string]bool{}
 	err := chi.Walk(r, func(_ string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
@@ -295,7 +295,7 @@ func TestLegacyRouteClasses(t *testing.T) {
 // The real router with the switch off: the versioned API and a media route
 // answer as themselves, an unversioned JSON route is gone.
 func TestLegacyRoutesOffOnTheRealRouter(t *testing.T) {
-	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, false, nil, nil, nil, "")
+	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, false, nil, nil, nil, "", nil, nil)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -322,7 +322,7 @@ func TestLegacyRoutesOffOnTheRealRouter(t *testing.T) {
 // serves, the webhook is mounted and answers 503 to anything (signed or not)
 // without reading a database, and the spec carries the operation.
 func TestRouterBootsWithCardPaymentNotSetUp(t *testing.T) {
-	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, false, nil, nil, nil, "")
+	r := NewRouter(nil, nil, &mw.Auth{}, nil, nil, "", nil, "", t.TempDir(), nil, nil, "", nil, "", 0, false, nil, nil, nil, "", nil, nil)
 	if rec := httptest.NewRecorder(); true {
 		r.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/openapi.json", nil))
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "receive-stripe-webhook") || !strings.Contains(rec.Body.String(), "get-billing-config") {

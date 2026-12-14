@@ -1,0 +1,112 @@
+{
+    "@context": [
+        "https://geojson.org/geojson-ld/geojson-context.jsonld",
+        {
+            "@version": "1.1",
+            "wx": "https://api.weather.gov/ontology#",
+            "s": "https://schema.org/",
+            "geo": "http://www.opengis.net/ont/geosparql#",
+            "unit": "http://codes.wmo.int/common/unit/",
+            "@vocab": "https://api.weather.gov/ontology#",
+            "geometry": {
+                "@id": "s:GeoCoordinates",
+                "@type": "geo:wktLiteral"
+            },
+            "city": "s:addressLocality",
+            "state": "s:addressRegion",
+            "distance": {
+                "@id": "s:Distance",
+                "@type": "s:QuantitativeValue"
+            },
+            "bearing": {
+                "@type": "s:QuantitativeValue"
+            },
+            "value": {
+                "@id": "s:value"
+            },
+            "unitCode": {
+                "@id": "s:unitCode",
+                "@type": "@id"
+            },
+            "forecastOffice": {
+                "@type": "@id"
+            },
+            "forecastGridData": {
+                "@type": "@id"
+            },
+            "publicZone": {
+                "@type": "@id"
+            },
+            "county": {
+                "@type": "@id"
+            }
+        }
+    ],
+    "id": "https://api.weather.gov/points/29.95,-90.07",
+    "type": "Feature",
+    "geometry": {
+        "type": "Point",
+        "coordinates": [
+            -90.07,
+            29.95
+        ]
+    },
+    "properties": {
+        "@id": "https://api.weather.gov/points/29.95,-90.07",
+        "@type": "wx:Point",
+        "cwa": "LIX",
+        "type": "land",
+        "forecastOffice": "https://api.weather.gov/offices/LIX",
+        "gridId": "LIX",
+        "gridX": 68,
+        "gridY": 88,
+        "forecast": "https://api.weather.gov/gridpoints/LIX/68,88/forecast",
+        "forecastHourly": "https://api.weather.gov/gridpoints/LIX/68,88/forecast/hourly",
+        "forecastGridData": "https://api.weather.gov/gridpoints/LIX/68,88",
+        "observationStations": "https://api.weather.gov/gridpoints/LIX/68,88/stations",
+        "relativeLocation": {
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    -89.9345018,
+                    30.0534195
+                ]
+            },
+            "properties": {
+                "city": "New Orleans",
+                "state": "LA",
+                "distance": {
+                    "unitCode": "wmoUnit:m",
+                    "value": 0
+                },
+                "bearing": {
+                    "unitCode": "wmoUnit:degree_(angle)",
+                    "value": 0
+                }
+            }
+        },
+        "forecastZone": "https://api.weather.gov/zones/forecast/LAZ077",
+        "county": "https://api.weather.gov/zones/county/LAC071",
+        "fireWeatherZone": "https://api.weather.gov/zones/fire/LAZ077",
+        "timeZone": "America/Chicago",
+        "radarStation": "KHDC",
+        "astronomicalData": {
+            "sunrise": "2026-12-13T06:47:16-06:00",
+            "sunset": "2026-12-13T17:01:51-06:00",
+            "transit": "2026-12-13T11:54:33-06:00",
+            "civilTwilightBegin": "2026-12-13T06:21:05-06:00",
+            "civilTwilightEnd": "2026-12-13T17:28:02-06:00",
+            "nauticalTwilightBegin": "2026-12-13T05:51:16-06:00",
+            "nauticalTwilightEnd": "2026-12-13T17:57:50-06:00",
+            "astronomicalTwilightBegin": "2026-12-13T05:22:04-06:00",
+            "astronomicalTwilightEnd": "2026-12-13T18:27:02-06:00"
+        },
+        "nwr": {
+            "transmitter": "KHB43",
+            "sameCode": "022071",
+            "areaBroadcast": "https://api.weather.gov/radio/KHB43/broadcast",
+            "pointBroadcast": "https://api.weather.gov/points/29.95,-90.07/radio"
+        }
+    }
+}

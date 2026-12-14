@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
-	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -105,7 +104,10 @@ type weatherResponse struct {
 type forecastResponse struct {
 	Timezone     string `json:"timezone"`
 	TimezoneAbbr string `json:"timezone_abbreviation"`
-	Current      struct {
+	CurrentUnits struct {
+		Visibility string `json:"visibility"`
+	} `json:"current_units"`
+	Current struct {
 		Time          string   `json:"time"`
 		Temp          float64  `json:"temperature_2m"`
 		Humidity      float64  `json:"relative_humidity_2m"`
@@ -116,7 +118,7 @@ type forecastResponse struct {
 		Gust          float64  `json:"wind_gusts_10m"`
 		DewPoint      *float64 `json:"dew_point_2m"`
 		CloudCover    *float64 `json:"cloud_cover"`
-		VisibilityM   *float64 `json:"visibility"`
+		Visibility    *float64 `json:"visibility"` // in CurrentUnits.Visibility
 		PressureMsl   *float64 `json:"pressure_msl"`
 		Precipitation *float64 `json:"precipitation"`
 		WetBulb       *float64 `json:"wet_bulb_temperature_2m"`
@@ -277,12 +279,29 @@ func hPaToInHg(hpa float64) float64 {
 	return hpa / hPaPerInHg
 }
 
-const metersPerMile = 1609.344
+const (
+	metersPerMile = 1609.344
+	feetPerMile   = 5280.0
+)
 
-// metersToMiles converts Open-Meteo's visibility reading (always meters,
-// regardless of the other unit params) to miles.
-func metersToMiles(m float64) float64 {
-	return m / metersPerMile
+// visibilityMiles converts Open-Meteo's visibility reading to miles. Its
+// unit follows precipitation_unit, not a parameter of its own: feet when
+// inches are asked for (as fetchWeather does), metres otherwise, and the
+// answer's current_units says which. Until DAN-588 the reading was always
+// taken as metres, which made visibility_mi 3.28 times too high.
+//
+// unit is current_units.visibility. An answer without one is read as feet,
+// which is what this request gets and, if wrong, errs towards reporting less
+// visibility than there is. A unit this build does not know gives no value
+// (ok false) rather than a guess.
+func visibilityMiles(v float64, unit string) (mi float64, ok bool) {
+	switch unit {
+	case "ft", "":
+		return v / feetPerMile, true
+	case "m":
+		return v / metersPerMile, true
+	}
+	return 0, false
 }
 
 // pressureTrendThresholdInHg is the minimum 3-hour inHg swing to call the
@@ -430,16 +449,16 @@ func fetchJSON(ctx context.Context, rawURL string, out any) error {
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			return err
+			return redactErr(err, rawURL)
 		}
 		res, err := weatherClient.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr = redactErr(err, rawURL)
 			continue
 		}
 		if res.StatusCode != http.StatusOK {
 			res.Body.Close()
-			lastErr = fmt.Errorf("%s: status %d", rawURL, res.StatusCode)
+			lastErr = fmt.Errorf("%s: status %d", redactURL(rawURL), res.StatusCode)
 			if res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
 				continue
 			}
@@ -462,7 +481,7 @@ func fetchAirQuality(ctx context.Context, lat, lng float64) (*aqiBlock, error) {
 		"current":   {"us_aqi"},
 	}
 	var resp airQualityResponse
-	if err := fetchJSON(ctx, "https://air-quality-api.open-meteo.com/v1/air-quality?"+q.Encode(), &resp); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("air-quality-api.open-meteo.com", "/v1/air-quality", q), &resp); err != nil {
 		return nil, err
 	}
 	if resp.Current.UsAqi == nil {
@@ -495,7 +514,7 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 	fq.Set("forecast_days", "2")
 	fq.Set("past_hours", "3")
 	var f forecastResponse
-	if err := fetchJSON(ctx, "https://api.open-meteo.com/v1/forecast?"+fq.Encode(), &f); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("api.open-meteo.com", "/v1/forecast", fq), &f); err != nil {
 		return nil, err
 	}
 
@@ -550,9 +569,10 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 
 	out.CloudCoverPct = f.Current.CloudCover
 
-	if f.Current.VisibilityM != nil {
-		mi := metersToMiles(*f.Current.VisibilityM)
-		out.VisibilityMi = &mi
+	if f.Current.Visibility != nil {
+		if mi, ok := visibilityMiles(*f.Current.Visibility, f.CurrentUnits.Visibility); ok {
+			out.VisibilityMi = &mi
+		}
 	}
 
 	if f.Current.PressureMsl != nil {
@@ -581,7 +601,7 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 	mq.Set("length_unit", "imperial")
 	mq.Set("temperature_unit", "fahrenheit")
 	var m marineResponse
-	if err := fetchJSON(ctx, "https://marine-api.open-meteo.com/v1/marine?"+mq.Encode(), &m); err != nil {
+	if err := fetchJSON(ctx, openMeteoURL("marine-api.open-meteo.com", "/v1/marine", mq), &m); err != nil {
 		slog.Warn("marine weather fetch failed", "error", err)
 	} else if m.Current.WaveHeight != nil && m.Current.WavePeriod != nil && m.Current.WaterTemp != nil {
 		out.Marine = &marineBlock{
@@ -606,40 +626,60 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 // the sublocation's coordinates. 404 when it has none. Cached in Redis per
 // coordinate pair (2dp ≈ 1km) so nearby sublocations share one upstream call.
 func GetWeather(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
+	return getWeather(publicSiteFromDB(pool), c)
+}
+
+func getWeather(site publicSite, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sub, err := db.New(pool).GetSublocationBySlug(r.Context(), chi.URLParam(r, "slug"))
-		if err != nil || !sub.Lat.Valid || !sub.Lng.Valid {
+		p, ok := site(r.Context(), chi.URLParam(r, "slug"))
+		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no coordinates for this sublocation"})
 			return
 		}
-
-		key := fmt.Sprintf("weather:%.2f:%.2f", sub.Lat.Float64, sub.Lng.Float64)
-		if cached, err := c.Get(r.Context(), key); err == nil && cached != "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Cache", "HIT")
-			_, _ = w.Write([]byte(cached))
-			return
-		}
-
-		staleKey := "stale:" + key
-		wx, err := fetchWeather(r.Context(), sub.Lat.Float64, sub.Lng.Float64)
-		if err != nil {
-			slog.Warn("weather fetch failed", "slug", sub.Slug, "error", err)
-			// Serve the last good reading rather than blanking the panel; its
-			// fetched_at tells the client how old it is.
-			if stale, serr := c.Get(r.Context(), staleKey); serr == nil && stale != "" {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Cache", "STALE")
-				_, _ = w.Write([]byte(stale))
-				return
-			}
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "weather unavailable"})
-			return
-		}
-		body, _ := json.Marshal(wx)
-		_ = c.Set(r.Context(), key, string(body), weatherTTL)
-		_ = c.Set(r.Context(), staleKey, string(body), staleWeatherTTL)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		weatherAt(w, r.Context(), c, p)
 	}
+}
+
+// weatherKeyPrefix starts the Redis key of a cached weather answer; the
+// last good one, kept for when the service is down, is under "stale:" + the
+// same key. The version in it is bumped when what is cached changes meaning,
+// so an entry written by an earlier build is never read: v2 is the first
+// whose visibility_mi was read in the unit Open-Meteo sends (the entries
+// before it, under "weather:{lat}:{lng}", held it 3.28 times too far, and
+// the stale ones live six hours). The old entries are left to expire.
+const weatherKeyPrefix = "weather:v2:"
+
+// weatherAt answers the current conditions at a point: the part of
+// GetWeather after the lookup, and what a member's read of a location by id
+// runs (DAN-588). The cache key is the coordinates alone, so it names no
+// location, public or private.
+func weatherAt(w http.ResponseWriter, ctx context.Context, c *cache.Cache, p sitePoint) {
+	key := fmt.Sprintf("%s%.2f:%.2f", weatherKeyPrefix, p.Lat, p.Lng)
+	if cached, err := c.Get(ctx, key); err == nil && cached != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "HIT")
+		_, _ = w.Write([]byte(cached))
+		return
+	}
+
+	staleKey := "stale:" + key
+	wx, err := fetchWeather(ctx, p.Lat, p.Lng)
+	if err != nil {
+		slog.Warn("weather fetch failed", "slug", p.Key, "error", err)
+		// Serve the last good reading rather than blanking the panel; its
+		// fetched_at tells the client how old it is.
+		if stale, serr := c.Get(ctx, staleKey); serr == nil && stale != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Cache", "STALE")
+			_, _ = w.Write([]byte(stale))
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "weather unavailable"})
+		return
+	}
+	body, _ := json.Marshal(wx)
+	_ = c.Set(ctx, key, string(body), weatherTTL)
+	_ = c.Set(ctx, staleKey, string(body), staleWeatherTTL)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }

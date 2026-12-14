@@ -21,6 +21,10 @@ export const TOKEN_SCOPES: Array<{ scope: string; label: string }> = [
   { scope: 'read:locations', label: 'See locations' },
   { scope: 'write:locations', label: 'Add, change and remove locations' },
   { scope: 'read:archive', label: 'See stills and archived photos' },
+  {
+    scope: 'read:weather',
+    label: 'See weather, lightning and alerts at locations',
+  },
   { scope: 'read:members', label: 'See members and invites' },
   { scope: 'write:members', label: 'Invite, change and remove members' },
   { scope: 'read:tokens', label: 'See this list of tokens (never the tokens)' },

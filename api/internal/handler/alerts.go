@@ -242,24 +242,32 @@ func getAlerts(site AlertsSite, c *cache.Cache, fetch func(ctx context.Context, 
 			return
 		}
 
-		key := "alerts:" + slug
-		if cached, err := c.Get(r.Context(), key); err == nil && cached != "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Cache", "HIT")
-			_, _ = w.Write([]byte(cached))
-			return
-		}
-
-		alerts, err := fetch(r.Context(), lat, lon)
-		if err != nil {
-			slog.Warn("nws alerts fetch failed", "slug", slug, "error", err)
-			alerts = []nwsAlert{}
-		}
-		sortAlerts(alerts)
-
-		body, _ := json.Marshal(alertsResponse{Alerts: alerts})
-		_ = c.Set(r.Context(), key, string(body), alertsTTL)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		alertsAt(w, r.Context(), c, slug, lat, lon, fetch)
 	}
+}
+
+// alertsAt answers the alerts in force at a point: the part of GetAlerts
+// after the lookup, and what a member's read of a location by id runs
+// (DAN-588). key names the place in Redis and in the log: the slug on the
+// public route, "loc:{id}" for a member.
+func alertsAt(w http.ResponseWriter, ctx context.Context, c *cache.Cache, key string, lat, lon float64, fetch func(ctx context.Context, lat, lon float64) ([]nwsAlert, error)) {
+	cacheKey := "alerts:" + key
+	if cached, err := c.Get(ctx, cacheKey); err == nil && cached != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "HIT")
+		_, _ = w.Write([]byte(cached))
+		return
+	}
+
+	alerts, err := fetch(ctx, lat, lon)
+	if err != nil {
+		slog.Warn("nws alerts fetch failed", "slug", key, "error", err)
+		alerts = []nwsAlert{}
+	}
+	sortAlerts(alerts)
+
+	body, _ := json.Marshal(alertsResponse{Alerts: alerts})
+	_ = c.Set(ctx, cacheKey, string(body), alertsTTL)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }

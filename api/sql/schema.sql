@@ -930,3 +930,141 @@ CREATE TABLE IF NOT EXISTS account_review_blocks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (account_id, kind, match_key)
 );
+
+-- ── Weather recording (DAN-587, Overwatch phase 3 step 1) ───
+-- What the weather was at a paying account's location, kept by location and
+-- time so a photo is linked to its conditions by when it was taken. All
+-- additive and idempotent; the five tables are created now so the later
+-- steps of the phase add no migration.
+--
+-- None of the five tables has a foreign key, and no job deletes from them:
+-- the record outlives the longest-kept photo, a deleted camera, a deleted
+-- location and a deleted account.
+
+-- What the recorder found out about a location: its IANA timezone and its
+-- nearest NWS observation station. Filled by the recorder from the upstream,
+-- never by a person; no row until it has. This is a table of its own, not
+-- columns on sublocations, so the recorder never writes a location's row:
+-- sublocations.updated_at (which public responses carry) is not moved by it.
+CREATE TABLE IF NOT EXISTS site_weather_meta (
+  sublocation_id INTEGER PRIMARY KEY,
+  timezone       TEXT,                     -- IANA
+  nws_station_id TEXT,                     -- nearest NWS observation station
+  nws_station_mi REAL,                     -- its distance from the location
+  looked_up_at   TIMESTAMPTZ,              -- when the station was last found
+  alerts_checked_at TIMESTAMPTZ,           -- when the NWS alerts were last fetched for it (a fetch that found none counts)
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- An account's own rules for what counts as a weather day. NULL = defaults.
+-- Read and written by the weather-day operations (DAN-577 step 4).
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS weather_day_rules JSONB;
+
+-- One row per location, per source, per sample. A failed sample is a row
+-- too (status 'failed', every value NULL, error = a short fixed reason and
+-- never upstream text), so no row at all means the recorder was not running.
+-- A stored value is never changed: a later write of the same key only turns
+-- a failed row into a reading or fills columns that are NULL
+-- (InsertSiteObservation).
+CREATE TABLE IF NOT EXISTS site_observations (
+  sublocation_id INTEGER NOT NULL,
+  account_id     INTEGER,                  -- the owner at the time
+  source         TEXT NOT NULL,            -- 'open-meteo' | 'nws:KMSY' | 'goes-glm' | 'station:{id}' | 'backfill:…'
+  kind           TEXT NOT NULL CHECK (kind IN ('observed', 'model', 'reanalysis')),
+  observed_at    TIMESTAMPTZ NOT NULL,     -- the upstream's own valid time
+  recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when a gap row became a reading, that time
+  status         TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'failed')),
+  error          TEXT NOT NULL DEFAULT '',
+  backfilled     BOOLEAN NOT NULL DEFAULT FALSE,
+  lat            REAL,                     -- where the reading is for: the site, or the station
+  lng            REAL,
+  distance_mi    REAL,                     -- station to site; NULL for a reading at the site
+  temp_f         REAL,
+  feels_f        REAL,
+  humidity_pct   REAL,
+  wind_mph       REAL,
+  gust_mph       REAL,
+  wind_dir_deg   REAL,
+  precip_in      REAL,                     -- the amount over precip_interval_s
+  precip_interval_s INTEGER,
+  visibility_mi  REAL,
+  cloud_cover_pct REAL,
+  weather_code   SMALLINT,                 -- WMO
+  lightning_status TEXT CHECK (lightning_status IN ('clear', 'caution', 'alert')),
+  lightning_nearest_mi REAL,
+  strikes_10mi   INTEGER,
+  strikes_30mi   INTEGER,
+  lightning_alert_min   SMALLINT,          -- minutes in that state in the 15 minutes up to observed_at
+  lightning_caution_min SMALLINT,
+  PRIMARY KEY (sublocation_id, source, observed_at),
+  CHECK (status = 'ok' OR error <> '')
+);
+CREATE INDEX IF NOT EXISTS site_observations_time ON site_observations (sublocation_id, observed_at);
+
+-- NWS products seen in force at a location: the alert history.
+CREATE TABLE IF NOT EXISTS site_alerts (
+  sublocation_id INTEGER NOT NULL,
+  source         TEXT NOT NULL DEFAULT 'nws',
+  alert_id       TEXT NOT NULL,
+  event          TEXT NOT NULL,
+  severity       TEXT NOT NULL,
+  headline       TEXT NOT NULL DEFAULT '',
+  onset          TIMESTAMPTZ,
+  ends           TIMESTAMPTZ,
+  first_seen_at  TIMESTAMPTZ NOT NULL,
+  last_seen_at   TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (sublocation_id, source, alert_id)
+);
+CREATE INDEX IF NOT EXISTS site_alerts_time ON site_alerts (sublocation_id, first_seen_at);
+-- The alerts that could have been in force in a span (ListSiteAlertsBetween,
+-- ListSiteAlertHistory) are those begun by its end and still seen at its
+-- start. Each half is a range on one of these two indexes, so the planner
+-- bounds the read by whichever is narrower (or both): the first is on
+-- exactly the expression the queries compare, when the alert began (its
+-- onset, or when it was first seen if that was earlier).
+CREATE INDEX IF NOT EXISTS site_alerts_began ON site_alerts (sublocation_id, (LEAST(first_seen_at, COALESCE(onset, first_seen_at))));
+CREATE INDEX IF NOT EXISTS site_alerts_seen ON site_alerts (sublocation_id, last_seen_at);
+
+-- Which recorded location a camera stood at, and when. to_at NULL = still there.
+CREATE TABLE IF NOT EXISTS camera_placements (
+  video_id       INTEGER NOT NULL,
+  sublocation_id INTEGER NOT NULL,
+  from_at        TIMESTAMPTZ NOT NULL,
+  to_at          TIMESTAMPTZ,
+  PRIMARY KEY (video_id, from_at)
+);
+-- One open row per camera at most: two servers running at once during a
+-- deploy cannot both open one.
+CREATE UNIQUE INDEX IF NOT EXISTS camera_placements_open ON camera_placements (video_id) WHERE to_at IS NULL;
+-- The gap fill (DAN-577 step 5) reads when a location was recorded from the
+-- stays of the cameras at it (ListLocationPlacements).
+CREATE INDEX IF NOT EXISTS camera_placements_location ON camera_placements (sublocation_id, from_at);
+
+-- One closed local day per location per source, written by the recorder's
+-- day-close pass (DAN-577 step 4); never deleted, never made poorer.
+CREATE TABLE IF NOT EXISTS site_days (
+  sublocation_id INTEGER NOT NULL,
+  day            DATE NOT NULL,
+  source         TEXT NOT NULL,
+  timezone       TEXT NOT NULL,
+  rain_in        REAL,
+  rain_hours     REAL,
+  max_wind_mph   REAL,
+  max_gust_mph   REAL,
+  min_temp_f     REAL,
+  max_temp_f     REAL,
+  lightning_alert_min   INTEGER,
+  lightning_caution_min INTEGER,
+  samples          INTEGER NOT NULL,
+  expected_samples INTEGER NOT NULL,
+  -- Rain coverage: how many of the day's rain steps had a rain figure, apart
+  -- from the samples (an NWS station often reports no precipitation). The
+  -- rain rule is judged on these. They are in the table from the start: the
+  -- table has never been deployed without them, so no stored row lacks them
+  -- (a day with no rain step reads 0 of 0, rain unknown, never "dry").
+  rain_samples     INTEGER NOT NULL DEFAULT 0,
+  rain_expected    INTEGER NOT NULL DEFAULT 0,
+  alerts         JSONB NOT NULL DEFAULT '[]',
+  computed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (sublocation_id, day, source)
+);

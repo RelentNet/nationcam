@@ -94,3 +94,26 @@ func TestAuthOverrides(t *testing.T) {
 		t.Errorf("jwks only: issuer %q jwks %q", cfg.AuthIssuer, cfg.AuthJWKSURL)
 	}
 }
+
+func TestWeatherRecorderSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "host=x")
+	for _, k := range []string{"WEATHER_RECORDER_ENABLED", "OPEN_METEO_API_KEY", "WEATHER_RECORDER_SOURCES", "NWS_USER_AGENT_CONTACT"} {
+		t.Setenv(k, "") // as docker-compose passes an unset variable
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.WeatherRecorderEnabled || cfg.OpenMeteoAPIKey != "" || cfg.WeatherRecorderSources != "" || cfg.NWSUserAgentContact != "" {
+		t.Errorf("unset: %+v", cfg)
+	}
+
+	t.Setenv("WEATHER_RECORDER_ENABLED", "false")
+	t.Setenv("OPEN_METEO_API_KEY", " key ")
+	t.Setenv("WEATHER_RECORDER_SOURCES", "nws,goes-glm")
+	t.Setenv("NWS_USER_AGENT_CONTACT", "ops@nationcam.com")
+	cfg, _ = Load()
+	if cfg.WeatherRecorderEnabled || cfg.OpenMeteoAPIKey != "key" || cfg.WeatherRecorderSources != "nws,goes-glm" || cfg.NWSUserAgentContact != "ops@nationcam.com" {
+		t.Errorf("set: enabled %v sources %q contact %q", cfg.WeatherRecorderEnabled, cfg.WeatherRecorderSources, cfg.NWSUserAgentContact)
+	}
+}

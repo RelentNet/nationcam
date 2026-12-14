@@ -65,6 +65,24 @@ type fakeStore struct {
 	// every caller there until all of them have counted.
 	onCount func()
 
+	// Site conditions (siteconditions_test.go): what the recorder stored.
+	obs           []db.ListLatestSiteObservationsRow
+	siteAlerts    []fakeSiteAlert
+	alertsChecked map[int32]time.Time // site_weather_meta.alerts_checked_at
+	planLookups   int                 // GetAccountPlan calls
+	// Conditions on frames (frame_conditions_test.go): the recorder's rows,
+	// and how often each of the reads was made.
+	stays      []db.CameraPlacement
+	samples    []db.ListSiteObservationsBetweenRow
+	alertSpans []db.ListSiteAlertsBetweenRow
+	condReads  map[string]int
+	// History and days (sitehistory_test.go).
+	history   []db.ListSiteObservationsPageRow
+	siteDays  []db.SiteDay
+	siteZones map[int32]string
+	dayRules  map[int32]json.RawMessage
+	obsReads  int // ListSiteObservationsPage calls
+
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go
 

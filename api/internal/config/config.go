@@ -109,6 +109,25 @@ type Config struct {
 	// paths are the server's own; nothing of a return address comes from a
 	// request.
 	BillingReturnOrigin string
+
+	// Weather recording (DAN-587).
+	//
+	// WeatherRecorderEnabled runs the recorder (WEATHER_RECORDER_ENABLED,
+	// default true); false is the kill switch.
+	WeatherRecorderEnabled bool
+	// OpenMeteoAPIKey is a commercial Open-Meteo key (OPEN_METEO_API_KEY).
+	// The recorder calls Open-Meteo only when it is set: the free API's terms
+	// do not allow commercial use. The same key moves the live weather,
+	// conditions, air-quality and marine fetches to the customer hosts
+	// (handler.SetOpenMeteoKey). Never logged.
+	OpenMeteoAPIKey string
+	// WeatherRecorderSources is the sources the recorder may use
+	// (WEATHER_RECORDER_SOURCES, default "open-meteo,nws,goes-glm").
+	WeatherRecorderSources string
+	// NWSUserAgentContact is who the recorder says it is to api.weather.gov
+	// (NWS_USER_AGENT_CONTACT, default nationcam.com): a site or a shared
+	// mailbox, never a person's own address.
+	NWSUserAgentContact string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -187,6 +206,11 @@ func Load() (*Config, error) {
 		StripePrices:        strings.TrimSpace(os.Getenv("STRIPE_PRICES")),
 		StripeAutomaticTax:  envBool("STRIPE_AUTOMATIC_TAX", false),
 		BillingReturnOrigin: strings.TrimSpace(os.Getenv("BILLING_RETURN_ORIGIN")),
+
+		WeatherRecorderEnabled: envBool("WEATHER_RECORDER_ENABLED", true),
+		OpenMeteoAPIKey:        strings.TrimSpace(os.Getenv("OPEN_METEO_API_KEY")),
+		WeatherRecorderSources: strings.TrimSpace(os.Getenv("WEATHER_RECORDER_SOURCES")),
+		NWSUserAgentContact:    strings.TrimSpace(os.Getenv("NWS_USER_AGENT_CONTACT")),
 	}, nil
 }
 

@@ -166,3 +166,39 @@ func Evaluate(flashes []Flash, lat, lon float64, now time.Time) Status {
 	}
 	return s
 }
+
+// MinutesIn counts, for a point, the whole minutes in (from, to] at which the
+// policy read alert and at which it read caution: the status as it stood at
+// each minute counted back from `to`, from the flashes that had happened by
+// then. The weather recorder (DAN-587) samples the status every 15 minutes
+// and stores these beside it, so a short alert between two samples is not
+// lost.
+func MinutesIn(flashes []Flash, lat, lon float64, from, to time.Time) (alert, caution int) {
+	// Only flashes near enough and recent enough to matter at any of the
+	// minutes, so the per-minute pass is short.
+	var near []Flash
+	for _, f := range flashes {
+		if f.Time.After(from.Add(-Window)) && !f.Time.After(to) && DistanceMi(lat, lon, f.Lat, f.Lon) <= CautionRadiusMi {
+			near = append(near, f)
+		}
+	}
+	if len(near) == 0 {
+		return 0, 0
+	}
+	past := make([]Flash, 0, len(near))
+	for t := to; t.After(from); t = t.Add(-time.Minute) {
+		past = past[:0]
+		for _, f := range near {
+			if !f.Time.After(t) { // Evaluate does not leave out a flash still to come
+				past = append(past, f)
+			}
+		}
+		switch Evaluate(past, lat, lon, t).Status {
+		case StatusAlert:
+			alert++
+		case StatusCaution:
+			caution++
+		}
+	}
+	return alert, caution
+}

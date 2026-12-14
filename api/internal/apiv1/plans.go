@@ -24,6 +24,7 @@ type Plan struct {
 	PhotoRetention        string `json:"photo_retention" enum:"standard,project_plus_1y,3y,permanent" doc:"How long the plan keeps a camera's photos. standard: every photo for 14 days, then one a day (the one nearest noon) for a year. project_plus_1y: every photo until one year after the project's end date. 3y: every photo for three years. permanent: every photo, for good"`
 	FastestCaptureMinutes int    `json:"fastest_capture_minutes" doc:"The shortest time between two photos the plan allows, in minutes"`
 	MonthlyCents          int    `json:"monthly_cents" doc:"What one camera costs for one month on this plan, in cents of the currency get-billing-config names" example:"22900"`
+	WeatherRecording      bool   `json:"weather_recording" doc:"Whether the weather at the plan's locations is recorded with the photos: a model reading for the site, the nearest measured station, satellite-detected lightning and weather alerts, kept for good"`
 }
 
 // AccountPlan is the plan an account is on, as its members see it.
@@ -122,7 +123,7 @@ func registerPlans(api huma.API) {
 	}, func(context.Context, *struct{}) (*listPlansOutput, error) {
 		out := &listPlansOutput{}
 		for _, p := range plans.All() {
-			out.Body.Data = append(out.Body.Data, Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes, MonthlyCents: p.MonthlyCents})
+			out.Body.Data = append(out.Body.Data, Plan{ID: p.ID, Name: p.Name, PhotoRetention: p.PhotoRetention, FastestCaptureMinutes: p.FastestCaptureMinutes, MonthlyCents: p.MonthlyCents, WeatherRecording: p.WeatherRecording})
 		}
 		return out, nil
 	})

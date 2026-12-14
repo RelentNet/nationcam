@@ -19,6 +19,7 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 )
 
 // Version is the API's own version, shown in the spec.
@@ -67,6 +68,14 @@ type Deps struct {
 	// ArchiveUsage returns the archive's latest disk-use measurement; false
 	// before the first one. nil when there is no job: 503.
 	ArchiveUsage func() (archive.Usage, bool)
+
+	// WeatherRecorder returns the weather recorder as it stands (DAN-587).
+	// nil when this server has none: 503.
+	WeatherRecorder func(ctx context.Context) (siteweather.Health, error)
+
+	// WeatherBackfill fills one recorded location's weather gaps in a span
+	// (DAN-577 step 5). nil when this server cannot: 503.
+	WeatherBackfill func(ctx context.Context, locationID int32, from, to time.Time) (siteweather.FillResult, error)
 
 	// Still returns a camera's latest still as a JPEG, width pixels wide (0
 	// for full size), or ErrNoStill. nil when stills are not available.
@@ -126,6 +135,13 @@ type Deps struct {
 	// FeedConditions, FeedLightning, FeedAlerts) as the unversioned route
 	// does: its status and its JSON.
 	LocationFeed func(ctx context.Context, feed, locationSlug string) (status int, body []byte)
+
+	// SiteFeed answers one reading (FeedWeather, FeedConditions, FeedLightning,
+	// FeedStrikes, FeedAlerts) for a location read by id, worked out for its
+	// coordinates by the same code as the public routes (DAN-588). The caller
+	// has already been allowed to see the location; nothing behind this takes
+	// a slug. nil: 503.
+	SiteFeed func(ctx context.Context, feed string, site Site) (status int, body []byte)
 
 	// AudioStations lists the stations for a camera's player; cameraID 0
 	// means no camera.
@@ -190,6 +206,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Cameras", Description: "An account's cameras: list, read, add, edit, pause, resume, delete, and whether each is sending video."},
 		{Name: "Locations", Description: "The places cameras are grouped under, and the states they are in."},
 		{Name: "Archive", Description: "Stills: the latest frame of a camera and the frames kept from earlier."},
+		{Name: "Site conditions", Description: "Weather, satellite-detected lightning and National Weather Service alerts at an account's own locations, private ones included, by location id. The lightning data is informational only: not a certified safety system."},
 		{Name: "Accounts", Description: "The accounts a credential can reach, and the plans an account can be on."},
 		{Name: "Billing", Description: "Where an account stands with its payments: in service, past due, frozen or ended. Members read it; an account's admin starts and manages a card payment where the server takes them; NationCam staff change everything else. Sign-in only, except get-billing-config (any credential) and the payment provider's own webhook."},
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
@@ -212,6 +229,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	}
 
 	api := humachi.New(r, cfg)
+	api.UseMiddleware(memberCache) // before authorize: a refusal is covered too
 	api.UseMiddleware(authorize(api, store, d.RateLimits, d.SiteKey))
 
 	registerCredential(api)
@@ -222,9 +240,13 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerMembers(api, d)
 	registerPlans(api)
 	registerArchive(api, d)
+	registerFrameConditions(api, d)
 	registerWebhooks(api, d)
 	registerStaff(api, d)
 	registerCapture(api, d)
+	registerWeatherRecorder(api, d)
+	registerWeatherBackfill(api, d)
+	registerSiteConditions(api, d)
 	registerStaffAccounts(api, d)
 	registerBilling(api, d)
 	registerPayments(api, d)

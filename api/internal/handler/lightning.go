@@ -68,40 +68,46 @@ func getLightning(site LightningSite, store *lightning.Store, now func() time.Ti
 			return
 		}
 
-		w.Header().Set("Cache-Control", "no-store")
-		t := now()
-		if store == nil || store.Stale(t) {
-			var updated *string
-			if store != nil && !store.UpdatedAt().IsZero() {
-				s := rfc3339(store.UpdatedAt())
-				updated = &s
-			}
-			writeJSON(w, http.StatusServiceUnavailable, lightningUnavailable{Error: "lightning data unavailable", UpdatedAt: updated})
-			return
-		}
-
-		st := store.Evaluate(lat, lon, t)
-		out := lightningResponse{
-			Status:           st.Status,
-			Strikes10mi30min: st.Strikes10mi30min,
-			Strikes30mi30min: st.Strikes30mi30min,
-			Source:           lightning.Source,
-			UpdatedAt:        rfc3339(store.UpdatedAt()),
-		}
-		if st.NearestMi != nil {
-			mi := math.Round(*st.NearestMi*10) / 10
-			out.NearestMi = &mi
-		}
-		if st.LastStrikeAt != nil {
-			s := rfc3339(*st.LastStrikeAt)
-			out.LastStrikeAt = &s
-		}
-		if st.AllClearAt != nil {
-			s := rfc3339(*st.AllClearAt)
-			out.AllClearAt = &s
-		}
-		writeJSON(w, http.StatusOK, out)
+		lightningAt(w, store, lat, lon, now())
 	}
+}
+
+// lightningAt answers the lightning status at a point at time t: the part of
+// GetLightning after the lookup, and what a member's read of a location by
+// id runs (DAN-588).
+func lightningAt(w http.ResponseWriter, store *lightning.Store, lat, lon float64, t time.Time) {
+	w.Header().Set("Cache-Control", "no-store")
+	if store == nil || store.Stale(t) {
+		var updated *string
+		if store != nil && !store.UpdatedAt().IsZero() {
+			s := rfc3339(store.UpdatedAt())
+			updated = &s
+		}
+		writeJSON(w, http.StatusServiceUnavailable, lightningUnavailable{Error: "lightning data unavailable", UpdatedAt: updated})
+		return
+	}
+
+	st := store.Evaluate(lat, lon, t)
+	out := lightningResponse{
+		Status:           st.Status,
+		Strikes10mi30min: st.Strikes10mi30min,
+		Strikes30mi30min: st.Strikes30mi30min,
+		Source:           lightning.Source,
+		UpdatedAt:        rfc3339(store.UpdatedAt()),
+	}
+	if st.NearestMi != nil {
+		mi := math.Round(*st.NearestMi*10) / 10
+		out.NearestMi = &mi
+	}
+	if st.LastStrikeAt != nil {
+		s := rfc3339(*st.LastStrikeAt)
+		out.LastStrikeAt = &s
+	}
+	if st.AllClearAt != nil {
+		s := rfc3339(*st.AllClearAt)
+		out.AllClearAt = &s
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }

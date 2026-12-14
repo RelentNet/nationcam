@@ -21,6 +21,7 @@ import {
 } from '@/lib/thumbWindow'
 import { usePrivateImages } from '@/hooks/usePrivateImages'
 import SectionHead from '@/components/ui/SectionHead'
+import FrameConditionsRow from '@/components/FrameConditionsRow'
 
 /** A `Frame` that also knows whether it came from yesterday's archive. */
 export interface StripFrame extends Frame {
@@ -106,7 +107,10 @@ const MEMBER_PREVIEW_BEHIND = 1
  * itself, so every image is fetched with the token and shown from an object
  * URL (`usePrivateImages`), and only the frames near the scrub position are
  * fetched. The page supplies its own heading and day picker, so the strip
- * renders no section head and no public archive link.
+ * renders no section head and no public archive link. A frame that carries
+ * `conditions` (the member frame list asked for with them) gets a conditions
+ * line under the picture (`FrameConditionsRow`); the public strip never
+ * renders one.
  */
 export interface MemberStrip {
   getToken: () => Promise<string | null>
@@ -456,6 +460,8 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
             </>
           )}
         </div>
+
+        {member && <FrameConditionsRow frame={selected} />}
 
         <div className="px-5 py-4">
           <div className="mb-2 flex items-center justify-between font-mono text-sm text-text">

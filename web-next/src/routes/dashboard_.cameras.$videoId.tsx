@@ -26,6 +26,7 @@ import Button, { buttonClasses } from '@/components/Button'
 import Dropdown from '@/components/Dropdown'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
+import SiteConditions from '@/components/site/SiteConditions'
 import SnapshotStrip from '@/components/SnapshotStrip'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StatusPill, VisibilityPill } from '@/components/owner/ownerUi'
@@ -65,6 +66,7 @@ interface WatchCamera {
   status: OwnerVideoStatus
   state_name: string
   sublocation_name: string
+  sublocation_id?: number | null
   visibility?: Visibility
   sublocation_visibility?: Visibility | ''
   projection?: Projection | null
@@ -249,6 +251,16 @@ function PrivateCameraPage({ id }: { id: number }) {
               </p>
               <StatusPill status={camera.status} />
               <VisibilityPill isPrivate={isPrivateCamera(camera)} />
+              {camera.sublocation_id != null && (
+                <Link
+                  to="/dashboard/sites/$locationId"
+                  params={{ locationId: String(camera.sublocation_id) }}
+                  className="font-mono text-xs text-label underline-offset-2 transition-colors hover:text-accent-ink hover:underline"
+                  data-testid="site-page-link"
+                >
+                  Site weather and history
+                </Link>
+              )}
             </div>
           }
           className="mb-0"
@@ -264,6 +276,16 @@ function PrivateCameraPage({ id }: { id: number }) {
       ) : (
         <>
           <LiveSection camera={camera} getToken={getToken} />
+          {/* Keyed by location: a camera at another location gets a fresh
+              panel, so nothing shown or polled belongs to the previous one. */}
+          {camera.sublocation_id != null && (
+            <SiteConditions
+              key={camera.sublocation_id}
+              locationId={camera.sublocation_id}
+              name={camera.sublocation_name}
+              getToken={getToken}
+            />
+          )}
           <Archive videoId={camera.video_id} title={camera.title} />
         </>
       )}
@@ -441,7 +463,8 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
     const run = { cancelled: false }
     ;(async () => {
       const token = await getToken()
-      const res = await fetchPrivateFrames(videoId, day, token)
+      // With each still's recorded conditions, shown under the picture.
+      const res = await fetchPrivateFrames(videoId, day, token, true)
       if (run.cancelled) return
       setLoaded({ day, frames: res.frames })
     })()

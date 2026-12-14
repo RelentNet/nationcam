@@ -187,7 +187,7 @@ func TestCaptureInterval(t *testing.T) {
 	}
 	refused("a bad interval after the second apply", `UPDATE videos SET capture_interval_minutes = 3 WHERE video_id = $1`, proCam)
 	var checks int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM pg_constraint WHERE conname = 'videos_capture_interval_check'`).Scan(&checks); err != nil || checks != 1 {
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM pg_constraint WHERE conname = 'videos_capture_interval_check' AND connamespace = current_schema()::regnamespace`).Scan(&checks); err != nil || checks != 1 {
 		t.Errorf("capture interval CHECK constraints = %d, %v; want exactly 1", checks, err)
 	}
 }
