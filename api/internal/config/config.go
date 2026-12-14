@@ -12,6 +12,7 @@ type Config struct {
 	Port             string
 	DatabaseURL      string
 	RedisURL         string
+	SentryDSN        string
 	LogtoEndpoint    string
 	LogtoAPIResource string
 	CORSOrigins      []string
@@ -164,6 +165,7 @@ func Load() (*Config, error) {
 		Port:             envOr("PORT", "8080"),
 		DatabaseURL:      dbURL,
 		RedisURL:         envOr("REDIS_URL", "redis://localhost:6379/0"),
+		SentryDSN:        strings.TrimSpace(os.Getenv("SENTRY_DSN")),
 		LogtoEndpoint:    logtoEndpoint,
 		LogtoAPIResource: logtoAPIResource,
 		CORSOrigins:      corsList,

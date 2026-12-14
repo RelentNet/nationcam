@@ -53,6 +53,7 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// later middleware writes, and in the request log line.
 	r.Use(mw.RequestID)
 	r.Use(mw.Logger)
+	r.Use(mw.ReportErrors)
 	r.Use(mw.CORS(corsOrigins))
 	r.Use(auth.Authenticate)
 	// Marks the unversioned JSON routes deprecated (and, switched off, answers
