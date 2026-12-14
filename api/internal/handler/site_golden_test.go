@@ -41,6 +41,11 @@ import (
 // which upstream_forecast_weather.json now carries, as the real answer
 // does); the handler had read the 16093.4 as metres, 3.28 times too far.
 // No other byte of the goldens changed with it.
+//
+// The review fixes after that only added exchanges at the end of each file
+// (more cache hits, more upstream failures, the lightning 503 with strikes
+// in the buffer, weather entries under the old cache key); no exchange that
+// was there changed.
 
 // ── Upstream stand-in ────────────────────────────────────────────────
 
@@ -156,6 +161,13 @@ func (fr *fakeRedisServer) keys() []string {
 	return out
 }
 
+// plant stores a value as if a handler had cached it.
+func (fr *fakeRedisServer) plant(key, value string) {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	fr.data[key] = value
+}
+
 // forget empties the keys with this prefix: a handler reads an empty value
 // as a miss, which is how a test lets a cached answer "expire".
 func (fr *fakeRedisServer) forget(prefix string) {
@@ -240,10 +252,10 @@ func publicWeatherExchanges(h http.Handler, up *goldenUpstream, fr *fakeRedisSer
 	up.setDown()
 	b.WriteString(goldenExchange(h, "first read", path(goldenVenice)))
 	b.WriteString(goldenExchange(h, "second read is the cached one", path(goldenVenice)))
-	fr.forget("weather:")
+	fr.forget(weatherKeyPrefix)
 	up.setDown(hostForecast)
 	b.WriteString(goldenExchange(h, "weather service down, an earlier reading is kept", path(goldenVenice)))
-	fr.forget("stale:weather:")
+	fr.forget("stale:" + weatherKeyPrefix)
 	b.WriteString(goldenExchange(h, "weather service down, nothing kept", path(goldenVenice)))
 	up.setDown(hostMarine, hostAir)
 	b.WriteString(goldenExchange(h, "marine and air quality down", path(goldenNewOrleans)))
@@ -251,6 +263,20 @@ func publicWeatherExchanges(h http.Handler, up *goldenUpstream, fr *fakeRedisSer
 	for _, slug := range []string{goldenNoCoords, goldenPrivate, goldenPending, "no-such-place"} {
 		b.WriteString(goldenExchange(h, "not found", path(slug)))
 	}
+	// Added with the review fixes; everything above is as it was.
+	b.WriteString(goldenExchange(h, "weather service back: read again", path(goldenVenice)))
+	b.WriteString(goldenExchange(h, "and that read is the cached one", path(goldenVenice)))
+	up.setDown(hostForecast)
+	b.WriteString(goldenExchange(h, "weather service down again: still the cached one", path(goldenVenice)))
+	// Entries written before the key was versioned (they hold the visibility
+	// that was read in the wrong unit) are never served, fresh or stale.
+	fr.forget(weatherKeyPrefix)
+	fr.forget("stale:" + weatherKeyPrefix)
+	old := fmt.Sprintf("weather:%.2f:%.2f", testLat, testLon)
+	fr.plant(old, `{"temp_f":1,"visibility_mi":9.99997514515231}`)
+	fr.plant("stale:"+old, `{"temp_f":1,"visibility_mi":9.99997514515231}`)
+	b.WriteString(goldenExchange(h, "weather service down, only entries under the old key: not served", path(goldenVenice)))
+	up.setDown()
 	return b.String()
 }
 
@@ -272,6 +298,19 @@ func publicConditionsExchanges(h http.Handler, up *goldenUpstream, fr *fakeRedis
 	for _, slug := range []string{goldenNoCoords, goldenPrivate, goldenPending, "no-such-place"} {
 		b.WriteString(goldenExchange(h, "not found", path(slug)))
 	}
+	// Added with the review fixes; everything above is as it was.
+	b.WriteString(goldenExchange(h, "forecast down: that answer is the cached one", path(goldenVenice)))
+	fr.forget("conditions:" + goldenVenice)
+	up.setDown(hostTides)
+	b.WriteString(goldenExchange(h, "tide service down", path(goldenVenice)))
+	fr.forget("conditions:" + goldenNewOrleans)
+	up.setDown(hostUSGS)
+	b.WriteString(goldenExchange(h, "river gauge service down", path(goldenNewOrleans)))
+	fr.forget("conditions:" + goldenPinned)
+	up.setDown(hostForecast, hostTides, hostUSGS)
+	b.WriteString(goldenExchange(h, "every source down", path(goldenPinned)))
+	up.setDown()
+	b.WriteString(goldenExchange(h, "every source back: the empty answer is still the cached one", path(goldenPinned)))
 	return b.String()
 }
 
@@ -392,6 +431,13 @@ func TestPublicAlertsGolden(t *testing.T) {
 	down = false
 	b.WriteString(goldenExchange(r, "not found", path(goldenPrivate)))
 	b.WriteString(goldenExchange(r, "lookup failed", path("broken")))
+	// Added with the review fixes; everything above is as it was.
+	b.WriteString(goldenExchange(r, "service back: the empty list is still the cached one", path("unreachable")))
+	down = true
+	b.WriteString(goldenExchange(r, "service down: the cached alerts are still served", path(goldenVenice)))
+	fr.forget("alerts:" + goldenVenice)
+	b.WriteString(goldenExchange(r, "service down, nothing cached: an empty list", path(goldenVenice)))
+	down = false
 	checkGolden(t, "public_alerts.golden", b.String())
 
 	if got, want := strings.Join(fr.keys(), " "), "alerts:unreachable alerts:"+goldenVenice; got != want {
@@ -433,6 +479,18 @@ func TestPublicLightningGolden(t *testing.T) {
 
 	b.WriteString(goldenExchange(lightningRouter(clear, now), "not found", path(goldenPrivate)))
 	b.WriteString(goldenExchange(lightningRouter(clear, now), "lookup failed", path("broken")))
+	// Added with the review fixes; everything above is as it was. A feed that
+	// went quiet answers 503 whatever is in the buffer: never the strikes it
+	// last knew of, and never "clear".
+	quiet := lightning.NewStore()
+	quiet.SetSites([]lightning.Site{{Slug: "venice-marina", Lat: testLat, Lon: testLon}})
+	quiet.Add([]lightning.Flash{{Lat: testLat + 0.05, Lon: testLon, Time: now.Add(-8 * time.Minute)}}, now)
+	quiet.MarkFetched(now.Add(-5*time.Minute - time.Second))
+	b.WriteString(goldenExchange(lightningRouter(quiet, now), "feed just out of date, a strike in the buffer", path("venice-marina")))
+	quiet.MarkFetched(now.Add(-5 * time.Minute))
+	b.WriteString(goldenExchange(lightningRouter(quiet, now), "feed five minutes old: still served", path("venice-marina")))
+	b.WriteString(goldenExchange(lightningRouter(stale, now), "feed out of date, not found", path(goldenPrivate)))
+	b.WriteString(goldenExchange(lightningRouter(stale, now), "feed out of date, lookup failed", path("broken")))
 	checkGolden(t, "public_lightning.golden", b.String())
 }
 

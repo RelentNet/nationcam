@@ -63,3 +63,35 @@ Content-Type: application/json
 
 {"error":"no coordinates for this sublocation"}\n
 
+== forecast down: that answer is the cached one
+GET /sublocations/venice-marina/conditions
+200
+Content-Type: application/json
+X-Cache: HIT
+
+{"forecast":[],"hourly":[],"tides":{"station_name":"Pilots Station East, S.W. Pass","predictions":[{"time":"2026-12-10 16:42","height_ft":1.214,"type":"high"},{"time":"2026-12-11 03:18","height_ft":-0.321,"type":"low"},{"time":"2026-12-11 17:20","height_ft":1.302,"type":"high"},{"time":"2026-12-12 04:01","height_ft":-0.41,"type":"low"}],"source":"nearest"},"river":null}
+== tide service down
+GET /sublocations/venice-marina/conditions
+200
+Content-Type: application/json
+
+{"forecast":[{"date":"2026-12-10","high_f":71.2,"low_f":55,"precip_chance":45,"wind_max_mph":14.2,"sunrise":"6:44 AM","sunset":"5:01 PM"},{"date":"2026-12-11","high_f":66,"low_f":51.3,"precip_chance":20,"wind_max_mph":11,"sunrise":"6:45 AM","sunset":"5:01 PM"},{"date":"2026-12-12","high_f":61.5,"low_f":47.8,"precip_chance":5,"wind_max_mph":9.3,"sunrise":"6:46 AM","sunset":"5:02 PM"}],"hourly":[{"hour":"3 PM","temp_f":68,"rain_pct":35,"wind_mph":12,"uv_index":2.1},{"hour":"4 PM","temp_f":66.4,"rain_pct":40,"wind_mph":11.1,"uv_index":0.9},{"hour":"5 PM","temp_f":64.2,"rain_pct":30,"wind_mph":9.4,"uv_index":0.1},{"hour":"6 PM","temp_f":62,"rain_pct":20,"wind_mph":8,"uv_index":0},{"hour":"7 PM","temp_f":60.9,"rain_pct":10,"wind_mph":7.2,"uv_index":0},{"hour":"8 PM","temp_f":59.8,"rain_pct":5,"wind_mph":6.9,"uv_index":0},{"hour":"9 PM","temp_f":59,"rain_pct":5,"wind_mph":6.1,"uv_index":0},{"hour":"10 PM","temp_f":58.4,"rain_pct":0,"wind_mph":5.8,"uv_index":0},{"hour":"11 PM","temp_f":57.9,"rain_pct":0,"wind_mph":5.5,"uv_index":0},{"hour":"12 AM","temp_f":57.1,"rain_pct":0,"wind_mph":5,"uv_index":0},{"hour":"1 AM","temp_f":56.6,"rain_pct":0,"wind_mph":4.8,"uv_index":0},{"hour":"2 AM","temp_f":56,"rain_pct":5,"wind_mph":4.7,"uv_index":0}],"tides":null,"river":null}
+== river gauge service down
+GET /sublocations/new-orleans/conditions
+200
+Content-Type: application/json
+
+{"forecast":[{"date":"2026-12-10","high_f":71.2,"low_f":55,"precip_chance":45,"wind_max_mph":14.2,"sunrise":"6:44 AM","sunset":"5:01 PM"},{"date":"2026-12-11","high_f":66,"low_f":51.3,"precip_chance":20,"wind_max_mph":11,"sunrise":"6:45 AM","sunset":"5:01 PM"},{"date":"2026-12-12","high_f":61.5,"low_f":47.8,"precip_chance":5,"wind_max_mph":9.3,"sunrise":"6:46 AM","sunset":"5:02 PM"}],"hourly":[{"hour":"3 PM","temp_f":68,"rain_pct":35,"wind_mph":12,"uv_index":2.1},{"hour":"4 PM","temp_f":66.4,"rain_pct":40,"wind_mph":11.1,"uv_index":0.9},{"hour":"5 PM","temp_f":64.2,"rain_pct":30,"wind_mph":9.4,"uv_index":0.1},{"hour":"6 PM","temp_f":62,"rain_pct":20,"wind_mph":8,"uv_index":0},{"hour":"7 PM","temp_f":60.9,"rain_pct":10,"wind_mph":7.2,"uv_index":0},{"hour":"8 PM","temp_f":59.8,"rain_pct":5,"wind_mph":6.9,"uv_index":0},{"hour":"9 PM","temp_f":59,"rain_pct":5,"wind_mph":6.1,"uv_index":0},{"hour":"10 PM","temp_f":58.4,"rain_pct":0,"wind_mph":5.8,"uv_index":0},{"hour":"11 PM","temp_f":57.9,"rain_pct":0,"wind_mph":5.5,"uv_index":0},{"hour":"12 AM","temp_f":57.1,"rain_pct":0,"wind_mph":5,"uv_index":0},{"hour":"1 AM","temp_f":56.6,"rain_pct":0,"wind_mph":4.8,"uv_index":0},{"hour":"2 AM","temp_f":56,"rain_pct":5,"wind_mph":4.7,"uv_index":0}],"tides":null,"river":{"site_name":"Mississippi River at New Orleans, LA","stage_ft":8.51,"observed_at":"2026-09-26T11:15:00.000-05:00","source":"nearest"}}
+== every source down
+GET /sublocations/pinned-pier/conditions
+200
+Content-Type: application/json
+
+{"forecast":[],"hourly":[],"tides":null,"river":null}
+== every source back: the empty answer is still the cached one
+GET /sublocations/pinned-pier/conditions
+200
+Content-Type: application/json
+X-Cache: HIT
+
+{"forecast":[],"hourly":[],"tides":null,"river":null}

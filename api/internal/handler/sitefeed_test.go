@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -51,7 +52,7 @@ func TestPublicConditionsGolden(t *testing.T) {
 	checkGolden(t, "public_conditions.golden", publicConditionsExchanges(r, up, fr))
 }
 
-var slugless = regexp.MustCompile(`^((stale:)?weather:-?\d+\.\d\d:-?\d+\.\d\d|(conditions|alerts|conditions:tide-station|conditions:river-site):loc:\d+)$`)
+var slugless = regexp.MustCompile(`^((stale:)?weather:v2:-?\d+\.\d\d:-?\d+\.\d\d|(conditions|alerts|conditions:tide-station|conditions:river-site):loc:\d+)$`)
 
 // A member's read of a private location by id: every reading is worked out,
 // nothing it keeps in Redis is named by a slug, and nothing it kept can be
@@ -204,5 +205,56 @@ func TestBearingDeg(t *testing.T) {
 		if got := bearingDeg(0, 0, c.lat, c.lon); got != c.want {
 			t.Errorf("to (%v, %v) = %v, want %v", c.lat, c.lon, got, c.want)
 		}
+	}
+}
+
+// The weather cache key carries a version: an answer cached by a build that
+// read visibility in the wrong unit is never served, fresh or stale, on the
+// public route or to a member, and what is cached now is under the new key.
+func TestWeatherCacheIgnoresEntriesUnderTheOldKey(t *testing.T) {
+	up := useGoldenUpstream(t)
+	c, fr := newReadableCache(t)
+	old := fmt.Sprintf("weather:%.2f:%.2f", testLat, testLon)
+	wrong := `{"temp_f":1,"visibility_mi":9.99997514515231}`
+	fr.plant(old, wrong)
+	fr.plant("stale:"+old, wrong)
+
+	r := chi.NewRouter()
+	r.Get("/sublocations/{slug}/weather", getWeather(publicSiteFake, c))
+	public := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sublocations/"+goldenVenice+"/weather", nil))
+		return rec
+	}
+	member := siteFeed(c, lightning.NewStore(), nil, time.Now)
+	site := apiv1.Site{LocationID: 7, Lat: testLat, Lng: testLon}
+
+	// The service is down and only old entries exist: nothing to serve.
+	up.setDown(hostForecast)
+	if rec := public(); rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "9.9999") {
+		t.Errorf("public, service down: %d %s (X-Cache %q)", rec.Code, rec.Body.String(), rec.Header().Get("X-Cache"))
+	}
+	if status, body := member(context.Background(), apiv1.FeedWeather, site); status != http.StatusBadGateway {
+		t.Errorf("member, service down: %d %s", status, body)
+	}
+
+	// The service is up: a fresh reading, not the old entry, kept under the
+	// versioned keys; the member's read of the same point is that entry.
+	up.setDown()
+	rec := public()
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Cache") != "" || !strings.Contains(rec.Body.String(), `"visibility_mi":3.047992424242424`) {
+		t.Errorf("public, service up: %d X-Cache %q %s", rec.Code, rec.Header().Get("X-Cache"), rec.Body.String())
+	}
+	key := fmt.Sprintf("weather:v2:%.2f:%.2f", testLat, testLon)
+	if got, want := strings.Join(fr.keys(), " "), strings.Join([]string{"stale:" + old, "stale:" + key, old, key}, " "); got != want {
+		t.Errorf("cache keys = %q, want %q", got, want)
+	}
+	calls := up.callCount()
+	if status, body := member(context.Background(), apiv1.FeedWeather, site); status != http.StatusOK || !strings.Contains(string(body), `"visibility_mi":3.047992424242424`) || up.callCount() != calls {
+		t.Errorf("member, cached: %d %s (%d upstream calls)", status, body, up.callCount()-calls)
+	}
+	// Anything that empties "weather:*" still takes the new entries with it.
+	if !strings.HasPrefix(weatherKeyPrefix, "weather:") {
+		t.Errorf("weatherKeyPrefix = %q: a weather:* flush would miss it", weatherKeyPrefix)
 	}
 }

@@ -640,12 +640,21 @@ func getWeather(site publicSite, c *cache.Cache) http.HandlerFunc {
 	}
 }
 
+// weatherKeyPrefix starts the Redis key of a cached weather answer; the
+// last good one, kept for when the service is down, is under "stale:" + the
+// same key. The version in it is bumped when what is cached changes meaning,
+// so an entry written by an earlier build is never read: v2 is the first
+// whose visibility_mi was read in the unit Open-Meteo sends (the entries
+// before it, under "weather:{lat}:{lng}", held it 3.28 times too far, and
+// the stale ones live six hours). The old entries are left to expire.
+const weatherKeyPrefix = "weather:v2:"
+
 // weatherAt answers the current conditions at a point: the part of
 // GetWeather after the lookup, and what a member's read of a location by id
 // runs (DAN-588). The cache key is the coordinates alone, so it names no
 // location, public or private.
 func weatherAt(w http.ResponseWriter, ctx context.Context, c *cache.Cache, p sitePoint) {
-	key := fmt.Sprintf("weather:%.2f:%.2f", p.Lat, p.Lng)
+	key := fmt.Sprintf("%s%.2f:%.2f", weatherKeyPrefix, p.Lat, p.Lng)
 	if cached, err := c.Get(ctx, key); err == nil && cached != "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Cache", "HIT")
