@@ -47,6 +47,10 @@ type fakeStore struct {
 	computed       map[string]time.Time
 	clock          int64
 	changedQueries int
+	// The gap fill's advisory lock: held by this process, or by another
+	// server (fillLockHeld).
+	fillLocked   bool
+	fillLockHeld bool
 }
 
 // tick is the fake database's now(): strictly later at every call.

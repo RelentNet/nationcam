@@ -700,7 +700,7 @@ func TestWeatherDaysReadClosedDays(t *testing.T) {
 	if d := dayOf(t, l, "2027-02-20"); !d.Closed || d.WeatherDay.Flag != "none" {
 		t.Errorf("the same closed day under a 5 in rule = %+v", d.WeatherDay)
 	}
-	// A row stored before rain coverage was: its rain is unknown, never dry.
+	// A row with no rain step counted: its rain is unknown, never dry.
 	s.store.siteDays[0].RainSamples, s.store.siteDays[0].RainExpected = 0, 0
 	l = decode[dayList](t, s.get(t, as("alice"), "/locations/7/weather-days?from=2027-02-20&to=2027-02-20").Body.Bytes())
 	if d := dayOf(t, l, "2027-02-20"); d.WeatherDay.Flag != "unknown" {

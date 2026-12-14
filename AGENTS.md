@@ -401,7 +401,7 @@ new-nationcam/                        # Repo root
         model.go                      # Reading, sources, kinds, gap reasons, Precedence, EffectiveSources (the licence rule)
         link.go                       # Link: a photo's time → the stored conditions of where the camera stood (pure); LocalInstant
         recorder.go                   # Job: 15-minute passes, every source bounded, gap rows, placements
-        fill.go                       # Gap fill after boot and for staff: NWS history (7 d), Open-Meteo past_days (92 d), backfill: rows (DAN-577 step 5)
+        fill.go                       # Gap fill after boot and for staff: NWS history (7 d, once per station), Open-Meteo past_days (92 d, batched), backfill: rows, own pause + lower priority (DAN-577 step 5)
         openmeteo.go                  # Slim Open-Meteo client: 10 current variables, 50 points a request, key required; Past (past_days)
         nws.go                        # NWS client: nearest station per point, a station's latest observation, its history
         http.go                       # Shared fetch: 15 s, one retry on 5xx, a 429 is never retried
@@ -526,7 +526,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **site_observations** (DAN-587): one row per location, source and sample time: (`sublocation_id`, `source`, `observed_at`) primary key, `account_id` (the owner at the time), `kind` (`observed` | `model` | `reanalysis`), `recorded_at`, `status` (`ok` | `failed`), `error` (a fixed reason on a gap row), `backfilled`, `lat`/`lng`, `distance_mi`, the readings (`temp_f`, `feels_f`, `humidity_pct`, `wind_mph`, `gust_mph`, `wind_dir_deg`, `precip_in` + `precip_interval_s`, `visibility_mi`, `cloud_cover_pct`, `weather_code`) and the lightning sample (`lightning_status`, `lightning_nearest_mi`, `strikes_10mi`, `strikes_30mi`, `lightning_alert_min`, `lightning_caution_min`), all nullable. No foreign key, never pruned. See "Weather recording"
 - **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
 - **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
-- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `rain_samples`, `rain_expected` (the rain rule's own coverage; 0 of 0 on a row stored before them, which reads as rain unknown), `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
+- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `rain_samples`, `rain_expected` (the rain rule's own coverage, in the table since it was first deployed; 0 of 0 reads as rain unknown), `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
 - **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `alerts_checked_at` (when the NWS alerts were last fetched for it and what they listed was stored, a fetch that found none included; never set by a fetch that failed or was not made), `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
 - Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults) — the account's weather-day rules, read and set since DAN-577 step 4
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
@@ -2574,16 +2574,36 @@ was down, a source failed), from the two upstreams that keep a past.
 
 - **Sources.** The NWS station history
   (`/stations/{id}/observations?start=&end=&limit=500`, the last **7 days**,
-  one request per day of missing hours, at most 14 per location), written as
-  `backfill:nws:{station}`, `kind: observed`; and the Open-Meteo forecast
+  one request per day of missing hours **per station**, read once and shared
+  by every location that uses the station, at most 14 per station), written
+  as `backfill:nws:{station}`, `kind: observed`; and the Open-Meteo forecast
   API's past 15-minute steps (`minutely_15` with `past_days` up to **92** and
-  `forecast_days=1`, one request per location, nine of the ten recorded
-  variables: the 15-minute series has no cloud cover), written as
+  `forecast_days=1`, nine of the ten recorded variables: the 15-minute series
+  has no cloud cover), **batched by coordinates** like the live recorder:
+  locations needing the fewest days first, at most `OpenMeteoBatch` (50) to a
+  request and at most `PastBatchLocationDays` (400) location-days (past_days
+  + the forecast day), since a location-day is about 6 KB of JSON and the
+  client reads at most 4 MB of an answer (50 locations after a short outage,
+  4 for the whole 92-day record), written as
   `backfill:open-meteo`, `kind: model`, **only with `OPEN_METEO_API_KEY`**,
   on the paid host. Without the key Open-Meteo is never asked: open-meteo is
   not among the recorder's sources, `PastModel` is not set, and `Past` makes
   no request without a key. No lightning backfill (the GLM files are not
-  replayed). Every row has `backfilled = true`.
+  replayed). Every row has `backfilled = true`. A step or observation with
+  no non-null value is no reading: the clients drop it, it is never stored,
+  counts as unanswered and is asked for again by a later fill.
+- **Sanity check.** Every time in an answer must be inside what was asked:
+  for the model on the 15-minute grid, from `past_days` days before today to
+  the end of tomorrow (a day of slack for the location's clock); for a
+  station inside the request's `start`–`end`. An answer that fails is
+  discarded whole with one WARN per fill and upstream, writes nothing, and
+  its source's `note` is `bad response`.
+- **Owner.** A filled-in row's `account_id` is that of the recorder's own row
+  nearest it in time at the location (the owner then), read from the rows
+  of the fill's span and the day before it; only when there is none, the
+  location's owner now. Limitation: an ownership change inside a long gap is
+  placed at its middle (each half takes its nearer side's account), and a
+  gap that reaches further back than any recorded row read takes today's.
 - **What is filled.** Only locations recorded now (the recorder's own
   `ListSites`: coordinates, a plan that records, in service), only while the
   location was recorded (its cameras' `camera_placements` stays, which close
@@ -2599,28 +2619,53 @@ was down, a source failed), from the two upstreams that keep a past.
   can never replace or change a recorded row (and `InsertSiteObservation`
   never replaces a value anyway); `Link` never makes it primary; day
   summaries list it after the recorded sources. A failed fetch writes
-  nothing (no gap row under a `backfill:` source); a 429 pauses that source
-  for the live recorder too, which then writes its normal `rate limited` gap
-  rows without asking. A fill **never starts while a source is paused**
-  (`ErrSourcePaused`; staff get a 503 saying so, `bootFill` waits out the
-  pause, at most `MaxPause`, and tries once more), and a 429 in the middle of
-  a fill stops that source's requests there.
-- **Days.** Every closed local day a fill wrote into (location timezone
-  known, at least 02:00 of the next day) is summarised again and offered to
-  `WriteDay`, which never makes a stored day poorer: the filled-in source is
-  a row of its own.
-- **When.** Once after the recorder's first pass (`bootFill`, its own
-  goroutine, 10-minute cap, every recorded location, two at a time), and
-  when staff ask: `backfill-location-weather`, `POST
+  nothing (no gap row under a `backfill:` source).
+- **A fill never costs a live reading.** Live recording is irreplaceable
+  evidence; a fill only adds rows labelled backfilled. A fill has its **own
+  pause per upstream** (`fill:nws`, `fill:open-meteo`, `Job.fillPaused`): a
+  429 to a fill pauses only further fill requests to that upstream (for what
+  Retry-After asked, at most `MaxPause`), never the live recorder. The other
+  way round, a fill **never starts while the live recorder has a source
+  paused** (`ErrSourcePaused`; staff get a 503 saying so, the fill after boot
+  tries again after the next pass) and stops asking an upstream the live
+  recorder pauses mid-fill. Fills run at **lower priority**: at most **one
+  request in flight per upstream** whatever number of fills run
+  (`fillCall`), none started while a live pass runs (`Tick` brackets itself
+  with `beginPass`/`endPass`), and one in flight when a pass starts is
+  cancelled and asked again after the pass.
+- **Days.** After fetching, every closed local day (location timezone
+  known, at least 02:00 of the next day) of each location from the fill's
+  earliest window on that has a row stored after its `computed_at`, or no
+  summary (`ChangedDays`), is summarised again and offered to `WriteDay`,
+  which never makes a stored day poorer: the filled-in source is a row of
+  its own. This runs **apart from the caller's context** (its own
+  `FillFinishTimeout`, 2 minutes), and every fetched row is stored whatever
+  happened to the caller, so a staff request that went away or a deploy
+  does not leave rows written and their day stale; and since it looks at
+  every such day of any age, a later fill of the same range finishes the
+  days an interrupted fill left (the recorder's own re-close only looks back
+  7 days).
+- **When.** After the recorder's first pass (`bootFill`, its own
+  goroutine, 10-minute cap, every recorded location), and again after every
+  later pass until one has finished: a fill cut off by its cap or a pause
+  logs how many requests remain (`weather gap fill: not finished`) and the
+  next one picks up from what is still missing. With several servers only
+  one fills: the fill after boot holds a Postgres advisory lock
+  (`TryWeatherGapFillLock`, `pg_try_advisory_xact_lock` in a transaction
+  held open for the fill); the other answers `ErrFillRunning` and tries
+  again after its next pass. And when staff ask: `backfill-location-weather`, `POST
   /api/v1/staff/locations/{location_id}/weather/backfill` `{from, to}`
   (admin, sign-in only) → `{location_id, rows_written, requests,
   days_recomputed, sources: [{source, missing, rows_written, note?}]}`. 422
   when `to` is not after `from`, `from` is more than 92 days ago or `to` is
   in the future; 404 unknown location; 409 not recorded now; 429 past 10 an
-  hour (server-wide); 503 while another fill runs (one at a time) or with
-  no recorder. A staff fill is capped at 75 s, inside the server's 90 s
+  hour (server-wide); 503 while a fill of the **same location** runs (a fill
+  of another location, or the fill after boot on another location, does not
+  block it), while the live recorder has a source paused, or with no
+  recorder. A staff fill is capped at 75 s, inside the server's 90 s
   write timeout. One `weather gap fill` info line per fill (`trigger`,
-  `sites`, `missing`, `written`, `requests`, `failed`, `days`, `ms`).
+  `sites`, `missing`, `written`, `requests`, `failed`, `days`, `remaining`,
+  `done`, `ms`).
 - **Known limits.** A station that reports more than 500 times in a day
   (every 3 minutes) loses its oldest observations of that day (`note`
   says so). Open-Meteo call units for a fill are not counted in the staff
@@ -2631,9 +2676,15 @@ was down, a source failed), from the two upstreams that keep a past.
   the first row, no key means no request, a paused source refused, nothing
   written on failure, never primary, days worked out again, the second run
   writes nothing, the recorded-location rule; `fill_review_test.go`: a
-  fill's 429 pauses the live recorder, which writes `rate limited` gap rows,
-  and no fill starts until the pause ends; the two clients on
-  hand-written payloads in `testdata/` from the documented shapes),
+  fill's 429 never pauses the live recorder and pauses only the fill, no
+  fill while the live recorder is paused, fill requests give way to a live
+  pass, one in flight per upstream, all-null steps never stored, rows and
+  days finished when the caller goes away, a later fill closes an
+  interrupted fill's days, one request per station and batched model
+  requests, a cut-short boot fill goes on after the next pass, two servers
+  fill once, a staff fill refused only for the same location, answers
+  outside what was asked discarded, the owner of the time; the two clients
+  on hand-written payloads in `testdata/` from the documented shapes),
   `apiv1/weather_backfill_test.go` (validation, 404/409/429/503, staff only,
   no error text in a 500), `cmd/server/weather_test.go` (no key, no
   Open-Meteo), `sql/gapfill_test.go` (`TEST_DATABASE_URL`).

@@ -812,8 +812,8 @@ func (q *Queries) ListSiteAlertsBetween(ctx context.Context, arg ListSiteAlertsB
 const listSiteDays = `-- name: ListSiteDays :many
 SELECT sublocation_id, day, source, timezone,
        rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at,
-       rain_samples, rain_expected
+       lightning_alert_min, lightning_caution_min, samples, expected_samples,
+       rain_samples, rain_expected, alerts, computed_at
 FROM site_days
 WHERE sublocation_id = $1
   AND day >= $2::date AND day <= $3::date
@@ -852,10 +852,10 @@ func (q *Queries) ListSiteDays(ctx context.Context, arg ListSiteDaysParams) ([]S
 			&i.LightningCautionMin,
 			&i.Samples,
 			&i.ExpectedSamples,
-			&i.Alerts,
-			&i.ComputedAt,
 			&i.RainSamples,
 			&i.RainExpected,
+			&i.Alerts,
+			&i.ComputedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -960,7 +960,7 @@ func (q *Queries) ListSiteObservationsBetween(ctx context.Context, arg ListSiteO
 
 const listSiteObservationsPage = `-- name: ListSiteObservationsPage :many
 SELECT o.sublocation_id, o.source, o.kind, o.observed_at, o.recorded_at, o.status, o.error, o.backfilled,
-       o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.account_id, o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
        o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
        o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi,
        o.lightning_alert_min, o.lightning_caution_min
@@ -994,6 +994,7 @@ type ListSiteObservationsPageRow struct {
 	Status              string        `json:"status"`
 	Error               string        `json:"error"`
 	Backfilled          bool          `json:"backfilled"`
+	AccountID           *int32        `json:"account_id"`
 	DistanceMi          pgtype.Float4 `json:"distance_mi"`
 	TempF               pgtype.Float4 `json:"temp_f"`
 	FeelsF              pgtype.Float4 `json:"feels_f"`
@@ -1046,6 +1047,7 @@ func (q *Queries) ListSiteObservationsPage(ctx context.Context, arg ListSiteObse
 			&i.Status,
 			&i.Error,
 			&i.Backfilled,
+			&i.AccountID,
 			&i.DistanceMi,
 			&i.TempF,
 			&i.FeelsF,
@@ -1199,6 +1201,20 @@ func (q *Queries) SublocationHasCoordinates(ctx context.Context, sublocationID i
 	var has_coordinates bool
 	err := row.Scan(&has_coordinates)
 	return has_coordinates, err
+}
+
+const tryWeatherGapFillLock = `-- name: TryWeatherGapFillLock :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('nc:weather-gap-fill', 0))::bool AS locked
+`
+
+// TryWeatherGapFillLock takes, without waiting, the lock of the weather gap
+// fill after boot, held until the transaction it runs in ends: two servers
+// starting together fill once.
+func (q *Queries) TryWeatherGapFillLock(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryWeatherGapFillLock)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
 }
 
 const upsertSiteAlert = `-- name: UpsertSiteAlert :exec

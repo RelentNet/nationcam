@@ -565,9 +565,16 @@ nothing. Filled-in rows carry `backfilled: true` and a `backfill:` source,
 never replace a recorded row and are never a frame's `primary`. 422 when
 `to` is not after `from`, `from` is more than 92 days ago or `to` is in the
 future; 404 unknown location; 409 the location is not recorded now; 429
-past 10 fills an hour; 503 while another fill runs or on a server that
-cannot fill. The same fill runs for every recorded location once after the
-server starts. Lightning is never filled.
+past 10 fills an hour; 503 while a fill of the same location runs (a fill
+of another location does not block it), while the live recorder has a source
+paused after a rate limit, or on a server that cannot fill. The same fill
+runs for every recorded location after the server starts, and again after
+each recorder pass until it has finished; with several servers one of them
+does it. A fill never costs a live reading: it has its own pause per upstream
+(a 429 to a fill pauses only further fill requests), at most one request in
+flight per upstream, and none while a live pass runs. A filled-in row takes
+the account of the recorded row nearest it at the location (the owner then),
+else today's owner. Lightning is never filled.
 
 ### The gate for paid settings
 

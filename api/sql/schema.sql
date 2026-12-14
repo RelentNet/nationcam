@@ -1057,13 +1057,14 @@ CREATE TABLE IF NOT EXISTS site_days (
   lightning_caution_min INTEGER,
   samples          INTEGER NOT NULL,
   expected_samples INTEGER NOT NULL,
+  -- Rain coverage: how many of the day's rain steps had a rain figure, apart
+  -- from the samples (an NWS station often reports no precipitation). The
+  -- rain rule is judged on these. They are in the table from the start: the
+  -- table has never been deployed without them, so no stored row lacks them
+  -- (a day with no rain step reads 0 of 0, rain unknown, never "dry").
+  rain_samples     INTEGER NOT NULL DEFAULT 0,
+  rain_expected    INTEGER NOT NULL DEFAULT 0,
   alerts         JSONB NOT NULL DEFAULT '[]',
   computed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (sublocation_id, day, source)
 );
--- Rain coverage (DAN-577 review): how many of the day's rain steps had a rain
--- figure, apart from the samples (an NWS station often reports no
--- precipitation). The rain rule is judged on these. A row stored before
--- them reads 0 of 0: rain unknown, never "dry", until the day is closed again.
-ALTER TABLE site_days ADD COLUMN IF NOT EXISTS rain_samples INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE site_days ADD COLUMN IF NOT EXISTS rain_expected INTEGER NOT NULL DEFAULT 0;

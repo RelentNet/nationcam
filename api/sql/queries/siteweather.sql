@@ -274,7 +274,7 @@ WHERE sublocation_id = $1;
 -- before. One range read on the (sublocation_id, observed_at) index.
 -- name: ListSiteObservationsPage :many
 SELECT o.sublocation_id, o.source, o.kind, o.observed_at, o.recorded_at, o.status, o.error, o.backfilled,
-       o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.account_id, o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
        o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
        o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi,
        o.lightning_alert_min, o.lightning_caution_min
@@ -337,8 +337,8 @@ WHERE EXCLUDED.samples >= d.samples;
 -- name: ListSiteDays :many
 SELECT sublocation_id, day, source, timezone,
        rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at,
-       rain_samples, rain_expected
+       lightning_alert_min, lightning_caution_min, samples, expected_samples,
+       rain_samples, rain_expected, alerts, computed_at
 FROM site_days
 WHERE sublocation_id = sqlc.arg(location_id)
   AND day >= sqlc.arg(from_day)::date AND day <= sqlc.arg(to_day)::date
@@ -372,6 +372,12 @@ FROM site_observations
 WHERE sublocation_id = sqlc.arg(location_id) AND NOT backfilled
 ORDER BY observed_at
 LIMIT 1;
+
+-- TryWeatherGapFillLock takes, without waiting, the lock of the weather gap
+-- fill after boot, held until the transaction it runs in ends: two servers
+-- starting together fill once.
+-- name: TryWeatherGapFillLock :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('nc:weather-gap-fill', 0))::bool AS locked;
 
 -- ListChangedSiteDays is the local days of the given locations (each with
 -- its IANA timezone) that have something stored after their closed summary

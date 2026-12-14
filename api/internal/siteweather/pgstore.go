@@ -196,7 +196,7 @@ func when(v pgtype.Timestamptz) *time.Time {
 // ReadingOf is a stored sample as a Reading.
 func ReadingOf(r db.ListSiteObservationsPageRow) Reading {
 	out := Reading{
-		LocationID: r.SublocationID, Source: r.Source, Kind: r.Kind, ObservedAt: r.ObservedAt,
+		LocationID: r.SublocationID, AccountID: r.AccountID, Source: r.Source, Kind: r.Kind, ObservedAt: r.ObservedAt,
 		Status: r.Status, Error: r.Error, Backfilled: r.Backfilled,
 		DistanceMi: num(r.DistanceMi), TempF: num(r.TempF), FeelsF: num(r.FeelsF), HumidityPct: num(r.HumidityPct),
 		WindMph: num(r.WindMph), GustMph: num(r.GustMph), WindDirDeg: num(r.WindDirDeg),
@@ -385,4 +385,21 @@ func (s PG) FirstRecorded(ctx context.Context, locationID int32) (time.Time, boo
 		return time.Time{}, false, err
 	}
 	return at, true, nil
+}
+
+// TryFillLock holds a transaction open for the fill with the advisory lock
+// taken in it (TryWeatherGapFillLock); release ends it, and so the lock. A
+// server that stops mid-fill loses its connection, and the lock with it.
+func (s PG) TryFillLock(ctx context.Context) (func(), bool, error) {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	end := func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }
+	locked, err := db.New(tx).TryWeatherGapFillLock(ctx)
+	if err != nil || !locked {
+		end()
+		return nil, false, err
+	}
+	return end, true, nil
 }

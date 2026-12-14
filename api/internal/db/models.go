@@ -214,10 +214,10 @@ type SiteDay struct {
 	LightningCautionMin *int32          `json:"lightning_caution_min"`
 	Samples             int32           `json:"samples"`
 	ExpectedSamples     int32           `json:"expected_samples"`
-	Alerts              json.RawMessage `json:"alerts"`
-	ComputedAt          time.Time       `json:"computed_at"`
 	RainSamples         int32           `json:"rain_samples"`
 	RainExpected        int32           `json:"rain_expected"`
+	Alerts              json.RawMessage `json:"alerts"`
+	ComputedAt          time.Time       `json:"computed_at"`
 }
 
 type SiteObservation struct {

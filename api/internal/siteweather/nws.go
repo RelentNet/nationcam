@@ -271,6 +271,13 @@ type nwsObservation struct {
 	} `json:"properties"`
 }
 
+// hasValue says whether an observation has any usable value: one with every
+// value null (or in a unit not understood) is no reading.
+func (o StationObs) hasValue() bool {
+	return o.TempF != nil || o.FeelsF != nil || o.HumidityPct != nil || o.WindMph != nil || o.GustMph != nil ||
+		o.WindDirDeg != nil || o.PrecipIn != nil || o.VisibilityMi != nil
+}
+
 // obs turns an answer into a StationObs; false when it has no readable time.
 func (o nwsObservation) obs(stationID string) (StationObs, bool) {
 	p := o.Properties
@@ -298,7 +305,7 @@ func (o nwsObservation) obs(stationID string) (StationObs, bool) {
 // request (/stations/{id}/observations?start=&end=&limit=). The span is at
 // most StationHistoryChunk; full says the NWS gave HistoryLimit of them, so
 // the oldest of the span may be missing. An observation without a readable
-// time is left out.
+// time, or with no usable value at all, is left out.
 func (c *NWS) History(ctx context.Context, stationID string, start, end time.Time) (out []StationObs, full bool, err error) {
 	if !validStationID(stationID) || !end.After(start) || end.Sub(start) > StationHistoryChunk {
 		return nil, false, &UpstreamError{Reason: ReasonUpstreamError}
@@ -314,7 +321,7 @@ func (c *NWS) History(ctx context.Context, stationID string, start, end time.Tim
 		return nil, false, err
 	}
 	for _, f := range list.Features {
-		if o, ok := f.obs(stationID); ok {
+		if o, ok := f.obs(stationID); ok && o.hasValue() {
 			out = append(out, o)
 		}
 	}

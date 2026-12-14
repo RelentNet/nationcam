@@ -28,6 +28,22 @@ func (s *fakeStore) LocationStays(_ context.Context, loc int32) ([]Stay, error) 
 	return out, nil
 }
 
+// TryFillLock is the advisory lock: fillLockHeld is another server
+// holding it.
+func (s *fakeStore) TryFillLock(context.Context) (func(), bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fillLockHeld || s.fillLocked {
+		return nil, false, nil
+	}
+	s.fillLocked = true
+	return func() {
+		s.mu.Lock()
+		s.fillLocked = false
+		s.mu.Unlock()
+	}, true, nil
+}
+
 func (s *fakeStore) FirstRecorded(_ context.Context, loc int32) (time.Time, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -43,46 +59,120 @@ func (s *fakeStore) FirstRecorded(_ context.Context, loc int32) (time.Time, bool
 // ── Upstreams with a past ────────────────────────────────────────────
 
 // fakePast is the model's past: a value on every 15-minute step from
-// pastDays days before fillAt to the end of the next day. Steps in skip are
-// not answered.
+// pastDays days before fillAt to the end of the next day, the same at every
+// point. Steps in skip are not answered; steps in nulls are answered with
+// every value null; shift moves every time by that much (an answer off the
+// grid).
 type fakePast struct {
-	mu    sync.Mutex
-	days  []int
-	err   error
-	skip  map[int64]bool
-	calls atomic.Int32
+	mu     sync.Mutex
+	days   []int
+	points []int
+	err    error
+	skip   map[int64]bool
+	nulls  map[int64]bool
+	shift  time.Duration
+	extra  []ModelReading // added to every series
+	after  func()         // called after answering, when set
+	delay  time.Duration  // how long each request takes
+	calls  atomic.Int32
+	// What a test makes it do: block until its context ends or release is
+	// closed (nil: never blocks), counting requests in flight.
+	block    bool
+	release  chan struct{}
+	inflight atomic.Int32
+	maxIn    atomic.Int32
 }
 
-func (f *fakePast) Past(_ context.Context, _ Point, pastDays int) ([]ModelReading, error) {
+func (f *fakePast) Past(ctx context.Context, pts []Point, pastDays int) ([][]ModelReading, error) {
 	f.calls.Add(1)
+	n := f.inflight.Add(1)
+	defer f.inflight.Add(-1)
+	for {
+		m := f.maxIn.Load()
+		if n <= m || f.maxIn.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	if f.block {
+		select {
+		case <-ctx.Done():
+			return nil, &UpstreamError{Reason: ReasonTimeout}
+		case <-f.release:
+		}
+	}
+	time.Sleep(f.delay)
+	if f.after != nil {
+		defer f.after()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.days = append(f.days, pastDays)
+	f.points = append(f.points, len(pts))
 	if f.err != nil {
 		return nil, f.err
 	}
-	var out []ModelReading
+	var series []ModelReading
 	end := fillAt.Truncate(24 * time.Hour).Add(48 * time.Hour)
 	for t := fillAt.Truncate(24 * time.Hour).Add(-time.Duration(pastDays) * 24 * time.Hour); t.Before(end); t = t.Add(StepModel) {
-		if f.skip[t.Unix()] {
+		switch {
+		case f.skip[t.Unix()]:
+			continue
+		case f.nulls[t.Unix()]:
+			series = append(series, ModelReading{ObservedAt: t.Add(f.shift), IntervalS: 900})
 			continue
 		}
-		out = append(out, ModelReading{ObservedAt: t, IntervalS: 900, TempF: f64(50), PrecipIn: f64(0.01), WindMph: f64(5)})
+		series = append(series, ModelReading{ObservedAt: t.Add(f.shift), IntervalS: 900, TempF: f64(50), PrecipIn: f64(0.01), WindMph: f64(5)})
+	}
+	series = append(series, f.extra...)
+	out := make([][]ModelReading, len(pts))
+	for i := range pts {
+		out[i] = series
 	}
 	return out, nil
 }
 
-// fakeHistory is a station that reported at :53 every hour.
+// fakeHistory is a station that reported at :53 every hour. Hours in nulls
+// have an observation with no value; extra is added to every answer.
 type fakeHistory struct {
 	mu    sync.Mutex
 	spans []span
+	ids   []string
 	err   error
+	nulls map[int64]bool
+	extra []StationObs
+	// block: wait until the context ends or release is closed.
+	block    bool
+	release  chan struct{}
+	inflight atomic.Int32
+	maxIn    atomic.Int32
+	started  chan struct{} // gets a value as each request starts, when set
+	delay    time.Duration // how long each request takes
 }
 
-func (f *fakeHistory) History(_ context.Context, id string, start, end time.Time) ([]StationObs, bool, error) {
+func (f *fakeHistory) History(ctx context.Context, id string, start, end time.Time) ([]StationObs, bool, error) {
+	n := f.inflight.Add(1)
+	defer f.inflight.Add(-1)
+	for {
+		m := f.maxIn.Load()
+		if n <= m || f.maxIn.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	if f.started != nil {
+		f.started <- struct{}{}
+	}
+	if f.block {
+		select {
+		case <-ctx.Done():
+			return nil, false, &UpstreamError{Reason: ReasonTimeout}
+		case <-f.release:
+		}
+	}
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spans = append(f.spans, span{start, end})
+	f.ids = append(f.ids, id)
 	if f.err != nil {
 		return nil, false, f.err
 	}
@@ -91,9 +181,14 @@ func (f *fakeHistory) History(_ context.Context, id string, start, end time.Time
 		if t.Before(start) {
 			continue
 		}
+		if f.nulls[t.Unix()] {
+			out = append(out, StationObs{StationID: id, ObservedAt: t, Lat: 30.05, Lng: -90.03, HasCoords: true})
+			continue
+		}
 		out = append(out, StationObs{StationID: id, ObservedAt: t, TempF: f64(49), PrecipIn: f64(0.02),
 			Lat: 30.05, Lng: -90.03, HasCoords: true})
 	}
+	out = append(out, f.extra...)
 	return out, false, nil
 }
 
@@ -142,13 +237,13 @@ func recordFrom(store *fakeStore, s Site, from, to time.Time, holes ...span) {
 	ctx := context.Background()
 	for t := from.Add(StepModel); !t.After(to); t = t.Add(StepModel) {
 		if !inHole(t) {
-			_, _ = store.InsertObservation(ctx, Reading{LocationID: s.LocationID, Source: SourceOpenMeteo, Kind: KindModel,
+			_, _ = store.InsertObservation(ctx, Reading{LocationID: s.LocationID, AccountID: s.AccountID, Source: SourceOpenMeteo, Kind: KindModel,
 				ObservedAt: t, Status: StatusOK, TempF: f64(51)})
 		}
 	}
 	for t := from.Truncate(time.Hour).Add(53 * time.Minute); !t.After(to); t = t.Add(time.Hour) {
 		if t.After(from) && !inHole(t) {
-			_, _ = store.InsertObservation(ctx, Reading{LocationID: s.LocationID, Source: PrefixNWS + s.StationID, Kind: KindObserved,
+			_, _ = store.InsertObservation(ctx, Reading{LocationID: s.LocationID, AccountID: s.AccountID, Source: PrefixNWS + s.StationID, Kind: KindObserved,
 				ObservedAt: t, Status: StatusOK, TempF: f64(50)})
 		}
 	}
@@ -375,7 +470,7 @@ func TestFillWithoutAKeyNeverAsksOpenMeteo(t *testing.T) {
 	var asked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	defer srv.Close()
-	_, err = (&OpenMeteo{BaseURL: srv.URL}).Past(context.Background(), Point{Lat: 29.95, Lng: -90.07}, 3)
+	_, err = (&OpenMeteo{BaseURL: srv.URL}).Past(context.Background(), []Point{{Lat: 29.95, Lng: -90.07}}, 3)
 	if !errors.Is(err, ErrNoOpenMeteoKey) || asked.Load() != 0 {
 		t.Fatalf("Past without a key: err %v, %d requests", err, asked.Load())
 	}
@@ -400,16 +495,19 @@ func TestFillHonoursAPausedSourceAndWritesNothingOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if past.calls.Load() != 1 || !job.pausedAt(SourceOpenMeteo, fillAt) {
-		t.Errorf("Open-Meteo asked %d times, paused %v", past.calls.Load(), job.pausedAt(SourceOpenMeteo, fillAt))
+	// The 429 pauses the fill's own requests to that upstream, never the
+	// live recorder's.
+	if past.calls.Load() != 1 || !job.fillPausedAt(FillPauseModel, fillAt) || job.pausedAt(SourceOpenMeteo, fillAt) {
+		t.Errorf("Open-Meteo asked %d times, fill paused %v, live paused %v", past.calls.Load(),
+			job.fillPausedAt(FillPauseModel, fillAt), job.pausedAt(SourceOpenMeteo, fillAt))
 	}
 	if m := sourceOf(t, res, SourceBackfillModel); m.Note != ReasonRateLimited || m.Written != 0 || m.Missing == 0 {
 		t.Errorf("model source = %+v", m)
 	}
-	// The 429 pauses the NWS for the recorder too, stops the station's
-	// requests, and writes no row (no gap row under a backfill source).
-	if len(hist.requests()) != 1 || !job.pausedAt(SourceNWS, fillAt) {
-		t.Errorf("station requests %d, paused %v", len(hist.requests()), job.pausedAt(SourceNWS, fillAt))
+	// It stops the station's requests, and writes no row (no gap row under
+	// a backfill source).
+	if len(hist.requests()) != 1 || !job.fillPausedAt(FillPauseNWS, fillAt) || job.pausedAt(SourceNWS, fillAt) {
+		t.Errorf("station requests %d, fill paused %v", len(hist.requests()), job.fillPausedAt(FillPauseNWS, fillAt))
 	}
 	if n := sourceOf(t, res, PrefixBackfillNWS+"KNEW"); n.Note != ReasonRateLimited || n.Written != 0 {
 		t.Errorf("station source = %+v", n)
@@ -419,7 +517,7 @@ func TestFillHonoursAPausedSourceAndWritesNothingOnFailure(t *testing.T) {
 	}
 
 	// A 5xx: nothing written, the reason given, never the upstream's text.
-	job.paused = nil
+	job.fillPaused = nil
 	past.err, hist.err = &UpstreamError{Reason: ReasonUpstream5xx}, nil
 	res, err = job.Fill(context.Background(), fillAt)
 	if err != nil {
@@ -513,10 +611,10 @@ func TestBackfillOnlyARecordedLocation(t *testing.T) {
 	if res.Written != 6*4+6 {
 		t.Errorf("written = %d, want %d", res.Written, 6*4+6)
 	}
-	// While one fill runs another is refused.
-	job.filling.Lock()
+	// While a fill of the same location runs another is refused.
+	job.claim([]int32{s.LocationID}, true)
 	_, err = job.Backfill(context.Background(), s.LocationID, from, to)
-	job.filling.Unlock()
+	job.unclaim([]int32{s.LocationID})
 	if !errors.Is(err, ErrFillRunning) {
 		t.Errorf("err = %v, want ErrFillRunning", err)
 	}
@@ -563,10 +661,11 @@ func TestOpenMeteoPastReadsTheFifteenMinuteSeries(t *testing.T) {
 		_, _ = w.Write(payload(t, "openmeteo_past.json"))
 	}))
 	defer srv.Close()
-	got, err := (&OpenMeteo{BaseURL: srv.URL, APIKey: "k"}).Past(context.Background(), Point{Lat: 29.95, Lng: -90.07}, 3)
-	if err != nil {
-		t.Fatal(err)
+	all, err := (&OpenMeteo{BaseURL: srv.URL, APIKey: "k"}).Past(context.Background(), []Point{{Lat: 29.95, Lng: -90.07}}, 3)
+	if err != nil || len(all) != 1 {
+		t.Fatal(err, len(all))
 	}
+	got := all[0]
 	if asked.Get("past_days") != "3" || asked.Get("forecast_days") != "1" || asked.Get("apikey") != "k" ||
 		len(strings.Split(asked.Get("minutely_15"), ",")) != 9 || asked.Get("current") != "" || asked.Get("timeformat") != "unixtime" {
 		t.Errorf("query = %v", asked)
@@ -578,7 +677,7 @@ func TestOpenMeteoPastReadsTheFifteenMinuteSeries(t *testing.T) {
 		got[2].WeatherCode == nil || *got[2].WeatherCode != 61 || !near(got[2].PrecipIn, 0.05) || got[0].CloudCoverPct != nil {
 		t.Errorf("values = %+v %+v %+v", got[0], got[1], got[2])
 	}
-	if _, err := (&OpenMeteo{BaseURL: srv.URL, APIKey: "k"}).Past(context.Background(), Point{}, ModelPastDays+1); err == nil {
+	if _, err := (&OpenMeteo{BaseURL: srv.URL, APIKey: "k"}).Past(context.Background(), []Point{{}}, ModelPastDays+1); err == nil {
 		t.Error("past_days over 92 was asked for")
 	}
 }

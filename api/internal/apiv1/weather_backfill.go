@@ -61,7 +61,9 @@ func registerWeatherBackfill(api huma.API, d Deps) {
 			"Lightning has no past to fetch and is never filled. The same is done for every recorded location once after the server starts. "+
 			"422 when `to` is not after `from`, `from` is more than 92 days ago or `to` is in the future; 404 `location not found`; "+
 			"409 when the location's weather is not recorded now (no coordinates, or no camera of an account whose plan records the weather and is in service); "+
-			"429 past 10 fills an hour; 503 while another fill runs, while a source it would ask is paused after a rate limit, or on a server that cannot fill."),
+			"429 past 10 fills an hour; 503 while a fill of the same location runs, while the live recorder has a source it would ask paused after a rate limit, or on a server that cannot fill. "+
+			"A fill never costs a live reading: a rate limit it meets pauses only further fill requests to that upstream, never the live recorder. "+
+			"Filled-in rows are stored under the account that owned the location at the time when a recorded row near them says so, else today's owner."),
 		func(ctx context.Context, in *weatherBackfillInput) (*weatherBackfillOutput, error) {
 			if d.WeatherBackfill == nil {
 				return nil, fail(ctx, http.StatusServiceUnavailable, "the weather gap fill is not available on this server")
@@ -87,7 +89,7 @@ func registerWeatherBackfill(api huma.API, d Deps) {
 			case errors.Is(err, siteweather.ErrNotRecorded):
 				return nil, fail(ctx, http.StatusConflict, "the location's weather is not recorded now: it needs coordinates and a camera of an account whose plan records the weather, in service")
 			case errors.Is(err, siteweather.ErrFillRunning):
-				return nil, fail(ctx, http.StatusServiceUnavailable, "a weather fill is already running; try again in a few minutes")
+				return nil, fail(ctx, http.StatusServiceUnavailable, "a weather fill of this location is already running; try again in a few minutes")
 			case errors.Is(err, siteweather.ErrSourcePaused):
 				return nil, fail(ctx, http.StatusServiceUnavailable, "a weather source is paused after a rate limit; try again when the pause is over (at most 30 minutes)")
 			case errors.Is(err, siteweather.ErrCannotFill):

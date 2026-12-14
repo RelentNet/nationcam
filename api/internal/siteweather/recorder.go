@@ -90,20 +90,34 @@ type Job struct {
 	// WriteTimeout bounds each write; zero is the package's WriteTimeout.
 	WriteTimeout time.Duration
 
-	// The gap fill (fill.go): the upstreams' past and the two reads it makes.
+	// The gap fill (fill.go): the upstreams' past and the reads it makes.
 	// With Fills nil, or neither fetcher usable, nothing is filled. PastModel
 	// is only asked while open-meteo is among Sources, so never without a
 	// commercial key; StationHistory only while nws is.
 	PastModel      PastModelFetcher
 	StationHistory StationHistoryFetcher
 	Fills          FillStore
+	// FillCap bounds one fill after boot; zero is the package's FillCap.
+	FillCap time.Duration
 
 	running sync.Mutex // one pass at a time
-	filling sync.Mutex // one gap fill at a time
+
+	// The gate between live passes and fill requests (fill.go): passDone is
+	// open while a pass runs, fillCalls the fill requests in flight (cancelled
+	// when a pass starts), fillSlots one place in flight per upstream.
+	gate      sync.Mutex
+	passDone  chan struct{}
+	fillCalls map[uint64]context.CancelCauseFunc
+	fillSeq   uint64
+	fillSlots map[string]chan struct{}
 
 	mu           sync.Mutex
 	stats        stats
 	paused       map[string]time.Time   // source → when it may be called again
+	fillPaused   map[string]time.Time   // fill pause key → when the fill may ask again
+	fillingLocs  map[int32]bool         // locations a fill is filling now
+	bootFilling  bool                   // the fill after boot is running
+	fillPending  bool                   // the fill after boot has not finished yet
 	relookup     map[int32]bool         // locations whose station is looked up again
 	closed       map[dayKey]time.Time   // a day this process closed → the newest row it had then
 	lookupFailed map[int32]failedLookup // locations whose station lookup failed
@@ -130,11 +144,14 @@ func recovered(where string) {
 // writeCtx is the context of one write: apart from the pass's cap and from
 // a cancelled request, bounded by the write timeout.
 func (j *Job) writeCtx(parent context.Context) (context.Context, context.CancelFunc) {
-	d := j.WriteTimeout
-	if d <= 0 {
-		d = WriteTimeout
+	return context.WithTimeout(context.WithoutCancel(parent), j.writeTimeout())
+}
+
+func (j *Job) writeTimeout() time.Duration {
+	if j.WriteTimeout > 0 {
+		return j.WriteTimeout
 	}
-	return context.WithTimeout(context.WithoutCancel(parent), d)
+	return WriteTimeout
 }
 
 func (j *Job) has(source string) bool {
@@ -165,15 +182,18 @@ func (j *Job) Run(ctx context.Context) {
 		return
 	}
 	j.Tick(ctx, time.Now())
-	// The gap fill, once, after the first pass has recorded the present: on
-	// its own goroutine, so the next pass is never late for it.
-	go j.bootFill(ctx)
+	// The gap fill, after the first pass has recorded the present, and after
+	// every later pass until one has finished: on its own goroutine, so the
+	// next pass is never late for it.
+	j.setFillPending(true)
+	j.fillAfterPass(ctx)
 	for {
 		tick := NextTick(time.Now(), Interval)
 		if !sleep(ctx, time.Until(tick)) {
 			return
 		}
 		j.Tick(ctx, tick)
+		j.fillAfterPass(ctx)
 	}
 }
 
@@ -272,6 +292,9 @@ func (j *Job) Tick(ctx context.Context, at time.Time) {
 		return
 	}
 	defer j.running.Unlock()
+	// No fill request runs while a pass does (fill.go).
+	j.beginPass()
+	defer j.endPass()
 	defer recovered("pass")
 	started := time.Now()
 	at = at.UTC()

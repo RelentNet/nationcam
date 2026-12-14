@@ -98,4 +98,57 @@ func TestGapFillReads(t *testing.T) {
 		stays[1].To != nil || stays[1].LocationID != loc {
 		t.Fatalf("stays = %+v %v", stays, err)
 	}
+
+	// The samples read back carry their account: the owner at the time,
+	// which a filled-in row near them takes.
+	owner := int32(3)
+	insert(siteweather.Reading{LocationID: loc, AccountID: &owner, Source: siteweather.SourceOpenMeteo, Kind: siteweather.KindModel,
+		ObservedAt: at.Add(30 * time.Minute), Status: siteweather.StatusOK, TempF: temp(51)})
+	rows, _, err := store.Stored(ctx, loc, at, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *int32
+	for _, r := range rows {
+		if r.Source == siteweather.SourceOpenMeteo && r.ObservedAt.Equal(at.Add(30*time.Minute)) {
+			got = r.AccountID
+		}
+	}
+	if got == nil || *got != owner {
+		t.Fatalf("account read back = %v, want %d", got, owner)
+	}
+}
+
+// TestGapFillLock checks that two servers cannot both hold the lock of the
+// fill after boot, and that releasing it lets the other take it. Two
+// connections, no table.
+func TestGapFillLock(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	conns := make([]*pgx.Conn, 2)
+	for i := range conns {
+		c, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		defer c.Close(ctx)
+		conns[i] = c
+	}
+	a, b := siteweather.PG{Q: db.New(conns[0]), DB: conns[0]}, siteweather.PG{Q: db.New(conns[1]), DB: conns[1]}
+	release, ok, err := a.TryFillLock(ctx)
+	if err != nil || !ok {
+		t.Fatalf("first server: %v %v", ok, err)
+	}
+	if _, ok, err := b.TryFillLock(ctx); err != nil || ok {
+		t.Fatalf("second server while the first fills: %v %v", ok, err)
+	}
+	release()
+	release2, ok, err := b.TryFillLock(ctx)
+	if err != nil || !ok {
+		t.Fatalf("second server after the first: %v %v", ok, err)
+	}
+	release2()
 }

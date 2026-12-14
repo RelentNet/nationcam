@@ -217,21 +217,36 @@ type openMeteoPastResponse struct {
 	} `json:"minutely_15"`
 }
 
-// Past reads the model's 15-minute steps at one point from pastDays days ago
-// (1 to ModelPastDays) to the end of today, oldest first: one request to the
+// hasValue says whether a reading has any value at all: a step the model
+// answered with every value null is no reading, and is never stored.
+func (m ModelReading) hasValue() bool {
+	return m.TempF != nil || m.FeelsF != nil || m.HumidityPct != nil || m.WindMph != nil || m.GustMph != nil ||
+		m.WindDirDeg != nil || m.PrecipIn != nil || m.VisibilityMi != nil || m.CloudCoverPct != nil || m.WeatherCode != nil
+}
+
+// Past reads the model's 15-minute steps at each point (at most
+// OpenMeteoBatch, one series per point in order) from pastDays days ago (1
+// to ModelPastDays) to the end of today, oldest first: one request to the
 // paid host, `past_days` with `forecast_days=1`. What it answers for times
-// still to come is forecast, and is the caller's to leave out. Without a key
-// it makes no request.
-func (c *OpenMeteo) Past(ctx context.Context, pt Point, pastDays int) ([]ModelReading, error) {
+// still to come is forecast, and is the caller's to leave out. A step with
+// no value at all is left out. Without a key it makes no request.
+func (c *OpenMeteo) Past(ctx context.Context, pts []Point, pastDays int) ([][]ModelReading, error) {
 	if c.APIKey == "" {
 		return nil, ErrNoOpenMeteoKey
 	}
-	if pastDays < 1 || pastDays > ModelPastDays {
+	if len(pts) == 0 {
+		return nil, nil
+	}
+	if pastDays < 1 || pastDays > ModelPastDays || len(pts) > OpenMeteoBatch {
 		return nil, &UpstreamError{Reason: ReasonUpstreamError}
 	}
+	lats, lngs := make([]string, len(pts)), make([]string, len(pts))
+	for i, p := range pts {
+		lats[i], lngs[i] = coord(p.Lat), coord(p.Lng)
+	}
 	q := url.Values{}
-	q.Set("latitude", coord(pt.Lat))
-	q.Set("longitude", coord(pt.Lng))
+	q.Set("latitude", strings.Join(lats, ","))
+	q.Set("longitude", strings.Join(lngs, ","))
 	q.Set("minutely_15", openMeteoPast)
 	q.Set("past_days", strconv.Itoa(pastDays))
 	q.Set("forecast_days", "1")
@@ -245,10 +260,40 @@ func (c *OpenMeteo) Past(ctx context.Context, pt Point, pastDays int) ([]ModelRe
 	if base == "" {
 		base = OpenMeteoCustomerURL
 	}
-	var p openMeteoPastResponse
-	if err := c.getJSON(ctx, strings.TrimRight(base, "/")+"/v1/forecast?"+q.Encode(), nil, &p); err != nil {
+	var raw json.RawMessage
+	if err := c.getJSON(ctx, strings.TrimRight(base, "/")+"/v1/forecast?"+q.Encode(), nil, &raw); err != nil {
 		return nil, err
 	}
+	// One point answers an object, several an array.
+	var parsed []openMeteoPastResponse
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &parsed); err != nil {
+			return nil, &UpstreamError{Reason: ReasonBadResponse}
+		}
+	} else {
+		var one openMeteoPastResponse
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return nil, &UpstreamError{Reason: ReasonBadResponse}
+		}
+		parsed = []openMeteoPastResponse{one}
+	}
+	if len(parsed) != len(pts) {
+		return nil, &UpstreamError{Reason: ReasonBadResponse}
+	}
+	out := make([][]ModelReading, len(parsed))
+	for i, p := range parsed {
+		series, err := p.readings()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = series
+	}
+	return out, nil
+}
+
+// readings is one point's past series, oldest first, without the steps that
+// have no value.
+func (p openMeteoPastResponse) readings() ([]ModelReading, error) {
 	s := p.Series
 	if s == nil {
 		return nil, &UpstreamError{Reason: ReasonBadResponse}
@@ -283,7 +328,9 @@ func (c *OpenMeteo) Past(ctx context.Context, pt Point, pastDays int) ([]ModelRe
 				r.VisibilityMi = f64(*v / metersPerMile)
 			}
 		}
-		out = append(out, r)
+		if r.hasValue() {
+			out = append(out, r)
+		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].ObservedAt.Before(out[b].ObservedAt) })
 	return out, nil
