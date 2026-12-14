@@ -1,6 +1,9 @@
 {
   "timezone": "America/Chicago",
   "timezone_abbreviation": "CST",
+  "current_units": {
+    "visibility": "ft"
+  },
   "current": {
     "time": "2026-12-10T14:15",
     "temperature_2m": 68.4,

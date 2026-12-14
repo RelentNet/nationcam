@@ -1391,6 +1391,17 @@ never fails the response.
   `minutely_15` blocks, plus one extra call to the Air Quality API
   (`air-quality-api.open-meteo.com`) for `us_aqi` — the only new upstream
   request DAN-32 adds.
+- **Visibility unit**: Open-Meteo has no unit parameter for visibility; it
+  follows `precipitation_unit`. This request asks for inches, so the reading
+  comes in **feet** (`current_units.visibility` is `"ft"`; metres without
+  `precipitation_unit=inch`). `visibilityMiles` in `handler/weather.go` reads
+  the unit from the answer (`ft` or missing: feet; `m`: metres; anything
+  else: no value). Until DAN-588 the reading was taken as metres, so the
+  public `visibility_mi` was 3.28 times too high (10 mi shown for 3.05 mi);
+  `public_weather.golden` was updated for that one field. The recorder's own
+  client (`siteweather/openmeteo.go`) always read the unit, so stored
+  observations were never wrong. The conditions page's forecast and hourly
+  strip do not ask for visibility.
 - **Heat stress** is a standard WBGT flag-condition estimate from wet-bulb
   temperature when the forecast offers it, else apparent ("feels like")
   temperature as a stand-in: low < 80°F, moderate 80–84.9°F, high 85–87.9°F,

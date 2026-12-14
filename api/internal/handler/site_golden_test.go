@@ -34,6 +34,13 @@ import (
 //
 // UPDATE_GOLDEN=1 rewrites the files. Only do that for a change to a public
 // response that is meant.
+//
+// One such change so far: visibility_mi in public_weather.golden went from
+// 9.99997514515231 to 3.047992424242424. Open-Meteo answers visibility in
+// feet when precipitation_unit=inch is asked for (current_units says "ft",
+// which upstream_forecast_weather.json now carries, as the real answer
+// does); the handler had read the 16093.4 as metres, 3.28 times too far.
+// No other byte of the goldens changed with it.
 
 // ── Upstream stand-in ────────────────────────────────────────────────
 

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"encoding/json"
+	"math"
 	"testing"
 	"time"
 )
@@ -250,5 +252,49 @@ func TestRainNextHourPctFallsBackToHourly(t *testing.T) {
 func TestRainNextHourPctNilWithoutNow(t *testing.T) {
 	if got := rainNextHourPct(time.Time{}, nil, nil, nil, nil); got != nil {
 		t.Errorf("rainNextHourPct with zero now = %v, want nil", got)
+	}
+}
+
+// Open-Meteo answers visibility in feet when precipitation_unit=inch is asked
+// for and in metres otherwise; current_units says which. Ten miles either way
+// is ten miles, and a unit nobody knows is no value rather than a guess.
+func TestVisibilityMiles(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		v      float64
+		unit   string
+		want   float64
+		wantOK bool
+	}{
+		{"feet", 52800, "ft", 10, true},
+		{"metres", 16093.44, "m", 10, true},
+		{"no unit in the answer: feet, what the request gets", 52800, "", 10, true},
+		{"a recorded reading in feet", 19028.872, "ft", 3.6039, true},
+		{"unknown unit", 10, "km", 0, false},
+	} {
+		got, ok := visibilityMiles(tc.v, tc.unit)
+		if ok != tc.wantOK || math.Abs(got-tc.want) > 0.0001 {
+			t.Errorf("%s: visibilityMiles(%v, %q) = %v, %v; want %v, %v", tc.name, tc.v, tc.unit, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+// The forecast answer's own unit decides the conversion.
+func TestForecastVisibilityUnitIsRead(t *testing.T) {
+	for body, want := range map[string]float64{
+		`{"current_units":{"visibility":"ft"},"current":{"visibility":26400}}`:  5,
+		`{"current_units":{"visibility":"m"},"current":{"visibility":8046.72}}`: 5,
+	} {
+		var f forecastResponse
+		if err := json.Unmarshal([]byte(body), &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Current.Visibility == nil {
+			t.Fatalf("%s: no visibility decoded", body)
+		}
+		got, ok := visibilityMiles(*f.Current.Visibility, f.CurrentUnits.Visibility)
+		if !ok || math.Abs(got-want) > 0.0001 {
+			t.Errorf("%s: %v miles (ok %v), want %v", body, got, ok, want)
+		}
 	}
 }

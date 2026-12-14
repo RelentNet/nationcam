@@ -104,7 +104,10 @@ type weatherResponse struct {
 type forecastResponse struct {
 	Timezone     string `json:"timezone"`
 	TimezoneAbbr string `json:"timezone_abbreviation"`
-	Current      struct {
+	CurrentUnits struct {
+		Visibility string `json:"visibility"`
+	} `json:"current_units"`
+	Current struct {
 		Time          string   `json:"time"`
 		Temp          float64  `json:"temperature_2m"`
 		Humidity      float64  `json:"relative_humidity_2m"`
@@ -115,7 +118,7 @@ type forecastResponse struct {
 		Gust          float64  `json:"wind_gusts_10m"`
 		DewPoint      *float64 `json:"dew_point_2m"`
 		CloudCover    *float64 `json:"cloud_cover"`
-		VisibilityM   *float64 `json:"visibility"`
+		Visibility    *float64 `json:"visibility"` // in CurrentUnits.Visibility
 		PressureMsl   *float64 `json:"pressure_msl"`
 		Precipitation *float64 `json:"precipitation"`
 		WetBulb       *float64 `json:"wet_bulb_temperature_2m"`
@@ -276,12 +279,29 @@ func hPaToInHg(hpa float64) float64 {
 	return hpa / hPaPerInHg
 }
 
-const metersPerMile = 1609.344
+const (
+	metersPerMile = 1609.344
+	feetPerMile   = 5280.0
+)
 
-// metersToMiles converts Open-Meteo's visibility reading (always meters,
-// regardless of the other unit params) to miles.
-func metersToMiles(m float64) float64 {
-	return m / metersPerMile
+// visibilityMiles converts Open-Meteo's visibility reading to miles. Its
+// unit follows precipitation_unit, not a parameter of its own: feet when
+// inches are asked for (as fetchWeather does), metres otherwise, and the
+// answer's current_units says which. Until DAN-588 the reading was always
+// taken as metres, which made visibility_mi 3.28 times too high.
+//
+// unit is current_units.visibility. An answer without one is read as feet,
+// which is what this request gets and, if wrong, errs towards reporting less
+// visibility than there is. A unit this build does not know gives no value
+// (ok false) rather than a guess.
+func visibilityMiles(v float64, unit string) (mi float64, ok bool) {
+	switch unit {
+	case "ft", "":
+		return v / feetPerMile, true
+	case "m":
+		return v / metersPerMile, true
+	}
+	return 0, false
 }
 
 // pressureTrendThresholdInHg is the minimum 3-hour inHg swing to call the
@@ -549,9 +569,10 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 
 	out.CloudCoverPct = f.Current.CloudCover
 
-	if f.Current.VisibilityM != nil {
-		mi := metersToMiles(*f.Current.VisibilityM)
-		out.VisibilityMi = &mi
+	if f.Current.Visibility != nil {
+		if mi, ok := visibilityMiles(*f.Current.Visibility, f.CurrentUnits.Visibility); ok {
+			out.VisibilityMi = &mi
+		}
 	}
 
 	if f.Current.PressureMsl != nil {
