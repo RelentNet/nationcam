@@ -524,7 +524,8 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
 - **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
 - **site_days**: (`sublocation_id`, `day`, `source`) primary key — a closed local day's summary; created now, written by a later step of phase 3
-- Also from DAN-587: `sublocations.timezone`, `nws_station_id`, `nws_station_mi` (filled by the recorder, NULL until then) and `accounts.weather_day_rules` (`JSONB`, NULL = defaults; read by a later step)
+- **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
+- Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults; read by a later step)
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
 Video slugs are generated from `title` and are unique per `(state_id, sublocation_id)`;
@@ -2015,7 +2016,9 @@ Recording ships first because a day not recorded cannot be got back.
   NWS product seen in force at a location, with when it was first and last
   seen. `camera_placements`: which recorded location a camera stood at, so a
   camera moved to another site keeps its old site's weather on its old photos.
-  `site_days` exists for a later step and is not written yet.
+  `site_weather_meta`: the location's timezone and nearest NWS station, as
+  the recorder found them. `site_days` exists for a later step and is not
+  written yet.
 - **Sources and what each may be called** (the label is stored in `kind`, and
   every screen and report built on this must keep it):
 
@@ -2023,7 +2026,7 @@ Recording ships first because a day not recorded cannot be got back.
   | --- | --- | --- |
   | `open-meteo` | `model` | A weather model's value for the location's own coordinates, on 15-minute steps. Not a measurement |
   | `nws:{station}` | `observed` | A measurement at the nearest National Weather Service station, which is some miles away: `distance_mi` and the station's `lat`/`lng` are stored with it. Stations often report no precipitation; cloud cover and weather code are not stored from this source |
-  | `goes-glm` | `observed` | Satellite-detected lightning from the in-memory GLM buffer (see "Lightning"): status, nearest strike, the two counts, and the minutes spent in alert and in caution since the previous sample. Informational only, never a safety system |
+  | `goes-glm` | `observed` | Satellite-detected lightning from the in-memory GLM buffer (see "Lightning"): status on the quarter hour, nearest strike, the two counts, and the minutes spent in alert and in caution in the 15 minutes up to it. Informational only, never a safety system |
 
   `siteweather.Precedence` is the one order in which a reading is preferred
   when several sources have one: a station on the site (a later phase), the
@@ -2038,6 +2041,12 @@ Recording ships first because a day not recorded cannot be got back.
   plan; `recorderSitesAt` in `cmd/server/retention.go`, beside
   `archiveSourcesAt`, applies `Resolve` and is the one place the rule lives. A
   paying location with no coordinates is not recorded and is listed for staff.
+  An account whose billing status this build does not know is **not
+  recorded** (fail closed). That check is in `recorderSitesAt`, not in
+  `plans.Resolve`, which serves such an account like an exempt one so that
+  nothing of a customer's media is switched off or deleted on a guess. The
+  `account_id` stored with a location's rows is the location's own account
+  when it has one, else the lowest account id among its recorded cameras.
 - **The licence rule.** Open-Meteo's free API is for non-commercial use only.
   The recorder calls Open-Meteo **only when `OPEN_METEO_API_KEY` is set**, and
   then only the paid host (`customer-api.open-meteo.com`). With no key the
@@ -2051,15 +2060,33 @@ Recording ships first because a day not recorded cannot be got back.
   every :00/:15/:30/:45. Per pass: Open-Meteo once for all locations, exactly
   10 `current` variables, 50 coordinates to a request (one call unit per
   location per pass, 96 a day); NWS `/points` once per location ever (the
-  station, its distance and the location's timezone are stored on the
-  location, and looked up again if the location's coordinates move), then
+  station, its distance and the location's timezone are stored in
+  `site_weather_meta`, never on the location's own row, and looked up again
+  if the location's coordinates move), then
   `/stations/{id}/observations/latest` once per **distinct** station; NWS
-  alerts once per location, through the public route's own fetch and parsing
-  (`handler.RecorderAlerts`) but not its per-slug cache; lightning from memory.
+  alerts once per location (`NWS.Alerts`: the public route's request, through
+  the recorder's own client and without that route's per-slug cache);
+  lightning from memory. A `/points` lookup that fails (the point is outside
+  NWS coverage, or the NWS could not answer) is remembered in memory for 24
+  hours, or until the location's coordinates change or the server restarts:
+  until then the location gets its gap row each pass and the NWS is not asked.
   Two requests in flight per upstream, 15 s each, one retry on a 5xx or a
   transport failure, the whole pass capped at 5 minutes. A 429 is never
   retried: it pauses that source for what `Retry-After` asks (10 minutes when
-  it does not say, never more than 30), and the other sources go on.
+  it does not say, never more than 30), and the other sources go on. Stations
+  and alerts are one source for this: a 429 on either pauses the NWS, and a
+  paused NWS gets no request at all. Every database write has its own
+  10-second bound, apart from the pass's cap. A panic in a pass or in any of
+  its goroutines is one ERROR line with the stack; the pass's other work goes
+  on, the next pass runs, and the API process is never taken down by it.
+- **Lightning is sampled per quarter hour.** The row sits on the boundary
+  and counts the 15 minutes up to it, from the buffer alone: nothing depends
+  on when a server started, so two servers, or the pass after boot (which
+  samples the quarter hour before it), offer the same key for the same window
+  and no minute is counted twice. Known undercount: a flash reaches the
+  buffer 1 to 2 minutes after it happened, so the pass on the boundary can
+  read the last minute or two as clear when they were not, and they are not
+  counted again.
 - **Gaps are rows.** A sample that could not be taken is stored with `status =
   'failed'`, no values, and `error` = one of `timeout`, `upstream 5xx`, `rate
   limited`, `feed stale` (lightning older than 5 minutes: never a recorded
@@ -2067,10 +2094,16 @@ Recording ships first because a day not recorded cannot be got back.
   old), `upstream error`, `bad response`. Those fixed words are all that is
   ever stored: never an upstream's text, never `err.Error()`. So no row at all
   means the recorder was not running. Gap rows sit on the quarter hour.
-- **Written once.** Every insert is `ON CONFLICT DO NOTHING` on the primary
-  key, so two servers running during a deploy store each sample once, and
-  nothing stored is ever overwritten. (One consequence: a gap row is not
-  replaced if the same step is fetched successfully a few minutes later.)
+- **A stored value is never changed; only gaps and NULLs are filled.**
+  `InsertSiteObservation` on a key that is already there: a reading (`ok`)
+  over a gap row (`failed`) replaces it, and `recorded_at` becomes the time
+  of the fill, so the lateness shows; a reading over a reading fills only the
+  columns that are NULL in the stored row (the NWS first publishes an
+  observation with values missing) and leaves every stored value and
+  `recorded_at` alone; a gap row over anything changes nothing. So two
+  servers running during a deploy store each sample once, and a failure
+  never hides a reading. Alerts keep their first sighting. A camera's move
+  (old placement closed, new one opened) is one transaction.
 - **Nothing is deleted.** No job prunes these tables and none has a foreign
   key: the record outlives the photos, the camera, the location and the
   account. Placements are closed, never removed.
@@ -2096,17 +2129,21 @@ Recording ships first because a day not recorded cannot be got back.
 - **Rollback** is redeploying the previous image: it ignores the new tables
   and columns, no public route changed, and nothing is deleted. Recording
   stops, which is a permanent gap for those hours (no rows). The schema is
-  additive and idempotent: four nullable columns and four tables, all `IF NOT
-  EXISTS`, at the end of `schema.sql`.
+  additive and idempotent: one nullable column (`accounts.weather_day_rules`)
+  and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
 - **Not here yet** (later steps of phase 3): conditions on frames and in the
   viewer, site conditions for members, day summaries and weather days, gap
   fill and backfill.
 - **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
   the recorded payloads in `testdata/`, a fake store and a fake clock:
   batching, one call per distinct station, gap rows, the 429 pause, the second
-  write, placements, no key means no call), `cmd/server/retention_test.go`
+  write, placements, no key means no call), `review_test.go` beside it (a
+  reading replaces a gap, NULLs filled, alerts and the NWS pause, one lookup
+  for a failing location, the write bound, panics, the one-transaction move,
+  lightning minutes never counted twice), `cmd/server/retention_test.go`
   (`TestRecorderSites`), `internal/plans` (`TestWeatherRecording`),
-  `apiv1/weather_recorder_test.go`, `handler/siteweather_test.go`,
+  `apiv1/weather_recorder_test.go`, `handler/siteweather_test.go`
+  (`handler.RecorderAlerts`, which the recorder no longer uses),
   `lightning` (`TestMinutesIn`) and `sql/siteweather_test.go`
   (`TEST_DATABASE_URL`).
 

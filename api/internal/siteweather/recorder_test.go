@@ -28,6 +28,11 @@ type fakeStore struct {
 	stations   map[int32]string
 	stationMi  map[int32]float64
 	timezones  map[int32]string
+	// What a test makes the database do: fail the next placement
+	// transaction, or hang on a station write until its context ends.
+	failMove    bool
+	hangStation bool
+	moves       int
 }
 
 type fakePlacement struct {
@@ -47,11 +52,47 @@ func (s *fakeStore) InsertObservation(_ context.Context, r Reading) (bool, error
 		return false, errors.New("check violation: a failed row needs a reason")
 	}
 	key := fmt.Sprintf("%d|%s|%s", r.LocationID, r.Source, r.ObservedAt.UTC().Format(time.RFC3339))
-	if _, dup := s.rows[key]; dup {
-		return false, nil // ON CONFLICT DO NOTHING
+	have, dup := s.rows[key]
+	switch {
+	case !dup:
+		s.rows[key] = r
+		return true, nil
+	case r.Status != StatusOK:
+		return false, nil // a gap row replaces nothing
+	case have.Status != StatusOK:
+		s.rows[key] = r // a reading replaces a gap row
+		return true, nil
 	}
-	s.rows[key] = r
-	return true, nil
+	// Two readings: only what the stored one lacks is filled.
+	changed := false
+	fill := func(have **float64, offered *float64) {
+		if *have == nil && offered != nil {
+			*have, changed = offered, true
+		}
+	}
+	fill(&have.Lat, r.Lat)
+	fill(&have.Lng, r.Lng)
+	fill(&have.DistanceMi, r.DistanceMi)
+	fill(&have.TempF, r.TempF)
+	fill(&have.FeelsF, r.FeelsF)
+	fill(&have.HumidityPct, r.HumidityPct)
+	fill(&have.WindMph, r.WindMph)
+	fill(&have.GustMph, r.GustMph)
+	fill(&have.WindDirDeg, r.WindDirDeg)
+	fill(&have.PrecipIn, r.PrecipIn)
+	fill(&have.VisibilityMi, r.VisibilityMi)
+	fill(&have.CloudCoverPct, r.CloudCoverPct)
+	fill(&have.LightningNearestMi, r.LightningNearestMi)
+	if have.PrecipIntervalS == nil && r.PrecipIntervalS != nil {
+		have.PrecipIntervalS, changed = r.PrecipIntervalS, true
+	}
+	if have.WeatherCode == nil && r.WeatherCode != nil {
+		have.WeatherCode, changed = r.WeatherCode, true
+	}
+	if changed {
+		s.rows[key] = have
+	}
+	return changed, nil
 }
 
 func (s *fakeStore) UpsertAlert(_ context.Context, loc int32, a Alert, at time.Time) error {
@@ -79,30 +120,41 @@ func (s *fakeStore) OpenPlacements(context.Context) ([]Placement, error) {
 	return out, nil
 }
 
-func (s *fakeStore) OpenPlacement(_ context.Context, p Placement) error {
+// MovePlacements is one transaction: with failMove set nothing changes.
+func (s *fakeStore) MovePlacements(_ context.Context, closeCameras []int32, open []Placement, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, have := range s.placements {
-		if have.CameraID == p.CameraID && have.To == nil {
-			return nil // the one-open-row index
+	s.moves++
+	if s.failMove {
+		return errors.New("the transaction failed")
+	}
+	for _, cam := range closeCameras {
+		for i := range s.placements {
+			if s.placements[i].CameraID == cam && s.placements[i].To == nil {
+				s.placements[i].To = &at
+			}
 		}
 	}
-	s.placements = append(s.placements, fakePlacement{Placement: p})
+next:
+	for _, p := range open {
+		for _, have := range s.placements {
+			if have.CameraID == p.CameraID && have.To == nil {
+				continue next // the one-open-row index
+			}
+		}
+		s.placements = append(s.placements, fakePlacement{Placement: p})
+	}
 	return nil
 }
 
-func (s *fakeStore) ClosePlacement(_ context.Context, cam int32, at time.Time) error {
+func (s *fakeStore) SetStation(ctx context.Context, loc int32, id string, mi float64, tz string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.placements {
-		if s.placements[i].CameraID == cam && s.placements[i].To == nil {
-			s.placements[i].To = &at
-		}
+	hang := s.hangStation
+	s.mu.Unlock()
+	if hang {
+		<-ctx.Done() // a database that never answers
+		return ctx.Err()
 	}
-	return nil
-}
-
-func (s *fakeStore) SetStation(_ context.Context, loc int32, id string, mi float64, tz string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stations[loc], s.stationMi[loc] = id, mi
@@ -176,6 +228,7 @@ type upstream struct {
 	points       int
 	stationLists int
 	latest       map[string]int
+	alerts       int
 	agents       []string
 }
 
@@ -196,6 +249,8 @@ func newUpstream(t *testing.T) *upstream {
 	}
 	fail := func(w http.ResponseWriter, r *http.Request, mode string) bool {
 		switch mode {
+		case "404":
+			http.Error(w, "Data Unavailable For Requested Point", http.StatusNotFound)
 		case "500":
 			http.Error(w, "upstream exploded: secret-internal-detail", http.StatusInternalServerError)
 		case "429":
@@ -254,6 +309,17 @@ func newUpstream(t *testing.T) *upstream {
 	}
 	mux.HandleFunc("/points/", nws(func() { u.points++ }, "nws_points.json"))
 	mux.HandleFunc("/gridpoints/LIX/68,88/stations", nws(func() { u.stationLists++ }, "nws_stations.json"))
+	mux.HandleFunc("/alerts/active", func(w http.ResponseWriter, r *http.Request) {
+		u.mu.Lock()
+		u.alerts++
+		u.agents = append(u.agents, r.Header.Get("User-Agent"))
+		mode := u.nws
+		u.mu.Unlock()
+		if fail(w, r, mode) {
+			return
+		}
+		_, _ = w.Write([]byte(alertsBody))
+	})
 	mux.HandleFunc("/stations/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.Split(strings.TrimPrefix(r.URL.Path, "/stations/"), "/")[0]
 		nws(func() { u.latest[id]++ }, "nws_observation_latest.json")(w, r)
@@ -262,6 +328,14 @@ func newUpstream(t *testing.T) *upstream {
 	t.Cleanup(u.srv.Close)
 	return u
 }
+
+// alertsBody is /alerts/active as the NWS answers it, cut down to what is
+// read: one product with an end, one with only an expiry.
+const alertsBody = `{"type":"FeatureCollection","features":[
+ {"properties":{"id":"urn:oid:2.49.0.1.840.0.aaa","event":"Flood Watch","severity":"Severe","headline":"Flood Watch until 9 AM",
+   "onset":"2026-12-14T00:00:00-06:00","ends":"2026-12-14T09:00:00-06:00","expires":"2026-12-14T03:00:00-06:00"}},
+ {"properties":{"id":"urn:oid:2.49.0.1.840.0.bbb","event":"Dense Fog Advisory","severity":"Moderate","headline":"Fog",
+   "onset":"2026-12-14T01:00:00-06:00","ends":null,"expires":"2026-12-14T08:00:00-06:00"}}]}`
 
 func (u *upstream) set(model, nws, retryAfter string) {
 	u.mu.Lock()
@@ -793,16 +867,16 @@ func TestLightningSampleCountsTheMinutes(t *testing.T) {
 		t.Errorf("lightning row = %+v (alert %d caution %d)", r, *r.LightningAlertMin, *r.LightningCautionMin)
 	}
 
-	// The pass a minute after a restart counts only the minutes since the
-	// quarter hour, which the pass on it already counted up to.
+	// The pass a minute after a restart samples the same quarter hour under
+	// the same key: the stored row stays and no minute is counted twice.
 	boot := tickAt.Add(7*time.Minute + 20*time.Second)
 	j2 := newJob(u, store, nola(1, 10))
 	j2.Sources = []string{SourceGLM}
 	j2.Lightning = freshLightning(boot, closeBy)
 	j2.Tick(context.Background(), boot)
 	rows = store.of(SourceGLM)
-	if len(rows) != 2 || !rows[1].ObservedAt.Equal(tickAt.Add(7*time.Minute)) || *rows[1].LightningAlertMin != 8 {
-		t.Errorf("boot pass row = %+v", rows[len(rows)-1])
+	if len(rows) != 1 || !rows[0].ObservedAt.Equal(tickAt) || *rows[0].LightningAlertMin != 9 {
+		t.Errorf("after the boot pass: %+v", rows)
 	}
 }
 

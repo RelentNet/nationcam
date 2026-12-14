@@ -2,8 +2,10 @@ package siteweather
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"time"
@@ -23,9 +25,15 @@ const (
 	TickCap = 5 * time.Minute
 	// Concurrency is how many requests are in flight per upstream.
 	Concurrency = 2
-	// writeTimeout bounds storing what a pass found, apart from the pass's
-	// own cap: a gap row for a timed-out fetch must still be written.
-	writeTimeout = 15 * time.Second
+	// WriteTimeout bounds each write of what a pass found. Writes run apart
+	// from the pass's own cap (a gap row for a timed-out fetch must still be
+	// written), so each needs a bound of its own: a database that hangs
+	// cannot hold a pass for ever.
+	WriteTimeout = 10 * time.Second
+	// LookupRetryAfter is how long a location whose NWS station lookup
+	// failed is left before it is looked up again. Kept in memory: a restart
+	// asks once more.
+	LookupRetryAfter = 24 * time.Hour
 	// stationMovedMi: when the distance from a location to its stored station
 	// differs from the stored distance by more than this, the location's
 	// coordinates were changed and its station is looked up again.
@@ -74,14 +82,44 @@ type Job struct {
 	// Now is the clock the health view reads; nil is time.Now. A pass takes
 	// its time from Tick's argument.
 	Now func() time.Time
+	// WriteTimeout bounds each write; zero is the package's WriteTimeout.
+	WriteTimeout time.Duration
 
 	running sync.Mutex // one pass at a time
 
-	mu       sync.Mutex
-	stats    stats
-	paused   map[string]time.Time // source → when it may be called again
-	lastGLM  time.Time            // the last lightning sample taken
-	relookup map[int32]bool       // locations whose station is looked up again
+	mu           sync.Mutex
+	stats        stats
+	paused       map[string]time.Time   // source → when it may be called again
+	relookup     map[int32]bool         // locations whose station is looked up again
+	lookupFailed map[int32]failedLookup // locations whose station lookup failed
+}
+
+// failedLookup is a station lookup that failed: not tried again for the same
+// coordinates before until.
+type failedLookup struct {
+	lat, lng float64
+	until    time.Time
+	reason   string
+}
+
+// recovered is deferred in every goroutine the recorder starts and around a
+// pass: a panic is one ERROR line with the stack and that piece of work is
+// over, the next pass runs as usual, and the API process is never taken down
+// by the recorder.
+func recovered(where string) {
+	if r := recover(); r != nil {
+		slog.Error("weather recorder: panic", "in", where, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+	}
+}
+
+// writeCtx is the context of one write: apart from the pass's cap and from
+// a cancelled request, bounded by the write timeout.
+func (j *Job) writeCtx(parent context.Context) (context.Context, context.CancelFunc) {
+	d := j.WriteTimeout
+	if d <= 0 {
+		d = WriteTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(parent), d)
 }
 
 func (j *Job) has(source string) bool {
@@ -180,7 +218,7 @@ func (p *pass) write(r Reading) {
 		return
 	}
 	source := counterOf(r.Source)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.parent), writeTimeout)
+	ctx, cancel := p.job.writeCtx(p.parent)
 	defer cancel()
 	if _, err := p.job.Store.InsertObservation(ctx, r); err != nil {
 		p.mu.Lock()
@@ -216,6 +254,7 @@ func (j *Job) Tick(ctx context.Context, at time.Time) {
 		return
 	}
 	defer j.running.Unlock()
+	defer recovered("pass")
 	started := time.Now()
 	at = at.UTC()
 	parent := ctx
@@ -233,24 +272,25 @@ func (j *Job) Tick(ctx context.Context, at time.Time) {
 	j.syncPlacements(ctx, sites, at)
 
 	var wg sync.WaitGroup
-	run := func(fn func()) {
+	run := func(what string, fn func()) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer recovered(what)
 			fn()
 		}()
 	}
 	if j.has(SourceOpenMeteo) && j.Model != nil {
-		run(func() { j.recordModel(ctx, p, sites) })
+		run(SourceOpenMeteo, func() { j.recordModel(ctx, p, sites) })
 	}
 	if j.has(SourceNWS) && j.Stations != nil {
-		run(func() { j.recordStations(ctx, p, sites) })
+		run(SourceNWS, func() { j.recordStations(ctx, p, sites) })
 	}
 	if j.has(SourceNWS) && j.Alerts != nil {
-		run(func() { j.recordAlerts(ctx, p, sites) })
+		run(SourceAlerts, func() { j.recordAlerts(ctx, p, sites) })
 	}
 	if j.has(SourceGLM) && j.Lightning != nil {
-		run(func() { j.recordLightning(p, sites) })
+		run(SourceGLM, func() { j.recordLightning(p, sites) })
 	}
 	wg.Wait()
 
@@ -281,6 +321,7 @@ func each(n int, fn func(i int)) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer recovered("request")
 			fn(i)
 		}()
 	}
@@ -358,7 +399,10 @@ func (j *Job) recordModel(ctx context.Context, p *pass, sites []Site) {
 			}
 			p.write(r)
 			if s.Timezone == "" && m.Timezone != "" && p.parent.Err() == nil {
-				if err := j.Store.SetTimezone(context.WithoutCancel(ctx), s.LocationID, m.Timezone); err != nil {
+				wctx, cancel := j.writeCtx(p.parent)
+				err := j.Store.SetTimezone(wctx, s.LocationID, m.Timezone)
+				cancel()
+				if err != nil {
 					slog.Warn("weather recorder: storing a timezone failed", "location_id", s.LocationID, "error", err)
 				}
 			}
@@ -381,15 +425,33 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 		return
 	}
 
-	// Once per location: its station, distance and timezone.
+	// Once per location: its station, distance and timezone. A lookup that
+	// failed (the point is outside the NWS's coverage, or the NWS could not
+	// answer) is not made again for LookupRetryAfter, unless the location's
+	// coordinates change: until then its gap row carries the reason the
+	// lookup gave, and the NWS is not asked.
 	var lookups []int
+	var remembered []Reading
 	j.mu.Lock()
-	for i, s := range sites {
-		if s.StationID == "" || j.relookup[s.LocationID] {
-			lookups = append(lookups, i)
+	for i := range sites {
+		s := &sites[i]
+		if s.StationID != "" && !j.relookup[s.LocationID] {
+			continue
 		}
+		if f, ok := j.lookupFailed[s.LocationID]; ok {
+			if f.lat == s.Lat && f.lng == s.Lng && p.at.Before(f.until) {
+				s.StationID = ""
+				remembered = append(remembered, Gap(*s, SourceNWS, KindObserved, p.slot, f.reason))
+				continue
+			}
+			delete(j.lookupFailed, s.LocationID)
+		}
+		lookups = append(lookups, i)
 	}
 	j.mu.Unlock()
+	for _, r := range remembered {
+		p.write(r)
+	}
 	each(len(lookups), func(n int) {
 		s := &sites[lookups[n]]
 		if j.pausedAt(SourceNWS, p.at) {
@@ -401,7 +463,18 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 		info, err := j.Stations.Station(ctx, s.Lat, s.Lng)
 		if err != nil {
 			s.StationID = ""
-			p.gap(*s, SourceNWS, KindObserved, p.slot, j.failedCall(SourceNWS, p.at, err))
+			reason := j.failedCall(SourceNWS, p.at, err)
+			// A 429 says nothing about the location (the pause covers it),
+			// and neither does a lookup cut off by the server stopping.
+			if reason != ReasonRateLimited && p.parent.Err() == nil {
+				j.mu.Lock()
+				if j.lookupFailed == nil {
+					j.lookupFailed = map[int32]failedLookup{}
+				}
+				j.lookupFailed[s.LocationID] = failedLookup{lat: s.Lat, lng: s.Lng, until: p.at.Add(LookupRetryAfter), reason: reason}
+				j.mu.Unlock()
+			}
+			p.gap(*s, SourceNWS, KindObserved, p.slot, reason)
 			return
 		}
 		mi := lightning.DistanceMi(s.Lat, s.Lng, info.Lat, info.Lng)
@@ -410,7 +483,10 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 		delete(j.relookup, s.LocationID)
 		j.mu.Unlock()
 		if p.parent.Err() == nil {
-			if err := j.Store.SetStation(context.WithoutCancel(ctx), s.LocationID, info.ID, mi, info.Timezone); err != nil {
+			wctx, cancel := j.writeCtx(p.parent)
+			err := j.Store.SetStation(wctx, s.LocationID, info.ID, mi, info.Timezone)
+			cancel()
+			if err != nil {
 				slog.Warn("weather recorder: storing a station failed", "location_id", s.LocationID, "error", err)
 			}
 		}
@@ -495,29 +571,33 @@ func (j *Job) recordStations(ctx context.Context, p *pass, sites []Site) {
 
 // recordAlerts stores the NWS products in force at each site. A failed fetch
 // is counted (and shown to staff), not stored: site_alerts holds only what
-// was seen.
+// was seen. Alerts are the NWS like the stations: while the NWS is paused
+// after a 429 no request is made, and a 429 here pauses it.
 func (j *Job) recordAlerts(ctx context.Context, p *pass, sites []Site) {
 	each(len(sites), func(i int) {
 		s := sites[i]
+		if j.pausedAt(SourceNWS, p.at) {
+			p.count(SourceAlerts, false, ReasonRateLimited)
+			return
+		}
 		p.add(1, 0)
-		actx, cancel := context.WithTimeout(ctx, RequestTimeout)
-		alerts, err := j.Alerts(actx, s.Lat, s.Lng)
-		cancel()
+		alerts, err := j.Alerts(ctx, s.Lat, s.Lng)
 		if err != nil {
-			p.count(SourceAlerts, false, ReasonOf(err))
+			p.count(SourceAlerts, false, j.failedCall(SourceNWS, p.at, err))
 			return
 		}
 		p.count(SourceAlerts, true, "")
 		if p.parent.Err() != nil {
 			return
 		}
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
-		defer cancel()
 		for _, a := range alerts {
 			if a.ID == "" {
 				continue
 			}
-			if err := j.Store.UpsertAlert(wctx, s.LocationID, a, p.at); err != nil {
+			wctx, cancel := j.writeCtx(p.parent)
+			err := j.Store.UpsertAlert(wctx, s.LocationID, a, p.at)
+			cancel()
+			if err != nil {
 				slog.Warn("weather recorder: storing an alert failed", "location_id", s.LocationID, "error", err)
 				return
 			}
@@ -531,32 +611,43 @@ func (j *Job) recordAlerts(ctx context.Context, p *pass, sites []Site) {
 // recordLightning samples the satellite lightning status of every site from
 // the in-memory GLM buffer: no upstream call. A stale feed is a gap row, so
 // it can never read as a recorded "clear".
+//
+// Every sample is for a quarter hour: the status as it stood on the
+// boundary, and the minutes in alert and in caution in the 15 minutes up to
+// it, stored on the boundary. Nothing in it depends on when this process
+// started or what it sampled before, so every server that samples a quarter
+// hour offers the same key for the same window, the store keeps one, and
+// adding the minutes of consecutive rows never counts a minute twice. The
+// pass after boot is off the boundary and samples the quarter hour before
+// it: the row the pass on that boundary wrote stays, or is written now if
+// no server was running then.
+//
+// Known undercount: a flash reaches the buffer 1 to 2 minutes after it
+// happened (GLM files cover 20 seconds, appear about 20 seconds later and are
+// fetched once a minute), so a pass on the boundary has not yet seen the
+// flashes of the last minute or two. Those minutes can read clear when they
+// were not, and are not counted again by the next sample. The status and the
+// minutes are informational only.
 func (j *Job) recordLightning(p *pass, sites []Site) {
-	at := p.at.Truncate(time.Minute)
+	at := p.slot
 	if j.Lightning.Stale(p.at) {
 		for _, s := range sites {
 			p.gap(s, SourceGLM, KindObserved, at, ReasonFeedStale)
 		}
 		return
 	}
-	// The minutes counted are those since the previous sample, and never
-	// from before the Interval boundary a pass off the boundary (the one
-	// after boot) follows: the pass on that boundary counted them.
-	from := p.slot
-	if from.Equal(p.at) {
-		from = p.at.Add(-Interval)
+	// Evaluate does not leave out a flash still to come: a pass off the
+	// boundary must not count what happened after it.
+	var flashes []lightning.Flash
+	for _, f := range j.Lightning.Flashes() {
+		if !f.Time.After(at) {
+			flashes = append(flashes, f)
+		}
 	}
-	j.mu.Lock()
-	if j.lastGLM.After(from) {
-		from = j.lastGLM
-	}
-	j.lastGLM = p.at
-	j.mu.Unlock()
-
-	flashes := j.Lightning.Flashes()
+	from := at.Add(-Interval)
 	for _, s := range sites {
-		st := lightning.Evaluate(flashes, s.Lat, s.Lng, p.at)
-		alertMin, cautionMin := lightning.MinutesIn(flashes, s.Lat, s.Lng, from, p.at)
+		st := lightning.Evaluate(flashes, s.Lat, s.Lng, at)
+		alertMin, cautionMin := lightning.MinutesIn(flashes, s.Lat, s.Lng, from, at)
 		p.write(Reading{
 			LocationID: s.LocationID, AccountID: s.AccountID, Source: SourceGLM, Kind: KindObserved,
 			ObservedAt: at, Status: StatusOK, Lat: f64(s.Lat), Lng: f64(s.Lng),
@@ -570,7 +661,9 @@ func (j *Job) recordLightning(p *pass, sites []Site) {
 // syncPlacements keeps camera_placements saying which recorded location each
 // recorded camera stands at: a camera that moved has its row closed and a new
 // one opened at the pass's time, and one no longer recorded has its row
-// closed. Rows are closed, never removed.
+// closed. Rows are closed, never removed. Everything a pass changes is one
+// transaction (Store.MovePlacements): if it fails nothing changed, and the
+// next pass does it all.
 func (j *Job) syncPlacements(ctx context.Context, sites []Site, at time.Time) {
 	open, err := j.Store.OpenPlacements(ctx)
 	if err != nil {
@@ -587,20 +680,25 @@ func (j *Job) syncPlacements(ctx context.Context, sites []Site, at time.Time) {
 	for _, o := range open {
 		have[o.CameraID] = o.LocationID
 	}
-	fail := func(err error) {
-		if err != nil {
-			slog.Warn("weather recorder: storing a camera placement failed", "error", err)
-		}
-	}
+	var closing []int32
+	var opening []Placement
 	for cam, loc := range have {
 		if want[cam] != loc {
-			fail(j.Store.ClosePlacement(ctx, cam, at))
+			closing = append(closing, cam)
 		}
 	}
 	for cam, loc := range want {
 		if have[cam] != loc {
-			fail(j.Store.OpenPlacement(ctx, Placement{CameraID: cam, LocationID: loc, From: at}))
+			opening = append(opening, Placement{CameraID: cam, LocationID: loc, From: at})
 		}
+	}
+	if len(closing) == 0 && len(opening) == 0 {
+		return
+	}
+	sort.Slice(closing, func(a, b int) bool { return closing[a] < closing[b] })
+	sort.Slice(opening, func(a, b int) bool { return opening[a].CameraID < opening[b].CameraID })
+	if err := j.Store.MovePlacements(ctx, closing, opening, at); err != nil {
+		slog.Warn("weather recorder: storing camera placements failed, nothing changed", "error", err)
 	}
 }
 

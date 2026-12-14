@@ -92,31 +92,52 @@ func recorderSites(rows []db.ListRecorderSitesRow) ([]siteweather.Site, []sitewe
 // service. So a camera with no account, a free personal account and a
 // company account that never paid are never recorded, and a frozen or ended
 // account stops being recorded exactly as it stops being photographed,
-// without anything being deleted.
+// without anything being deleted. An account whose billing status this build
+// does not know is not recorded either (fail closed).
 //
 // A location that would be recorded but has no coordinates is returned in
 // the second list, for staff; nothing is recorded for it. Rows must come
 // ordered by location, as ListRecorderSites gives them.
 func recorderSitesAt(rows []db.ListRecorderSitesRow, now time.Time) ([]siteweather.Site, []siteweather.Uncovered) {
 	sites, uncovered := []siteweather.Site{}, []siteweather.Uncovered{}
+	// owner is the account stored with a location's samples: the location's
+	// own when it has one, else the lowest account id among its recorded
+	// cameras, whatever order the rows come in.
+	owner := func(have *int32, r db.ListRecorderSitesRow) *int32 {
+		if r.LocationAccountID != nil {
+			return r.LocationAccountID
+		}
+		if have == nil || (r.AccountID != nil && *r.AccountID < *have) {
+			return r.AccountID
+		}
+		return have
+	}
 	for _, r := range rows {
 		svc := billing.Columns{HasAccount: r.AccountID != nil, Plan: r.AccountPlan, Status: r.BillingStatus,
 			GraceEndsAt: r.GraceEndsAt, Override: r.ServiceOverride, OverrideUntil: r.ServiceOverrideUntil}.Resolve(now)
-		if !svc.Spec.WeatherRecording {
+		// A billing status this build does not know is not recorded. Resolve
+		// serves such an account like an exempt one, which is right for its
+		// media (nothing of a customer's is switched off or deleted on a
+		// guess); recording is the other way round, since it is a paid
+		// feature and its rows are kept for good.
+		if !svc.Spec.WeatherRecording || svc.State == plans.StateUnknown {
 			continue
 		}
 		if !r.Lat.Valid || !r.Lng.Valid {
-			if n := len(uncovered); n == 0 || uncovered[n-1].LocationID != r.SublocationID {
-				uncovered = append(uncovered, siteweather.Uncovered{LocationID: r.SublocationID, AccountID: r.AccountID})
+			if n := len(uncovered); n > 0 && uncovered[n-1].LocationID == r.SublocationID {
+				uncovered[n-1].AccountID = owner(uncovered[n-1].AccountID, r)
+				continue
 			}
+			uncovered = append(uncovered, siteweather.Uncovered{LocationID: r.SublocationID, AccountID: owner(nil, r)})
 			continue
 		}
 		if n := len(sites); n > 0 && sites[n-1].LocationID == r.SublocationID {
 			sites[n-1].Cameras = append(sites[n-1].Cameras, r.VideoID)
+			sites[n-1].AccountID = owner(sites[n-1].AccountID, r)
 			continue
 		}
 		s := siteweather.Site{
-			LocationID: r.SublocationID, AccountID: r.AccountID, Lat: r.Lat.Float64, Lng: r.Lng.Float64,
+			LocationID: r.SublocationID, AccountID: owner(nil, r), Lat: r.Lat.Float64, Lng: r.Lng.Float64,
 			Timezone: r.Timezone.String, StationID: r.NwsStationID.String, Cameras: []int32{r.VideoID},
 		}
 		if r.NwsStationMi.Valid {

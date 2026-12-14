@@ -2,6 +2,7 @@ package sql
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -13,12 +14,13 @@ import (
 
 // TestWeatherRecording checks what DAN-587 added to the schema and the
 // queries against a real database: the schema applies twice and leaves what
-// was stored alone; every existing row reads NULL in the new columns; the
-// CHECKs hold; the recorder's site list never returns the location of a
-// camera with no account or of an account with no plan; a sample is written
-// once however often it is offered; alerts keep their first sighting;
-// placements have one open row per camera; and deleting the location, the
-// camera and the account removes nothing of the record.
+// was stored alone; the CHECKs hold; the recorder's site list never returns
+// the location of a camera with no account or of an account with no plan;
+// what the recorder stores about a location never touches the location's own
+// row; a stored value is never changed (a reading replaces a gap row, NULLs
+// are filled, nothing else); alerts keep their first sighting; placements
+// have one open row per camera; and deleting the location, the camera and
+// the account removes nothing of the record.
 //
 // Set TEST_DATABASE_URL to run it. Everything runs in one transaction that is
 // rolled back.
@@ -42,7 +44,7 @@ func TestWeatherRecording(t *testing.T) {
 		t.Fatalf("apply schema: %v", err)
 	}
 	q := db.New(tx)
-	store := siteweather.PG{Q: q}
+	store := siteweather.PG{Q: q, DB: tx}
 
 	one := func(sql string, args ...any) int32 {
 		t.Helper()
@@ -136,7 +138,7 @@ func TestWeatherRecording(t *testing.T) {
 		t.Fatalf("site list = %+v", rows)
 	}
 	if r := got[active]; !r.Lat.Valid || r.Lat.Float64 != lat || r.Timezone.Valid || r.NwsStationID.Valid || r.NwsStationMi.Valid ||
-		*r.AccountID != paying || r.AccountPlan.String != "pro" || r.BillingStatus != "active" {
+		*r.AccountID != paying || r.AccountPlan.String != "pro" || r.BillingStatus != "active" || r.LocationAccountID != nil {
 		t.Errorf("active camera's row = %+v", r)
 	}
 	if r := got[bareCam]; r.Lat.Valid || r.Lng.Valid {
@@ -146,7 +148,22 @@ func TestWeatherRecording(t *testing.T) {
 		t.Error("the site list is not ordered by location")
 	}
 
-	// ── The station and the timezone, stored on the location ─────────
+	// ── The station and the timezone: beside the location, never on it ─
+	// A location's own row is not the recorder's to write: updated_at, which
+	// public responses carry, must not move.
+	exec(`UPDATE sublocations SET account_id = $2 WHERE sublocation_id = $1`, bare, paying)
+	exec(`ALTER TABLE sublocations DISABLE TRIGGER trg_sublocations_updated`)
+	exec(`UPDATE sublocations SET updated_at = '2020-01-02 03:04:05+00'`)
+	exec(`ALTER TABLE sublocations ENABLE TRIGGER trg_sublocations_updated`)
+	locations := func() string {
+		t.Helper()
+		var all string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(string_agg(md5(s::text), ',' ORDER BY sublocation_id), '') FROM sublocations s`).Scan(&all); err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	untouched := locations()
 	if err := store.SetStation(ctx, site, "KNEW", 7.4, "America/Chicago"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,14 +176,35 @@ func TestWeatherRecording(t *testing.T) {
 	if err := store.SetTimezone(ctx, bare, "America/New_York"); err != nil {
 		t.Fatal(err)
 	}
-	var station, zone, bareZone string
-	var miles float32
-	if err := tx.QueryRow(ctx, `SELECT nws_station_id, nws_station_mi, timezone FROM sublocations WHERE sublocation_id = $1`, site).Scan(&station, &miles, &zone); err != nil {
+	if err := store.SetStation(ctx, bare, "KJFK", 3, ""); err != nil { // a station after a timezone keeps the timezone
 		t.Fatal(err)
 	}
-	_ = tx.QueryRow(ctx, `SELECT timezone FROM sublocations WHERE sublocation_id = $1`, bare).Scan(&bareZone)
-	if station != "KMSY" || miles < 11.1 || miles > 11.3 || zone != "America/Chicago" || bareZone != "America/New_York" {
-		t.Errorf("stored station %q %.1f mi zone %q; bare zone %q", station, miles, zone, bareZone)
+	var station, zone, bareZone string
+	var miles float32
+	var lookedUp *time.Time
+	if err := tx.QueryRow(ctx, `SELECT nws_station_id, nws_station_mi, timezone, looked_up_at FROM site_weather_meta WHERE sublocation_id = $1`, site).Scan(&station, &miles, &zone, &lookedUp); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.QueryRow(ctx, `SELECT timezone FROM site_weather_meta WHERE sublocation_id = $1`, bare).Scan(&bareZone)
+	if station != "KMSY" || miles < 11.1 || miles > 11.3 || zone != "America/Chicago" || bareZone != "America/New_York" || lookedUp == nil {
+		t.Errorf("stored station %q %.1f mi zone %q looked up %v; bare zone %q", station, miles, zone, lookedUp, bareZone)
+	}
+	// What was stored comes back with the site list, with the location's own account.
+	rows, err = q.ListRecorderSites(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		switch r.VideoID {
+		case active:
+			if r.NwsStationID.String != "KMSY" || r.Timezone.String != "America/Chicago" || !r.NwsStationMi.Valid || r.LocationAccountID != nil {
+				t.Errorf("site list after the lookup = %+v", r)
+			}
+		case bareCam:
+			if r.LocationAccountID == nil || *r.LocationAccountID != paying || r.Timezone.String != "America/New_York" {
+				t.Errorf("a location with its own account reads %+v", r)
+			}
+		}
 	}
 
 	// ── Samples: written once ────────────────────────────────────────
@@ -234,6 +272,79 @@ func TestWeatherRecording(t *testing.T) {
 		t.Errorf("gap counts after the gap = %v", gaps)
 	}
 
+	// ── A stored value is never changed; gaps and NULLs are filled ───
+	// The gap row at +30 min was written long ago; the step is then fetched.
+	gapAt := at.Add(30 * time.Minute)
+	exec(`UPDATE site_observations SET recorded_at = '2020-06-01' WHERE sublocation_id = $1 AND source = 'open-meteo' AND observed_at = $2`, site, gapAt)
+	fetched := reading
+	fetched.ObservedAt, fetched.TempF, fetched.Backfilled = gapAt, f(55.5), true
+	if ok, err := store.InsertObservation(ctx, fetched); err != nil || !ok {
+		t.Fatalf("a reading over a gap row = %v, %v; want it written", ok, err)
+	}
+	var backfilled bool
+	var gapOwner *int32
+	if err := tx.QueryRow(ctx, `SELECT status, error, temp_f, recorded_at, backfilled, kind, account_id FROM site_observations WHERE sublocation_id = $1 AND source = 'open-meteo' AND observed_at = $2`, site, gapAt).
+		Scan(&status, &reason, &temp, &recorded, &backfilled, &source, &gapOwner); err != nil {
+		t.Fatal(err)
+	}
+	if status != "ok" || reason != "" || temp < 55.4 || temp > 55.6 || !backfilled || source != "model" || gapOwner == nil || *gapOwner != paying {
+		t.Errorf("the gap row was not replaced: status %q error %q temp %.1f backfilled %v kind %q", status, reason, temp, backfilled, source)
+	}
+	if recorded.Year() == 2020 {
+		t.Error("a replaced gap row kept its old recorded_at: the late fill does not show")
+	}
+	// A gap row over that reading, and over any reading, changes nothing.
+	again := gap
+	again.ObservedAt = gapAt
+	if ok, err := store.InsertObservation(ctx, again); err != nil || ok {
+		t.Errorf("a gap row over a reading that replaced one = %v, %v; want nothing written", ok, err)
+	}
+	if gaps, _ := store.GapCounts(ctx, at); len(gaps) != 0 {
+		t.Errorf("gap counts after the fill = %v", gaps)
+	}
+	// An NWS observation first published without wind or rain, then with
+	// them (and a different temperature): the NULLs are filled, the stored
+	// temperature and recorded_at stay.
+	early := siteweather.Reading{LocationID: site, AccountID: &paying, Source: "nws:KMSY", Kind: siteweather.KindObserved,
+		ObservedAt: at, Status: siteweather.StatusOK, TempF: f(61), DistanceMi: f(11.2)}
+	if ok, err := store.InsertObservation(ctx, early); err != nil || !ok {
+		t.Fatalf("first sighting = %v, %v", ok, err)
+	}
+	exec(`UPDATE site_observations SET recorded_at = '2020-06-01' WHERE sublocation_id = $1 AND source = 'nws:KMSY'`, site)
+	hour := int32(3600)
+	full := early
+	full.TempF, full.WindMph, full.PrecipIn, full.PrecipIntervalS, full.DistanceMi = f(99), f(12), f(0.1), &hour, f(50)
+	if ok, err := store.InsertObservation(ctx, full); err != nil || !ok {
+		t.Fatalf("the filled-in observation = %v, %v; want the row changed", ok, err)
+	}
+	var wind, rain, dist float32
+	var precipS int32
+	if err := tx.QueryRow(ctx, `SELECT temp_f, wind_mph, precip_in, precip_interval_s, distance_mi, recorded_at, status FROM site_observations WHERE sublocation_id = $1 AND source = 'nws:KMSY'`, site).
+		Scan(&temp, &wind, &rain, &precipS, &dist, &recorded, &status); err != nil {
+		t.Fatal(err)
+	}
+	if temp != 61 || dist < 11.1 || dist > 11.3 {
+		t.Errorf("a stored value was changed: temp %.1f distance %.1f", temp, dist)
+	}
+	if wind != 12 || rain < 0.09 || rain > 0.11 || precipS != 3600 || status != "ok" {
+		t.Errorf("the NULLs were not filled: wind %.1f rain %.2f over %d s", wind, rain, precipS)
+	}
+	if recorded.Year() != 2020 {
+		t.Error("filling a NULL moved recorded_at")
+	}
+	// The same again writes nothing, and neither does one with less in it.
+	for _, r := range []siteweather.Reading{full, early} {
+		if ok, err := store.InsertObservation(ctx, r); err != nil || ok {
+			t.Errorf("a second offer of a complete observation = %v, %v; want nothing written", ok, err)
+		}
+	}
+	exec(`DELETE FROM site_observations WHERE source = 'nws:KMSY'`) // (the test's own tidying: the counts below)
+	gap.ObservedAt = at.Add(45 * time.Minute)
+	if ok, err := store.InsertObservation(ctx, gap); err != nil || !ok {
+		t.Fatalf("a gap row = %v, %v", ok, err)
+	}
+	exec(`DELETE FROM site_observations WHERE sublocation_id = $1 AND observed_at = $2`, site, gapAt)
+
 	// ── CHECKs ───────────────────────────────────────────────────────
 	const ins = `INSERT INTO site_observations (sublocation_id, source, kind, observed_at, status, error, lightning_status) VALUES ($1, 'x', $2, now(), $3, $4, $5)`
 	refused("a kind that does not exist", ins, site, "guess", "ok", "", nil)
@@ -273,12 +384,15 @@ func TestWeatherRecording(t *testing.T) {
 	}
 
 	// ── Placements: one open row per camera, closed and never removed ─
-	if err := store.OpenPlacement(ctx, siteweather.Placement{CameraID: active, LocationID: site, From: at}); err != nil {
+	move := func(closing []int32, opening ...siteweather.Placement) error {
+		return store.MovePlacements(ctx, closing, opening, at)
+	}
+	if err := move(nil, siteweather.Placement{CameraID: active, LocationID: site, From: at}); err != nil {
 		t.Fatal(err)
 	}
 	// A second server opening it again, at the same or another time, adds nothing.
 	for _, from := range []time.Time{at, at.Add(time.Minute)} {
-		if err := store.OpenPlacement(ctx, siteweather.Placement{CameraID: active, LocationID: idleSite, From: from}); err != nil {
+		if err := move(nil, siteweather.Placement{CameraID: active, LocationID: idleSite, From: from}); err != nil {
 			t.Fatalf("opening an open placement again: %v", err)
 		}
 	}
@@ -287,10 +401,7 @@ func TestWeatherRecording(t *testing.T) {
 		t.Fatalf("open placements = %+v, %v", open, err)
 	}
 	moved := at.Add(time.Hour)
-	if err := store.ClosePlacement(ctx, active, moved); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.OpenPlacement(ctx, siteweather.Placement{CameraID: active, LocationID: idleSite, From: moved}); err != nil {
+	if err := store.MovePlacements(ctx, []int32{active}, []siteweather.Placement{{CameraID: active, LocationID: idleSite, From: moved}}, moved); err != nil {
 		t.Fatal(err)
 	}
 	open, _ = store.OpenPlacements(ctx)
@@ -301,6 +412,11 @@ func TestWeatherRecording(t *testing.T) {
 	var closedAt time.Time
 	if err := tx.QueryRow(ctx, `SELECT to_at FROM camera_placements WHERE video_id = $1 AND sublocation_id = $2`, active, site).Scan(&closedAt); err != nil || !closedAt.Equal(moved) {
 		t.Errorf("the old placement closed at %s (%v)", closedAt, err)
+	}
+
+	// Nothing the recorder's store did touched a location's own row.
+	if locations() != untouched {
+		t.Error("the recorder's writes changed a row of sublocations (updated_at moves with it)")
 	}
 
 	// ── The schema again: nothing stored is touched ──────────────────
@@ -320,16 +436,20 @@ func TestWeatherRecording(t *testing.T) {
 		t.Fatalf("apply schema a second time: %v", err)
 	}
 	var rules string
-	if err := tx.QueryRow(ctx, `SELECT nws_station_id, timezone FROM sublocations WHERE sublocation_id = $1`, site).Scan(&station, &zone); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT nws_station_id, timezone FROM site_weather_meta WHERE sublocation_id = $1`, site).Scan(&station, &zone); err != nil {
 		t.Fatal(err)
 	}
 	_ = tx.QueryRow(ctx, `SELECT weather_day_rules::text FROM accounts WHERE account_id = $1`, paying).Scan(&rules)
 	if counts() != before || before != [4]int{6, 1, 2, 1} || station != "KMSY" || zone != "America/Chicago" || rules != `{"rain_in": 0.25}` {
 		t.Errorf("after the schema ran again: %v (before %v), station %q zone %q rules %q", counts(), before, station, zone, rules)
 	}
-	// Every other location and account reads NULL in the new columns.
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM sublocations WHERE sublocation_id = $1 AND timezone IS NULL AND nws_station_id IS NULL AND nws_station_mi IS NULL`, publicSite).Scan(&n); err != nil || n != 1 {
-		t.Errorf("an untouched location does not read NULL (%v)", err)
+	// A location the recorder never looked up has no row, sublocations has
+	// none of the recorder's columns, and every other account reads NULL.
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM site_weather_meta WHERE sublocation_id = $1`, publicSite).Scan(&n); err != nil || n != 0 {
+		t.Errorf("an untouched location has %d rows of recorder data (%v)", n, err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'sublocations' AND column_name IN ('timezone', 'nws_station_id', 'nws_station_mi')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("sublocations has %d of the recorder's columns (%v)", n, err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM accounts WHERE account_id = $1 AND weather_day_rules IS NULL`, noPlan).Scan(&n); err != nil || n != 1 {
 		t.Errorf("an untouched account does not read NULL (%v)", err)
@@ -345,5 +465,86 @@ func TestWeatherRecording(t *testing.T) {
 	var owner *int32
 	if err := tx.QueryRow(ctx, `SELECT account_id FROM site_observations WHERE sublocation_id = $1 AND source = 'open-meteo' AND status = 'ok' LIMIT 1`, site).Scan(&owner); err != nil || owner == nil || *owner != paying {
 		t.Errorf("the owner at the time is gone from the record: %v (%v)", owner, err)
+	}
+}
+
+// TestPlacementMoveIsOneTransaction: a camera that moved has its old row
+// closed and its new one opened together. When the new row cannot be opened
+// the old one stays open, so the next pass can do both.
+//
+// Unlike the test above this one cannot run inside one transaction (a
+// rollback there would undo the close whoever made it): as in production the
+// queries and the transaction are on different connections. It works in a
+// schema of its own, holding only this table, which it drops when it ends.
+// Set TEST_DATABASE_URL to run it.
+func TestPlacementMoveIsOneTransaction(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	schema := fmt.Sprintf("placement_move_test_%d", time.Now().UnixNano())
+	connect := func() *pgx.Conn {
+		t.Helper()
+		c, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close(ctx) })
+		return c
+	}
+	conn := connect()
+	if _, err := conn.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := conn.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE`); err != nil {
+			t.Errorf("drop schema: %v", err)
+		}
+	})
+	other := connect()
+	for _, c := range []*pgx.Conn{conn, other} {
+		if _, err := c.Exec(ctx, `SET search_path TO `+schema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sql := range []string{
+		// As in schema.sql.
+		`CREATE TABLE camera_placements (
+		   video_id INTEGER NOT NULL, sublocation_id INTEGER NOT NULL,
+		   from_at TIMESTAMPTZ NOT NULL, to_at TIMESTAMPTZ, PRIMARY KEY (video_id, from_at))`,
+		`CREATE UNIQUE INDEX ON camera_placements (video_id) WHERE to_at IS NULL`,
+		`CREATE FUNCTION refuse_placement() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql`,
+		`CREATE TRIGGER refuse_placement BEFORE INSERT ON camera_placements FOR EACH ROW WHEN (NEW.sublocation_id = -1) EXECUTE FUNCTION refuse_placement()`,
+	} {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	store := siteweather.PG{Q: db.New(conn), DB: other}
+	at := time.Date(2026, 12, 14, 3, 15, 0, 0, time.UTC)
+	if err := store.MovePlacements(ctx, nil, []siteweather.Placement{{CameraID: 1, LocationID: 10, From: at}, {CameraID: 2, LocationID: 10, From: at}}, at); err != nil {
+		t.Fatal(err)
+	}
+
+	// Camera 1 moves, camera 2 leaves, and camera 1's new row is refused.
+	moved := at.Add(time.Hour)
+	if err := store.MovePlacements(ctx, []int32{1, 2}, []siteweather.Placement{{CameraID: 1, LocationID: -1, From: moved}}, moved); err == nil {
+		t.Fatal("a move whose new row is refused reported no error")
+	}
+	open, err := store.OpenPlacements(ctx)
+	if err != nil || len(open) != 2 || open[0].LocationID != 10 || open[1].LocationID != 10 {
+		t.Fatalf("a failed move changed the placements: open %+v (%v)", open, err)
+	}
+
+	// The same move with a row that can be opened: all of it.
+	if err := store.MovePlacements(ctx, []int32{1, 2}, []siteweather.Placement{{CameraID: 1, LocationID: 20, From: moved}}, moved); err != nil {
+		t.Fatal(err)
+	}
+	open, err = store.OpenPlacements(ctx)
+	var rows int
+	_ = conn.QueryRow(ctx, `SELECT COUNT(*) FROM camera_placements`).Scan(&rows)
+	if err != nil || len(open) != 1 || open[0].CameraID != 1 || open[0].LocationID != 20 || !open[0].From.Equal(moved) || rows != 3 {
+		t.Errorf("after the move: open %+v, %d rows (%v)", open, rows, err)
 	}
 }

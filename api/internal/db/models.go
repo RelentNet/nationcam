@@ -250,6 +250,15 @@ type SiteObservation struct {
 	LightningCautionMin pgtype.Int2   `json:"lightning_caution_min"`
 }
 
+type SiteWeatherMetum struct {
+	SublocationID int32              `json:"sublocation_id"`
+	Timezone      pgtype.Text        `json:"timezone"`
+	NwsStationID  pgtype.Text        `json:"nws_station_id"`
+	NwsStationMi  pgtype.Float4      `json:"nws_station_mi"`
+	LookedUpAt    pgtype.Timestamptz `json:"looked_up_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
 type State struct {
 	StateID     int32     `json:"state_id"`
 	Name        string    `json:"name"`
@@ -302,9 +311,6 @@ type Sublocation struct {
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
 	AutoApproved   bool          `json:"auto_approved"`
 	ReviewReason   string        `json:"review_reason"`
-	Timezone       pgtype.Text   `json:"timezone"`
-	NwsStationID   pgtype.Text   `json:"nws_station_id"`
-	NwsStationMi   pgtype.Float4 `json:"nws_station_mi"`
 }
 
 type Submission struct {

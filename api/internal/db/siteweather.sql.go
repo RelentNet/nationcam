@@ -61,7 +61,7 @@ func (q *Queries) CountSiteObservationGaps(ctx context.Context, observedAt time.
 }
 
 const insertSiteObservation = `-- name: InsertSiteObservation :execrows
-INSERT INTO site_observations (
+INSERT INTO site_observations AS o (
   sublocation_id, account_id, source, kind, observed_at, status, error, backfilled,
   lat, lng, distance_mi, temp_f, feels_f, humidity_pct, wind_mph, gust_mph, wind_dir_deg,
   precip_in, precip_interval_s, visibility_mi, cloud_cover_pct, weather_code,
@@ -74,7 +74,57 @@ INSERT INTO site_observations (
   $23, $24, $25, $26,
   $27, $28
 )
-ON CONFLICT (sublocation_id, source, observed_at) DO NOTHING
+ON CONFLICT (sublocation_id, source, observed_at) DO UPDATE
+SET status = 'ok',
+    error = '',
+    kind = CASE WHEN o.status = 'failed' THEN EXCLUDED.kind ELSE o.kind END,
+    account_id = CASE WHEN o.status = 'failed' THEN COALESCE(EXCLUDED.account_id, o.account_id) ELSE o.account_id END,
+    backfilled = CASE WHEN o.status = 'failed' THEN EXCLUDED.backfilled ELSE o.backfilled END,
+    recorded_at = CASE WHEN o.status = 'failed' THEN now() ELSE o.recorded_at END,
+    lat = COALESCE(o.lat, EXCLUDED.lat),
+    lng = COALESCE(o.lng, EXCLUDED.lng),
+    distance_mi = COALESCE(o.distance_mi, EXCLUDED.distance_mi),
+    temp_f = COALESCE(o.temp_f, EXCLUDED.temp_f),
+    feels_f = COALESCE(o.feels_f, EXCLUDED.feels_f),
+    humidity_pct = COALESCE(o.humidity_pct, EXCLUDED.humidity_pct),
+    wind_mph = COALESCE(o.wind_mph, EXCLUDED.wind_mph),
+    gust_mph = COALESCE(o.gust_mph, EXCLUDED.gust_mph),
+    wind_dir_deg = COALESCE(o.wind_dir_deg, EXCLUDED.wind_dir_deg),
+    precip_in = COALESCE(o.precip_in, EXCLUDED.precip_in),
+    precip_interval_s = COALESCE(o.precip_interval_s, EXCLUDED.precip_interval_s),
+    visibility_mi = COALESCE(o.visibility_mi, EXCLUDED.visibility_mi),
+    cloud_cover_pct = COALESCE(o.cloud_cover_pct, EXCLUDED.cloud_cover_pct),
+    weather_code = COALESCE(o.weather_code, EXCLUDED.weather_code),
+    lightning_status = COALESCE(o.lightning_status, EXCLUDED.lightning_status),
+    lightning_nearest_mi = COALESCE(o.lightning_nearest_mi, EXCLUDED.lightning_nearest_mi),
+    strikes_10mi = COALESCE(o.strikes_10mi, EXCLUDED.strikes_10mi),
+    strikes_30mi = COALESCE(o.strikes_30mi, EXCLUDED.strikes_30mi),
+    lightning_alert_min = COALESCE(o.lightning_alert_min, EXCLUDED.lightning_alert_min),
+    lightning_caution_min = COALESCE(o.lightning_caution_min, EXCLUDED.lightning_caution_min)
+WHERE EXCLUDED.status = 'ok'
+  AND (o.status = 'failed'
+       OR ROW(COALESCE(o.lat, EXCLUDED.lat),
+          COALESCE(o.lng, EXCLUDED.lng),
+          COALESCE(o.distance_mi, EXCLUDED.distance_mi),
+          COALESCE(o.temp_f, EXCLUDED.temp_f),
+          COALESCE(o.feels_f, EXCLUDED.feels_f),
+          COALESCE(o.humidity_pct, EXCLUDED.humidity_pct),
+          COALESCE(o.wind_mph, EXCLUDED.wind_mph),
+          COALESCE(o.gust_mph, EXCLUDED.gust_mph),
+          COALESCE(o.wind_dir_deg, EXCLUDED.wind_dir_deg),
+          COALESCE(o.precip_in, EXCLUDED.precip_in),
+          COALESCE(o.precip_interval_s, EXCLUDED.precip_interval_s),
+          COALESCE(o.visibility_mi, EXCLUDED.visibility_mi),
+          COALESCE(o.cloud_cover_pct, EXCLUDED.cloud_cover_pct),
+          COALESCE(o.weather_code, EXCLUDED.weather_code),
+          COALESCE(o.lightning_status, EXCLUDED.lightning_status),
+          COALESCE(o.lightning_nearest_mi, EXCLUDED.lightning_nearest_mi),
+          COALESCE(o.strikes_10mi, EXCLUDED.strikes_10mi),
+          COALESCE(o.strikes_30mi, EXCLUDED.strikes_30mi),
+          COALESCE(o.lightning_alert_min, EXCLUDED.lightning_alert_min),
+          COALESCE(o.lightning_caution_min, EXCLUDED.lightning_caution_min))
+          IS DISTINCT FROM
+          ROW(o.lat, o.lng, o.distance_mi, o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg, o.precip_in, o.precip_interval_s, o.visibility_mi, o.cloud_cover_pct, o.weather_code, o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi, o.lightning_alert_min, o.lightning_caution_min))
 `
 
 type InsertSiteObservationParams struct {
@@ -108,8 +158,22 @@ type InsertSiteObservationParams struct {
 	LightningCautionMin pgtype.Int2   `json:"lightning_caution_min"`
 }
 
-// InsertSiteObservation writes one sample once: a second writer of the same
-// (location, source, time) changes nothing. Returns the rows written.
+// InsertSiteObservation offers one sample. A stored value is never changed;
+// only gaps and NULLs are filled:
+//
+//	no row for the key yet                the sample is written
+//	stored 'failed', offered 'ok'         the gap row becomes the reading, and
+//	                                      recorded_at becomes now(), so a late
+//	                                      fill shows as late
+//	stored 'ok', offered 'ok'             each column that is NULL in the stored
+//	                                      row takes the offered value (the NWS
+//	                                      first publishes an observation with
+//	                                      values missing); a stored value stays,
+//	                                      and so does recorded_at
+//	offered 'failed' over any stored row  nothing
+//
+// So two servers offering the same sample store it once, and a gap row never
+// replaces a reading. Returns the rows written or changed (0 or 1).
 func (q *Queries) InsertSiteObservation(ctx context.Context, arg InsertSiteObservationParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertSiteObservation,
 		arg.SublocationID,
@@ -180,13 +244,15 @@ func (q *Queries) ListOpenCameraPlacements(ctx context.Context) ([]ListOpenCamer
 const listRecorderSites = `-- name: ListRecorderSites :many
 
 SELECT v.video_id, v.account_id, sub.sublocation_id, sub.lat, sub.lng,
-       sub.timezone, sub.nws_station_id, sub.nws_station_mi,
+       sub.account_id AS location_account_id,
+       m.timezone, m.nws_station_id, m.nws_station_mi,
        a.plan AS account_plan,
        COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
        a.service_override, a.service_override_until
 FROM videos v
 JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 LEFT JOIN accounts a ON a.account_id = v.account_id
+LEFT JOIN site_weather_meta m ON m.sublocation_id = sub.sublocation_id
 WHERE v.status IN ('active', 'paused')
   AND v.account_id IS NOT NULL
   AND a.plan IS NOT NULL AND a.plan <> ''
@@ -199,6 +265,7 @@ type ListRecorderSitesRow struct {
 	SublocationID        int32              `json:"sublocation_id"`
 	Lat                  pgtype.Float8      `json:"lat"`
 	Lng                  pgtype.Float8      `json:"lng"`
+	LocationAccountID    *int32             `json:"location_account_id"`
 	Timezone             pgtype.Text        `json:"timezone"`
 	NwsStationID         pgtype.Text        `json:"nws_station_id"`
 	NwsStationMi         pgtype.Float4      `json:"nws_station_mi"`
@@ -218,7 +285,9 @@ type ListRecorderSitesRow struct {
 // Whether the plan is in service right now (not frozen, not ended) is
 // plans.Resolve's answer, applied by recorderSitesAt in cmd/server. Locations
 // without coordinates are returned so staff can be told about them; nothing
-// is recorded for one.
+// is recorded for one. location_account_id is the location's own account
+// (NULL for none): the owner stored with its samples. What the recorder
+// found earlier for the location (site_weather_meta) comes with it.
 func (q *Queries) ListRecorderSites(ctx context.Context) ([]ListRecorderSitesRow, error) {
 	rows, err := q.db.Query(ctx, listRecorderSites)
 	if err != nil {
@@ -234,6 +303,7 @@ func (q *Queries) ListRecorderSites(ctx context.Context) ([]ListRecorderSitesRow
 			&i.SublocationID,
 			&i.Lat,
 			&i.Lng,
+			&i.LocationAccountID,
 			&i.Timezone,
 			&i.NwsStationID,
 			&i.NwsStationMi,
@@ -264,49 +334,62 @@ type OpenCameraPlacementParams struct {
 	FromAt        time.Time `json:"from_at"`
 }
 
+// OpenCameraPlacement and CloseCameraPlacement are run together, in one
+// transaction, by siteweather.PG.MovePlacements: a camera that moved has its
+// old row closed and its new one opened, or neither.
 func (q *Queries) OpenCameraPlacement(ctx context.Context, arg OpenCameraPlacementParams) error {
 	_, err := q.db.Exec(ctx, openCameraPlacement, arg.VideoID, arg.SublocationID, arg.FromAt)
 	return err
 }
 
-const setSublocationTimezone = `-- name: SetSublocationTimezone :exec
-UPDATE sublocations SET timezone = $2 WHERE sublocation_id = $1 AND timezone IS NULL
+const setSiteWeatherStation = `-- name: SetSiteWeatherStation :exec
+INSERT INTO site_weather_meta AS m (sublocation_id, nws_station_id, nws_station_mi, timezone, looked_up_at)
+VALUES ($1, $2, $3, NULLIF($4::text, ''), now())
+ON CONFLICT (sublocation_id) DO UPDATE
+SET nws_station_id = EXCLUDED.nws_station_id,
+    nws_station_mi = EXCLUDED.nws_station_mi,
+    timezone = COALESCE(EXCLUDED.timezone, m.timezone),
+    looked_up_at = now(),
+    updated_at = now()
 `
 
-type SetSublocationTimezoneParams struct {
-	SublocationID int32       `json:"sublocation_id"`
-	Timezone      pgtype.Text `json:"timezone"`
-}
-
-// SetSublocationTimezone fills a location's timezone once.
-func (q *Queries) SetSublocationTimezone(ctx context.Context, arg SetSublocationTimezoneParams) error {
-	_, err := q.db.Exec(ctx, setSublocationTimezone, arg.SublocationID, arg.Timezone)
-	return err
-}
-
-const setSublocationWeatherStation = `-- name: SetSublocationWeatherStation :exec
-UPDATE sublocations
-SET nws_station_id = $2, nws_station_mi = $3,
-    timezone = COALESCE(NULLIF($4::text, ''), timezone)
-WHERE sublocation_id = $1
-`
-
-type SetSublocationWeatherStationParams struct {
+type SetSiteWeatherStationParams struct {
 	SublocationID int32         `json:"sublocation_id"`
 	NwsStationID  pgtype.Text   `json:"nws_station_id"`
 	NwsStationMi  pgtype.Float4 `json:"nws_station_mi"`
 	Timezone      string        `json:"timezone"`
 }
 
-// SetSublocationWeatherStation stores the observation station the recorder
-// found for a location, and its timezone when the upstream gave one.
-func (q *Queries) SetSublocationWeatherStation(ctx context.Context, arg SetSublocationWeatherStationParams) error {
-	_, err := q.db.Exec(ctx, setSublocationWeatherStation,
+// SetSiteWeatherStation stores the observation station the recorder found
+// for a location, and its timezone when the upstream gave one. It writes
+// site_weather_meta, never sublocations: a location's own row (and the
+// updated_at public responses carry) is not the recorder's to touch.
+func (q *Queries) SetSiteWeatherStation(ctx context.Context, arg SetSiteWeatherStationParams) error {
+	_, err := q.db.Exec(ctx, setSiteWeatherStation,
 		arg.SublocationID,
 		arg.NwsStationID,
 		arg.NwsStationMi,
 		arg.Timezone,
 	)
+	return err
+}
+
+const setSiteWeatherTimezone = `-- name: SetSiteWeatherTimezone :exec
+INSERT INTO site_weather_meta AS m (sublocation_id, timezone)
+VALUES ($1, $2::text)
+ON CONFLICT (sublocation_id) DO UPDATE
+SET timezone = EXCLUDED.timezone, updated_at = now()
+WHERE m.timezone IS NULL
+`
+
+type SetSiteWeatherTimezoneParams struct {
+	SublocationID int32  `json:"sublocation_id"`
+	Timezone      string `json:"timezone"`
+}
+
+// SetSiteWeatherTimezone fills a location's timezone once.
+func (q *Queries) SetSiteWeatherTimezone(ctx context.Context, arg SetSiteWeatherTimezoneParams) error {
+	_, err := q.db.Exec(ctx, setSiteWeatherTimezone, arg.SublocationID, arg.Timezone)
 	return err
 }
 

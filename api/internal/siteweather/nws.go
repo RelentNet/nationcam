@@ -226,3 +226,43 @@ func (c *NWS) Latest(ctx context.Context, stationID string) (StationObs, error) 
 	}
 	return out, nil
 }
+
+// Alerts is the NWS products in force at a point: the request the public
+// alerts route makes (/alerts/active?point=), through this client, so a 429
+// comes back as a rate limit with what Retry-After asked and the recorder
+// can leave the whole NWS alone. An alert's end falls back to its expiry, as
+// on the public route.
+func (c *NWS) Alerts(ctx context.Context, lat, lng float64) ([]Alert, error) {
+	var body struct {
+		Features []struct {
+			Properties struct {
+				ID       string `json:"id"`
+				Event    string `json:"event"`
+				Severity string `json:"severity"`
+				Headline string `json:"headline"`
+				Onset    string `json:"onset"`
+				Ends     string `json:"ends"`
+				Expires  string `json:"expires"`
+			} `json:"properties"`
+		} `json:"features"`
+	}
+	if err := c.getJSON(ctx, c.base()+"/alerts/active?point="+coord(lat)+","+coord(lng), c.header(), &body); err != nil {
+		return nil, err
+	}
+	at := func(s string) *time.Time {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return &t
+		}
+		return nil
+	}
+	out := make([]Alert, 0, len(body.Features))
+	for _, f := range body.Features {
+		p := f.Properties
+		ends := p.Ends
+		if ends == "" {
+			ends = p.Expires
+		}
+		out = append(out, Alert{ID: p.ID, Event: p.Event, Severity: p.Severity, Headline: p.Headline, Onset: at(p.Onset), Ends: at(ends)})
+	}
+	return out, nil
+}

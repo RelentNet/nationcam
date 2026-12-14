@@ -87,8 +87,9 @@ func Rank(source string) int {
 // Site is one location the recorder records.
 type Site struct {
 	LocationID int32
-	// AccountID is the account of the location's first recorded camera: the
-	// owner at the time, stored with every row.
+	// AccountID is the owner at the time, stored with every row: the
+	// location's own account when it has one, else the lowest account id
+	// among its recorded cameras.
 	AccountID *int32
 	Lat, Lng  float64
 	// Timezone, StationID and StationMi are what the recorder stored for the
@@ -164,17 +165,23 @@ type Placement struct {
 
 // Store is where the recorder writes. Nothing in it deletes.
 type Store interface {
-	// InsertObservation writes one sample once; inserted is false when the
-	// same (location, source, time) was already there.
-	InsertObservation(ctx context.Context, r Reading) (inserted bool, err error)
+	// InsertObservation offers one sample. A stored value is never changed,
+	// only gaps and NULLs are filled: a reading replaces a gap row of the
+	// same (location, source, time), and fills the values a stored reading
+	// lacks; a gap row never replaces anything. written is false when
+	// nothing was written or changed.
+	InsertObservation(ctx context.Context, r Reading) (written bool, err error)
 	// UpsertAlert records an alert seen in force at a location at seenAt.
 	UpsertAlert(ctx context.Context, locationID int32, a Alert, seenAt time.Time) error
 	// OpenPlacements lists where each camera stands now.
 	OpenPlacements(ctx context.Context) ([]Placement, error)
-	OpenPlacement(ctx context.Context, p Placement) error
-	ClosePlacement(ctx context.Context, cameraID int32, at time.Time) error
+	// MovePlacements closes the open row of each camera in closeCameras at
+	// `at` and opens the rows in open, in one transaction: a camera that
+	// moved is never left with its old row closed and no new one.
+	MovePlacements(ctx context.Context, closeCameras []int32, open []Placement, at time.Time) error
 	// SetStation stores the observation station found for a location; an
-	// empty timezone leaves the stored one.
+	// empty timezone leaves the stored one. Neither this nor SetTimezone
+	// writes the location's own row.
 	SetStation(ctx context.Context, locationID int32, stationID string, miles float64, timezone string) error
 	// SetTimezone fills a location's timezone when it has none.
 	SetTimezone(ctx context.Context, locationID int32, timezone string) error

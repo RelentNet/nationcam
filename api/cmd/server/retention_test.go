@@ -167,6 +167,14 @@ func TestRecorderSites(t *testing.T) {
 			r.ServiceOverride = text("frozen")
 			return r
 		}(), false},
+		// Fail closed: a status a newer build stored is not recorded, though
+		// Resolve serves its media like an exempt account's.
+		"a status this build does not know": {row(1, 1, acct(5), "pro", "suspended"), false},
+		"unknown status, held active by staff": {func() db.ListRecorderSitesRow {
+			r := row(1, 1, acct(5), "pro", "suspended")
+			r.ServiceOverride = text("active")
+			return r
+		}(), true},
 		"essential":           {row(1, 1, acct(5), "essential", "exempt"), true},
 		"pro":                 {row(1, 1, acct(5), "pro", "active"), true},
 		"premium":             {row(1, 1, acct(5), "premium", "active"), true},
@@ -223,6 +231,35 @@ func TestRecorderSites(t *testing.T) {
 	}
 	if uncovered[0].LocationID != 3 || *uncovered[0].AccountID != 6 || uncovered[1].LocationID != 4 {
 		t.Errorf("uncovered = %+v", uncovered)
+	}
+	// The owner stored with a location's samples: the location's own account
+	// when it has one, else the lowest account id among its recorded cameras,
+	// whatever order the cameras come in.
+	own := func(r db.ListRecorderSitesRow, id int32) db.ListRecorderSitesRow {
+		r.LocationAccountID = &id
+		return r
+	}
+	bare := func(r db.ListRecorderSitesRow) db.ListRecorderSitesRow {
+		r.Lat, r.Lng = pgtype.Float8{}, pgtype.Float8{}
+		return r
+	}
+	sites, uncovered = recorderSitesAt([]db.ListRecorderSitesRow{
+		row(10, 1, acct(9), "pro", "active"), row(11, 1, acct(4), "pro", "active"), row(12, 1, acct(6), "pro", "active"),
+		row(13, 1, acct(2), "pro", "frozen"), // not recorded: its account does not count
+		own(row(20, 2, acct(9), "pro", "active"), 30), own(row(21, 2, acct(4), "pro", "active"), 30),
+		bare(row(30, 3, acct(9), "pro", "active")), bare(row(31, 3, acct(4), "pro", "active")),
+	}, now)
+	if len(sites) != 2 || len(uncovered) != 1 {
+		t.Fatalf("sites %+v uncovered %+v", sites, uncovered)
+	}
+	if *sites[0].AccountID != 4 || len(sites[0].Cameras) != 3 {
+		t.Errorf("several accounts' cameras: owner %d, want the lowest recorded one (4); cameras %v", *sites[0].AccountID, sites[0].Cameras)
+	}
+	if *sites[1].AccountID != 30 {
+		t.Errorf("a location with its own account: owner %d, want 30", *sites[1].AccountID)
+	}
+	if *uncovered[0].AccountID != 4 {
+		t.Errorf("uncovered location's owner = %d, want 4", *uncovered[0].AccountID)
 	}
 	if s, u := recorderSitesAt(nil, now); s == nil || u == nil || len(s)+len(u) != 0 {
 		t.Errorf("no rows: %v %v", s, u)

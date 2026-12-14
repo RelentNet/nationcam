@@ -8,7 +8,6 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/config"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
-	"github.com/brandon-relentnet/nationcam/api/internal/handler"
 	"github.com/brandon-relentnet/nationcam/api/internal/lightning"
 	"github.com/brandon-relentnet/nationcam/api/internal/siteweather"
 )
@@ -30,8 +29,11 @@ func newWeatherRecorder(cfg *config.Config, pool *pgxpool.Pool, lightningStore *
 	slog.Info("weather recorder configured", "sources", sources, "open_meteo_key", hasKey)
 
 	q := db.New(pool)
+	// One NWS client for the stations and the alerts, so a 429 from either
+	// pauses both.
+	nws := &siteweather.NWS{UserAgent: siteweather.NWSUserAgent(cfg.NWSUserAgentContact)}
 	job := &siteweather.Job{
-		Store:   siteweather.PG{Q: q},
+		Store:   siteweather.PG{Q: q, DB: pool},
 		Sources: sources,
 		ListSites: func(ctx context.Context) ([]siteweather.Site, []siteweather.Uncovered, error) {
 			rows, err := q.ListRecorderSites(ctx)
@@ -41,8 +43,8 @@ func newWeatherRecorder(cfg *config.Config, pool *pgxpool.Pool, lightningStore *
 			sites, uncovered := recorderSites(rows)
 			return sites, uncovered, nil
 		},
-		Stations:     &siteweather.NWS{UserAgent: siteweather.NWSUserAgent(cfg.NWSUserAgentContact)},
-		Alerts:       handler.RecorderAlerts(siteweather.NWSUserAgent(cfg.NWSUserAgentContact)),
+		Stations:     nws,
+		Alerts:       nws.Alerts,
 		OpenMeteoKey: hasKey,
 	}
 	// Open-Meteo exists for the recorder only with a commercial key.

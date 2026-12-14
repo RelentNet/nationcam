@@ -2,8 +2,10 @@ package siteweather
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -17,13 +19,23 @@ type Queries interface {
 	ListOpenCameraPlacements(ctx context.Context) ([]db.ListOpenCameraPlacementsRow, error)
 	OpenCameraPlacement(ctx context.Context, arg db.OpenCameraPlacementParams) error
 	CloseCameraPlacement(ctx context.Context, arg db.CloseCameraPlacementParams) error
-	SetSublocationWeatherStation(ctx context.Context, arg db.SetSublocationWeatherStationParams) error
-	SetSublocationTimezone(ctx context.Context, arg db.SetSublocationTimezoneParams) error
+	SetSiteWeatherStation(ctx context.Context, arg db.SetSiteWeatherStationParams) error
+	SetSiteWeatherTimezone(ctx context.Context, arg db.SetSiteWeatherTimezoneParams) error
 	CountSiteObservationGaps(ctx context.Context, observedAt time.Time) ([]db.CountSiteObservationGapsRow, error)
 }
 
-// PG is the Store on Postgres.
-type PG struct{ Q Queries }
+// Beginner starts a transaction. *pgxpool.Pool is the one in production; a
+// pgx.Tx is one too (a savepoint), which is what the SQL tests pass.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// PG is the Store on Postgres. DB is what MovePlacements opens its
+// transaction on; it must be set.
+type PG struct {
+	Q  Queries
+	DB Beginner
+}
 
 func real4(v *float64) pgtype.Float4 {
 	if v == nil {
@@ -86,25 +98,42 @@ func (s PG) OpenPlacements(ctx context.Context) ([]Placement, error) {
 	return out, nil
 }
 
-func (s PG) OpenPlacement(ctx context.Context, p Placement) error {
-	return s.Q.OpenCameraPlacement(ctx, db.OpenCameraPlacementParams{VideoID: p.CameraID, SublocationID: p.LocationID, FromAt: p.From})
-}
-
-func (s PG) ClosePlacement(ctx context.Context, cameraID int32, at time.Time) error {
-	return s.Q.CloseCameraPlacement(ctx, db.CloseCameraPlacementParams{VideoID: cameraID, ToAt: stamp(&at)})
+// MovePlacements closes and opens in one transaction: all of it or none.
+func (s PG) MovePlacements(ctx context.Context, closeCameras []int32, open []Placement, at time.Time) error {
+	if len(closeCameras) == 0 && len(open) == 0 {
+		return nil
+	}
+	if s.DB == nil {
+		return errors.New("siteweather: PG.DB is not set")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := db.New(tx)
+	for _, cam := range closeCameras {
+		if err := q.CloseCameraPlacement(ctx, db.CloseCameraPlacementParams{VideoID: cam, ToAt: stamp(&at)}); err != nil {
+			return err
+		}
+	}
+	for _, p := range open {
+		if err := q.OpenCameraPlacement(ctx, db.OpenCameraPlacementParams{VideoID: p.CameraID, SublocationID: p.LocationID, FromAt: p.From}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (s PG) SetStation(ctx context.Context, locationID int32, stationID string, miles float64, timezone string) error {
-	return s.Q.SetSublocationWeatherStation(ctx, db.SetSublocationWeatherStationParams{
+	return s.Q.SetSiteWeatherStation(ctx, db.SetSiteWeatherStationParams{
 		SublocationID: locationID, NwsStationID: pgtype.Text{String: stationID, Valid: true},
 		NwsStationMi: real4(&miles), Timezone: timezone,
 	})
 }
 
 func (s PG) SetTimezone(ctx context.Context, locationID int32, timezone string) error {
-	return s.Q.SetSublocationTimezone(ctx, db.SetSublocationTimezoneParams{
-		SublocationID: locationID, Timezone: pgtype.Text{String: timezone, Valid: true},
-	})
+	return s.Q.SetSiteWeatherTimezone(ctx, db.SetSiteWeatherTimezoneParams{SublocationID: locationID, Timezone: timezone})
 }
 
 func (s PG) GapCounts(ctx context.Context, since time.Time) (map[int32]int, error) {

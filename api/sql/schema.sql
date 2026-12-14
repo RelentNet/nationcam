@@ -934,18 +934,27 @@ CREATE TABLE IF NOT EXISTS account_review_blocks (
 -- ── Weather recording (DAN-587, Overwatch phase 3 step 1) ───
 -- What the weather was at a paying account's location, kept by location and
 -- time so a photo is linked to its conditions by when it was taken. All
--- additive and idempotent; the four tables are created now so the later
+-- additive and idempotent; the five tables are created now so the later
 -- steps of the phase add no migration.
 --
--- None of the four tables has a foreign key, and no job deletes from them:
+-- None of the five tables has a foreign key, and no job deletes from them:
 -- the record outlives the longest-kept photo, a deleted camera, a deleted
 -- location and a deleted account.
 
--- Filled by the recorder from the upstream, never by a person. NULL for
--- every existing location.
-ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS timezone       TEXT;  -- IANA
-ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS nws_station_id TEXT;  -- nearest NWS observation station
-ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS nws_station_mi REAL;  -- its distance from the location
+-- What the recorder found out about a location: its IANA timezone and its
+-- nearest NWS observation station. Filled by the recorder from the upstream,
+-- never by a person; no row until it has. This is a table of its own, not
+-- columns on sublocations, so the recorder never writes a location's row:
+-- sublocations.updated_at (which public responses carry) is not moved by it.
+CREATE TABLE IF NOT EXISTS site_weather_meta (
+  sublocation_id INTEGER PRIMARY KEY,
+  timezone       TEXT,                     -- IANA
+  nws_station_id TEXT,                     -- nearest NWS observation station
+  nws_station_mi REAL,                     -- its distance from the location
+  looked_up_at   TIMESTAMPTZ,              -- when the station was last found
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- An account's own rules for what counts as a weather day. NULL = defaults.
 -- Read and written by a later step.
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS weather_day_rules JSONB;
@@ -953,13 +962,16 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS weather_day_rules JSONB;
 -- One row per location, per source, per sample. A failed sample is a row
 -- too (status 'failed', every value NULL, error = a short fixed reason and
 -- never upstream text), so no row at all means the recorder was not running.
+-- A stored value is never changed: a later write of the same key only turns
+-- a failed row into a reading or fills columns that are NULL
+-- (InsertSiteObservation).
 CREATE TABLE IF NOT EXISTS site_observations (
   sublocation_id INTEGER NOT NULL,
   account_id     INTEGER,                  -- the owner at the time
   source         TEXT NOT NULL,            -- 'open-meteo' | 'nws:KMSY' | 'goes-glm' | 'station:{id}' | 'backfill:…'
   kind           TEXT NOT NULL CHECK (kind IN ('observed', 'model', 'reanalysis')),
   observed_at    TIMESTAMPTZ NOT NULL,     -- the upstream's own valid time
-  recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now(),  -- when a gap row became a reading, that time
   status         TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'failed')),
   error          TEXT NOT NULL DEFAULT '',
   backfilled     BOOLEAN NOT NULL DEFAULT FALSE,
@@ -981,7 +993,7 @@ CREATE TABLE IF NOT EXISTS site_observations (
   lightning_nearest_mi REAL,
   strikes_10mi   INTEGER,
   strikes_30mi   INTEGER,
-  lightning_alert_min   SMALLINT,          -- minutes in that state since the previous sample
+  lightning_alert_min   SMALLINT,          -- minutes in that state in the 15 minutes up to observed_at
   lightning_caution_min SMALLINT,
   PRIMARY KEY (sublocation_id, source, observed_at),
   CHECK (status = 'ok' OR error <> '')
