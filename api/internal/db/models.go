@@ -226,6 +226,7 @@ type Video struct {
 	ReviewNote             string          `json:"review_note"`
 	Visibility             string          `json:"visibility"`
 	Projection             json.RawMessage `json:"projection"`
+	StillSrc               string          `json:"still_src"`
 	AccountID              *int32          `json:"account_id"`
 	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
 }

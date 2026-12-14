@@ -289,7 +289,7 @@ function EmbedPage() {
   const { camera, weather, lightning, minute, licensed } = Route.useLoaderData()
 
   const isLive = camera.status === 'active'
-  const poster = streamPoster(camera.src, isLive)
+  const poster = streamPoster(camera.src, isLive, camera.poster_url)
   const cameraPath = `${slug}/${sublocationSlug}/${cameraSlug}`
   const cameraPageUrl = `${SITE_URL}/locations/${cameraPath}`
 

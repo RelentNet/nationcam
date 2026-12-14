@@ -147,7 +147,7 @@ func (d Deps) publicLocation(r db.ListPublicLocationsV1Row) PublicLocation {
 		}
 	}
 	if r.FirstCameraID != 0 && d.PosterURL != nil {
-		l.PosterURL = d.PosterURL(r.FirstCameraID, r.FirstSrc)
+		l.PosterURL = d.PosterURL(r.FirstCameraID, r.FirstSrc, r.FirstStillSrc)
 	}
 	return l
 }
@@ -191,7 +191,7 @@ func (d Deps) publicCamera(r db.GetVideoBySlugRow) PublicCamera {
 		c.Playback.URL = d.PlaybackURL(r.VideoID, r.Src)
 	}
 	if d.PosterURL != nil {
-		c.PosterURL = d.PosterURL(r.VideoID, r.Src)
+		c.PosterURL = d.PosterURL(r.VideoID, r.Src, r.StillSrc)
 	}
 	if c.PosterURL != "" && c.Location != nil {
 		c.StillURL = fmt.Sprintf("/api/videos/%s/%s/%s/snapshot.jpg", r.StateSlug, r.SublocationSlug, r.Slug)

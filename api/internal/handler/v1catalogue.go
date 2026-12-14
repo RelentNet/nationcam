@@ -35,9 +35,9 @@ func v1Cache(c *cache.Cache) apiv1.Cache {
 
 // v1PosterURL is the public still of a camera on the streaming server, the
 // same address streamPoster gives the web app for a proxied src; "" for an
-// external source, which has no still.
-func v1PosterURL(videoID int32, src string) string {
-	if memfsHLS.MatchString(src) {
+// external source with no still source of its own, which has no still.
+func v1PosterURL(videoID int32, src, stillSrc string) string {
+	if HasStill(src, stillSrc) {
 		return fmt.Sprintf("%s/%d/poster.jpg", hlsPathPrefix, videoID)
 	}
 	return ""

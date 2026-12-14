@@ -128,7 +128,11 @@ function CamerasSection({
                     key={v.video_id}
                     title={v.title}
                     meta={v.sublocation_name || undefined}
-                    poster={streamPoster(v.src, v.status === 'active')}
+                    poster={streamPoster(
+                      v.src,
+                      v.status === 'active',
+                      v.poster_url,
+                    )}
                     live={v.status === 'active'}
                     tick={tick}
                     link={

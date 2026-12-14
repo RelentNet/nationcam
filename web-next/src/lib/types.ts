@@ -293,6 +293,14 @@ export interface Video extends Editorial {
   sublocation_slug?: string
   /** The camera's dewarp setting (DAN-567); null/absent = plain video. */
   projection?: Projection | null
+  /** The API's address of the camera's latest still, on public catalogue
+   *  rows; absent when the camera has none. It is how a camera that is not
+   *  on the streaming server (an outside stream with a still source) gets a
+   *  poster: its `src` says nothing about one. */
+  poster_url?: string
+  /** Only on the admin list: where the still of a camera on an outside
+   *  stream is read from, '' for none. */
+  still_src?: string
   /** Only on the admin list (`GET /staff/cameras`, DAN-205). */
   visibility?: Visibility
   /** Only on the admin list: the camera's location visibility, '' when it
@@ -371,6 +379,9 @@ export interface CreateVideoInput extends Partial<Editorial> {
   state_id: number
   sublocation_id?: number | null
   status?: string
+  /** Where the still of a camera on an outside stream is read from; ''
+   *  clears it, undefined leaves it alone. */
+  still_src?: string
 }
 
 export interface UpdateVideoInput extends Partial<Editorial> {
@@ -380,6 +391,9 @@ export interface UpdateVideoInput extends Partial<Editorial> {
   state_id: number
   sublocation_id?: number | null
   status?: string
+  /** Where the still of a camera on an outside stream is read from; ''
+   *  clears it, undefined leaves it alone. */
+  still_src?: string
 }
 
 /* ──── Ads ──── */

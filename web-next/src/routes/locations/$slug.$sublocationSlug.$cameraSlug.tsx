@@ -139,7 +139,7 @@ export const Route = createFileRoute(
     const title = `${camera.title} Live Camera — ${camera.sublocation_name}, ${camera.state_name} | NationCam`
     const description = describe(camera)
     const isLive = camera.status === 'active'
-    const poster = streamPoster(camera.src, isLive)
+    const poster = streamPoster(camera.src, isLive, camera.poster_url)
 
     const base = seo({ title, description, path, image: poster })
     return {

@@ -14,8 +14,8 @@ import (
 )
 
 const createVideo = `-- name: CreateVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, status, about, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO videos (title, src, type, state_id, sublocation_id, status, about, created_by, still_src)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING video_id, title, src, type, slug, state_id, sublocation_id, status, about, created_by, created_at, updated_at
 `
 
@@ -28,6 +28,7 @@ type CreateVideoParams struct {
 	Status        string `json:"status"`
 	About         string `json:"about"`
 	CreatedBy     string `json:"created_by"`
+	StillSrc      string `json:"still_src"`
 }
 
 type CreateVideoRow struct {
@@ -55,6 +56,7 @@ func (q *Queries) CreateVideo(ctx context.Context, arg CreateVideoParams) (Creat
 		arg.Status,
 		arg.About,
 		arg.CreatedBy,
+		arg.StillSrc,
 	)
 	var i CreateVideoRow
 	err := row.Scan(
@@ -84,7 +86,7 @@ func (q *Queries) DeleteVideo(ctx context.Context, videoID int32) error {
 }
 
 const getPlayableVideoSource = `-- name: GetPlayableVideoSource :one
-SELECT v.src, v.projection,
+SELECT v.src, v.projection, v.still_src,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -96,6 +98,7 @@ WHERE v.video_id = $1
 type GetPlayableVideoSourceRow struct {
 	Src        string          `json:"src"`
 	Projection json.RawMessage `json:"projection"`
+	StillSrc   string          `json:"still_src"`
 	Private    bool            `json:"private"`
 }
 
@@ -107,12 +110,17 @@ type GetPlayableVideoSourceRow struct {
 func (q *Queries) GetPlayableVideoSource(ctx context.Context, videoID int32) (GetPlayableVideoSourceRow, error) {
 	row := q.db.QueryRow(ctx, getPlayableVideoSource, videoID)
 	var i GetPlayableVideoSourceRow
-	err := row.Scan(&i.Src, &i.Projection, &i.Private)
+	err := row.Scan(
+		&i.Src,
+		&i.Projection,
+		&i.StillSrc,
+		&i.Private,
+	)
 	return i, err
 }
 
 const getPublicVideoSource = `-- name: GetPublicVideoSource :one
-SELECT v.src, v.projection
+SELECT v.src, v.projection, v.still_src
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1
@@ -124,6 +132,7 @@ WHERE v.video_id = $1
 type GetPublicVideoSourceRow struct {
 	Src        string          `json:"src"`
 	Projection json.RawMessage `json:"projection"`
+	StillSrc   string          `json:"still_src"`
 }
 
 // GetPublicVideoSource backs the HLS proxy (DAN-241): the stored (raw) src of
@@ -133,7 +142,7 @@ type GetPublicVideoSourceRow struct {
 func (q *Queries) GetPublicVideoSource(ctx context.Context, videoID int32) (GetPublicVideoSourceRow, error) {
 	row := q.db.QueryRow(ctx, getPublicVideoSource, videoID)
 	var i GetPublicVideoSourceRow
-	err := row.Scan(&i.Src, &i.Projection)
+	err := row.Scan(&i.Src, &i.Projection, &i.StillSrc)
 	return i, err
 }
 
@@ -226,7 +235,7 @@ func (q *Queries) GetVideoByID(ctx context.Context, videoID int32) (GetVideoByID
 
 const getVideoBySlug = `-- name: GetVideoBySlug :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection, v.still_src,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -262,6 +271,7 @@ type GetVideoBySlugRow struct {
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 	Projection      json.RawMessage `json:"projection"`
+	StillSrc        string          `json:"still_src"`
 	StateName       string          `json:"state_name"`
 	StateSlug       string          `json:"state_slug"`
 	SublocationName string          `json:"sublocation_name"`
@@ -289,6 +299,7 @@ func (q *Queries) GetVideoBySlug(ctx context.Context, arg GetVideoBySlugParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Projection,
+		&i.StillSrc,
 		&i.StateName,
 		&i.StateSlug,
 		&i.SublocationName,
@@ -355,7 +366,7 @@ func (q *Queries) ListAccountRetention(ctx context.Context) ([]ListAccountRetent
 }
 
 const listArchiveSources = `-- name: ListArchiveSources :many
-SELECT v.video_id, v.src, v.projection,
+SELECT v.video_id, v.src, v.projection, v.still_src,
        v.account_id, v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -369,6 +380,7 @@ type ListArchiveSourcesRow struct {
 	VideoID                int32           `json:"video_id"`
 	Src                    string          `json:"src"`
 	Projection             json.RawMessage `json:"projection"`
+	StillSrc               string          `json:"still_src"`
 	AccountID              *int32          `json:"account_id"`
 	CaptureIntervalMinutes int16           `json:"capture_interval_minutes"`
 	AccountPlan            pgtype.Text     `json:"account_plan"`
@@ -396,6 +408,7 @@ func (q *Queries) ListArchiveSources(ctx context.Context) ([]ListArchiveSourcesR
 			&i.VideoID,
 			&i.Src,
 			&i.Projection,
+			&i.StillSrc,
 			&i.AccountID,
 			&i.CaptureIntervalMinutes,
 			&i.AccountPlan,
@@ -1053,6 +1066,26 @@ type SetVideoProjectionParams struct {
 // (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
 func (q *Queries) SetVideoProjection(ctx context.Context, arg SetVideoProjectionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setVideoProjection, arg.VideoID, arg.Projection)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setVideoStillSrc = `-- name: SetVideoStillSrc :execrows
+UPDATE videos SET still_src = $2 WHERE video_id = $1
+`
+
+type SetVideoStillSrcParams struct {
+	VideoID  int32  `json:"video_id"`
+	StillSrc string `json:"still_src"`
+}
+
+// SetVideoStillSrc sets or clears (”) where a camera's still is read from.
+// Its own statement so UpdateVideo's callers that do not know the column
+// cannot clear it.
+func (q *Queries) SetVideoStillSrc(ctx context.Context, arg SetVideoStillSrcParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setVideoStillSrc, arg.VideoID, arg.StillSrc)
 	if err != nil {
 		return 0, err
 	}

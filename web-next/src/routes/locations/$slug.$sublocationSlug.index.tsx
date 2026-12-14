@@ -55,7 +55,11 @@ export const Route = createFileRoute('/locations/$slug/$sublocationSlug/')({
           : `Live cameras from ${sublocation.name} in ${sublocation.state_name} are planned for NationCam.`,
       path: `/locations/${params.slug}/${params.sublocationSlug}`,
       image: featured
-        ? streamPoster(featured.src, featured.status === 'active')
+        ? streamPoster(
+            featured.src,
+            featured.status === 'active',
+            featured.poster_url,
+          )
         : undefined,
     })
     // No cameras yet → placeholder; keep it out of the index (see state page).

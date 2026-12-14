@@ -231,6 +231,7 @@ export function toCamera(c: V1PublicCamera): Camera {
     sublocation_slug: c.location?.slug ?? '',
     view_count: c.view_count,
     projection: c.projection,
+    poster_url: c.poster_url,
     created_by: '',
     created_at: c.created_at,
     updated_at: c.updated_at,
@@ -250,6 +251,7 @@ export function staffToVideo(c: V1StaffCamera): Video {
     slug: c.slug,
     about: c.about,
     src: c.source,
+    still_src: c.still_source ?? '',
     type: c.playback.type,
     status: c.status,
     state_id: c.state.id,
@@ -751,6 +753,7 @@ export function staffCameraBody(input: CreateVideoInput, edit: boolean) {
   const body = {
     name: input.title,
     source: input.src,
+    still_source: input.still_src,
     type: input.type,
     state_id: input.state_id,
     location_id: input.sublocation_id ?? null,

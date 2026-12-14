@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/dewarp"
+	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -75,11 +77,11 @@ func CameraSnapshot(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
 		img, _ := c.Get(ctx, key)
 		if img == "" {
 			camera, err := db.New(pool).GetVideoBySlug(ctx, params)
-			if err != nil || !memfsHLS.MatchString(camera.Src) {
+			if err != nil || !HasStill(camera.Src, camera.StillSrc) {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 				return
 			}
-			b, err := SnapshotForSource(ctx, client, camera.Src, camera.Projection)
+			b, err := StillFor(ctx, client, camera.Src, camera.StillSrc, camera.Projection)
 			if err != nil {
 				slog.Warn("snapshot fetch failed", "key", key, "error", err)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
@@ -146,13 +148,39 @@ func SnapshotForSource(ctx context.Context, client *http.Client, src string, pro
 	return brandedSnapshot(ctx, client, m[1]+".jpg", projection)
 }
 
+// HasStill reports whether a camera has a still to serve: it is on the
+// streaming server (the still sits beside its stream), or it has a still
+// source of its own.
+func HasStill(src, stillSrc string) bool {
+	return memfsHLS.MatchString(src) || stillSrc != ""
+}
+
+// externalStillClient fetches a camera's still source. The address is
+// written by staff but points at someone else's server, so it goes out on
+// the client that only connects to the public internet and follows no
+// redirects. A variable so tests can point it at a local server.
+var externalStillClient = webhooks.SafeClient()
+
+// StillFor returns the watermarked latest still of a camera: the streaming
+// server's (SnapshotForSource) for a camera on it, else the JPEG at the
+// camera's still source (videos.still_src), else archive.ErrSkip. Every
+// still of a camera goes through here: snapshot.jpg, the poster, the
+// private still and the archive. client is used for the streaming server
+// only.
+func StillFor(ctx context.Context, client *http.Client, src, stillSrc string, projection []byte) ([]byte, error) {
+	if memfsHLS.MatchString(src) || stillSrc == "" {
+		return SnapshotForSource(ctx, client, src, projection)
+	}
+	return brandedSnapshot(ctx, externalStillClient, stillSrc, projection)
+}
+
 // NewSnapshotClient is the HTTP client the snapshot fetchers use: a hard
 // timeout so a stalled Restreamer never pins a request or an archive worker.
 func NewSnapshotClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-// brandedSnapshot fetches a JPEG, dewarps it when the camera has a
+// brandedSnapshot fetches a still (JPEG or PNG), dewarps it when the camera has a
 // projection, and stamps the watermark on it.
 func brandedSnapshot(ctx context.Context, client *http.Client, url string, projection []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -167,7 +195,10 @@ func brandedSnapshot(ctx context.Context, client *http.Client, url string, proje
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("upstream returned %d", resp.StatusCode)
 	}
-	src, err := jpeg.Decode(io.LimitReader(resp.Body, 20<<20))
+	// The streaming server always sends JPEG; a publisher's still source can
+	// be a PNG (Wisconsin's are). image/png is registered by this file's
+	// import, so Decode takes either.
+	src, _, err := image.Decode(io.LimitReader(resp.Body, 20<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +225,58 @@ func dewarpStill(img image.Image, projection []byte) image.Image {
 	return dewarp.Remap(img, params)
 }
 
+// watermarkMaxShare is the widest the watermark may be, as a share of the
+// frame. It is 500px wide, sized for the 1080p-and-up frames the streaming
+// server sends; a still source can be a few hundred pixels wide, where the
+// full-size mark would cover the picture.
+const watermarkMaxShare = 0.28
+
+var scaledWatermarks sync.Map // width (int) -> image.Image
+
+// watermarkFor returns the watermark for a frame frameW wide: the embedded
+// one as it is when it fits within watermarkMaxShare (every 1080p-and-up
+// frame, unchanged), else a copy scaled down to that share.
+func watermarkFor(frameW int) image.Image {
+	wb := watermark.Bounds()
+	w := int(float64(frameW) * watermarkMaxShare)
+	if w >= wb.Dx() || w < 1 {
+		return watermark
+	}
+	if m, ok := scaledWatermarks.Load(w); ok {
+		return m.(image.Image)
+	}
+	h := wb.Dy() * w / wb.Dx()
+	if h < 1 {
+		h = 1
+	}
+	// image.RGBA is alpha-premultiplied, so averaging all four channels over
+	// each destination pixel's source area keeps the soft edges right.
+	src := image.NewRGBA(image.Rect(0, 0, wb.Dx(), wb.Dy()))
+	draw.Draw(src, src.Bounds(), watermark, wb.Min, draw.Src)
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		y0, y1 := y*wb.Dy()/h, max((y+1)*wb.Dy()/h, y*wb.Dy()/h+1)
+		for x := 0; x < w; x++ {
+			x0, x1 := x*wb.Dx()/w, max((x+1)*wb.Dx()/w, x*wb.Dx()/w+1)
+			var sum [4]int
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					o := src.PixOffset(sx, sy)
+					for c := 0; c < 4; c++ {
+						sum[c] += int(src.Pix[o+c])
+					}
+				}
+			}
+			n, o := (y1-y0)*(x1-x0), out.PixOffset(x, y)
+			for c := 0; c < 4; c++ {
+				out.Pix[o+c] = uint8(sum[c] / n)
+			}
+		}
+	}
+	scaledWatermarks.Store(w, out)
+	return out
+}
+
 // stampWatermark draws the watermark in the bottom-right corner and re-encodes.
 //
 // ponytail: the watermark is a fixed 500px, ~26% of a 1080p frame and ~16% of a
@@ -205,9 +288,10 @@ func stampWatermark(src image.Image) ([]byte, error) {
 	draw.Draw(dst, b, src, b.Min, draw.Src)
 
 	margin := b.Dx() / 60
-	size := watermark.Bounds().Size()
+	mark := watermarkFor(b.Dx())
+	size := mark.Bounds().Size()
 	at := b.Max.Sub(size).Sub(image.Pt(margin, margin))
-	draw.Draw(dst, image.Rectangle{Min: at, Max: at.Add(size)}, watermark, watermark.Bounds().Min, draw.Over)
+	draw.Draw(dst, image.Rectangle{Min: at, Max: at.Add(size)}, mark, mark.Bounds().Min, draw.Over)
 
 	var buf bytes.Buffer
 	err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 85})

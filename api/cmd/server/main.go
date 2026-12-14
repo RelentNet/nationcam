@@ -206,7 +206,7 @@ func run() error {
 		FastConcurrency: cfg.ArchiveFastConcurrency,
 		Stats:           archiveStats,
 		Capture: func(ctx context.Context, s archive.Source) ([]byte, error) {
-			return handler.SnapshotForSource(ctx, snapshotClient, s.Src, s.Projection)
+			return handler.StillFor(ctx, snapshotClient, s.Src, s.StillSrc, s.Projection)
 		},
 		// How long each account's photos are kept (DAN-586) and which
 		// account each camera belongs to (DAN-585). Read before every

@@ -70,7 +70,7 @@ WHERE v.video_id = $1;
 -- match on an empty sublocation_slug.
 -- name: GetVideoBySlug :one
 SELECT v.video_id, v.title, v.src, v.type, v.slug, v.state_id, v.sublocation_id,
-       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection,
+       v.status, v.view_count, v.about, v.created_by, v.created_at, v.updated_at, v.projection, v.still_src,
        s.name AS state_name, s.slug AS state_slug,
        COALESCE(sub.name, '') AS sublocation_name,
        COALESCE(sub.slug, '') AS sublocation_slug
@@ -143,7 +143,7 @@ ORDER BY v.created_at DESC, v.title;
 -- job needs to work out how often to photograph the camera (DAN-208): the
 -- stored interval, or the plan's fastest when that is slower.
 -- name: ListArchiveSources :many
-SELECT v.video_id, v.src, v.projection,
+SELECT v.video_id, v.src, v.projection, v.still_src,
        v.account_id, v.capture_interval_minutes, a.plan AS account_plan
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -159,8 +159,8 @@ SELECT DISTINCT src FROM videos;
 UPDATE videos SET view_count = view_count + $2 WHERE video_id = $1;
 
 -- name: CreateVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, status, about, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO videos (title, src, type, state_id, sublocation_id, status, about, created_by, still_src)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING video_id, title, src, type, slug, state_id, sublocation_id, status, about, created_by, created_at, updated_at;
 
 -- name: UpdateVideo :exec
@@ -195,7 +195,7 @@ LIMIT $1 OFFSET $2;
 -- pending, inactive, rejected or private camera never streams or posters
 -- publicly. Returns no row otherwise.
 -- name: GetPublicVideoSource :one
-SELECT v.src, v.projection
+SELECT v.src, v.projection, v.still_src
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 WHERE v.video_id = $1
@@ -209,7 +209,7 @@ WHERE v.video_id = $1
 -- whether it is private (its own visibility or its sublocation's). Callers
 -- gate a private one on CanViewCamera / a private-scope signature.
 -- name: GetPlayableVideoSource :one
-SELECT v.src, v.projection,
+SELECT v.src, v.projection, v.still_src,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -238,6 +238,12 @@ UPDATE videos SET visibility = $2 WHERE video_id = $1;
 -- (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
 -- name: SetVideoProjection :execrows
 UPDATE videos SET projection = $2 WHERE video_id = $1;
+
+-- SetVideoStillSrc sets or clears ('') where a camera's still is read from.
+-- Its own statement so UpdateVideo's callers that do not know the column
+-- cannot clear it.
+-- name: SetVideoStillSrc :execrows
+UPDATE videos SET still_src = $2 WHERE video_id = $1;
 
 -- ListCameraRetention is what the snapshot archive's retention pass needs to
 -- know about every camera that belongs to an account, whatever its status:

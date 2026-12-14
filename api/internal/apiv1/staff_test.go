@@ -94,6 +94,16 @@ func (f *fakeStore) SetVideoProjection(_ context.Context, arg db.SetVideoProject
 	return 0, nil
 }
 
+func (f *fakeStore) SetVideoStillSrc(_ context.Context, arg db.SetVideoStillSrcParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.camera(arg.VideoID); c != nil {
+		c.StillSrc = arg.StillSrc
+		return 1, nil
+	}
+	return 0, nil
+}
+
 func (f *fakeStore) SetVideoCaptureInterval(_ context.Context, arg db.SetVideoCaptureIntervalParams) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -275,7 +285,7 @@ func (f *fakeStore) CreateVideo(_ context.Context, arg db.CreateVideoParams) (db
 	id := int32(300 + len(f.cameras))
 	row := db.ListCamerasV1Row{
 		VideoID: id, Title: arg.Title, Slug: strings.ToLower(strings.ReplaceAll(arg.Title, " ", "-")),
-		Src: arg.Src, Type: arg.Type, Status: arg.Status, About: arg.About, Visibility: "public",
+		Src: arg.Src, StillSrc: arg.StillSrc, Type: arg.Type, Status: arg.Status, About: arg.About, Visibility: "public",
 		StateID: st.StateID, StateName: st.Name, StateSlug: st.Slug, SublocationID: arg.SublocationID,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
@@ -891,6 +901,15 @@ func TestStaffCameras(t *testing.T) {
 	if store.createdBy[len(store.createdBy)-1] != "|staff" || len(store.fs.calls) != 0 {
 		t.Fatalf("created by %v, stream calls %v", store.createdBy, store.fs.calls)
 	}
+	// A still source is stored as given, and must be a public https address.
+	rec = call(t, h, http.MethodPost, "/v1/staff/cameras", staff(), map[string]any{
+		"name": "Pass", "source": "https://cdn.example.com/pass.m3u8", "state_id": 5, "still_source": " https://cdn.example.com/pass.jpg ",
+	})
+	want(t, rec, 201, "create with a still source")
+	withStill := decode[StaffCamera](t, rec.Body.Bytes())
+	if withStill.StillSource != "https://cdn.example.com/pass.jpg" || c.StillSource != "" {
+		t.Fatalf("still_source = %q (and %q on a camera without one)", withStill.StillSource, c.StillSource)
+	}
 	with := func(k string, v any) map[string]any {
 		b := map[string]any{"name": "X", "source": "https://x.example.com/a.mp4", "state_id": 5}
 		b[k] = v
@@ -900,6 +919,8 @@ func TestStaffCameras(t *testing.T) {
 		"unknown state":    with("state_id", 77),
 		"unknown location": with("location_id", 999),
 		"blank source":     with("source", "  "),
+		"still not https":  with("still_source", "http://x.example.com/a.jpg"),
+		"still not public": with("still_source", "https://127.0.0.1/a.jpg"),
 		"bad status":       with("status", "live"),
 		"no name":          {"source": "https://x.example.com/a.mp4", "state_id": 5},
 	} {
@@ -922,13 +943,29 @@ func TestStaffCameras(t *testing.T) {
 	if s != 200 || c.Status != "inactive" || c.Source != "https://new.example.com/s.m3u8" || c.State.ID != 6 || c.Name != "Camera 11" || c.Location == nil {
 		t.Fatalf("patch 11: %d %+v", s, c)
 	}
+	// The still source is set and cleared on its own; other edits leave it.
+	if s, c := patch(11, `{"still_source":"https://new.example.com/s.jpg"}`); s != 200 || c.StillSource != "https://new.example.com/s.jpg" || c.Source != "https://new.example.com/s.m3u8" {
+		t.Fatalf("set still source: %d %+v", s, c)
+	}
+	if s, c := patch(11, `{"about":"x"}`); s != 200 || c.StillSource != "https://new.example.com/s.jpg" {
+		t.Fatalf("an unrelated edit changed the still source: %d %+v", s, c)
+	}
+	if s, _ := patch(11, `{"still_source":"ftp://new.example.com/s.jpg"}`); s != 422 {
+		t.Fatalf("bad still source: %d", s)
+	}
+	if s, c := patch(11, `{"still_source":""}`); s != 200 || c.StillSource != "" {
+		t.Fatalf("clear still source: %d %+v", s, c)
+	}
+	if ev := store.events(); !slices.Equal(ev, []string{"camera.updated", "camera.updated", "camera.updated", "camera.updated"}) {
+		t.Fatalf("events after the still source edits = %v", ev)
+	}
 	if s, c := patch(11, `{"location_id":null}`); s != 200 || c.Location != nil || c.Status != "inactive" {
 		t.Fatalf("clear location: %d %+v", s, c)
 	}
 	if s, c := patch(11, `{"location_id":70,"name":"Quay"}`); s != 200 || c.Location == nil || c.Location.ID != 70 || c.Name != "Quay" {
 		t.Fatalf("set location: %d %+v", s, c)
 	}
-	if ev := store.events(); !slices.Equal(ev, []string{"camera.updated", "camera.updated", "camera.updated"}) {
+	if ev := store.events(); !slices.Equal(ev, []string{"camera.updated", "camera.updated"}) {
 		t.Fatalf("events = %v", ev)
 	}
 	for name, tc := range map[string]struct {

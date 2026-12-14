@@ -60,7 +60,7 @@ func archiveSources(rows []db.ListArchiveSourcesRow) []archive.Source {
 		spec := plans.For(v.AccountID != nil, plan, nil)
 		sources = append(sources, archive.Source{
 			VideoID: v.VideoID, AccountID: archive.KeyOf(v.VideoID, v.AccountID).AccountID,
-			Src: v.Src, Projection: v.Projection,
+			Src: v.Src, StillSrc: v.StillSrc, Projection: v.Projection,
 			IntervalMinutes: plans.EffectiveCaptureMinutes(int(v.CaptureIntervalMinutes), spec),
 		})
 	}

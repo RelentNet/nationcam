@@ -222,6 +222,12 @@ ALTER TABLE sublocations ADD CONSTRAINT sublocations_visibility_check
 -- existing row). The shape is validated by internal/dewarp, not by Postgres.
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS projection JSONB;
 
+-- Still source: where a still picture is read from for a camera that is not
+-- on the streaming server (an external HLS stream has no still beside it).
+-- An https address of a JPEG the camera's publisher refreshes. '' = none
+-- (every existing row). A camera on the streaming server ignores it.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS still_src TEXT NOT NULL DEFAULT '';
+
 -- ────────────────────────────────────────────────
 -- Indexes
 -- ────────────────────────────────────────────────

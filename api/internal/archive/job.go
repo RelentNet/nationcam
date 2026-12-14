@@ -17,6 +17,9 @@ type Source struct {
 	// the new one from the next tick.
 	AccountID int32
 	Src       string
+	// StillSrc is where the still of a camera that is not on the streaming
+	// server is read from, "" for none. The job only carries it to Capture.
+	StillSrc string
 	// Projection is the camera's raw videos.projection JSON (DAN-567), nil
 	// when it has none. The job only carries it to Capture.
 	Projection []byte
