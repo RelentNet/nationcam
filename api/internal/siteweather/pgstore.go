@@ -30,6 +30,7 @@ type Queries interface {
 	UpsertSiteDay(ctx context.Context, arg db.UpsertSiteDayParams) (int64, error)
 	ListLocationPlacements(ctx context.Context, locationID int32) ([]db.ListLocationPlacementsRow, error)
 	FirstSiteRecorded(ctx context.Context, locationID int32) (time.Time, error)
+	ListChangedSiteDays(ctx context.Context, arg db.ListChangedSiteDaysParams) ([]db.ListChangedSiteDaysRow, error)
 }
 
 // Beginner starts a transaction. *pgxpool.Pool is the one in production; a
@@ -162,9 +163,16 @@ func (s PG) GapCounts(ctx context.Context, since time.Time) (map[int32]int, erro
 
 // ── History and days (step 4) ────────────────────────────────────────
 
-// storedMax is the most samples one read of a location's history returns:
-// far more than a year of every source.
-const storedMax = 250000
+// StoredMax is the most samples one read of a location's history may hold:
+// far more than a year of every source recorded at its usual rate. A span
+// that holds more is refused (ErrTooManySamples), never cut short: a day
+// summed from part of its samples would be a wrong figure. A variable only
+// so that a test can lower it.
+var StoredMax = 250000
+
+// ErrTooManySamples: the span holds more than StoredMax samples; ask for a
+// shorter one.
+var ErrTooManySamples = errors.New("siteweather: too many samples in the span; ask for a shorter one")
 
 // num is a REAL column as a number, to four decimals: a REAL holds about
 // seven digits, and what lies beyond them would otherwise show up in a sum
@@ -224,13 +232,18 @@ type StoredReader interface {
 	ListSiteAlertsBetween(ctx context.Context, arg db.ListSiteAlertsBetweenParams) ([]db.ListSiteAlertsBetweenRow, error)
 }
 
-// Stored reads a location's samples in (from, to] and the alerts that could
-// have been in force then: what Summarise takes.
+// Stored reads a location's samples in (from, to], and RainKeySlack either
+// side for a station's rain hours, oldest first, and the alerts that could
+// have been in force then: what Summarise takes. More than StoredMax samples
+// is ErrTooManySamples, never a part of them.
 func Stored(ctx context.Context, q StoredReader, locationID int32, from, to time.Time) ([]Reading, []AlertSpan, error) {
 	rows, err := q.ListSiteObservationsPage(ctx, db.ListSiteObservationsPageParams{
-		LocationID: locationID, Since: from, Until: to, RowLimit: storedMax})
+		LocationID: locationID, Since: from.Add(-RainKeySlack), Until: to.Add(RainKeySlack), RowLimit: int32(StoredMax) + 1})
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(rows) > StoredMax {
+		return nil, nil, ErrTooManySamples
 	}
 	spans, err := q.ListSiteAlertsBetween(ctx, db.ListSiteAlertsBetweenParams{
 		LocationIds: []int32{locationID}, Until: to, SeenSince: from.Add(-AlertSeenGrace)})
@@ -280,6 +293,7 @@ func DayParams(locationID int32, d Day) ([]db.UpsertSiteDayParams, error) {
 			MinTempF: real4(r.MinTempF), MaxTempF: real4(r.MaxTempF),
 			LightningAlertMin: int4(r.LightningAlertMin), LightningCautionMin: int4(r.LightningCautionMin),
 			Samples: int32(r.Samples), ExpectedSamples: int32(r.ExpectedSamples), Alerts: alerts,
+			RainSamples: int32(r.RainSamples), RainExpected: int32(r.RainExpected),
 		})
 	}
 	return out, nil
@@ -289,7 +303,8 @@ func DayParams(locationID int32, d Day) ([]db.UpsertSiteDayParams, error) {
 func DayRowOf(r db.SiteDay) DayRow {
 	out := DayRow{Source: r.Source, Timezone: r.Timezone, RainIn: num(r.RainIn), RainHours: num(r.RainHours),
 		MaxWindMph: num(r.MaxWindMph), MaxGustMph: num(r.MaxGustMph), MinTempF: num(r.MinTempF), MaxTempF: num(r.MaxTempF),
-		Samples: int(r.Samples), ExpectedSamples: int(r.ExpectedSamples)}
+		Samples: int(r.Samples), ExpectedSamples: int(r.ExpectedSamples),
+		RainSamples: int(r.RainSamples), RainExpected: int(r.RainExpected)}
 	if r.LightningAlertMin != nil {
 		n := int(*r.LightningAlertMin)
 		out.LightningAlertMin = &n
@@ -323,6 +338,28 @@ func (s PG) WriteDay(ctx context.Context, locationID int32, d Day) error {
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (s PG) ChangedDays(ctx context.Context, sites []ZonedLocation, since time.Time) ([]ChangedDay, error) {
+	if len(sites) == 0 {
+		return nil, nil
+	}
+	arg := db.ListChangedSiteDaysParams{Since: since}
+	for _, z := range sites {
+		arg.LocationIds = append(arg.LocationIds, z.LocationID)
+		arg.Timezones = append(arg.Timezones, z.Timezone)
+	}
+	rows, err := s.Q.ListChangedSiteDays(ctx, arg)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ChangedDay, 0, len(rows))
+	for _, r := range rows {
+		if r.Day.Valid {
+			out = append(out, ChangedDay{LocationID: r.SublocationID, Day: r.Day.Time.Format("2006-01-02"), Latest: r.Latest})
+		}
+	}
+	return out, nil
 }
 
 // ── Gap fill (step 5) ────────────────────────────────────────────────

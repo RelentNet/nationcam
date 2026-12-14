@@ -45,14 +45,58 @@ func (s *fakeStore) WriteDay(_ context.Context, loc int32, d Day) error {
 	if s.days == nil {
 		s.days = map[string]DayRow{}
 	}
+	if s.computed == nil {
+		s.computed = map[string]time.Time{}
+	}
+	at := s.tick()
 	for _, r := range d.Rows() {
 		key := fmt.Sprintf("%d|%s|%s", loc, d.Day, r.Source)
 		if have, ok := s.days[key]; ok && r.Samples < have.Samples {
 			continue
 		}
 		s.days[key] = r
+		s.computed[fmt.Sprintf("%d|%s", loc, d.Day)] = at
 	}
 	return nil
+}
+
+// ChangedDays applies the query's rule to the samples (the alerts are the
+// SQL test's): the local days with a row recorded after the day's latest
+// computed_at, or with no closed row at all.
+func (s *fakeStore) ChangedDays(_ context.Context, sites []ZonedLocation, since time.Time) ([]ChangedDay, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changedQueries++
+	latest := map[string]ChangedDay{}
+	for _, z := range sites {
+		tz, err := time.LoadLocation(z.Timezone)
+		if err != nil {
+			return nil, err
+		}
+		for key, r := range s.rows {
+			if r.LocationID != z.LocationID || !r.ObservedAt.After(since) {
+				continue
+			}
+			day := r.ObservedAt.Add(-time.Nanosecond).In(tz).Format("2006-01-02")
+			k := fmt.Sprintf("%d|%s", r.LocationID, day)
+			if c, ok := latest[k]; !ok || s.recorded[key].After(c.Latest) {
+				latest[k] = ChangedDay{LocationID: r.LocationID, Day: day, Latest: s.recorded[key]}
+			}
+		}
+	}
+	var out []ChangedDay
+	for k, c := range latest {
+		if done, ok := s.computed[k]; !ok || c.Latest.After(done) {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].LocationID != out[b].LocationID {
+			return out[a].LocationID < out[b].LocationID
+		}
+		return out[a].Day < out[b].Day
+	})
+	return out, nil
 }
 
 func (s *fakeStore) day(loc int32, day, source string) (DayRow, bool) {
@@ -191,8 +235,8 @@ func deref(v *float64) any {
 }
 
 // A source that gave no figure leaves it unknown, never zero; two samples in
-// one step are one sample; an NWS station that reports "the last hour" every
-// 20 minutes counts each hour once; a lane of two stations is one source.
+// one step are one sample; an NWS station's rain is one report per clock
+// hour, the one nearest its top; a lane of two stations is one source.
 func TestSummariseFiguresPerSource(t *testing.T) {
 	from, to, _ := DayBounds("2026-07-01", nil)
 	station := func(id string, at time.Time, rain *float64) Reading {
@@ -200,12 +244,13 @@ func TestSummariseFiguresPerSource(t *testing.T) {
 			TempF: fp(70), PrecipIn: rain, PrecipIntervalS: i32(3600)}
 	}
 	rows := []Reading{
-		// Hour 1: three reports of the last hour's rain; the hour counts once.
+		// Hour 1: three reports of the last hour's rain; only the one at the
+		// top of the hour is the hour's.
 		station("KMSY", from.Add(20*time.Minute), fp(0.10)),
 		station("KMSY", from.Add(40*time.Minute), fp(0.30)),
 		station("KMSY", from.Add(60*time.Minute), fp(0.20)),
-		// Hour 3, from the station the location had before.
-		station("KNEW", from.Add(150*time.Minute), fp(0.05)),
+		// Hour 3, from the station the location had before, at :55.
+		station("KNEW", from.Add(175*time.Minute), fp(0.05)),
 		// A model that never says anything about rain or wind.
 		{LocationID: 7, Source: SourceOpenMeteo, Kind: KindModel, ObservedAt: from.Add(15 * time.Minute), Status: StatusOK, TempF: fp(64)},
 		{LocationID: 7, Source: SourceOpenMeteo, Kind: KindModel, ObservedAt: from.Add(16 * time.Minute), Status: StatusOK, TempF: fp(65)},
@@ -224,11 +269,12 @@ func TestSummariseFiguresPerSource(t *testing.T) {
 	if m.Samples != 2 || m.RainIn != nil || m.RainHours != nil || m.MaxGustMph != nil || m.MaxWindMph != nil {
 		t.Errorf("model = %+v, want 2 samples (15 and 16 minutes are two steps) and no rain or wind figure", m)
 	}
-	if n.Samples != 2 || n.ExpectedSamples != 24 || *n.RainIn != 0.35 || *n.RainHours != 2 {
-		t.Errorf("station = %d of %d samples, %v in over %v h; want 2 of 24, 0.35 in over 2 h", n.Samples, n.ExpectedSamples, deref(n.RainIn), deref(n.RainHours))
+	if n.Samples != 2 || n.ExpectedSamples != 24 || *n.RainIn != 0.25 || *n.RainHours != 2 || n.RainSamples != 2 || n.RainExpected != 24 {
+		t.Errorf("station = %d of %d samples, %v in over %v h, %d of %d rain hours; want 2 of 24, 0.25 in over 2 h, 2 of 24",
+			n.Samples, n.ExpectedSamples, deref(n.RainIn), deref(n.RainHours), n.RainSamples, n.RainExpected)
 	}
-	if p := d.Primary(); p == nil || p.Source != SourceOpenMeteo {
-		t.Errorf("primary = %+v", p)
+	if p := d.Primary(); p != nil {
+		t.Errorf("primary = %+v, want none: no source has 75%% of its samples", p)
 	}
 	if d.LightningAlertMin != nil || d.LightningSamples != 0 || d.LightningExpected != 0 {
 		t.Errorf("lightning with no satellite row = %+v", d)
@@ -337,7 +383,7 @@ func TestEvaluateFlagsADay(t *testing.T) {
 	wet := fullDay(func(r *Reading) { r.PrecipIn = fp(0.01) }) // 96 x 0.01
 	v := Evaluate(wet, def, true)
 	if v.Flag != FlagWeatherDay || !reflect.DeepEqual(rules(v), []string{"rain"}) || v.Reasons[0].Source != SourceOpenMeteo ||
-		v.Reasons[0].Detail != "0.96 in of rain (rule: 0.10 in or more)" {
+		v.Reasons[0].Detail != "0.96 in of rain (rule: 0.10 in or more) from open-meteo (model; rain for 96 of 96 steps, 100%)" {
 		t.Errorf("wet day = %+v", v)
 	}
 
@@ -381,8 +427,8 @@ func TestEvaluateNeverSaysNoneOnThinEvidence(t *testing.T) {
 	}
 
 	thin := Evaluate(sparse(71), def, true) // 71 of 96 = 74%
-	if thin.Flag != FlagUnknown || !reflect.DeepEqual(rules(thin), []string{"coverage"}) ||
-		thin.Reasons[0].Detail != "71 of 96 samples from open-meteo (74%, below 75%)" {
+	if thin.Flag != FlagUnknown || !reflect.DeepEqual(rules(thin), []string{"coverage", "coverage"}) ||
+		thin.Reasons[0].Detail != "rain: no source had rain for 75% of its steps (open-meteo 71 of 96)" {
 		t.Errorf("74%% coverage = %+v", thin)
 	}
 	if enough := Evaluate(sparse(72), def, true); enough.Flag != FlagNone { // 72 of 96 = 75%
@@ -393,11 +439,11 @@ func TestEvaluateNeverSaysNoneOnThinEvidence(t *testing.T) {
 	}
 
 	// Nothing recorded at all.
-	if v := Evaluate(Summarise(nil, nil, "2026-07-01", nil), def, true); v.Flag != FlagUnknown || len(v.Reasons) != 2 {
+	if v := Evaluate(Summarise(nil, nil, "2026-07-01", nil), def, true); v.Flag != FlagUnknown || len(v.Reasons) != 4 || v.Reasons[0].Detail != "nothing was recorded" {
 		t.Errorf("an unrecorded day = %+v", v)
 	}
 	// The source has its samples but never gave the figure the rule reads.
-	if v := Evaluate(fullDay(func(r *Reading) { r.PrecipIn = nil }), def, true); v.Flag != FlagUnknown || !strings.Contains(v.Reasons[0].Detail, "no rain figure") {
+	if v := Evaluate(fullDay(func(r *Reading) { r.PrecipIn = nil }), def, true); v.Flag != FlagUnknown || !strings.Contains(v.Reasons[0].Detail, "rain: no source had rain") {
 		t.Errorf("no rain figure = %+v", v)
 	}
 	// The lightning feed was down most of the day.
@@ -478,35 +524,6 @@ func TestADayRoundTripsThroughItsRows(t *testing.T) {
 
 // ── Closing a day, on a fake clock ───────────────────────────────────
 
-func TestDaysToClose(t *testing.T) {
-	chicago := zone(t, "America/Chicago")
-	at := func(s string) time.Time {
-		v, err := time.ParseInLocation("2006-01-02 15:04", s, chicago)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v.UTC()
-	}
-	for _, c := range []struct {
-		now, last string
-		want      []string
-	}{
-		{"2026-07-02 01:45", "2026-06-30", nil},                    // before 02:00 local
-		{"2026-07-02 02:00", "2026-06-30", []string{"2026-07-01"}}, // the first pass after 02:00
-		{"2026-07-02 02:15", "2026-07-01", nil},                    // already closed
-		{"2026-07-02 23:45", "2026-07-01", nil},
-		{"2026-07-05 09:00", "2026-07-01", []string{"2026-07-02", "2026-07-03", "2026-07-04"}}, // the server was down for days
-		{"2026-07-02 02:00", "", []string{"2026-06-25", "2026-06-26", "2026-06-27", "2026-06-28", "2026-06-29", "2026-06-30", "2026-07-01"}},
-		{"2026-03-08 03:00", "2026-03-06", []string{"2026-03-07"}}, // 02:00 does not exist this night
-		{"2026-11-01 01:30", "2026-10-30", nil},                    // 01:30 happens twice; neither is 02:00
-		{"2026-11-01 02:00", "2026-10-30", []string{"2026-10-31"}},
-	} {
-		if got := daysToClose(at(c.now), chicago, c.last); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("at %s, last closed %q: %v, want %v", c.now, c.last, got, c.want)
-		}
-	}
-}
-
 // closer is a recorder with no upstream at all: a pass only closes days.
 func closer(store *fakeStore, sites ...Site) *Job {
 	return &Job{Store: store, ListSites: func(context.Context) ([]Site, []Uncovered, error) { return sites, nil, nil }}
@@ -560,7 +577,7 @@ func TestTheRecorderClosesYesterdayAfterTwoLocal(t *testing.T) {
 	}
 	wrote := store.dayWrites
 	if wrote != 1 {
-		t.Errorf("%d days written, want 1 (the six days before hold nothing)", wrote)
+		t.Errorf("%d days written, want 1 (the days before hold nothing)", wrote)
 	}
 	// Later passes the same day write nothing more.
 	j.Tick(ctx, to.Add(2*time.Hour+15*time.Minute))
@@ -573,19 +590,21 @@ func TestTheRecorderClosesYesterdayAfterTwoLocal(t *testing.T) {
 		t.Errorf("closing a day changed the samples: %d rows, were %d", len(store.rows), rowsBefore)
 	}
 
-	// A restart (a second server): the same day is offered again and the
-	// stored rows are the same.
+	// A restart (a second server): nothing has changed since the day was
+	// closed, so it is not written again and the stored rows are the same.
 	snapshot := func() string {
 		b, _ := json.Marshal(store.days)
 		return string(b)
 	}
 	before := snapshot()
 	closer(store, site).Tick(ctx, to.Add(3*time.Hour))
-	if store.dayWrites != wrote+1 || snapshot() != before {
-		t.Errorf("a second closing changed the stored day")
+	if store.dayWrites != wrote || snapshot() != before {
+		t.Errorf("a restart rewrote a day that had not changed")
 	}
 
-	// A server that sees fewer samples never makes a closed day poorer.
+	// A server that sees fewer samples never makes a closed day poorer: the
+	// day is offered again (a row arrived), the write is refused, and it is
+	// not offered again until something newer arrives.
 	store.mu.Lock()
 	n := 0
 	for k, r := range store.rows {
@@ -595,9 +614,18 @@ func TestTheRecorderClosesYesterdayAfterTwoLocal(t *testing.T) {
 		}
 	}
 	store.mu.Unlock()
-	closer(store, site).Tick(ctx, to.Add(4*time.Hour))
+	if _, err := store.InsertObservation(ctx, Gap(site, SourceOpenMeteo, KindModel, from.Add(5*time.Hour+7*time.Minute), ReasonTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	j2 := closer(store, site)
+	j2.Tick(ctx, to.Add(4*time.Hour))
 	if m, _ := store.day(7, "2026-07-01", SourceOpenMeteo); m.Samples != 96 {
 		t.Errorf("a closed day of 96 samples was overwritten with %d", m.Samples)
+	}
+	offered := store.dayWrites
+	j2.Tick(ctx, to.Add(4*time.Hour+15*time.Minute))
+	if store.dayWrites != offered {
+		t.Errorf("a day the write could not change was offered again with nothing new")
 	}
 }
 

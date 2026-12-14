@@ -199,6 +199,25 @@ type Store interface {
 	// stored is replaced only by one worked out from at least as many
 	// samples; writing the same day twice changes nothing.
 	WriteDay(ctx context.Context, locationID int32, d Day) error
+	// ChangedDays is the local days of these locations, observed since a
+	// time, that have a row stored (a sample, a gap row, an alert first
+	// seen) after their closed summary was worked out, or no summary at
+	// all. One query, whatever the number of locations.
+	ChangedDays(ctx context.Context, sites []ZonedLocation, since time.Time) ([]ChangedDay, error)
+}
+
+// ZonedLocation is a location and the IANA zone its days are cut in.
+type ZonedLocation struct {
+	LocationID int32
+	Timezone   string
+}
+
+// ChangedDay is a local day with something stored after its summary (or
+// with no summary); Latest is the newest such row.
+type ChangedDay struct {
+	LocationID int32
+	Day        string
+	Latest     time.Time
 }
 
 // UpstreamError is a failed upstream call, reduced to one of the Reason

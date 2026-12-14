@@ -1,10 +1,12 @@
 import type {
   LightningStrike,
+  MyAccount,
   RuleSeverity,
   WeatherDay,
   WeatherDayFlag,
   WeatherDayRules,
   WeatherDaySource,
+  WeatherDays,
 } from '@/lib/types'
 
 /**
@@ -189,6 +191,17 @@ export function coverageText(samples: number, expected: number): string {
   return `${samples} of ${expected} samples (${pct}%)`
 }
 
+/** "21 of 24 hours (88%)" for a station's rain, "90 of 96 steps (94%)" for
+ *  a model's: rain is judged on its own coverage. */
+export function rainCoverageText(
+  s: Pick<WeatherDaySource, 'kind' | 'rain_samples' | 'rain_expected'>,
+): string {
+  if (s.rain_expected <= 0) return 'no rain figures expected'
+  const unit = s.kind === 'observed' ? 'hours' : 'steps'
+  const pct = Math.round(Math.min(1, s.rain_samples / s.rain_expected) * 100)
+  return `${s.rain_samples} of ${s.rain_expected} ${unit} (${pct}%)`
+}
+
 /** Below the API's threshold the figures cannot say a day was dry. */
 export function coverageLow(
   samples: number,
@@ -198,7 +211,9 @@ export function coverageLow(
   return expected <= 0 || samples / expected < threshold
 }
 
-/** The source a day was judged on, or null when no source has a sample. */
+/** The source whose figures a row shows: the best-ranked source with
+ *  enough of its samples, or null when none has (every source is still
+ *  judged on its own, and listed under Coverage). */
 export function primarySource(day: WeatherDay): WeatherDaySource | null {
   if (!day.primary_source) return null
   return day.sources.find((s) => s.source === day.primary_source) ?? null
@@ -389,4 +404,36 @@ export function rulesFromForm(f: RulesForm): RulesCheck {
       message: 'Set at least one rule, or go back to the defaults',
     }
   return { ok: true, rules }
+}
+
+/* ──── Whose rules ──── */
+
+/**
+ * Whose rules judged a page of weather days, and whether this caller may
+ * change them. The API judges by the caller's own account that gives them
+ * access (`rules_account_id`), never by another account's rules, so the
+ * page edits that account only: its admins may, and NationCam staff.
+ */
+export function rulesOwner(
+  days: Pick<WeatherDays, 'rules_account_id' | 'rules_default'>,
+  accounts: Array<Pick<MyAccount, 'account_id' | 'name' | 'personal' | 'role'>>,
+  isStaff: boolean,
+): { heading: string; editAccountId: number | null } {
+  const id = days.rules_account_id
+  if (id === null) return { heading: 'Default rules', editAccountId: null }
+  const mine = accounts.find((a) => a.account_id === id)
+  const who = mine
+    ? mine.personal
+      ? 'Your account'
+      : `${mine.name}`
+    : `Account ${id}`
+  const heading = days.rules_default
+    ? `Default rules (${who} has none of its own)`
+    : mine
+      ? mine.personal
+        ? "Your account's rules"
+        : `${who}'s rules`
+      : `${who}'s rules`
+  const canEdit = mine?.role === 'admin' || isStaff
+  return { heading, editAccountId: canEdit ? id : null }
 }

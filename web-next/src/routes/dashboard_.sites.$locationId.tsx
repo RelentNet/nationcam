@@ -14,6 +14,7 @@ import type {
 import {
   formatAt,
   rulesLines,
+  rulesOwner,
   spanStart,
   todayIn,
   zoneCaption,
@@ -152,6 +153,7 @@ function SitePage({ id }: { id: number }) {
   const [days, setDays] = useState<WeatherDays | null>(null)
   const [span, setSpan] = useState<(typeof SPANS)[number]>(14)
   const [daysLoading, setDaysLoading] = useState(false)
+  const [daysError, setDaysError] = useState('')
   const [conditions, setConditions] = useState<Conditions | null>(null)
 
   // First load: the weather days decide whether the page exists for this
@@ -202,6 +204,7 @@ function SitePage({ id }: { id: number }) {
   const reloadDays = async (nextSpan: number) => {
     if (!days) return
     setDaysLoading(true)
+    setDaysError('')
     try {
       const to = todayIn(days.timezone)
       setDays(
@@ -211,7 +214,12 @@ function SitePage({ id }: { id: number }) {
         }),
       )
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Failed to load.')
+      // The days shown stay those of the last span that loaded; say so.
+      setDaysError(
+        `Could not load ${nextSpan} days: ${
+          err instanceof Error ? err.message : 'request failed'
+        }. The days below are the last ones loaded.`,
+      )
     } finally {
       setDaysLoading(false)
     }
@@ -233,9 +241,9 @@ function SitePage({ id }: { id: number }) {
 
   const name =
     location?.name || cameras[0]?.sublocation_name || `Location ${id}`
-  const accountId = location?.account_id ?? cameras[0]?.account_id ?? null
-  const role = accounts.find((a) => a.account_id === accountId)?.role
-  const canSetRules = accountId !== null && (role === 'admin' || isAdmin)
+  // The rules shown are those the API judged by: the caller's own account
+  // that gives them access, never another account's.
+  const rules = rulesOwner(days, accounts, isAdmin)
   const zone = days.timezone
 
   return (
@@ -279,7 +287,7 @@ function SitePage({ id }: { id: number }) {
           id="site-days"
           stacked
           title="Weather days"
-          body="What the weather was each day, from what was recorded here, judged by your account's rules."
+          body="What the weather was each day, from what was recorded here, judged by the rules below."
         />
         <div className="flex flex-wrap items-center gap-2">
           {SPANS.map((n) => (
@@ -300,9 +308,19 @@ function SitePage({ id }: { id: number }) {
             <Loader2 size={15} className="animate-spin text-subtext0" />
           )}
         </div>
+        {daysError && (
+          <p
+            role="alert"
+            className="mb-0 rounded-md bg-live/10 px-3.5 py-3 text-sm text-live"
+            data-testid="days-error"
+          >
+            {daysError}
+          </p>
+        )}
         <RulesSummary
           days={days}
-          accountId={canSetRules ? accountId : null}
+          heading={rules.heading}
+          accountId={rules.editAccountId}
           getToken={token}
           onSaved={() => void reloadDays(span)}
         />
@@ -350,12 +368,15 @@ function SitePage({ id }: { id: number }) {
 
 function RulesSummary({
   days,
+  heading,
   accountId,
   getToken,
   onSaved,
 }: {
   days: WeatherDays
-  /** Set when the caller may change the rules (an account admin, or staff). */
+  heading: string
+  /** The account whose rules these are, set only when the caller may change
+   *  them (an admin of it, or staff). */
   accountId: number | null
   getToken: () => Promise<string | null>
   onSaved: () => void
@@ -381,9 +402,7 @@ function RulesSummary({
     <div className="rounded-md border border-border bg-surface0 px-4 py-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="mono-label mb-1">
-            {days.rules_default ? 'Default rules' : "Your account's rules"}
-          </p>
+          <p className="mono-label mb-1">{heading}</p>
           <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-subtext1">
             {rulesLines(days.rules).map((l) => (
               <li key={l}>{l}</li>

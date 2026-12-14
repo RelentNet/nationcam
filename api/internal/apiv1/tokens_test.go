@@ -81,6 +81,7 @@ type fakeStore struct {
 	siteDays  []db.SiteDay
 	siteZones map[int32]string
 	dayRules  map[int32]json.RawMessage
+	obsReads  int // ListSiteObservationsPage calls
 
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go

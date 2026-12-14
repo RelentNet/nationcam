@@ -40,6 +40,7 @@ func (f *fakeStore) GetSiteWeatherMeta(_ context.Context, id int32) (db.GetSiteW
 func (f *fakeStore) ListSiteObservationsPage(_ context.Context, arg db.ListSiteObservationsPageParams) ([]db.ListSiteObservationsPageRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.obsReads++
 	out := []db.ListSiteObservationsPageRow{}
 	for _, r := range f.history {
 		switch {
@@ -182,6 +183,7 @@ type dayList struct {
 	Timezone          string            `json:"timezone"`
 	TimezoneKnown     bool              `json:"timezone_known"`
 	Rules             siteweather.Rules `json:"rules"`
+	RulesAccountID    *int32            `json:"rules_account_id"`
 	RulesDefault      bool              `json:"rules_default"`
 	CoverageThreshold float64           `json:"coverage_threshold"`
 	Note              string            `json:"note"`
@@ -593,7 +595,7 @@ func TestListLocationWeatherDays(t *testing.T) {
 	}
 
 	wet := dayOf(t, l, "2027-02-28")
-	if wet.WeatherDay.Flag != "weather_day" || !slices.Equal(reasonRules(wet), []string{"rain"}) || wet.PrimarySource != "open-meteo" || !wet.Complete || wet.Closed {
+	if wet.WeatherDay.Flag != "weather_day" || !slices.Equal(reasonRules(wet), []string{"rain"}) || wet.PrimarySource == nil || *wet.PrimarySource != "open-meteo" || !wet.Complete || wet.Closed {
 		t.Errorf("28 Feb = %+v", wet)
 	}
 	if src := wet.Sources[0]; *src.RainIn != 0.24 || *src.RainHours != 1 || src.Samples != 96 || src.ExpectedSamples != 96 || src.Coverage != 1 || src.Kind != "model" {
@@ -608,7 +610,7 @@ func TestListLocationWeatherDays(t *testing.T) {
 
 	// The thin day: never "none".
 	thin := dayOf(t, l, "2027-02-27")
-	if thin.WeatherDay.Flag != "unknown" || !slices.Equal(reasonRules(thin), []string{"coverage"}) || thin.Sources[0].Samples != 40 || thin.Sources[0].Coverage != 0.42 {
+	if thin.WeatherDay.Flag != "unknown" || !slices.Equal(reasonRules(thin), []string{"coverage", "coverage"}) || thin.PrimarySource != nil || thin.Sources[0].Samples != 40 || thin.Sources[0].Coverage != 0.42 {
 		t.Errorf("27 Feb (40 of 96 samples, quiet) = %+v", thin)
 	}
 	quiet := dayOf(t, l, "2027-02-26")
@@ -675,7 +677,8 @@ func TestWeatherDaysReadClosedDays(t *testing.T) {
 	day := pgtype.Date{Time: time.Date(2027, 2, 20, 0, 0, 0, 0, time.UTC), Valid: true}
 	s.store.siteDays = []db.SiteDay{
 		{SublocationID: 7, Day: day, Source: "open-meteo", Timezone: "America/Chicago", RainIn: f4v(1.25), RainHours: f4v(3), MaxGustMph: f4v(41),
-			MinTempF: f4v(40), MaxTempF: f4v(55), Samples: 96, ExpectedSamples: 96, Alerts: json.RawMessage(`[{"event":"Flood Warning","severity":"Severe","from":"2027-02-20T08:00:00Z","to":"2027-02-20T20:00:00Z"}]`)},
+			MinTempF: f4v(40), MaxTempF: f4v(55), Samples: 96, ExpectedSamples: 96, RainSamples: 96, RainExpected: 96,
+			Alerts: json.RawMessage(`[{"event":"Flood Warning","severity":"Severe","from":"2027-02-20T08:00:00Z","to":"2027-02-20T20:00:00Z"}]`)},
 		{SublocationID: 7, Day: day, Source: "goes-glm", Timezone: "America/Chicago", LightningAlertMin: func() *int32 { n := int32(44); return &n }(),
 			LightningCautionMin: func() *int32 { n := int32(90); return &n }(), Samples: 96, ExpectedSamples: 96, Alerts: json.RawMessage(`[]`)},
 	}
@@ -697,6 +700,13 @@ func TestWeatherDaysReadClosedDays(t *testing.T) {
 	if d := dayOf(t, l, "2027-02-20"); !d.Closed || d.WeatherDay.Flag != "none" {
 		t.Errorf("the same closed day under a 5 in rule = %+v", d.WeatherDay)
 	}
+	// A row stored before rain coverage was: its rain is unknown, never dry.
+	s.store.siteDays[0].RainSamples, s.store.siteDays[0].RainExpected = 0, 0
+	l = decode[dayList](t, s.get(t, as("alice"), "/locations/7/weather-days?from=2027-02-20&to=2027-02-20").Body.Bytes())
+	if d := dayOf(t, l, "2027-02-20"); d.WeatherDay.Flag != "unknown" {
+		t.Errorf("a closed row with no rain coverage under a 5 in rule = %+v", d.WeatherDay)
+	}
+	s.store.siteDays[0].RainSamples, s.store.siteDays[0].RainExpected = 96, 96
 	// Hours in the rules: the stored whole-day summary is not used.
 	s.store.dayRules[1] = json.RawMessage(`{"rain_in":5,"hours":{"from":"07:00","to":"17:00"}}`)
 	l = decode[dayList](t, s.get(t, as("alice"), "/locations/7/weather-days?from=2027-02-20&to=2027-02-20").Body.Bytes())

@@ -103,6 +103,25 @@ func (f *fakeStore) CanViewACameraAt(_ context.Context, arg db.CanViewACameraAtP
 	return false, nil
 }
 
+// ViewableCameraAccountAt applies the SQL's rule: the lowest account whose
+// camera at the location the signed-in caller may view; 0 for none.
+func (f *fakeStore) ViewableCameraAccountAt(_ context.Context, arg db.ViewableCameraAccountAtParams) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	best := int32(0)
+	for _, c := range f.cameras {
+		if c.SublocationID == nil || *c.SublocationID != arg.LocationID || c.AccountID == nil {
+			continue
+		}
+		role, member := f.members[*c.AccountID][arg.UserID]
+		picks, restricted := f.picks[arg.UserID]
+		if member && (role == "admin" || !restricted || slices.Contains(picks, c.VideoID)) && (best == 0 || *c.AccountID < best) {
+			best = *c.AccountID
+		}
+	}
+	return best, nil
+}
+
 // ── Harness ──────────────────────────────────────────────────────────
 
 // siteHarness mounts v1 over the usual seed (seedLocs) with a stand-in for

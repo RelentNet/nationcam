@@ -1362,7 +1362,13 @@ export type WeatherDayFlag = 'weather_day' | 'none' | 'unknown'
 
 export interface WeatherDayReason {
   rule: string
+  /** The source that met the rule, or null for a coverage or alert
+   *  reason. */
   source: string | null
+  /** That source's kind: a measured `observed` station or a `model`. */
+  kind: 'observed' | 'model' | 'reanalysis' | null
+  /** That source's share of the samples the rule reads (0 to 1). */
+  coverage: number | null
   detail: string
 }
 
@@ -1380,6 +1386,11 @@ export interface WeatherDaySource {
   samples: number
   expected_samples: number
   coverage: number
+  /** Rain is judged on its own coverage: steps (or, for a station, clock
+   *  hours) with a rain figure, of those the span has. */
+  rain_samples: number
+  rain_expected: number
+  rain_coverage: number
   /** Fetched after the fact, not recorded at the time: never shown as
    *  recorded. */
   backfilled: boolean
@@ -1410,6 +1421,9 @@ export interface WeatherDays {
   /** False: the location's zone is not known yet and the days are UTC. */
   timezone_known: boolean
   rules: WeatherDayRules
+  /** The account whose rules judged these days: the caller's own account
+   *  that gives them access, or null for the defaults. */
+  rules_account_id: number | null
   rules_default: boolean
   coverage_threshold: number
   note: string | null

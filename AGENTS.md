@@ -526,7 +526,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **site_observations** (DAN-587): one row per location, source and sample time: (`sublocation_id`, `source`, `observed_at`) primary key, `account_id` (the owner at the time), `kind` (`observed` | `model` | `reanalysis`), `recorded_at`, `status` (`ok` | `failed`), `error` (a fixed reason on a gap row), `backfilled`, `lat`/`lng`, `distance_mi`, the readings (`temp_f`, `feels_f`, `humidity_pct`, `wind_mph`, `gust_mph`, `wind_dir_deg`, `precip_in` + `precip_interval_s`, `visibility_mi`, `cloud_cover_pct`, `weather_code`) and the lightning sample (`lightning_status`, `lightning_nearest_mi`, `strikes_10mi`, `strikes_30mi`, `lightning_alert_min`, `lightning_caution_min`), all nullable. No foreign key, never pruned. See "Weather recording"
 - **site_alerts**: (`sublocation_id`, `source`, `alert_id`) primary key, `event`, `severity`, `headline`, `onset`, `ends`, `first_seen_at`, `last_seen_at` — NWS products seen in force at a recorded location
 - **camera_placements**: (`video_id`, `from_at`) primary key, `sublocation_id`, `to_at` (NULL = still there; one open row per camera) — which recorded location a camera stood at, and when
-- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
+- **site_days**: (`sublocation_id`, `day`, `source`) primary key, `timezone`, `rain_in`, `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `lightning_alert_min`, `lightning_caution_min` (on the `goes-glm` row), `samples`, `expected_samples`, `rain_samples`, `rain_expected` (the rain rule's own coverage; 0 of 0 on a row stored before them, which reads as rain unknown), `alerts` (JSONB), `computed_at` — one source's summary of a closed local day, written by the recorder's day-close pass (DAN-577 step 4, see "Site history and weather days"); never deleted, replaced only by a summary of at least as many samples
 - **site_weather_meta** (DAN-587): `sublocation_id` (primary key, no foreign key), `timezone` (IANA), `nws_station_id`, `nws_station_mi`, `looked_up_at`, `alerts_checked_at` (when the NWS alerts were last fetched for it and what they listed was stored, a fetch that found none included; never set by a fetch that failed or was not made), `updated_at` — what the recorder found out about a location; no row until it has. Deliberately not columns on `sublocations`: the recorder never writes a location's row, so `sublocations.updated_at` (in public responses) does not move
 - Also from DAN-587: `accounts.weather_day_rules` (`JSONB`, NULL = defaults) — the account's weather-day rules, read and set since DAN-577 step 4
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
@@ -2430,35 +2430,61 @@ a weather table.
   `site_weather_meta.timezone` (23 or 25 hours when the clocks change), not
   the archive's Chicago day. A sample belongs to the time it ends at, so a
   span is `(from, to]` and the midnight sample closes the day before. Per
-  source (the NWS stations of a location are one lane): rain total (for a
-  station reporting "the last hour" more often than hourly, each clock hour
-  counts once, with its largest amount: an approximation, said in the API
-  doc), hours with rain (steps with rain, as hours), max wind and gust,
-  min/max temperature, `samples` (distinct steps with a good sample; gap
-  rows are not samples) and `expected_samples` (steps in the span: 15
-  minutes for the model, an hour for a station, so 92/96/100 and 23/24/25).
-  Satellite lightning: alert and caution minutes summed from the samples,
-  with its own coverage; nil (unknown, never 0) with no sample. Alerts in
-  force during the span, merged per event and severity. `SummariseSpan` is
-  the same for part of a day (working hours).
+  source (the NWS stations of a location are one lane): rain total, hours
+  with rain, max wind and gust, min/max temperature, `samples` (distinct
+  steps with a good sample; gap rows are not samples) and `expected_samples`
+  (steps in the span: 15 minutes for the model, an hour for a station, so
+  92/96/100 and 23/24/25). **Rain has its own coverage**, `rain_samples` of
+  `rain_expected`: a sample with no precipitation value is not a rain sample
+  (stations often send none). The model's rain is bucketed on its lane's
+  fixed 15-minute step (one sample's own interval never moves it). A
+  **station's** rain is one report per clock hour (`stationRain`): the
+  report nearest the top of the hour within ±10 minutes (`RainKeySlack`,
+  ties to the earlier), whose precipitation-last-hour is that hour's rain;
+  an hourly METAR at :51–:59 is its hour's, a SPECI at :20 is no hour's,
+  and a 20-minute station counts only its report nearest :00, so a 0.5 in
+  shower is 0.5 in, not the 1.0 in that summing every rolling-hour report
+  gave. The rows read for a span reach 10 minutes past each end so the hour
+  at either edge has its report. Satellite lightning: alert and caution
+  minutes summed from the samples, with its own coverage; nil (unknown,
+  never 0) with no sample. Alerts in force during the span, merged per event
+  and severity; an alert counts from its **onset** only on a day the
+  location has recorded (not filled-in) ok samples, otherwise from
+  `first_seen_at`, so an alert first seen on the 3rd with an onset on the
+  1st does not mark the 1st when nothing was watching then.
+  `SummariseSpan` is the same for part of a day (working hours);
+  `DaySlices` cuts time-sorted rows into many days in one pass.
 - **The flag** (`Evaluate`, `Rules`, `DefaultRules`, `Rules.Validate`,
   `Rules.Window` in the same file) is worked out at read time and never
-  stored. A met rule makes `weather_day` however little was recorded; a rule
-  not met counts only when the source it reads has `MinCoverage` (75%) of
-  its expected samples and gave the figure; otherwise `unknown` with the
-  reason. An unfinished day is `unknown` (`in_progress`) unless a rule is
+  stored. **Every source is judged on its own**: a rule met by any source
+  makes `weather_day` however little was recorded, and the reason names the
+  source, its kind ("measured" for a station, "model") and its coverage. A
+  rule not met counts only when some source with `MinCoverage` (75%) of what
+  that rule reads (rain: its rain samples) gave the figure. `none` needs at
+  least one source (or the satellite) with 75% of its samples and no rule
+  met by any; a day with nothing or too little recorded is `unknown`
+  **whatever the rules**, an NWS-only rule set included. `Primary()` (the
+  figures a row shows) is the best-ranked source with 75% of its samples,
+  else none. An unfinished day is `unknown` (`in_progress`) unless a rule is
   already met. Defaults: 0.10 in rain, 30 mph gust, 30 minutes of lightning
   alert, NWS `Severe` or worse. Working hours (`hours`) are wall-clock times
   on the location's clock, placed with `LocalInstant` (the clock-change
   hours handled there).
-- **Day-close pass** (`closeDays` in `recorder.go`): after each tick, for a
-  location whose zone is known, the first pass at or after 02:00 local
-  (`DayCloseHour`) summarises the day before from the stored samples
-  (`Store.Stored`) and writes `site_days` (`Store.WriteDay`, one transaction,
-  one row per source plus a `goes-glm` row). A process that has not closed a
-  day for a location yet (a restart, a newly recorded location) catches up
-  to 7 days back (`DayCloseCatchUp`); a day with nothing stored is skipped.
-  The upsert (`UpsertSiteDay`) only replaces a stored row with one of **at
+- **Day-close pass** (`closeDays` in `recorder.go`): after each tick, one
+  query (`Store.ChangedDays`, `ListChangedSiteDays`) lists, for every
+  location whose zone is known, each local day of the last
+  `DayCloseLookback` (7) whose newest stored sample or alert
+  (`recorded_at`, `first_seen_at`) is later than its `site_days`
+  `computed_at`, or that has none. Of those, a day before yesterday, or
+  yesterday from 02:00 local (`DayCloseHour`, `closable`), is summarised from
+  the stored samples (`Store.Stored`) and written (`Store.WriteDay`, one
+  transaction, one row per source plus a `goes-glm` row). So a day is closed
+  once, and closed again whenever a row lands in it later (a gap filled in, a
+  late station report); a restart rewrites nothing that has not changed (the
+  old unconditional 7-day catch-up is gone). An in-memory memo (day → newest
+  row offered) keeps a day the never-poorer upsert refused from being
+  offered every pass. Stored and worked-out figures are the same sums
+  (tested). The upsert (`UpsertSiteDay`) only replaces a stored row with one of **at
   least as many samples**, so two servers, a restart or a second pass leave
   the same rows and a closed day is never made poorer. A location with no
   known zone is never closed (its days are worked out at read, in UTC, and
@@ -2470,11 +2496,20 @@ a weather table.
   per day per source figures, coverage, `weather_day: {flag, reasons}`),
   `get-account-weather-day-rules`, `set-account-weather-day-rules` (also
   `write:locations`, and an admin of the account, via `mayManage`; staff
-  pass). The three location operations start with `siteRow`, the first half
+  pass). The three location operations start with `siteRow` (`siteAccess`
+  also says whether access came through a camera), the first half
   of the live readings' `siteLocation` (same 404 for a non-member and an
   unknown id, frozen private 403, staff pass), but do not need coordinates.
   History reads are not plan-gated; no data is an empty list and a `note`.
-  Weather days use `site_days` for closed days cut in the location's current
+  **Whose rules**: the caller's own account that gives them access
+  (`rulesAccount`), returned as `rules_account_id`: a token's own account;
+  a member of the location's account and staff, the location's account; a
+  caller who reaches another account's public location through a camera of
+  theirs standing there, that camera's account (`ViewableCameraAccountAt`,
+  the lowest). Another account's rules are never used for, or returned to, a
+  non-member. Weather days read the span's samples once (at most
+  `StoredMax`, 250 000; past that a 422 asks for fewer days, never a short
+  answer) and cut them per day with `DaySlices`. Weather days use `site_days` for closed days cut in the location's current
   zone with whole-day rules, and `Summarise` over the samples for today, any
   day not closed, and every day when the rules have working hours. The
   contract is `docs/api-v1-conventions.md`, "History and weather days".
@@ -2487,8 +2522,13 @@ a weather table.
   mile rings, the strikes of `list-location-lightning-strikes`, no map tiles,
   no outside request), the forecast (`SiteForecast.tsx`), the weather days
   table with coverage and reasons (`WeatherDaysTable.tsx`; low coverage in
-  the alert colour, `unknown` never shown as workable), the rules summary
-  and, for an account admin or staff, the rules dialog (`DayRulesDialog.tsx`),
+  the alert colour, a station's rain coverage on its own line, `unknown`
+  never shown as workable), the rules summary headed by whose they are
+  (`rulesOwner`: the response's `rules_account_id`, "Your account's rules",
+  "Acme's rules", "Default rules (… has none of its own)") and, for an admin
+  of that account or staff, the rules dialog (`DayRulesDialog.tsx`); a span
+  that fails to load says so above the table, which keeps the last days
+  loaded,
   the alert history, and the location's cameras linking to their member
   pages. Every time is in the site's zone and labelled with it. The logic is
   `lib/siteHistory.ts` (pure, vitest): zone labels, the plot geometry, the
@@ -2497,7 +2537,7 @@ a weather table.
   data does. No CSV or PDF (DAN-598).
 - **Filled-in sources.** A day's `sources` carry `backfilled` (the source
   id starts `backfill:`); such a source is listed after the recorded ones
-  and is primary only on a day no recorded source has a sample. The table
+  and is primary only on a day no recorded source has 75% of its samples. The table
   labels it "Filled in later from …" under Coverage, and under the day when
   the figures are its ("Figures: Filled in later from …").
 - **Not here**: CSV/PDF (6.3), the download strip (4.4). Gap fill is the
@@ -2507,8 +2547,16 @@ a weather table.
 - **Tests**: `internal/siteweather/days_test.go` (both clock-change days,
   local midnight, coverage, per-source figures, lightning and alerts, rules
   validation, unknown on thin evidence, working hours, the round trip
-  through rows, `daysToClose`, the close pass on a fake clock: before 02:00,
+  through rows, `closable`, the close pass on a fake clock: before 02:00,
   once, idempotent, never poorer, retried after a failure),
+  `days_review_test.go` (nothing recorded is unknown whatever the rules,
+  per-source judging and primary, the 20-minute station shower and 3 of 24
+  rain hours, the fixed rain step, alert onset before first seen, a closed
+  day closed again after a fill with one query per pass and no rewrite on
+  restart, stored = worked out, `DaySlices` over 366 days in one pass),
+  `apiv1/sitehistory_review_test.go` (whose rules, a year in one read, the
+  422 cap), `sql/review_days_test.go` (`ListChangedSiteDays`, the rain
+  columns, `ViewableCameraAccountAt`),
   `apiv1/sitehistory_test.go` (who may read incl. restricted viewer and
   staff, outsider 404 identical to an unknown id, scope, frozen, paging and
   span limits, weather days, closed days, unknown zone, rules validation and
@@ -2552,7 +2600,11 @@ was down, a source failed), from the two upstreams that keep a past.
   never replaces a value anyway); `Link` never makes it primary; day
   summaries list it after the recorded sources. A failed fetch writes
   nothing (no gap row under a `backfill:` source); a 429 pauses that source
-  for the recorder too, and a paused source is not asked.
+  for the live recorder too, which then writes its normal `rate limited` gap
+  rows without asking. A fill **never starts while a source is paused**
+  (`ErrSourcePaused`; staff get a 503 saying so, `bootFill` waits out the
+  pause, at most `MaxPause`, and tries once more), and a 429 in the middle of
+  a fill stops that source's requests there.
 - **Days.** Every closed local day a fill wrote into (location timezone
   known, at least 02:00 of the next day) is summarised again and offered to
   `WriteDay`, which never makes a stored day poorer: the filled-in source is
@@ -2576,9 +2628,11 @@ was down, a source failed), from the two upstreams that keep a past.
   Historical API (ERA5, Professional plan), not built.
 - **Tests**: `internal/siteweather/fill_test.go` (fake clock, fake store,
   fake fetchers: only gaps asked and written, the 7/92-day bounds, stays and
-  the first row, no key means no request, a paused source skipped, nothing
+  the first row, no key means no request, a paused source refused, nothing
   written on failure, never primary, days worked out again, the second run
-  writes nothing, the recorded-location rule; the two clients on
+  writes nothing, the recorded-location rule; `fill_review_test.go`: a
+  fill's 429 pauses the live recorder, which writes `rate limited` gap rows,
+  and no fill starts until the pause ends; the two clients on
   hand-written payloads in `testdata/` from the documented shapes),
   `apiv1/weather_backfill_test.go` (validation, 404/409/429/503, staff only,
   no error text in a 500), `cmd/server/weather_test.go` (no key, no

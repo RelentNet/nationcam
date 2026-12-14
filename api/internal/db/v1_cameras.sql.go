@@ -213,3 +213,30 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 	}
 	return items, nil
 }
+
+const viewableCameraAccountAt = `-- name: ViewableCameraAccountAt :one
+SELECT COALESCE(min(v.account_id), 0)::int AS account_id
+FROM videos v
+JOIN account_members m ON m.account_id = v.account_id AND m.user_id = $1::text
+WHERE v.sublocation_id = $2::int
+  AND (m.role = 'admin' OR m.all_cameras OR EXISTS (
+         SELECT 1 FROM account_member_videos mv
+         WHERE mv.account_id = v.account_id AND mv.user_id = m.user_id AND mv.video_id = v.video_id))
+`
+
+type ViewableCameraAccountAtParams struct {
+	UserID     string `json:"user_id"`
+	LocationID int32  `json:"location_id"`
+}
+
+// ViewableCameraAccountAt is the account through which a signed-in caller
+// may view a camera standing at a location now, by the same rule as
+// CanViewACameraAt (the lowest account id when several do): the account
+// whose weather-day rules that caller's days at the location are judged by
+// when the location is not their account's own. 0 when there is none.
+func (q *Queries) ViewableCameraAccountAt(ctx context.Context, arg ViewableCameraAccountAtParams) (int32, error) {
+	row := q.db.QueryRow(ctx, viewableCameraAccountAt, arg.UserID, arg.LocationID)
+	var account_id int32
+	err := row.Scan(&account_id)
+	return account_id, err
+}

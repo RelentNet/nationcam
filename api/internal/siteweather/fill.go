@@ -108,6 +108,11 @@ var (
 	ErrFillRunning = errors.New("siteweather: a gap fill is already running")
 	// ErrCannotFill: this recorder has nothing to fill from.
 	ErrCannotFill = errors.New("siteweather: no source to fill gaps from")
+	// ErrSourcePaused: a source the fill would ask is paused after a rate
+	// limit. A fill never starts then: the pause is for the upstream, and
+	// the live recorder keeps writing its gap rows ("rate limited") through
+	// it.
+	ErrSourcePaused = errors.New("siteweather: a weather source is paused after a rate limit")
 )
 
 // FillSource is what one source did in a fill.
@@ -163,6 +168,10 @@ func (j *Job) fillSites(ctx context.Context, at time.Time, only int32, from, to 
 		return FillResult{}, ErrFillRunning
 	}
 	defer j.filling.Unlock()
+	if until, paused := j.fillPaused(); paused {
+		slog.Info("weather gap fill: not started, a source is paused after a rate limit", "trigger", trigger, "until", until)
+		return FillResult{}, ErrSourcePaused
+	}
 	started := time.Now()
 	at = at.UTC()
 	parent := ctx
@@ -199,14 +208,39 @@ func (j *Job) fillSites(ctx context.Context, at time.Time, only int32, from, to 
 	return res, nil
 }
 
+// fillPaused says whether a source the fill would ask is paused now, and
+// until when (the latest such pause).
+func (j *Job) fillPaused() (time.Time, bool) {
+	now := j.now()
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var until time.Time
+	for _, source := range []string{SourceOpenMeteo, SourceNWS} {
+		in := (source == SourceOpenMeteo && j.has(SourceOpenMeteo) && j.PastModel != nil) ||
+			(source == SourceNWS && j.has(SourceNWS) && j.StationHistory != nil)
+		if in && now.Before(j.paused[source]) && j.paused[source].After(until) {
+			until = j.paused[source]
+		}
+	}
+	return until, !until.IsZero()
+}
+
 // bootFill is the fill after the recorder's first pass: off every request,
-// a panic or failure one line, never the recorder's end.
+// a panic or failure one line, never the recorder's end. When a source is
+// paused after a rate limit it waits for the pause to end (at most the
+// longest pause) and tries once more.
 func (j *Job) bootFill(ctx context.Context) {
 	defer recovered("gap fill")
 	if !j.CanFill() {
 		return
 	}
-	if _, err := j.Fill(ctx, j.now()); err != nil && !errors.Is(err, ErrFillRunning) {
+	_, err := j.Fill(ctx, j.now())
+	if errors.Is(err, ErrSourcePaused) {
+		if until, paused := j.fillPaused(); paused && sleep(ctx, min(time.Until(until), MaxPause)+time.Second) {
+			_, err = j.Fill(ctx, j.now())
+		}
+	}
+	if err != nil && !errors.Is(err, ErrFillRunning) {
 		slog.Warn("weather gap fill: not run", "error", err)
 	}
 }
@@ -474,7 +508,7 @@ func (f *filler) model(ctx context.Context, s Site, missing []time.Time) []time.
 		f.note(SourceBackfillModel, 0, 0, "")
 		return nil
 	}
-	if j.pausedAt(SourceOpenMeteo, f.at) {
+	if j.pausedAt(SourceOpenMeteo, j.now()) {
 		f.note(SourceBackfillModel, len(missing), 0, FillNotePaused)
 		return nil
 	}
@@ -483,7 +517,7 @@ func (f *filler) model(ctx context.Context, s Site, missing []time.Time) []time.
 	got, err := j.PastModel.Past(ctx, Point{Lat: s.Lat, Lng: s.Lng}, days)
 	f.request(err != nil)
 	if err != nil {
-		f.note(SourceBackfillModel, len(missing), 0, j.failedCall(SourceOpenMeteo, f.at, err))
+		f.note(SourceBackfillModel, len(missing), 0, j.failedCall(SourceOpenMeteo, j.now(), err))
 		return nil
 	}
 	byTime := make(map[int64]ModelReading, len(got))
@@ -543,7 +577,7 @@ func (f *filler) stations(ctx context.Context, s Site, source string, missing []
 		f.note(source, 0, 0, "")
 		return nil
 	}
-	if j.pausedAt(SourceNWS, f.at) {
+	if j.pausedAt(SourceNWS, j.now()) {
 		f.note(source, len(missing), 0, FillNotePaused)
 		return nil
 	}
@@ -555,14 +589,14 @@ func (f *filler) stations(ctx context.Context, s Site, source string, missing []
 	var done []time.Time
 	next := 0 // the first missing hour not yet looked at
 	for _, c := range chunks {
-		if j.pausedAt(SourceNWS, f.at) {
+		if j.pausedAt(SourceNWS, j.now()) {
 			note = FillNotePaused
 			break
 		}
 		obs, full, err := j.StationHistory.History(ctx, s.StationID, c.from, c.to)
 		f.request(err != nil)
 		if err != nil {
-			reason := j.failedCall(SourceNWS, f.at, err)
+			reason := j.failedCall(SourceNWS, j.now(), err)
 			if note == "" {
 				note = reason
 			}

@@ -9,6 +9,7 @@ import {
   flagTone,
   formatAt,
   primarySource,
+  rainCoverageText,
   sourceLabel,
   usesOpenMeteo,
 } from '@/lib/siteHistory'
@@ -58,6 +59,18 @@ function CoverageCell({
           }
         >
           {sourceLabel(s.source)}: {coverageText(s.samples, s.expected_samples)}
+          {s.rain_expected !== s.expected_samples ||
+          s.rain_samples !== s.samples ? (
+            <span
+              className={`block ${
+                coverageLow(s.rain_samples, s.rain_expected, threshold)
+                  ? 'text-live'
+                  : 'text-label'
+              }`}
+            >
+              rain: {rainCoverageText(s)}
+            </span>
+          ) : null}
         </li>
       ))}
       {day.lightning_expected_samples > 0 && (
@@ -201,10 +214,14 @@ export default function WeatherDaysTable({ answer }: { answer: WeatherDays }) {
         rows={rows}
       />
       <p className="mb-0 font-mono text-[11px] leading-normal text-label">
-        Figures are from the first source listed under Coverage; one filled in
-        later was fetched after the fact, not recorded at the time. A day with
-        less than {Math.round(answer.coverage_threshold * 100)}% of its samples
-        that met no rule is Unknown, never &quot;not a weather day&quot;. Days
+        Every source is judged on its own: a rule met by any of them makes a
+        weather day, and its reason names the source and whether it was measured
+        or a model. The figures shown are those of the best source with at least{' '}
+        {Math.round(answer.coverage_threshold * 100)}% of its samples (a dash
+        when none has); one filled in later was fetched after the fact, not
+        recorded at the time. A day that met no rule is &quot;not a weather
+        day&quot; only when some source has that much of its samples, rain
+        judged on the hours that reported rain; otherwise it is Unknown. Days
         are midnight to midnight on the location&apos;s own clock (23 or 25
         hours when the clocks change). Lightning: Satellite-detected (NOAA
         GOES). Informational only — not a certified safety system.

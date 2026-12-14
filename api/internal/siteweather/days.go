@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -60,9 +61,9 @@ func KindOfSource(source string) string {
 type DaySource struct {
 	Source string // the lane's source id (for the NWS, the station with the most samples)
 	Kind   string
-	// RainIn is the rain total. For a source that reports "the last hour"
-	// more often than hourly (an NWS station), each clock hour of the span
-	// counts once, with the largest amount reported in it: an approximation.
+	// RainIn is the rain total. For a station that reports "the last hour"
+	// (an NWS station), one report per clock hour is summed: the one nearest
+	// the top of the hour (stationRain). Other sources sum their steps.
 	RainIn *float64
 	// RainHours is how long it rained: the steps with any rain, as hours.
 	RainHours  *float64
@@ -74,7 +75,16 @@ type DaySource struct {
 	// ExpectedSamples how many steps the span has. Gap rows are not samples.
 	Samples         int
 	ExpectedSamples int
+	// RainSamples is how many of the span's rain steps (clock hours for a
+	// station, the source's step otherwise) have a rain figure; RainExpected
+	// how many rain steps the span has. A sample whose precipitation is null
+	// is a sample but not a rain sample: the rain rule is judged on these.
+	RainSamples  int
+	RainExpected int
 }
+
+// RainCoverage is the share of the rain steps with a rain figure, 0 to 1.
+func (s DaySource) RainCoverage() float64 { return coverage(s.RainSamples, s.RainExpected) }
 
 // Coverage is the share of the expected samples that are there, 0 to 1.
 func (s DaySource) Coverage() float64 { return coverage(s.Samples, s.ExpectedSamples) }
@@ -114,15 +124,29 @@ type Day struct {
 	Alerts []DayAlert
 }
 
-// Primary is the weather source the day is judged by: the best-ranked one
-// that has any sample. nil when none has.
+// Primary is the source whose figures stand for the day: the best-ranked
+// one (Precedence, a source filled in later after those recorded) that has
+// at least MinCoverage of its samples. nil when none has: the day then has no
+// figures to show as its own. Evaluate does not judge by it alone: it judges
+// every source on its own.
 func (d Day) Primary() *DaySource {
 	for i := range d.Sources {
-		if d.Sources[i].Samples > 0 {
+		if d.Sources[i].Coverage() >= MinCoverage {
 			return &d.Sources[i]
 		}
 	}
 	return nil
+}
+
+// observedOn says whether the recorder took a good sample of its own (not
+// one filled in later) in (from, to]: the recorder was running then.
+func observedOn(rows []Reading, from, to time.Time) bool {
+	for _, r := range rows {
+		if r.Status == StatusOK && !FilledLater(r) && r.ObservedAt.After(from) && !r.ObservedAt.After(to) {
+			return true
+		}
+	}
+	return false
 }
 
 // Empty says nothing at all was stored for the span: no sample, no gap
@@ -187,7 +211,20 @@ func Summarise(rows []Reading, alerts []AlertSpan, day string, tz *time.Location
 	return SummariseSpan(rows, alerts, day, tz, from, to)
 }
 
-// SummariseSpan is Summarise for a part of a day: (from, to].
+// RainKeySlack is how far from the top of a clock hour a station's report
+// may be and still be that hour's rain report (stationRain). Rows this far
+// either side of a span are read for it: Stored reads them.
+const RainKeySlack = 10 * time.Minute
+
+// SummariseSpan is Summarise for a part of a day: (from, to]. rows may hold
+// more than the span; the rain of a station also reads its reports up to
+// RainKeySlack either side.
+//
+// An alert counts from its onset only when the recorder took a sample of its
+// own on the local day being summarised (it was running, so the alert was
+// looked for); otherwise from the later of its onset and when the recorder
+// first saw it, so an alert first seen today never marks an earlier day the
+// recorder did not observe.
 func SummariseSpan(rows []Reading, alerts []AlertSpan, day string, tz *time.Location, from, to time.Time) Day {
 	if tz == nil {
 		tz = time.UTC
@@ -198,19 +235,27 @@ func SummariseSpan(rows []Reading, alerts []AlertSpan, day string, tz *time.Loca
 	}
 
 	lanes := map[string][]Reading{}
+	inSpan := map[string]bool{}
 	for _, r := range rows {
-		if !r.ObservedAt.After(from) || r.ObservedAt.After(to) {
+		if !r.ObservedAt.After(from.Add(-RainKeySlack)) || r.ObservedAt.After(to.Add(RainKeySlack)) {
 			continue
 		}
-		lanes[laneOf(r.Source)] = append(lanes[laneOf(r.Source)], r)
+		lane := laneOf(r.Source)
+		lanes[lane] = append(lanes[lane], r)
+		if r.ObservedAt.After(from) && !r.ObservedAt.After(to) {
+			inSpan[lane] = true
+		}
 	}
 	for lane, rs := range lanes {
+		if !inSpan[lane] {
+			continue // only the slack either side: not a source of this span
+		}
 		if lane == SourceGLM {
 			out.LightningExpected = steps(from, to, StepModel)
 			seen := map[int]bool{}
 			alertMin, cautionMin := 0, 0
 			for _, r := range rs {
-				if r.Status != StatusOK {
+				if r.Status != StatusOK || !r.ObservedAt.After(from) || r.ObservedAt.After(to) {
 					continue
 				}
 				b := bucket(from, r.ObservedAt, StepModel)
@@ -240,13 +285,21 @@ func SummariseSpan(rows []Reading, alerts []AlertSpan, day string, tz *time.Loca
 		return sa.Source < sb.Source
 	})
 
+	// Was the recorder running on the local day? (Not the working hours: the
+	// alerts are looked for all day.)
+	dayFrom, dayTo, ok := DayBounds(day, tz)
+	if !ok {
+		dayFrom, dayTo = from, to
+	}
+	observed := observedOn(rows, dayFrom, dayTo)
+
 	// One line for each event and severity: the NWS reissues a product under
 	// a new id and the two overlap.
 	type key struct{ event, severity string }
 	merged := map[key]*DayAlert{}
 	for _, a := range alerts {
 		begins, until := a.FirstSeen, a.LastSeen.Add(AlertSeenGrace)
-		if a.Onset != nil {
+		if a.Onset != nil && (observed || a.Onset.After(begins)) {
 			begins = *a.Onset
 		}
 		if a.Ends != nil && a.Ends.Before(until) {
@@ -291,11 +344,15 @@ func bucket(from, t time.Time, step time.Duration) int {
 }
 
 func summariseLane(rows []Reading, from, to time.Time) DaySource {
+	in := func(r Reading) bool { return r.ObservedAt.After(from) && !r.ObservedAt.After(to) }
 	// The lane's source id: the one with the most good samples (an NWS lane
 	// can hold two stations when the nearest one changed), the first by name
 	// on a tie. A lane of gap rows only keeps its own id.
 	count := map[string]int{}
 	for _, r := range rows {
+		if !in(r) {
+			continue
+		}
 		if r.Status == StatusOK {
 			count[r.Source]++
 		} else if _, ok := count[r.Source]; !ok {
@@ -312,10 +369,8 @@ func summariseLane(rows []Reading, from, to time.Time) DaySource {
 	out := DaySource{Source: source, Kind: KindOfSource(source), ExpectedSamples: steps(from, to, step)}
 
 	seen := map[int]bool{}
-	rain := map[int]float64{} // rain step -> the largest amount reported in it
-	rainStep := step
 	for _, r := range rows {
-		if r.Status != StatusOK {
+		if r.Status != StatusOK || !in(r) {
 			continue
 		}
 		seen[bucket(from, r.ObservedAt, step)] = true
@@ -323,30 +378,104 @@ func summariseLane(rows []Reading, from, to time.Time) DaySource {
 		out.MaxGustMph = maxOf(out.MaxGustMph, r.GustMph)
 		out.MaxTempF = maxOf(out.MaxTempF, r.TempF)
 		out.MinTempF = minOf(out.MinTempF, r.TempF)
-		if r.PrecipIn != nil {
-			if r.PrecipIntervalS != nil && *r.PrecipIntervalS > 0 {
-				rainStep = time.Duration(*r.PrecipIntervalS) * time.Second
-			}
-			b := bucket(from, r.ObservedAt, rainStep)
-			if v, ok := rain[b]; !ok || *r.PrecipIn > v {
-				rain[b] = *r.PrecipIn
-			}
-		}
 	}
 	out.Samples = len(seen)
-	if len(rain) > 0 {
-		total, wet := 0.0, 0
-		for _, v := range rain {
-			total += v
-			if v > 0 {
-				wet++
-			}
-		}
-		total = round4(total)
-		hours := round4(float64(wet) * rainStep.Hours())
-		out.RainIn, out.RainHours = &total, &hours
+	if step == StepStation {
+		stationRain(rows, from, to, &out)
+	} else {
+		stepRain(rows, from, to, step, &out)
 	}
 	return out
+}
+
+// stationRain sums a station's rain: one report per clock hour.
+//
+// An NWS station's precipitation is "the last hour", a rolling hour ending
+// at the report. Summing every report counts the same rain again whenever a
+// station reports more often than hourly. So each clock hour of the span,
+// (H-1h, H], is represented by the single report nearest its end H, and only
+// one within RainKeySlack (10 minutes) of it; the earlier report wins a tie.
+// That is right for both kinds of station:
+//   - an hourly METAR station files its routine report at :51 to :59, so
+//     its report is the hour's, and the SPECIs between are left out;
+//   - a station reporting every 20 minutes (:15/:35/:55, :00/:20/:40, …)
+//     always has exactly one report in the 20 minutes around the hour (two
+//     only exactly at -10 and +10, and the tie takes the earlier).
+//
+// Either way the counted reports are 60 minutes apart, so their rolling
+// hours follow each other with no overlap and no gap: nothing is counted
+// twice. A report whose precipitation is null is not a rain report: the hour
+// then has no rain figure and does not count towards RainSamples, so a
+// station that reports rain in 3 hours of 24 has 3 of 24, not a dry day.
+func stationRain(rows []Reading, from, to time.Time, out *DaySource) {
+	type pick struct {
+		off time.Duration
+		in  float64
+	}
+	picks := map[int64]pick{}
+	for _, r := range rows {
+		if r.Status != StatusOK || r.PrecipIn == nil {
+			continue
+		}
+		top := r.ObservedAt.Add(30 * time.Minute).Truncate(time.Hour)
+		off := r.ObservedAt.Sub(top)
+		if off.Abs() > RainKeySlack || !top.After(from) || top.After(to) {
+			continue
+		}
+		have, ok := picks[top.Unix()]
+		if !ok || off.Abs() < have.off.Abs() || (off.Abs() == have.off.Abs() && off < have.off) {
+			picks[top.Unix()] = pick{off, *r.PrecipIn}
+		}
+	}
+	for t := from.Truncate(time.Hour).Add(time.Hour); !t.After(to); t = t.Add(time.Hour) {
+		out.RainExpected++
+	}
+	out.RainSamples = len(picks)
+	if len(picks) == 0 {
+		return
+	}
+	total, wet := 0.0, 0
+	for _, p := range picks {
+		total += p.in
+		if p.in > 0 {
+			wet++
+		}
+	}
+	total, hours := round4(total), float64(wet)
+	out.RainIn, out.RainHours = &total, &hours
+}
+
+// stepRain sums the rain of a source whose samples each cover their own
+// step (the model's 15 minutes): each step once, with the largest amount
+// offered for it. The step is the lane's own (StepOf), fixed before anything
+// is summed: what a single sample says about its interval never moves the
+// buckets under the others.
+func stepRain(rows []Reading, from, to time.Time, step time.Duration, out *DaySource) {
+	out.RainExpected = steps(from, to, step)
+	rain := map[int]float64{}
+	for _, r := range rows {
+		if r.Status != StatusOK || r.PrecipIn == nil || !r.ObservedAt.After(from) || r.ObservedAt.After(to) {
+			continue
+		}
+		b := bucket(from, r.ObservedAt, step)
+		if v, ok := rain[b]; !ok || *r.PrecipIn > v {
+			rain[b] = *r.PrecipIn
+		}
+	}
+	out.RainSamples = len(rain)
+	if len(rain) == 0 {
+		return
+	}
+	total, wet := 0.0, 0
+	for _, v := range rain {
+		total += v
+		if v > 0 {
+			wet++
+		}
+	}
+	total = round4(total)
+	hours := round4(float64(wet) * step.Hours())
+	out.RainIn, out.RainHours = &total, &hours
 }
 
 func round4(v float64) float64 { return math.Round(v*1e4) / 1e4 }
@@ -494,71 +623,106 @@ const (
 
 // Reason is one line of why a day has its flag.
 type Reason struct {
-	Rule   string `json:"rule" enum:"rain,gust,min_temp,max_temp,lightning,nws_alert,coverage,in_progress" doc:"The rule that was met; or coverage (too little was recorded to judge a rule) or in_progress (the day is not over)"`
-	Source string `json:"source,omitempty" doc:"The source the figure came from"`
-	Detail string `json:"detail" doc:"In words" example:"0.42 in of rain (rule: 0.10 in or more)"`
+	Rule     string   `json:"rule" enum:"rain,gust,min_temp,max_temp,lightning,nws_alert,coverage,in_progress" doc:"The rule that was met; or coverage (too little was recorded to judge a rule, or the day) or in_progress (the day is not over)"`
+	Source   string   `json:"source,omitempty" doc:"The source the figure came from"`
+	Kind     string   `json:"kind,omitempty" enum:"observed,model,reanalysis" doc:"What that source's readings are: observed (measured), model (a weather model's value, not a measurement) or reanalysis"`
+	Coverage *float64 `json:"coverage,omitempty" minimum:"0" maximum:"1" doc:"For a met weather or lightning rule, the share of the steps that source has a figure for, so a rule met on thin evidence shows as such"`
+	Detail   string   `json:"detail" doc:"In words" example:"0.42 in of rain from open-meteo (model; rain for 96 of 96 steps, 100%) (rule: 0.10 in or more)"`
 }
 
 // Verdict is whether a day is a weather day under some rules. It is worked
 // out when it is asked for and never stored.
 type Verdict struct {
-	Flag    string   `json:"flag" enum:"weather_day,none,unknown" doc:"weather_day: a rule was met. none: no rule was met and enough was recorded to say so. unknown: no rule was met, but too little was recorded, or the day is not over, to say that none would have been"`
-	Reasons []Reason `json:"reasons" doc:"For weather_day, each rule that was met. For unknown, what is missing. Empty for none"`
+	Flag    string   `json:"flag" enum:"weather_day,none,unknown" doc:"weather_day: a rule was met by a source that has the figure. none: no rule was met by any source, and enough was recorded to say so. unknown: no rule was met, but too little was recorded, or the day is not over, to say that none would have been"`
+	Reasons []Reason `json:"reasons" doc:"For weather_day, each rule that was met, by each source that met it. For unknown, what is missing. Empty for none"`
+}
+
+// kindWord is a kind as the reasons say it.
+func kindWord(kind string) string {
+	switch kind {
+	case KindObserved:
+		return "measured"
+	case KindModel:
+		return "model"
+	}
+	return kind
 }
 
 // Evaluate judges a day by a set of rules. complete false says the day (or
 // its working hours) is not over.
 //
-// A rule that was met makes a weather day, however little else was recorded:
-// more samples could only add to it. A rule that was not met counts as "not
-// met" only when the source it reads has MinCoverage of its samples (and gave
-// the figure at all); otherwise the day is unknown, with the reason. The NWS
-// rule reads the alerts the recorder saw; the recorder does not store when
-// it looked and found none, so an alert it missed in an outage cannot be
-// told from none and does not, by itself, make a day unknown.
+// Every source is judged on its own. A rule met by any source's figure makes
+// a weather day, however few samples that source has (more samples could
+// only add to a total, raise a maximum or lower a minimum); the reason names
+// the source, what kind of reading it is and its coverage. A rule counts as
+// not met only when some source has the figure for at least MinCoverage of
+// its steps (for rain: of the steps with a rain figure) and none met it.
+//
+// "none" also needs at least one source (weather or lightning) with
+// MinCoverage of its samples: a day with nothing recorded, or too little, is
+// unknown whatever the rules are, an alert-only rule included (the recorder
+// does not store when it looked for alerts and found none, so a day it was
+// not running cannot be told from a quiet one).
 func Evaluate(d Day, r Rules, complete bool) Verdict {
 	met, missing := []Reason{}, []Reason{}
-	p := d.Primary()
-	weather := r.RainIn != nil || r.GustMph != nil || r.MinTempF != nil || r.MaxTempF != nil
 
-	check := func(rule string, limit *float64, have *float64, atLeast bool, format string, noFigure string) {
+	weather := func(rule string, limit *float64, atLeast bool, figure func(DaySource) *float64,
+		cover func(DaySource) (int, int), unit, noun string, say func(have, limit float64) string) {
 		if limit == nil {
 			return
 		}
+		judged, hit := false, false
+		var thin []string
+		for _, s := range d.Sources {
+			have := figure(s)
+			n, e := cover(s)
+			c := coverage(n, e)
+			if have != nil && ((atLeast && *have >= *limit) || (!atLeast && *have <= *limit)) {
+				hit = true
+				cv := round2(c)
+				met = append(met, Reason{Rule: rule, Source: s.Source, Kind: s.Kind, Coverage: &cv,
+					Detail: fmt.Sprintf("%s from %s (%s; %s for %d of %d %s, %d%%)", say(*have, *limit), s.Source, kindWord(s.Kind), noun, n, e, unit, pct(c))})
+				continue
+			}
+			if have != nil && c >= MinCoverage {
+				judged = true
+				continue
+			}
+			thin = append(thin, fmt.Sprintf("%s %d of %d", s.Source, n, e))
+		}
 		switch {
-		case p == nil:
-		case have == nil:
-			missing = append(missing, Reason{Rule: "coverage", Source: p.Source, Detail: p.Source + " gave no " + noFigure})
-		case (atLeast && *have >= *limit) || (!atLeast && *have <= *limit):
-			met = append(met, Reason{Rule: rule, Source: p.Source, Detail: fmt.Sprintf(format, *have, *limit)})
+		case hit || judged:
+		case len(d.Sources) == 0:
+			missing = append(missing, Reason{Rule: "coverage", Detail: rule + ": no weather reading was recorded"})
+		default:
+			missing = append(missing, Reason{Rule: "coverage", Detail: fmt.Sprintf("%s: no source had %s for %d%% of its %s (%s)",
+				rule, noun, pct(MinCoverage), unit, strings.Join(thin, ", "))})
 		}
 	}
-	if weather {
-		if p == nil {
-			missing = append(missing, Reason{Rule: "coverage", Detail: "no weather reading was recorded"})
-		} else if p.Coverage() < MinCoverage {
-			missing = append(missing, Reason{Rule: "coverage", Source: p.Source,
-				Detail: fmt.Sprintf("%d of %d samples from %s (%d%%, below %d%%)", p.Samples, p.ExpectedSamples, p.Source, pct(p.Coverage()), pct(MinCoverage))})
-		}
-		var rain, gust, lo, hi *float64
-		if p != nil {
-			rain, gust, lo, hi = p.RainIn, p.MaxGustMph, p.MinTempF, p.MaxTempF
-		}
-		check("rain", r.RainIn, rain, true, "%.2f in of rain (rule: %.2f in or more)", "rain figure")
-		check("gust", r.GustMph, gust, true, "gust of %.0f mph (rule: %.0f mph or more)", "gust figure")
-		check("min_temp", r.MinTempF, lo, false, "low of %.0f°F (rule: %.0f°F or lower)", "temperature")
-		check("max_temp", r.MaxTempF, hi, true, "high of %.0f°F (rule: %.0f°F or higher)", "temperature")
-	}
+	samples := func(s DaySource) (int, int) { return s.Samples, s.ExpectedSamples }
+	rains := func(s DaySource) (int, int) { return s.RainSamples, s.RainExpected }
+	weather("rain", r.RainIn, true, func(s DaySource) *float64 { return s.RainIn }, rains, "steps", "rain",
+		func(h, l float64) string { return fmt.Sprintf("%.2f in of rain (rule: %.2f in or more)", h, l) })
+	weather("gust", r.GustMph, true, func(s DaySource) *float64 { return s.MaxGustMph }, samples, "samples", "a reading",
+		func(h, l float64) string { return fmt.Sprintf("gust of %.0f mph (rule: %.0f mph or more)", h, l) })
+	weather("min_temp", r.MinTempF, false, func(s DaySource) *float64 { return s.MinTempF }, samples, "samples", "a reading",
+		func(h, l float64) string { return fmt.Sprintf("low of %.0f°F (rule: %.0f°F or lower)", h, l) })
+	weather("max_temp", r.MaxTempF, true, func(s DaySource) *float64 { return s.MaxTempF }, samples, "samples", "a reading",
+		func(h, l float64) string { return fmt.Sprintf("high of %.0f°F (rule: %.0f°F or higher)", h, l) })
+
+	lightningCov := coverage(d.LightningSamples, d.LightningExpected)
 	if r.LightningAlertMinutes != nil {
-		switch cov := coverage(d.LightningSamples, d.LightningExpected); {
+		switch {
 		case d.LightningAlertMin != nil && *d.LightningAlertMin >= *r.LightningAlertMinutes:
-			met = append(met, Reason{Rule: "lightning", Source: SourceGLM,
-				Detail: fmt.Sprintf("%d min of lightning within 10 miles (rule: %d min or more)", *d.LightningAlertMin, *r.LightningAlertMinutes)})
+			cv := round2(lightningCov)
+			met = append(met, Reason{Rule: "lightning", Source: SourceGLM, Kind: KindObserved, Coverage: &cv,
+				Detail: fmt.Sprintf("%d min of lightning within 10 miles (rule: %d min or more) from %s (satellite; %d of %d samples, %d%%)",
+					*d.LightningAlertMin, *r.LightningAlertMinutes, SourceGLM, d.LightningSamples, d.LightningExpected, pct(lightningCov))})
 		case d.LightningSamples == 0:
 			missing = append(missing, Reason{Rule: "coverage", Source: SourceGLM, Detail: "no lightning status was recorded"})
-		case cov < MinCoverage:
+		case lightningCov < MinCoverage:
 			missing = append(missing, Reason{Rule: "coverage", Source: SourceGLM,
-				Detail: fmt.Sprintf("%d of %d lightning samples (%d%%, below %d%%)", d.LightningSamples, d.LightningExpected, pct(cov), pct(MinCoverage))})
+				Detail: fmt.Sprintf("%d of %d lightning samples (%d%%, below %d%%)", d.LightningSamples, d.LightningExpected, pct(lightningCov), pct(MinCoverage))})
 		}
 	}
 	if r.NWSSeverity != nil {
@@ -569,6 +733,27 @@ func Evaluate(d Day, r Rules, complete bool) Verdict {
 			}
 		}
 	}
+
+	// Was enough recorded at all to call the day quiet?
+	covered := d.LightningExpected > 0 && lightningCov >= MinCoverage
+	var thin []string
+	for _, s := range d.Sources {
+		if s.Coverage() >= MinCoverage {
+			covered = true
+		}
+		thin = append(thin, fmt.Sprintf("%s %d of %d (%d%%)", s.Source, s.Samples, s.ExpectedSamples, pct(s.Coverage())))
+	}
+	if !covered {
+		if d.LightningExpected > 0 {
+			thin = append(thin, fmt.Sprintf("%s %d of %d (%d%%)", SourceGLM, d.LightningSamples, d.LightningExpected, pct(lightningCov)))
+		}
+		why := Reason{Rule: "coverage", Detail: "nothing was recorded"}
+		if len(thin) > 0 {
+			why.Detail = fmt.Sprintf("no source has %d%% of its samples: %s", pct(MinCoverage), strings.Join(thin, ", "))
+		}
+		missing = append([]Reason{why}, missing...)
+	}
+
 	switch {
 	case len(met) > 0:
 		return Verdict{Flag: FlagWeatherDay, Reasons: met}
@@ -579,6 +764,8 @@ func Evaluate(d Day, r Rules, complete bool) Verdict {
 	}
 	return Verdict{Flag: FlagNone, Reasons: []Reason{}}
 }
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func pct(v float64) int { return int(math.Round(v * 100)) }
 
@@ -598,6 +785,8 @@ type DayRow struct {
 	LightningCautionMin *int
 	Samples             int
 	ExpectedSamples     int
+	RainSamples         int
+	RainExpected        int
 	Alerts              []DayAlert
 }
 
@@ -611,7 +800,8 @@ func (d Day) Rows() []DayRow {
 	for _, s := range d.Sources {
 		out = append(out, DayRow{Source: s.Source, Timezone: d.Timezone, RainIn: s.RainIn, RainHours: s.RainHours,
 			MaxWindMph: s.MaxWindMph, MaxGustMph: s.MaxGustMph, MinTempF: s.MinTempF, MaxTempF: s.MaxTempF,
-			Samples: s.Samples, ExpectedSamples: s.ExpectedSamples, Alerts: alerts})
+			Samples: s.Samples, ExpectedSamples: s.ExpectedSamples, RainSamples: s.RainSamples, RainExpected: s.RainExpected,
+			Alerts: alerts})
 	}
 	if d.LightningExpected > 0 {
 		out = append(out, DayRow{Source: SourceGLM, Timezone: d.Timezone,
@@ -640,7 +830,8 @@ func DayOfRows(day string, tz *time.Location, rows []DayRow) Day {
 		}
 		out.Sources = append(out.Sources, DaySource{Source: r.Source, Kind: KindOfSource(r.Source),
 			RainIn: r.RainIn, RainHours: r.RainHours, MaxWindMph: r.MaxWindMph, MaxGustMph: r.MaxGustMph,
-			MinTempF: r.MinTempF, MaxTempF: r.MaxTempF, Samples: r.Samples, ExpectedSamples: r.ExpectedSamples})
+			MinTempF: r.MinTempF, MaxTempF: r.MaxTempF, Samples: r.Samples, ExpectedSamples: r.ExpectedSamples,
+			RainSamples: r.RainSamples, RainExpected: r.RainExpected})
 	}
 	sort.Slice(out.Sources, func(a, b int) bool {
 		sa, sb := out.Sources[a], out.Sources[b]
@@ -651,3 +842,36 @@ func DayOfRows(day string, tz *time.Location, rows []DayRow) Day {
 	})
 	return out
 }
+
+// ── Many days from one read ──────────────────────────────────────────
+
+// DaySlices cuts rows sorted by ObservedAt into the rows each span needs:
+// (from - RainKeySlack, to + RainKeySlack], what SummariseSpan reads. The
+// spans must be in order and not go backwards; neighbouring ones may share
+// the slack. It is one pass over rows whatever the number of spans (two
+// indexes that only move forward), and each slice shares rows' memory.
+func DaySlices(rows []Reading, spans [][2]time.Time) [][]Reading {
+	out := make([][]Reading, len(spans))
+	lo, hi, moves := 0, 0, int64(0)
+	for i, sp := range spans {
+		from, to := sp[0].Add(-RainKeySlack), sp[1].Add(RainKeySlack)
+		for lo < len(rows) && !rows[lo].ObservedAt.After(from) {
+			lo++
+			moves++
+		}
+		if hi < lo {
+			hi = lo
+		}
+		for hi < len(rows) && !rows[hi].ObservedAt.After(to) {
+			hi++
+			moves++
+		}
+		out[i] = rows[lo:hi:hi]
+	}
+	daySliceSteps.Add(moves)
+	return out
+}
+
+// daySliceSteps counts the index moves DaySlices makes: what the test reads
+// to see it is one pass. Not used for anything else.
+var daySliceSteps atomic.Int64

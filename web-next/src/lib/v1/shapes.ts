@@ -772,6 +772,10 @@ export interface V1WeatherDaySource {
   samples: number
   expected_samples: number
   coverage: number
+  /** Absent from an API older than rain coverage. */
+  rain_samples?: number
+  rain_expected?: number
+  rain_coverage?: number
   /** Readings fetched after the fact (a `backfill:` source). Absent from an
    *  API older than the gap fill. */
   backfilled?: boolean
@@ -783,7 +787,7 @@ export interface V1WeatherDay {
   to: string
   complete: boolean
   closed: boolean
-  primary_source?: string
+  primary_source?: string | null
   sources: Array<V1WeatherDaySource> | null
   lightning_alert_minutes?: number
   lightning_caution_minutes?: number
@@ -798,7 +802,13 @@ export interface V1WeatherDay {
   }> | null
   weather_day: {
     flag: 'weather_day' | 'none' | 'unknown'
-    reasons: Array<{ rule: string; source?: string; detail: string }> | null
+    reasons: Array<{
+      rule: string
+      source?: string
+      kind?: 'observed' | 'model' | 'reanalysis'
+      coverage?: number | null
+      detail: string
+    }> | null
   }
 }
 
@@ -807,6 +817,7 @@ export interface V1WeatherDays {
   timezone: string
   timezone_known: boolean
   rules: V1WeatherDayRules
+  rules_account_id?: number | null
   rules_default: boolean
   coverage_threshold: number
   note?: string

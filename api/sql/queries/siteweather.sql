@@ -313,11 +313,13 @@ LIMIT sqlc.arg(row_limit);
 INSERT INTO site_days AS d (
   sublocation_id, day, source, timezone,
   rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts,
+  rain_samples, rain_expected, computed_at
 ) VALUES (
   $1, $2, $3, $4,
   $5, $6, $7, $8, $9, $10,
-  $11, $12, $13, $14, $15, now()
+  $11, $12, $13, $14, $15,
+  $16, $17, now()
 )
 ON CONFLICT (sublocation_id, day, source) DO UPDATE
 SET timezone = EXCLUDED.timezone,
@@ -326,6 +328,7 @@ SET timezone = EXCLUDED.timezone,
     min_temp_f = EXCLUDED.min_temp_f, max_temp_f = EXCLUDED.max_temp_f,
     lightning_alert_min = EXCLUDED.lightning_alert_min, lightning_caution_min = EXCLUDED.lightning_caution_min,
     samples = EXCLUDED.samples, expected_samples = EXCLUDED.expected_samples,
+    rain_samples = EXCLUDED.rain_samples, rain_expected = EXCLUDED.rain_expected,
     alerts = EXCLUDED.alerts, computed_at = now()
 WHERE EXCLUDED.samples >= d.samples;
 
@@ -334,7 +337,8 @@ WHERE EXCLUDED.samples >= d.samples;
 -- name: ListSiteDays :many
 SELECT sublocation_id, day, source, timezone,
        rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at,
+       rain_samples, rain_expected
 FROM site_days
 WHERE sublocation_id = sqlc.arg(location_id)
   AND day >= sqlc.arg(from_day)::date AND day <= sqlc.arg(to_day)::date
@@ -368,3 +372,48 @@ FROM site_observations
 WHERE sublocation_id = sqlc.arg(location_id) AND NOT backfilled
 ORDER BY observed_at
 LIMIT 1;
+
+-- ListChangedSiteDays is the local days of the given locations (each with
+-- its IANA timezone) that have something stored after their closed summary
+-- was worked out, or no summary at all: a sample or gap row recorded after
+-- the day's computed_at (a reading filled in later, a station's late
+-- report), or an alert first seen after it that was in force that day. A
+-- sample belongs to the time it ends at, so the midnight sample is the day
+-- before's. Only rows observed (alerts last seen) after since are read: one
+-- range on site_observations_time and one on site_alerts_seen per location.
+-- latest is the newest such row: the day-close pass remembers it, so a day
+-- it could not make different is not offered again with nothing new.
+-- name: ListChangedSiteDays :many
+WITH sites AS (
+  SELECT (sqlc.arg(location_ids)::int[])[i] AS sublocation_id, (sqlc.arg(timezones)::text[])[i] AS tz
+  FROM generate_subscripts(sqlc.arg(location_ids)::int[], 1) AS i
+),
+obs AS (
+  SELECT o.sublocation_id, ((o.observed_at - interval '1 microsecond') AT TIME ZONE s.tz)::date AS day,
+         max(o.recorded_at) AS latest
+  FROM sites s
+  JOIN site_observations o ON o.sublocation_id = s.sublocation_id
+  WHERE o.observed_at > sqlc.arg(since)::timestamptz
+  GROUP BY 1, 2
+),
+alerted AS (
+  SELECT a.sublocation_id, g.day::date AS day, max(a.first_seen_at) AS latest
+  FROM sites s
+  JOIN site_alerts a ON a.sublocation_id = s.sublocation_id
+  CROSS JOIN LATERAL generate_series(
+    (LEAST(a.first_seen_at, COALESCE(a.onset, a.first_seen_at)) AT TIME ZONE s.tz)::date,
+    (a.last_seen_at AT TIME ZONE s.tz)::date,
+    interval '1 day') AS g(day)
+  WHERE a.last_seen_at > sqlc.arg(since)::timestamptz
+  GROUP BY 1, 2
+),
+changed AS (
+  SELECT c.sublocation_id, c.day, max(c.latest) AS latest
+  FROM (SELECT * FROM obs UNION ALL SELECT * FROM alerted) c
+  GROUP BY 1, 2
+)
+SELECT c.sublocation_id::int AS sublocation_id, c.day::date AS day, c.latest::timestamptz AS latest
+FROM changed c
+WHERE c.latest > COALESCE((SELECT max(d.computed_at) FROM site_days d
+                           WHERE d.sublocation_id = c.sublocation_id AND d.day = c.day), '-infinity'::timestamptz)
+ORDER BY 1, 2;

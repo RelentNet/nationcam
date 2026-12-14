@@ -12,8 +12,10 @@ import {
   formFromRules,
   formatAt,
   primarySource,
+  rainCoverageText,
   rulesFromForm,
   rulesLines,
+  rulesOwner,
   sourceLabel,
   spanStart,
   strikeOpacity,
@@ -133,6 +135,9 @@ function day(over: Partial<WeatherDay> = {}): WeatherDay {
         max_temp_f: 58,
         samples: 96,
         expected_samples: 96,
+        rain_samples: 96,
+        rain_expected: 96,
+        rain_coverage: 1,
         coverage: 1,
         backfilled: false,
       },
@@ -147,6 +152,9 @@ function day(over: Partial<WeatherDay> = {}): WeatherDay {
         max_temp_f: 57,
         samples: 20,
         expected_samples: 24,
+        rain_samples: 0,
+        rain_expected: 24,
+        rain_coverage: 0,
         coverage: 0.83,
         backfilled: false,
       },
@@ -245,6 +253,72 @@ describe('a weather day', () => {
     expect(d.alerts).toEqual([])
     expect(d.weather_day.reasons).toEqual([])
     expect(d.sources[0].backfilled).toBe(false)
+    // An API older than rain coverage: rain unknown, never covered.
+    expect(d.sources[0].rain_expected).toBe(0)
+    expect(w.rules_account_id).toBeNull()
+  })
+
+  it("maps whose rules, and a reason's source, kind and coverage", () => {
+    const w = toWeatherDays({
+      location_id: 7,
+      timezone: 'America/Chicago',
+      timezone_known: true,
+      rules: { rain_in: 0.1 },
+      rules_account_id: 2,
+      rules_default: false,
+      coverage_threshold: 0.75,
+      data: [
+        {
+          day: '2026-12-13',
+          from: 'a',
+          to: 'b',
+          complete: true,
+          closed: true,
+          primary_source: null,
+          sources: [
+            {
+              source: 'nws:KMSY',
+              kind: 'observed',
+              samples: 24,
+              expected_samples: 24,
+              coverage: 1,
+              rain_samples: 3,
+              rain_expected: 24,
+              rain_coverage: 0.13,
+            },
+          ],
+          lightning_samples: 0,
+          lightning_expected_samples: 0,
+          lightning_coverage: 0,
+          alerts: null,
+          weather_day: {
+            flag: 'weather_day',
+            reasons: [
+              {
+                rule: 'rain',
+                source: 'nws:KMSY',
+                kind: 'observed',
+                coverage: 0.13,
+                detail: 'x',
+              },
+              { rule: 'coverage', source: '', detail: 'y' },
+            ],
+          },
+        },
+      ],
+    })
+    expect(w.rules_account_id).toBe(2)
+    const r = w.data[0].weather_day.reasons
+    expect(r[0]).toEqual({
+      rule: 'rain',
+      source: 'nws:KMSY',
+      kind: 'observed',
+      coverage: 0.13,
+      detail: 'x',
+    })
+    expect(r[1].source).toBeNull()
+    expect(r[1].kind).toBeNull()
+    expect(rainCoverageText(w.data[0].sources[0])).toBe('3 of 24 hours (13%)')
   })
 
   it('marks a filled-in source, from the flag or, from an older API, its id', () => {
@@ -283,6 +357,43 @@ describe('a weather day', () => {
     expect(answer([{ backfilled: true }]).sources[0].backfilled).toBe(true)
     expect(answer([{}]).sources[0].backfilled).toBe(true)
     expect(primarySource(answer([{ backfilled: true }]))?.backfilled).toBe(true)
+  })
+})
+
+describe('whose rules', () => {
+  const mine = [
+    { account_id: 1, name: 'Personal', personal: true, role: 'admin' as const },
+    { account_id: 2, name: 'Acme', personal: false, role: 'viewer' as const },
+    { account_id: 3, name: 'Bay Co', personal: false, role: 'admin' as const },
+  ]
+  it('names the account the API judged by, never another', () => {
+    const own = (id: number | null, def = false) => ({
+      rules_account_id: id,
+      rules_default: def,
+    })
+    expect(rulesOwner(own(1), mine, false)).toEqual({
+      heading: "Your account's rules",
+      editAccountId: 1,
+    })
+    // A viewer of Acme sees Acme's rules and cannot change them.
+    expect(rulesOwner(own(2), mine, false)).toEqual({
+      heading: "Acme's rules",
+      editAccountId: null,
+    })
+    expect(rulesOwner(own(3, true), mine, false)).toEqual({
+      heading: 'Default rules (Bay Co has none of its own)',
+      editAccountId: 3,
+    })
+    // Staff reading a location of an account they are not in.
+    expect(rulesOwner(own(9), mine, true)).toEqual({
+      heading: "Account 9's rules",
+      editAccountId: 9,
+    })
+    expect(rulesOwner(own(9), mine, false).editAccountId).toBeNull()
+    expect(rulesOwner(own(null, true), mine, true)).toEqual({
+      heading: 'Default rules',
+      editAccountId: null,
+    })
   })
 })
 

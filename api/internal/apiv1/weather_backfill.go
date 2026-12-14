@@ -61,7 +61,7 @@ func registerWeatherBackfill(api huma.API, d Deps) {
 			"Lightning has no past to fetch and is never filled. The same is done for every recorded location once after the server starts. "+
 			"422 when `to` is not after `from`, `from` is more than 92 days ago or `to` is in the future; 404 `location not found`; "+
 			"409 when the location's weather is not recorded now (no coordinates, or no camera of an account whose plan records the weather and is in service); "+
-			"429 past 10 fills an hour; 503 while another fill runs or on a server that cannot fill."),
+			"429 past 10 fills an hour; 503 while another fill runs, while a source it would ask is paused after a rate limit, or on a server that cannot fill."),
 		func(ctx context.Context, in *weatherBackfillInput) (*weatherBackfillOutput, error) {
 			if d.WeatherBackfill == nil {
 				return nil, fail(ctx, http.StatusServiceUnavailable, "the weather gap fill is not available on this server")
@@ -88,6 +88,8 @@ func registerWeatherBackfill(api huma.API, d Deps) {
 				return nil, fail(ctx, http.StatusConflict, "the location's weather is not recorded now: it needs coordinates and a camera of an account whose plan records the weather, in service")
 			case errors.Is(err, siteweather.ErrFillRunning):
 				return nil, fail(ctx, http.StatusServiceUnavailable, "a weather fill is already running; try again in a few minutes")
+			case errors.Is(err, siteweather.ErrSourcePaused):
+				return nil, fail(ctx, http.StatusServiceUnavailable, "a weather source is paused after a rate limit; try again when the pause is over (at most 30 minutes)")
 			case errors.Is(err, siteweather.ErrCannotFill):
 				return nil, fail(ctx, http.StatusServiceUnavailable, "the weather gap fill is not available on this server")
 			case err != nil:

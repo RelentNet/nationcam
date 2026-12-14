@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strings"
@@ -214,7 +215,7 @@ type alertHistoryOutput struct {
 type WeatherDaySource struct {
 	Source          string   `json:"source" example:"open-meteo"`
 	Kind            string   `json:"kind" enum:"observed,model,reanalysis"`
-	RainIn          *float64 `json:"rain_in,omitempty" doc:"Rain total, inches. For an NWS station it is an approximation: the station reports the last hour's rain, and each hour counts once"`
+	RainIn          *float64 `json:"rain_in,omitempty" doc:"Rain total, inches, over the rain steps that have a figure. For an NWS station each clock hour counts once, from the report nearest the top of the hour (within 10 minutes): the station reports a rolling hour, so summing every report would count rain twice"`
 	RainHours       *float64 `json:"rain_hours,omitempty" doc:"How long it rained, hours"`
 	MaxWindMph      *float64 `json:"max_wind_mph,omitempty"`
 	MaxGustMph      *float64 `json:"max_gust_mph,omitempty"`
@@ -223,7 +224,10 @@ type WeatherDaySource struct {
 	Samples         int      `json:"samples" doc:"How many of the day's steps have a good sample (a step is 15 minutes for the model, an hour for a station)"`
 	ExpectedSamples int      `json:"expected_samples" doc:"How many steps the day has: 96 or 24 on most days, fewer and more on the days the clocks change, and only the steps so far for a day that is not over"`
 	Coverage        float64  `json:"coverage" minimum:"0" maximum:"1" doc:"samples / expected_samples"`
-	Backfilled      bool     `json:"backfilled" doc:"true: the source's readings were fetched after the fact (its id starts backfill:), not recorded at the time. Such a source is listed after the recorded ones and is primary only on a day no recorded source has a sample"`
+	RainSamples     int      `json:"rain_samples" doc:"How many of the day's rain steps have a rain figure: clock hours for a station (one report each, the one nearest the top of the hour), the source's step otherwise. A sample with no precipitation value is not a rain sample: stations often report none"`
+	RainExpected    int      `json:"rain_expected" doc:"How many rain steps the day has"`
+	RainCoverage    float64  `json:"rain_coverage" minimum:"0" maximum:"1" doc:"rain_samples / rain_expected: what the rain rule is judged on"`
+	Backfilled      bool     `json:"backfilled" doc:"true: the source's readings were fetched after the fact (its id starts backfill:), not recorded at the time. Such a source is listed after the recorded ones, and is primary only on a day no recorded source has coverage_threshold of its samples"`
 }
 
 // WeatherDay is one local day at a location.
@@ -233,7 +237,7 @@ type WeatherDay struct {
 	To            time.Time          `json:"to"`
 	Complete      bool               `json:"complete" doc:"false: the day (or its working hours) is not over; the figures are so far"`
 	Closed        bool               `json:"closed" doc:"true: read from the summary stored when the day was closed. false: worked out now from the stored samples, by the same sums"`
-	PrimarySource string             `json:"primary_source,omitempty" doc:"The source the rules were judged on: the best one that has any sample (a station on the site, then the weather model, then the nearest NWS station, then anything filled in later)"`
+	PrimarySource *string            `json:"primary_source" nullable:"true" doc:"The source whose figures stand for the day: the best-ranked one with at least coverage_threshold of its samples (a station on the site, then the weather model, then the nearest NWS station, then anything filled in later). null when no source has that much. The rules are judged on every source, not only this one: see weather_day"`
 	Sources       []WeatherDaySource `json:"sources" doc:"Every weather source with a row that day, best first"`
 
 	LightningAlertMinutes    *int    `json:"lightning_alert_minutes,omitempty" doc:"Minutes with satellite-detected lightning within 10 miles. Absent when no lightning status was recorded: unknown, never zero"`
@@ -242,7 +246,7 @@ type WeatherDay struct {
 	LightningExpectedSamples int     `json:"lightning_expected_samples"`
 	LightningCoverage        float64 `json:"lightning_coverage" minimum:"0" maximum:"1"`
 
-	Alerts     []siteweather.DayAlert `json:"alerts" doc:"NWS alerts the recorder saw in force during the span, most severe first"`
+	Alerts     []siteweather.DayAlert `json:"alerts" doc:"NWS alerts the recorder saw in force during the span, most severe first. An alert counts from its onset only on a day the recorder was recording there; otherwise from when the recorder first saw it"`
 	WeatherDay siteweather.Verdict    `json:"weather_day" doc:"Whether the day is a weather day under the rules returned with this list. Worked out for this answer, never stored"`
 }
 
@@ -258,9 +262,10 @@ type weatherDaysOutput struct {
 		LocationID        int32             `json:"location_id"`
 		Timezone          string            `json:"timezone" doc:"The IANA timezone the days are cut in" example:"America/Chicago"`
 		TimezoneKnown     bool              `json:"timezone_known" doc:"false: the location's own timezone is not known yet and the days are UTC days"`
-		Rules             siteweather.Rules `json:"rules" doc:"The rules every weather_day flag in this answer was judged by: the location's account's own, or the defaults"`
-		RulesDefault      bool              `json:"rules_default" doc:"true: the account has set no rules of its own"`
-		CoverageThreshold float64           `json:"coverage_threshold" doc:"The share of a day's expected samples below which a day that met no rule is flagged unknown instead of none"`
+		Rules             siteweather.Rules `json:"rules" doc:"The rules every weather_day flag in this answer was judged by: those of rules_account_id, or the defaults"`
+		RulesAccountID    *int32            `json:"rules_account_id" nullable:"true" doc:"The account whose rules judged the days: the caller's own account that gives them access to the location. For a member of the location's account, for its tokens and for NationCam staff that is the location's account; for a caller who reaches a public location through a camera of theirs standing there, the account of that camera (a token: its own account). null when there is none (a location with no account): the defaults"`
+		RulesDefault      bool              `json:"rules_default" doc:"true: that account has set no rules of its own (or there is none), and the defaults were used"`
+		CoverageThreshold float64           `json:"coverage_threshold" doc:"The share of its expected samples a source needs for its figures to say a rule was not met. A day that met no rule is none only when some source has this much, and each rule was judged on a source with this much of what it reads; otherwise unknown"`
 		Note              string            `json:"note,omitempty" doc:"Present when nothing was recorded in the span (data is then empty), or when the timezone is not known"`
 		Data              []WeatherDay      `json:"data" doc:"Newest day first. Every day of the span is listed once anything was recorded in it, the days with no sample included (flagged unknown)"`
 	}
@@ -299,13 +304,15 @@ func weatherDay(d siteweather.Day, rules siteweather.Rules, complete, closed boo
 		out.Alerts = []siteweather.DayAlert{}
 	}
 	if p := d.Primary(); p != nil {
-		out.PrimarySource = p.Source
+		src := p.Source
+		out.PrimarySource = &src
 	}
 	for _, s := range d.Sources {
 		out.Sources = append(out.Sources, WeatherDaySource{Source: s.Source, Kind: s.Kind,
 			RainIn: r2(s.RainIn), RainHours: r2(s.RainHours), MaxWindMph: r2(s.MaxWindMph), MaxGustMph: r2(s.MaxGustMph),
 			MinTempF: r2(s.MinTempF), MaxTempF: r2(s.MaxTempF),
 			Samples: s.Samples, ExpectedSamples: s.ExpectedSamples, Coverage: round2(s.Coverage()),
+			RainSamples: s.RainSamples, RainExpected: s.RainExpected, RainCoverage: round2(s.RainCoverage()),
 			Backfilled: strings.HasPrefix(s.Source, siteweather.PrefixBackfill)})
 	}
 	return out
@@ -338,6 +345,34 @@ func (d Deps) accountDayRules(ctx context.Context, accountID *int32) (rules site
 	return rules, false, nil
 }
 
+// rulesAccount is the account whose rules judge a caller's weather days at a
+// location: the caller's own account that gives them access to it. A token:
+// its account (oneLocation only lets a token see its own account's
+// locations, and the camera path needs a camera of that account). A member
+// of the location's account and NationCam staff: the location's account. A
+// caller who reaches a public location of another account (or of none)
+// through a camera of theirs standing there: that camera's account, the
+// lowest when several. Another account's rules are never used for, or shown
+// to, someone who is not its member. nil: the defaults.
+func (d Deps) rulesAccount(ctx context.Context, row db.ListLocationsV1Row, viaCamera bool) (*int32, error) {
+	p := caller(ctx)
+	switch {
+	case p.Kind == "token":
+		id := p.AccountID
+		return &id, nil
+	case !viaCamera:
+		return row.AccountID, nil
+	}
+	id, err := d.Store.ViewableCameraAccountAt(ctx, db.ViewableCameraAccountAtParams{UserID: p.UserID, LocationID: row.SublocationID})
+	if err != nil && !isNotFound(err) {
+		return nil, fail(ctx, http.StatusInternalServerError, "camera lookup failed", err)
+	}
+	if id == 0 {
+		return nil, nil
+	}
+	return &id, nil
+}
+
 // weatherDays works out the days of a span for a location.
 func (d Deps) weatherDays(ctx context.Context, locationID int32, tz *time.Location, zoneKnown bool, rules siteweather.Rules, days []string) ([]WeatherDay, error) {
 	now := d.now()
@@ -359,29 +394,33 @@ func (d Deps) weatherDays(ctx context.Context, locationID int32, tz *time.Locati
 	}
 
 	// Every other day is worked out from the stored samples: one read for
-	// the span they cover.
-	var first, last time.Time
-	open := 0
+	// the span they cover, cut into days in one pass (DaySlices), so a year
+	// costs one read and one walk over it, not one walk per day. A span that
+	// holds more samples than one read takes is refused, never summed from
+	// part of them.
+	var open []string
+	var bounds [][2]time.Time
 	for _, day := range days {
 		if _, ok := closed[day]; ok {
 			continue
 		}
-		from, _, _ := siteweather.DayBounds(day, tz)
-		_, to, _ := siteweather.DayBounds(day, tz)
-		if open == 0 || from.Before(first) {
-			first = from
-		}
-		if open == 0 || to.After(last) {
-			last = to
-		}
-		open++
+		from, to, _ := siteweather.DayBounds(day, tz)
+		open = append(open, day)
+		bounds = append(bounds, [2]time.Time{from, to})
 	}
-	var readings []siteweather.Reading
+	byDay := map[string][]siteweather.Reading{}
 	var spans []siteweather.AlertSpan
-	if open > 0 {
-		var err error
-		if readings, spans, err = siteweather.Stored(ctx, d.Store, locationID, first, last); err != nil {
+	if len(open) > 0 {
+		readings, alerts, err := siteweather.Stored(ctx, d.Store, locationID, bounds[0][0], bounds[len(bounds)-1][1])
+		if errors.Is(err, siteweather.ErrTooManySamples) {
+			return nil, fail(ctx, http.StatusUnprocessableEntity, "this span holds more stored samples than one call reads; ask for fewer days")
+		}
+		if err != nil {
 			return nil, fail(ctx, http.StatusInternalServerError, "stored conditions lookup failed", err)
+		}
+		spans = alerts
+		for i, rows := range siteweather.DaySlices(readings, bounds) {
+			byDay[open[i]] = rows
 		}
 	}
 
@@ -401,7 +440,7 @@ func (d Deps) weatherDays(ctx context.Context, locationID int32, tz *time.Locati
 		if !complete {
 			upTo = now
 		}
-		sum := siteweather.SummariseSpan(readings, spans, day, tz, from, upTo)
+		sum := siteweather.SummariseSpan(byDay[day], spans, day, tz, from, upTo)
 		sum.To = to
 		out = append(out, weatherDay(sum, rules, complete, false))
 	}
@@ -535,16 +574,17 @@ func registerSiteHistory(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/locations/{location_id}/weather-days",
 		Summary:     "List what the weather was, day by day, at one of an account's locations",
-		Description: "One line per local day, newest first, for at most 366 days: per source the rain total, the hours with rain, the strongest wind and gust and the lowest and highest temperature, with how many samples the figures rest on and how many a full day has; the minutes of satellite-detected lightning within 10 and 30 miles; the NWS alerts in force; and whether the day is a weather day under the account's rules. " +
+		Description: "One line per local day, newest first, for at most 366 days: per source the rain total, the hours with rain, the strongest wind and gust and the lowest and highest temperature, with how many samples the figures rest on and how many a full day has; the minutes of satellite-detected lightning within 10 and 30 miles; the NWS alerts in force; and whether the day is a weather day under the rules of `rules_account_id`: the caller's own account that gives them access, never another account's. " +
 			"A day is the location's own local day, midnight to midnight in the timezone returned (23 or 25 hours on the days the clocks change), not the archive's Chicago day. When the location's timezone is not known yet the days are UTC days and `timezone_known` is false. " +
-			"The flag is worked out for each answer from the rules returned with it and is never stored: `weather_day` when a rule was met; `none` when no rule was met and the source the rule reads has at least 75% of the day's samples; `unknown` otherwise (too little was recorded, the source gave no such figure, or the day is not over), with the reason. A thinly recorded day is never called `none`. " +
-			"The NWS rule reads the alerts the recorder saw; an alert it missed during an outage cannot be told from none. " +
-			"With working hours in the rules every figure is for those hours only. Days the recorder closed (after 02:00 local the next day) are read from their stored summary; today and any day not closed are worked out by the same sums from the stored samples. " +
+			"The flag is worked out for each answer from the rules returned with it and is never stored. Every source is judged on its own: `weather_day` when any source met a rule (the reason names the source, whether it is measured or a model, and how much of its samples it had), or the satellite or the NWS did; `none` only when at least one source has 75% of its samples and no rule was met by any, each rule judged on a source with 75% of what that rule reads (rain: of its rain steps); `unknown` otherwise (nothing or too little recorded, whatever the rules, no source gave the figure a rule reads, or the day is not over), with the reason. A thinly recorded day is never called `none`. " +
+			"The NWS rule reads the alerts the recorder saw; an alert it missed during an outage cannot be told from none. An alert counts on a day from its onset only if the recorder was recording there that day; otherwise from when the recorder first saw it. " +
+			"With working hours in the rules every figure is for those hours only. Days the recorder closed (after 02:00 local the next day) are read from their stored summary, and closed again whenever a sample or alert is stored for them later (a gap filled in, for one), up to 7 days back; today and any day not closed are worked out by the same sums from the stored samples. " +
+			"A span holding more samples than one call reads is a 422 asking for fewer days; the answer is never cut short. " +
 			"Lightning is satellite detection (NOAA GOES), informational only: not a certified safety system. Weather data by Open-Meteo.com." + who,
 		Tags:     tags,
 		Security: requires(scopeReadWeather),
 	}, func(ctx context.Context, in *weatherDaysInput) (*weatherDaysOutput, error) {
-		row, err := d.siteRow(ctx, in.LocationID)
+		row, viaCamera, err := d.siteAccess(ctx, in.LocationID)
 		if err != nil {
 			return nil, err
 		}
@@ -580,7 +620,11 @@ func registerSiteHistory(api huma.API, d Deps) {
 			}
 			days = append(days, day)
 		}
-		rules, isDefault, err := d.accountDayRules(ctx, row.AccountID)
+		rulesAccount, err := d.rulesAccount(ctx, row, viaCamera)
+		if err != nil {
+			return nil, err
+		}
+		rules, isDefault, err := d.accountDayRules(ctx, rulesAccount)
 		if err != nil {
 			return nil, err
 		}
@@ -591,7 +635,7 @@ func registerSiteHistory(api huma.API, d Deps) {
 		out := &weatherDaysOutput{CacheControl: sitePrivateCache}
 		b := &out.Body
 		b.LocationID, b.Timezone, b.TimezoneKnown = row.SublocationID, tz.String(), zoneKnown
-		b.Rules, b.RulesDefault, b.CoverageThreshold = rules, isDefault, siteweather.MinCoverage
+		b.Rules, b.RulesAccountID, b.RulesDefault, b.CoverageThreshold = rules, rulesAccount, isDefault, siteweather.MinCoverage
 		recorded := false
 		for _, day := range data {
 			if len(day.Sources) > 0 || day.LightningExpectedSamples > 0 || len(day.Alerts) > 0 {

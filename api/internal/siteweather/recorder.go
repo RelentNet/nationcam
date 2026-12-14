@@ -105,7 +105,7 @@ type Job struct {
 	stats        stats
 	paused       map[string]time.Time   // source → when it may be called again
 	relookup     map[int32]bool         // locations whose station is looked up again
-	closed       map[int32]string       // location → the last local day this process closed
+	closed       map[dayKey]time.Time   // a day this process closed → the newest row it had then
 	lookupFailed map[int32]failedLookup // locations whose station lookup failed
 }
 
@@ -743,46 +743,60 @@ const (
 	// before is closed: late enough that a station's last observations of
 	// the day have arrived.
 	DayCloseHour = 2
-	// DayCloseCatchUp is how many days back a pass closes for a location this
-	// process has not closed a day for yet (after a restart, or a location
-	// newly recorded): a day the server was down at closing time is still
-	// closed.
-	DayCloseCatchUp = 7
+	// DayCloseLookback is how many local days back the day-close pass looks
+	// for a day to close, or to close again because something was stored
+	// for it after it was closed (a reading filled in later, a late report).
+	DayCloseLookback = 7
 )
 
-// daysToClose is the local days to close for a location at a time: none
-// before DayCloseHour on its clock; otherwise every day after the last one
-// closed up to yesterday, DayCloseCatchUp at most.
-func daysToClose(at time.Time, tz *time.Location, lastClosed string) []string {
-	local := at.In(tz)
-	if local.Hour() < DayCloseHour {
-		return nil
-	}
-	yesterday := PrevDay(local.Format("2006-01-02"))
-	if lastClosed >= yesterday {
-		return nil
-	}
-	var days []string
-	for d := yesterday; len(days) < DayCloseCatchUp && d > lastClosed; d = PrevDay(d) {
-		days = append([]string{d}, days...)
-	}
-	return days
+// dayKey is one local day of one location.
+type dayKey struct {
+	location int32
+	day      string
 }
 
-// closeDays writes site_days for the day before, with the first pass after
-// DayCloseHour on each location's own clock: the stored samples of that
-// local day, summarised by Summarise. It writes nothing but site_days, and
-// that write never makes a stored day poorer (Store.WriteDay), so two
-// servers, a restart and a second pass all leave the same rows. A location
-// whose timezone is not known yet is left alone: its days are worked out
-// when they are read, in UTC and labelled so, and never stored under a
-// guessed zone. A failure is one WARN and the next pass tries again.
+// closable says whether a local day may be closed at a time: it is over,
+// it is yesterday only from DayCloseHour on the location's clock, and it is
+// no more than DayCloseLookback days ago.
+func closable(at time.Time, tz *time.Location, day string) bool {
+	local := at.In(tz)
+	today := local.Format("2006-01-02")
+	yesterday := PrevDay(today)
+	if day > yesterday || (day == yesterday && local.Hour() < DayCloseHour) {
+		return false
+	}
+	oldest := today
+	for i := 0; i < DayCloseLookback; i++ {
+		oldest = PrevDay(oldest)
+	}
+	return day >= oldest
+}
+
+// closeDays writes site_days for every closable local day (closable) that
+// has a row stored after its summary was worked out, or no summary at all:
+// one query for every location (Store.ChangedDays), then one read of the
+// samples per location that has such a day. That closes yesterday on the
+// first pass after DayCloseHour, a day a restart or an outage left
+// unclosed, and a closed day that has since had rows filled in, and leaves
+// every other day alone: a restart rewrites nothing that has not changed.
+// The stored summary of a closed day is then always what Summarise makes of
+// what is stored, which is what the API works out for a day not closed.
+//
+// It writes nothing but site_days, and that write never makes a stored day
+// poorer (Store.WriteDay), so two servers and a second pass leave the same
+// rows. A day the write could not change (it would have been poorer) is
+// remembered with the newest row it had, and offered again only when a
+// newer row arrives. A location whose timezone is not known yet is left
+// alone: its days are worked out when they are read, in UTC and labelled
+// so, and never stored under a guessed zone. A failure is one WARN and the
+// next pass tries again.
 func (j *Job) closeDays(p *pass, sites []Site) {
-	closedDays, closedSites := 0, 0
+	if p.parent.Err() != nil {
+		return
+	}
+	zones := map[int32]*time.Location{}
+	var zoned []ZonedLocation
 	for _, s := range sites {
-		if p.parent.Err() != nil {
-			return
-		}
 		if s.Timezone == "" {
 			continue
 		}
@@ -790,45 +804,88 @@ func (j *Job) closeDays(p *pass, sites []Site) {
 		if err != nil {
 			continue
 		}
-		j.mu.Lock()
-		last := j.closed[s.LocationID]
-		j.mu.Unlock()
-		days := daysToClose(p.at, tz, last)
-		if len(days) == 0 {
+		if _, dup := zones[s.LocationID]; !dup {
+			zones[s.LocationID] = tz
+			zoned = append(zoned, ZonedLocation{LocationID: s.LocationID, Timezone: s.Timezone})
+		}
+	}
+	if len(zoned) == 0 {
+		return
+	}
+	// A day starts at most 14 hours before its UTC date: two days more
+	// than the lookback covers every zone.
+	since := p.at.Add(-(DayCloseLookback + 2) * 24 * time.Hour)
+	ctx, cancel := j.writeCtx(p.parent)
+	changed, err := j.Store.ChangedDays(ctx, zoned, since)
+	cancel()
+	if err != nil {
+		slog.Warn("weather recorder: finding the days to close failed", "error", err)
+		return
+	}
+
+	todo := map[int32][]ChangedDay{}
+	var order []int32
+	j.mu.Lock()
+	if j.closed == nil {
+		j.closed = map[dayKey]time.Time{}
+	}
+	horizon := PrevDay(PrevDay(LocalDay(since, time.UTC)))
+	for k := range j.closed {
+		if k.day < horizon {
+			delete(j.closed, k)
+		}
+	}
+	for _, c := range changed {
+		tz := zones[c.LocationID]
+		if tz == nil || !closable(p.at, tz, c.Day) {
 			continue
 		}
-		from, _, _ := DayBounds(days[0], tz)
-		_, to, _ := DayBounds(days[len(days)-1], tz)
+		if had, ok := j.closed[dayKey{c.LocationID, c.Day}]; ok && !c.Latest.After(had) {
+			continue
+		}
+		if len(todo[c.LocationID]) == 0 {
+			order = append(order, c.LocationID)
+		}
+		todo[c.LocationID] = append(todo[c.LocationID], c)
+	}
+	j.mu.Unlock()
+	sort.Slice(order, func(a, b int) bool { return order[a] < order[b] })
+
+	closedDays, closedSites := 0, 0
+	for _, loc := range order {
+		if p.parent.Err() != nil {
+			return
+		}
+		days, tz := todo[loc], zones[loc]
+		sort.Slice(days, func(a, b int) bool { return days[a].Day < days[b].Day })
+		from, _, _ := DayBounds(days[0].Day, tz)
+		_, to, _ := DayBounds(days[len(days)-1].Day, tz)
 		ctx, cancel := j.writeCtx(p.parent)
-		rows, alerts, err := j.Store.Stored(ctx, s.LocationID, from, to)
+		rows, alerts, err := j.Store.Stored(ctx, loc, from, to)
 		cancel()
 		if err != nil {
-			slog.Warn("weather recorder: reading a location's samples to close its days failed", "location_id", s.LocationID, "error", err)
+			slog.Warn("weather recorder: reading a location's samples to close its days failed", "location_id", loc, "error", err)
 			continue
 		}
-		done := true
-		for _, day := range days {
-			d := Summarise(rows, alerts, day, tz)
-			if d.Empty() {
-				continue // nothing was recorded that day: there is nothing to close
+		wrote := false
+		for _, c := range days {
+			d := Summarise(rows, alerts, c.Day, tz)
+			if !d.Empty() {
+				ctx, cancel := j.writeCtx(p.parent)
+				err := j.Store.WriteDay(ctx, loc, d)
+				cancel()
+				if err != nil {
+					slog.Warn("weather recorder: storing a closed day failed", "location_id", loc, "day", c.Day, "error", err)
+					break
+				}
+				closedDays++
+				wrote = true
 			}
-			ctx, cancel := j.writeCtx(p.parent)
-			err := j.Store.WriteDay(ctx, s.LocationID, d)
-			cancel()
-			if err != nil {
-				slog.Warn("weather recorder: storing a closed day failed", "location_id", s.LocationID, "day", day, "error", err)
-				done = false
-				break
-			}
-			closedDays++
-		}
-		if done {
 			j.mu.Lock()
-			if j.closed == nil {
-				j.closed = map[int32]string{}
-			}
-			j.closed[s.LocationID] = days[len(days)-1]
+			j.closed[dayKey{loc, c.Day}] = c.Latest
 			j.mu.Unlock()
+		}
+		if wrote {
 			closedSites++
 		}
 	}

@@ -366,6 +366,84 @@ func (q *Queries) ListCameraPlacements(ctx context.Context, videoID int32) ([]Ca
 	return items, nil
 }
 
+const listChangedSiteDays = `-- name: ListChangedSiteDays :many
+WITH sites AS (
+  SELECT ($1::int[])[i] AS sublocation_id, ($2::text[])[i] AS tz
+  FROM generate_subscripts($1::int[], 1) AS i
+),
+obs AS (
+  SELECT o.sublocation_id, ((o.observed_at - interval '1 microsecond') AT TIME ZONE s.tz)::date AS day,
+         max(o.recorded_at) AS latest
+  FROM sites s
+  JOIN site_observations o ON o.sublocation_id = s.sublocation_id
+  WHERE o.observed_at > $3::timestamptz
+  GROUP BY 1, 2
+),
+alerted AS (
+  SELECT a.sublocation_id, g.day::date AS day, max(a.first_seen_at) AS latest
+  FROM sites s
+  JOIN site_alerts a ON a.sublocation_id = s.sublocation_id
+  CROSS JOIN LATERAL generate_series(
+    (LEAST(a.first_seen_at, COALESCE(a.onset, a.first_seen_at)) AT TIME ZONE s.tz)::date,
+    (a.last_seen_at AT TIME ZONE s.tz)::date,
+    interval '1 day') AS g(day)
+  WHERE a.last_seen_at > $3::timestamptz
+  GROUP BY 1, 2
+),
+changed AS (
+  SELECT c.sublocation_id, c.day, max(c.latest) AS latest
+  FROM (SELECT sublocation_id, day, latest FROM obs UNION ALL SELECT sublocation_id, day, latest FROM alerted) c
+  GROUP BY 1, 2
+)
+SELECT c.sublocation_id::int AS sublocation_id, c.day::date AS day, c.latest::timestamptz AS latest
+FROM changed c
+WHERE c.latest > COALESCE((SELECT max(d.computed_at) FROM site_days d
+                           WHERE d.sublocation_id = c.sublocation_id AND d.day = c.day), '-infinity'::timestamptz)
+ORDER BY 1, 2
+`
+
+type ListChangedSiteDaysParams struct {
+	LocationIds []int32   `json:"location_ids"`
+	Timezones   []string  `json:"timezones"`
+	Since       time.Time `json:"since"`
+}
+
+type ListChangedSiteDaysRow struct {
+	SublocationID int32       `json:"sublocation_id"`
+	Day           pgtype.Date `json:"day"`
+	Latest        time.Time   `json:"latest"`
+}
+
+// ListChangedSiteDays is the local days of the given locations (each with
+// its IANA timezone) that have something stored after their closed summary
+// was worked out, or no summary at all: a sample or gap row recorded after
+// the day's computed_at (a reading filled in later, a station's late
+// report), or an alert first seen after it that was in force that day. A
+// sample belongs to the time it ends at, so the midnight sample is the day
+// before's. Only rows observed (alerts last seen) after since are read: one
+// range on site_observations_time and one on site_alerts_seen per location.
+// latest is the newest such row: the day-close pass remembers it, so a day
+// it could not make different is not offered again with nothing new.
+func (q *Queries) ListChangedSiteDays(ctx context.Context, arg ListChangedSiteDaysParams) ([]ListChangedSiteDaysRow, error) {
+	rows, err := q.db.Query(ctx, listChangedSiteDays, arg.LocationIds, arg.Timezones, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChangedSiteDaysRow{}
+	for rows.Next() {
+		var i ListChangedSiteDaysRow
+		if err := rows.Scan(&i.SublocationID, &i.Day, &i.Latest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestSiteObservations = `-- name: ListLatestSiteObservations :many
 SELECT DISTINCT ON (o.sublocation_id, o.source)
        o.sublocation_id, o.source, o.kind, o.observed_at, o.distance_mi,
@@ -734,7 +812,8 @@ func (q *Queries) ListSiteAlertsBetween(ctx context.Context, arg ListSiteAlertsB
 const listSiteDays = `-- name: ListSiteDays :many
 SELECT sublocation_id, day, source, timezone,
        rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+       lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at,
+       rain_samples, rain_expected
 FROM site_days
 WHERE sublocation_id = $1
   AND day >= $2::date AND day <= $3::date
@@ -775,6 +854,8 @@ func (q *Queries) ListSiteDays(ctx context.Context, arg ListSiteDaysParams) ([]S
 			&i.ExpectedSamples,
 			&i.Alerts,
 			&i.ComputedAt,
+			&i.RainSamples,
+			&i.RainExpected,
 		); err != nil {
 			return nil, err
 		}
@@ -1161,11 +1242,13 @@ const upsertSiteDay = `-- name: UpsertSiteDay :execrows
 INSERT INTO site_days AS d (
   sublocation_id, day, source, timezone,
   rain_in, rain_hours, max_wind_mph, max_gust_mph, min_temp_f, max_temp_f,
-  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts, computed_at
+  lightning_alert_min, lightning_caution_min, samples, expected_samples, alerts,
+  rain_samples, rain_expected, computed_at
 ) VALUES (
   $1, $2, $3, $4,
   $5, $6, $7, $8, $9, $10,
-  $11, $12, $13, $14, $15, now()
+  $11, $12, $13, $14, $15,
+  $16, $17, now()
 )
 ON CONFLICT (sublocation_id, day, source) DO UPDATE
 SET timezone = EXCLUDED.timezone,
@@ -1174,6 +1257,7 @@ SET timezone = EXCLUDED.timezone,
     min_temp_f = EXCLUDED.min_temp_f, max_temp_f = EXCLUDED.max_temp_f,
     lightning_alert_min = EXCLUDED.lightning_alert_min, lightning_caution_min = EXCLUDED.lightning_caution_min,
     samples = EXCLUDED.samples, expected_samples = EXCLUDED.expected_samples,
+    rain_samples = EXCLUDED.rain_samples, rain_expected = EXCLUDED.rain_expected,
     alerts = EXCLUDED.alerts, computed_at = now()
 WHERE EXCLUDED.samples >= d.samples
 `
@@ -1194,6 +1278,8 @@ type UpsertSiteDayParams struct {
 	Samples             int32           `json:"samples"`
 	ExpectedSamples     int32           `json:"expected_samples"`
 	Alerts              json.RawMessage `json:"alerts"`
+	RainSamples         int32           `json:"rain_samples"`
+	RainExpected        int32           `json:"rain_expected"`
 }
 
 // UpsertSiteDay stores one source's figures for a closed local day. A day
@@ -1217,6 +1303,8 @@ func (q *Queries) UpsertSiteDay(ctx context.Context, arg UpsertSiteDayParams) (i
 		arg.Samples,
 		arg.ExpectedSamples,
 		arg.Alerts,
+		arg.RainSamples,
+		arg.RainExpected,
 	)
 	if err != nil {
 		return 0, err

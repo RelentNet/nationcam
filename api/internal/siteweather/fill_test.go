@@ -387,16 +387,23 @@ func TestFillHonoursAPausedSourceAndWritesNothingOnFailure(t *testing.T) {
 	recordFrom(store, s, fillAt.Add(-48*time.Hour), fillAt.Add(-24*time.Hour))
 	job := fillJob(store, past, hist, s)
 	job.paused = map[string]time.Time{SourceOpenMeteo: fillAt.Add(10 * time.Minute)}
+	// A fill never starts while a source it would ask is paused.
+	if _, err := job.Fill(context.Background(), fillAt); !errors.Is(err, ErrSourcePaused) || past.calls.Load() != 0 || len(hist.requests()) != 0 {
+		t.Fatalf("fill while Open-Meteo is paused: %v, %d model, %d station requests", err, past.calls.Load(), len(hist.requests()))
+	}
+	// A 429 in the middle of a fill stops that source's requests there.
+	job.paused = nil
+	past.err = &UpstreamError{Reason: ReasonRateLimited}
 	hist.err = &UpstreamError{Reason: ReasonRateLimited, RetryAfter: 5 * time.Minute}
 
 	res, err := job.Fill(context.Background(), fillAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if past.calls.Load() != 0 {
-		t.Error("a paused Open-Meteo was asked")
+	if past.calls.Load() != 1 || !job.pausedAt(SourceOpenMeteo, fillAt) {
+		t.Errorf("Open-Meteo asked %d times, paused %v", past.calls.Load(), job.pausedAt(SourceOpenMeteo, fillAt))
 	}
-	if m := sourceOf(t, res, SourceBackfillModel); m.Note != FillNotePaused || m.Written != 0 || m.Missing == 0 {
+	if m := sourceOf(t, res, SourceBackfillModel); m.Note != ReasonRateLimited || m.Written != 0 || m.Missing == 0 {
 		t.Errorf("model source = %+v", m)
 	}
 	// The 429 pauses the NWS for the recorder too, stops the station's
@@ -407,13 +414,13 @@ func TestFillHonoursAPausedSourceAndWritesNothingOnFailure(t *testing.T) {
 	if n := sourceOf(t, res, PrefixBackfillNWS+"KNEW"); n.Note != ReasonRateLimited || n.Written != 0 {
 		t.Errorf("station source = %+v", n)
 	}
-	if len(filled(store, PrefixBackfill)) != 0 || res.Failed != 1 {
+	if len(filled(store, PrefixBackfill)) != 0 || res.Failed != 2 {
 		t.Errorf("rows written on failure: %d, result %+v", len(filled(store, PrefixBackfill)), res)
 	}
 
 	// A 5xx: nothing written, the reason given, never the upstream's text.
 	job.paused = nil
-	past.err = &UpstreamError{Reason: ReasonUpstream5xx}
+	past.err, hist.err = &UpstreamError{Reason: ReasonUpstream5xx}, nil
 	res, err = job.Fill(context.Background(), fillAt)
 	if err != nil {
 		t.Fatal(err)

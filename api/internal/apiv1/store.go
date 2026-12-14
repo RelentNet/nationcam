@@ -44,6 +44,7 @@ type Store interface {
 	ListLatestSiteObservations(ctx context.Context, arg db.ListLatestSiteObservationsParams) ([]db.ListLatestSiteObservationsRow, error)
 	CountSiteAlertsInForce(ctx context.Context, arg db.CountSiteAlertsInForceParams) ([]db.CountSiteAlertsInForceRow, error)
 	CanViewACameraAt(ctx context.Context, arg db.CanViewACameraAtParams) (bool, error)
+	ViewableCameraAccountAt(ctx context.Context, arg db.ViewableCameraAccountAtParams) (int32, error)
 	// Conditions on frames (DAN-577 step 3).
 	ListCameraPlacements(ctx context.Context, videoID int32) ([]db.CameraPlacement, error)
 	ListSiteObservationsBetween(ctx context.Context, arg db.ListSiteObservationsBetweenParams) ([]db.ListSiteObservationsBetweenRow, error)

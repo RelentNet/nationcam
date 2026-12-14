@@ -1242,35 +1242,57 @@ is `Cache-Control: private, no-store`.
   days; `to` in the future is today; at most **366 days**, 422 past that).
   The answer carries `timezone` (IANA), `timezone_known` (false: the
   recorder has not found the zone yet and the days are **UTC days**, said in
-  `note`), `rules` (the rules every flag was judged by), `rules_default`,
+  `note`), `rules` (the rules every flag was judged by), `rules_account_id`
+  (whose: the caller's own account that gives them access, see below; null
+  = the defaults, no account), `rules_default`,
   `coverage_threshold` (0.75) and `data`. A day: `day`, `from`/`to` (the
   span judged: the whole day, midnight to midnight on the location's clock,
   23 or 25 hours on the days the clocks change, or the rules' working hours
   on it), `complete` (false for today: figures so far), `closed` (true:
   read from the summary the recorder stored after 02:00 local the next day;
   false: worked out now by the same function from the samples),
-  `primary_source`, `sources` (per source `rain_in`, `rain_hours`,
-  `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`, `samples`,
-  `expected_samples`, `coverage`, `backfilled` (true for a source fetched
-  after the fact, `backfill:…`: listed after the recorded ones, primary
-  only on a day no recorded source has a sample); a figure the source did
-  not give is absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
+  `primary_source` (the best-ranked source with at least 75% of its
+  samples; `null` when none has), `sources` (per source `rain_in`,
+  `rain_hours`, `max_wind_mph`, `max_gust_mph`, `min_temp_f`, `max_temp_f`,
+  `samples`, `expected_samples`, `coverage`, `rain_samples`,
+  `rain_expected`, `rain_coverage` (rain's own coverage: a sample with no
+  precipitation value is not a rain sample; for an NWS station each clock
+  hour is one report, the one nearest the top of the hour within 10
+  minutes, so a station reporting a rolling hour every 20 minutes is never
+  counted twice), `backfilled` (true for a source fetched after the fact,
+  `backfill:…`: listed after the recorded ones, primary only on a day no
+  recorded source has 75% of its samples); a figure the source did not
+  give is absent, never 0), `lightning_alert_minutes`, `lightning_caution_minutes`
   (absent when no lightning status was stored), `lightning_samples`,
   `lightning_expected_samples`, `lightning_coverage`, `alerts`
-  (`{event, severity, from, to}`, most severe first) and `weather_day`.
-  Nothing recorded in the whole span: `data: []` and a `note`.
+  (`{event, severity, from, to}`, most severe first; an alert counts from
+  its onset only on a day the recorder was recording there, otherwise from
+  when it was first seen) and `weather_day`. Nothing recorded in the whole
+  span: `data: []` and a `note`. The span's samples are read once; a span
+  holding more than one read takes is a 422 asking for fewer days, never a
+  short answer.
 - **`weather_day`** is `{flag, reasons}`, worked out for each answer and
-  **never stored**: `weather_day` when any rule was met (each met rule is a
-  reason, e.g. `0.42 in of rain (rule: 0.10 in or more)`); `none` only when
-  no rule was met **and** the source each rule reads has at least 75% of the
-  span's expected samples; otherwise `unknown`, with the reasons (`coverage`:
-  too few samples or the source gave no such figure; `in_progress`: the day
-  is not over). A thinly recorded day is never `none`. The weather rules read
-  `primary_source` (the best-ranked source with any sample: on-site station,
-  then the model, then the nearest NWS station, then anything filled in
-  later); the lightning rule reads the satellite samples; the NWS rule reads
-  the alerts seen, and an alert missed in an outage cannot be told from
-  none.
+  **never stored**. Every source is judged on its own. `weather_day` when
+  any source met a rule, however little it recorded: each met rule is a
+  reason `{rule, source, kind, coverage, detail}`, e.g. `0.40 in of rain
+  (rule: 0.10 in or more) from nws:KMSY (measured; rain for 22 of 24 hours,
+  92%)`. `none` only when no rule was met by any source, at least one source
+  (or the satellite) has 75% of its samples, and each rule was judged on a
+  source with 75% of what it reads (rain: `rain_coverage`). Otherwise
+  `unknown`, with the reasons (`coverage`: nothing or too little recorded,
+  **whatever the rules**, an NWS-only rule set included, or no source gave
+  the figure; `in_progress`: the day is not over). A thinly recorded day is
+  never `none`. The lightning rule reads the satellite samples; the NWS rule
+  reads the alerts seen, and an alert missed in an outage cannot be told
+  from none. A closed day is closed again whenever a sample or alert is
+  stored for it later (up to 7 days back), so stored and worked-out
+  figures agree.
+- **Whose rules.** The caller's own account that gives them access: a
+  token's own account; a member of the location's account, and staff, the
+  location's account; a caller who reaches another account's public
+  location through a camera of their own account standing there, that
+  camera's account. Another account's rules are never applied to, or
+  returned to, someone who is not its member.
 - **Rules.** `accounts.weather_day_rules` (JSONB; NULL = the defaults):
   `rain_in` (0.01 to 20), `gust_mph` (5 to 200), `min_temp_f` (-80 to 130,
   below `max_temp_f`), `max_temp_f` (-80 to 150), `lightning_alert_minutes`

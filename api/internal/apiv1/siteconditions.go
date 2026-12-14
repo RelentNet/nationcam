@@ -154,25 +154,33 @@ func (d Deps) publicLocationOfACamera(ctx context.Context, id int32) (db.ListLoc
 // in service if it is private (403). Every site-conditions operation that
 // names a location starts here, the stored history included.
 func (d Deps) siteRow(ctx context.Context, id int32) (db.ListLocationsV1Row, error) {
-	row, err := oneLocation(ctx, d.Store, id)
+	row, _, err := d.siteAccess(ctx, id)
+	return row, err
+}
+
+// siteAccess is siteRow, also saying whether the caller came in through a
+// camera of theirs standing at a public location (viaCamera) rather than as
+// a member of the location's own account (or staff, or its account's token).
+func (d Deps) siteAccess(ctx context.Context, id int32) (row db.ListLocationsV1Row, viaCamera bool, err error) {
+	row, err = oneLocation(ctx, d.Store, id)
 	if err != nil {
 		var se huma.StatusError
 		if !errors.As(err, &se) || se.GetStatus() != http.StatusNotFound {
-			return row, err
+			return row, false, err
 		}
 		public, ok, perr := d.publicLocationOfACamera(ctx, id)
 		if perr != nil {
-			return row, perr
+			return row, false, perr
 		}
 		if !ok {
-			return row, err // oneLocation's own 404, unchanged
+			return row, false, err // oneLocation's own 404, unchanged
 		}
-		row = public
+		row, viaCamera = public, true
 	}
 	if err := d.siteAllowed(ctx, row); err != nil {
-		return db.ListLocationsV1Row{}, err
+		return db.ListLocationsV1Row{}, false, err
 	}
-	return row, nil
+	return row, viaCamera, nil
 }
 
 // siteLocation is siteRow as the point the live readings are worked out

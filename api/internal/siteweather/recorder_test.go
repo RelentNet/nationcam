@@ -41,6 +41,18 @@ type fakeStore struct {
 	spans     []AlertSpan
 	dayWrites int
 	failDay   bool
+	// recorded_at of each row and computed_at of each closed day, on a
+	// logical clock (clock), so "stored after the day was closed" is exact.
+	recorded       map[string]time.Time
+	computed       map[string]time.Time
+	clock          int64
+	changedQueries int
+}
+
+// tick is the fake database's now(): strictly later at every call.
+func (s *fakeStore) tick() time.Time {
+	s.clock++
+	return time.Unix(0, s.clock)
 }
 
 type fakePlacement struct {
@@ -61,14 +73,19 @@ func (s *fakeStore) InsertObservation(_ context.Context, r Reading) (bool, error
 	}
 	key := fmt.Sprintf("%d|%s|%s", r.LocationID, r.Source, r.ObservedAt.UTC().Format(time.RFC3339))
 	have, dup := s.rows[key]
+	if s.recorded == nil {
+		s.recorded = map[string]time.Time{}
+	}
 	switch {
 	case !dup:
 		s.rows[key] = r
+		s.recorded[key] = s.tick()
 		return true, nil
 	case r.Status != StatusOK:
 		return false, nil // a gap row replaces nothing
 	case have.Status != StatusOK:
 		s.rows[key] = r // a reading replaces a gap row
+		s.recorded[key] = s.tick()
 		return true, nil
 	}
 	// Two readings: only what the stored one lacks is filled.
