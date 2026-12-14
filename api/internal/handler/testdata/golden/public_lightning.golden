@@ -1,0 +1,62 @@
+== lightning switched off
+GET /sublocations/venice-marina/lightning
+503
+Cache-Control: no-store
+Content-Type: application/json
+
+{"error":"lightning data unavailable","updated_at":null}\n
+
+== never read
+GET /sublocations/venice-marina/lightning
+503
+Cache-Control: no-store
+Content-Type: application/json
+
+{"error":"lightning data unavailable","updated_at":null}\n
+
+== feed out of date
+GET /sublocations/venice-marina/lightning
+503
+Cache-Control: no-store
+Content-Type: application/json
+
+{"error":"lightning data unavailable","updated_at":"2026-12-10T19:54:00Z"}\n
+
+== clear
+GET /sublocations/venice-marina/lightning
+200
+Cache-Control: no-store
+Content-Type: application/json
+
+{"status":"clear","nearest_mi":null,"last_strike_at":null,"strikes_10mi_30min":0,"strikes_30mi_30min":0,"all_clear_at":null,"source":"GOES-19 GLM","updated_at":"2026-12-10T19:59:30Z"}\n
+
+== alert
+GET /sublocations/venice-marina/lightning
+200
+Cache-Control: no-store
+Content-Type: application/json
+
+{"status":"alert","nearest_mi":3.5,"last_strike_at":"2026-12-10T19:56:00Z","strikes_10mi_30min":1,"strikes_30mi_30min":2,"all_clear_at":"2026-12-10T20:26:00Z","source":"GOES-19 GLM","updated_at":"2026-12-10T19:59:40Z"}\n
+
+== caution
+GET /sublocations/venice-marina/lightning
+200
+Cache-Control: no-store
+Content-Type: application/json
+
+{"status":"caution","nearest_mi":20.7,"last_strike_at":"2026-12-10T19:51:00Z","strikes_10mi_30min":0,"strikes_30mi_30min":1,"all_clear_at":null,"source":"GOES-19 GLM","updated_at":"2026-12-10T19:59:40Z"}\n
+
+== not found
+GET /sublocations/secret-yard/lightning
+404
+Content-Type: application/json
+
+{"error":"no coordinates for this sublocation"}\n
+
+== lookup failed
+GET /sublocations/broken/lightning
+500
+Content-Type: application/json
+
+{"error":"lookup failed"}\n
+
