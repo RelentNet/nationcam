@@ -41,6 +41,35 @@ type Store interface {
 
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
+	// Billing state (DAN-627).
+	GetAccountBilling(ctx context.Context, accountID int32) (db.GetAccountBillingRow, error)
+	SetAccountBilling(ctx context.Context, arg db.SetAccountBillingParams) (int64, error)
+	InsertBillingEvent(ctx context.Context, arg db.InsertBillingEventParams) (int64, error)
+	ListBillingEvents(ctx context.Context, arg db.ListBillingEventsParams) ([]db.BillingEvent, error)
+	ListAccountStreams(ctx context.Context, accountID int32) ([]db.ListAccountStreamsRow, error)
+	// Card payments (DAN-627, the payment step): billing.ReconcileStore.
+	GetAccountByStripeCustomer(ctx context.Context, customer string) (int32, error)
+	SetAccountStripeCustomer(ctx context.Context, arg db.SetAccountStripeCustomerParams) (int64, error)
+	ListStripeAccounts(ctx context.Context) ([]int32, error)
+	ApplyAccountSubscription(ctx context.Context, arg db.ApplyAccountSubscriptionParams) (int64, error)
+	BillingEventSeen(ctx context.Context, arg db.BillingEventSeenParams) (bool, error)
+	CountBillingEventsSince(ctx context.Context, arg db.CountBillingEventsSinceParams) (int32, error)
+	// What billing.Syncer reads and writes to stop and start one camera's stream.
+	GetCameraStream(ctx context.Context, videoID int32) (db.GetCameraStreamRow, error)
+	ListStoppedStreams(ctx context.Context) ([]int32, error)
+	SetCameraStreamStopped(ctx context.Context, arg db.SetCameraStreamStoppedParams) error
+	// Seats and review (DAN-627, the review findings).
+	ListAccountSeatCameras(ctx context.Context, accountID int32) ([]db.ListAccountSeatCamerasRow, error)
+	SetAccountAlwaysReview(ctx context.Context, arg db.SetAccountAlwaysReviewParams) (int64, error)
+	AddReviewBlock(ctx context.Context, arg db.AddReviewBlockParams) error
+	GetReviewBlock(ctx context.Context, arg db.GetReviewBlockParams) (db.AccountReviewBlock, error)
+	RejectUnreviewedVideosInSublocation(ctx context.Context, arg db.RejectUnreviewedVideosInSublocationParams) ([]db.RejectUnreviewedVideosInSublocationRow, error)
+	// LockUser makes one person's account-making one at a time.
+	LockUser(ctx context.Context, userID string) error
+	// Company accounts a customer makes, and their limits (DAN-627).
+	CreateCompanyAccount(ctx context.Context, arg db.CreateCompanyAccountParams) (int32, error)
+	CountAccountsCreatedBy(ctx context.Context, arg db.CountAccountsCreatedByParams) (db.CountAccountsCreatedByRow, error)
+	CountPendingInvites(ctx context.Context, accountID int32) (int32, error)
 	ListMyAccounts(ctx context.Context, userID string) ([]db.ListMyAccountsRow, error)
 	ListAccountMembers(ctx context.Context, accountID int32) ([]db.ListAccountMembersRow, error)
 	LockAccount(ctx context.Context, accountID int32) (int32, error)
@@ -68,6 +97,8 @@ type Store interface {
 	RejectPendingVideosInSublocation(ctx context.Context, arg db.RejectPendingVideosInSublocationParams) ([]db.RejectPendingVideosInSublocationRow, error)
 	SetVideoVisibility(ctx context.Context, arg db.SetVideoVisibilityParams) (int64, error)
 	SetSublocationVisibility(ctx context.Context, arg db.SetSublocationVisibilityParams) (int64, error)
+	IsVideoUnreviewed(ctx context.Context, videoID int32) (bool, error)
+	IsSublocationUnreviewed(ctx context.Context, sublocationID int32) (bool, error)
 	SetVideoProjection(ctx context.Context, arg db.SetVideoProjectionParams) (int64, error)
 	SetVideoStillSrc(ctx context.Context, arg db.SetVideoStillSrcParams) (int64, error)
 	SetVideoCaptureInterval(ctx context.Context, arg db.SetVideoCaptureIntervalParams) (int64, error)

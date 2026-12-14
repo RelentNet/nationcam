@@ -55,7 +55,7 @@ SELECT sub.sublocation_id, sub.name, sub.slug, sub.description, sub.status,
        sub.title_url, sub.tourism_name, sub.tourism_url,
        COALESCE(sub.noaa_station_id, '') AS noaa_station_id,
        COALESCE(sub.usgs_site_id, '') AS usgs_site_id,
-       sub.project_end_date
+       sub.project_end_date, sub.auto_approved, sub.review_reason
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 WHERE ($1::int IS NULL OR sub.account_id = $1::int)
@@ -115,6 +115,8 @@ type ListLocationsV1Row struct {
 	NoaaStationID  string        `json:"noaa_station_id"`
 	UsgsSiteID     string        `json:"usgs_site_id"`
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
+	AutoApproved   bool          `json:"auto_approved"`
+	ReviewReason   string        `json:"review_reason"`
 }
 
 // Locations as /api/v1 serves them (DAN-584); the same pattern as
@@ -181,6 +183,8 @@ func (q *Queries) ListLocationsV1(ctx context.Context, arg ListLocationsV1Params
 			&i.NoaaStationID,
 			&i.UsgsSiteID,
 			&i.ProjectEndDate,
+			&i.AutoApproved,
+			&i.ReviewReason,
 		); err != nil {
 			return nil, err
 		}

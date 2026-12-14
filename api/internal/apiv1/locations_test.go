@@ -73,10 +73,17 @@ func (f *fakeStore) CreateOwnerSublocation(_ context.Context, arg db.CreateOwner
 	id := int32(200 + len(f.locs))
 	f.locs = append(f.locs, db.ListLocationsV1Row{
 		SublocationID: id, Name: arg.Name, Slug: strings.ToLower(strings.ReplaceAll(arg.Name, " ", "-")),
-		Description: arg.Description, Status: "pending", AccountID: arg.AccountID, Visibility: "public",
+		Description: arg.Description, Status: arg.Status, AccountID: arg.AccountID, Visibility: arg.Visibility,
+		AutoApproved: arg.AutoApproved, ReviewReason: arg.ReviewReason,
 		Address: arg.Address, Lat: arg.Lat, Lng: arg.Lng, HostName: arg.HostName, HostUrl: arg.HostUrl, HostSince: arg.HostSince,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(), StateID: st.StateID, StateName: st.Name, StateSlug: st.Slug,
 	})
+	// The fake keeps locations in two shapes; a camera is added to this one.
+	if f.locations == nil {
+		f.locations = map[int32]db.GetSublocationForOwnerRow{}
+	}
+	f.locations[id] = db.GetSublocationForOwnerRow{SublocationID: id, Name: arg.Name, StateID: st.StateID,
+		Status: arg.Status, Visibility: arg.Visibility, AccountID: arg.AccountID}
 	if f.locOwner == nil {
 		f.locOwner = map[int32]string{}
 	}

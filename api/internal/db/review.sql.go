@@ -13,6 +13,88 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addReviewBlock = `-- name: AddReviewBlock :exec
+
+INSERT INTO account_review_blocks (account_id, kind, match_key, note, created_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (account_id, kind, match_key)
+DO UPDATE SET note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = now()
+`
+
+type AddReviewBlockParams struct {
+	AccountID int32  `json:"account_id"`
+	Kind      string `json:"kind"`
+	MatchKey  string `json:"match_key"`
+	Note      string `json:"note"`
+	CreatedBy string `json:"created_by"`
+}
+
+// ── Review blocks (DAN-627) ──────────────────────────────────
+// What staff turned down on an account that had gone live unreviewed. The
+// create paths look here before storing something live.
+func (q *Queries) AddReviewBlock(ctx context.Context, arg AddReviewBlockParams) error {
+	_, err := q.db.Exec(ctx, addReviewBlock,
+		arg.AccountID,
+		arg.Kind,
+		arg.MatchKey,
+		arg.Note,
+		arg.CreatedBy,
+	)
+	return err
+}
+
+const blockUnreviewedVideo = `-- name: BlockUnreviewedVideo :exec
+INSERT INTO account_review_blocks (account_id, kind, match_key, note, created_by)
+SELECT v.account_id, 'camera', v.source_key, $1::text, $2::text
+FROM videos v
+WHERE v.video_id = $3::int AND v.auto_approved
+  AND v.account_id IS NOT NULL AND v.source_key <> ''
+ON CONFLICT (account_id, kind, match_key)
+DO UPDATE SET note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = now()
+`
+
+type BlockUnreviewedVideoParams struct {
+	Note      string `json:"note"`
+	CreatedBy string `json:"created_by"`
+	VideoID   int32  `json:"video_id"`
+}
+
+// BlockUnreviewedVideo records the block for one camera, when it is one that
+// went live with no review and has an address to match on; otherwise it
+// writes nothing. For the unversioned reject route, which reads no more of
+// the camera than its status.
+func (q *Queries) BlockUnreviewedVideo(ctx context.Context, arg BlockUnreviewedVideoParams) error {
+	_, err := q.db.Exec(ctx, blockUnreviewedVideo, arg.Note, arg.CreatedBy, arg.VideoID)
+	return err
+}
+
+const getReviewBlock = `-- name: GetReviewBlock :one
+SELECT block_id, account_id, kind, match_key, note, created_by, created_at
+FROM account_review_blocks
+WHERE account_id = $1 AND kind = $2 AND match_key = $3
+`
+
+type GetReviewBlockParams struct {
+	AccountID int32  `json:"account_id"`
+	Kind      string `json:"kind"`
+	MatchKey  string `json:"match_key"`
+}
+
+func (q *Queries) GetReviewBlock(ctx context.Context, arg GetReviewBlockParams) (AccountReviewBlock, error) {
+	row := q.db.QueryRow(ctx, getReviewBlock, arg.AccountID, arg.Kind, arg.MatchKey)
+	var i AccountReviewBlock
+	err := row.Scan(
+		&i.BlockID,
+		&i.AccountID,
+		&i.Kind,
+		&i.MatchKey,
+		&i.Note,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listPendingSublocations = `-- name: ListPendingSublocations :many
 
 SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
@@ -20,7 +102,8 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 LEFT JOIN videos v ON v.sublocation_id = sub.sublocation_id
@@ -50,6 +133,7 @@ type ListPendingSublocationsRow struct {
 	StateName     string        `json:"state_name"`
 	StateSlug     string        `json:"state_slug"`
 	VideoCount    int32         `json:"video_count"`
+	Visibility    string        `json:"visibility"`
 }
 
 // Admin review queue (DAN-39): GET /review and the approve/reject cascades.
@@ -83,6 +167,7 @@ func (q *Queries) ListPendingSublocations(ctx context.Context) ([]ListPendingSub
 			&i.StateName,
 			&i.StateSlug,
 			&i.VideoCount,
+			&i.Visibility,
 		); err != nil {
 			return nil, err
 		}
@@ -210,6 +295,56 @@ func (q *Queries) RejectPendingVideosInSublocation(ctx context.Context, arg Reje
 	for rows.Next() {
 		var i RejectPendingVideosInSublocationRow
 		if err := rows.Scan(&i.VideoID, &i.StreamID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rejectUnreviewedVideosInSublocation = `-- name: RejectUnreviewedVideosInSublocation :many
+UPDATE videos SET status = 'rejected', review_note = $2
+WHERE sublocation_id = $1
+  AND (status = 'pending' OR (auto_approved AND status IN ('active', 'paused')))
+RETURNING video_id, stream_id, source_key, account_id
+`
+
+type RejectUnreviewedVideosInSublocationParams struct {
+	SublocationID *int32 `json:"sublocation_id"`
+	ReviewNote    string `json:"review_note"`
+}
+
+type RejectUnreviewedVideosInSublocationRow struct {
+	VideoID   int32       `json:"video_id"`
+	StreamID  pgtype.Text `json:"stream_id"`
+	SourceKey string      `json:"source_key"`
+	AccountID *int32      `json:"account_id"`
+}
+
+// RejectUnreviewedVideosInSublocation is the cascade when staff turn down a
+// location that went live without a review (DAN-627): its cameras that nobody
+// reviewed either (still pending, or live and auto_approved) are rejected
+// with the same note. A camera staff approved is left alone. The stream ids
+// come back so each process can be stopped, and the source keys so each
+// address can be blocked.
+func (q *Queries) RejectUnreviewedVideosInSublocation(ctx context.Context, arg RejectUnreviewedVideosInSublocationParams) ([]RejectUnreviewedVideosInSublocationRow, error) {
+	rows, err := q.db.Query(ctx, rejectUnreviewedVideosInSublocation, arg.SublocationID, arg.ReviewNote)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RejectUnreviewedVideosInSublocationRow{}
+	for rows.Next() {
+		var i RejectUnreviewedVideosInSublocationRow
+		if err := rows.Scan(
+			&i.VideoID,
+			&i.StreamID,
+			&i.SourceKey,
+			&i.AccountID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

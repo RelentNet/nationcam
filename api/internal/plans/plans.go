@@ -45,12 +45,20 @@ type Plan struct {
 	Name                  string
 	PhotoRetention        string
 	FastestCaptureMinutes int
+	// MonthlyCents is the price of one camera for one month, in US cents. It
+	// is the one copy of the price on the server: the payment provider's
+	// prices are checked against it at boot (billing.Provider.VerifyPrices)
+	// and web-next/src/lib/constructionPricing.ts is held to it by a test.
+	MonthlyCents int
 }
 
+// Currency is the currency every plan is priced in.
+const Currency = "usd"
+
 var table = []Plan{
-	{ID: Essential, Name: "Essential", PhotoRetention: RetentionProjectPlus1Y, FastestCaptureMinutes: 15},
-	{ID: Pro, Name: "Pro", PhotoRetention: Retention3Y, FastestCaptureMinutes: 1},
-	{ID: Premium, Name: "Premium", PhotoRetention: RetentionPermanent, FastestCaptureMinutes: 1},
+	{ID: Essential, Name: "Essential", PhotoRetention: RetentionProjectPlus1Y, FastestCaptureMinutes: 15, MonthlyCents: 7900},
+	{ID: Pro, Name: "Pro", PhotoRetention: Retention3Y, FastestCaptureMinutes: 1, MonthlyCents: 22900},
+	{ID: Premium, Name: "Premium", PhotoRetention: RetentionPermanent, FastestCaptureMinutes: 1, MonthlyCents: 34900},
 }
 
 // All is every plan, cheapest first.

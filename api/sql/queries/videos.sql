@@ -142,9 +142,16 @@ ORDER BY v.created_at DESC, v.title;
 -- account_id, capture_interval_minutes and the account's plan are what the
 -- job needs to work out how often to photograph the camera (DAN-208): the
 -- stored interval, or the plan's fastest when that is slower.
+--
+-- private and the billing columns are for plans.Resolve (DAN-627): a private
+-- camera of an account whose service is off (frozen) is not photographed, and
+-- a public one is photographed at the standard interval.
 -- name: ListArchiveSources :many
 SELECT v.video_id, v.src, v.projection, v.still_src,
-       v.account_id, v.capture_interval_minutes, a.plan AS account_plan
+       v.account_id, v.capture_interval_minutes, a.plan AS account_plan,
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 LEFT JOIN accounts a ON a.account_id = v.account_id
@@ -207,12 +214,18 @@ WHERE v.video_id = $1
 -- the authenticated private routes (DAN-205): the raw src of a camera that is
 -- live (active/paused, sublocation approved) whatever its visibility, plus
 -- whether it is private (its own visibility or its sublocation's). Callers
--- gate a private one on CanViewCamera / a private-scope signature.
+-- gate a private one on CanViewCamera / a private-scope signature, and on its
+-- account's billing state (DAN-627): account_id and the billing columns are
+-- what plans.Resolve reads to say whether private viewing is on.
 -- name: GetPlayableVideoSource :one
 SELECT v.src, v.projection, v.still_src,
-       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private
+       (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
+       v.account_id,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.video_id = $1
   AND v.status IN ('active', 'paused')
   AND (v.sublocation_id IS NULL OR sub.status = 'approved');
@@ -222,17 +235,33 @@ WHERE v.video_id = $1
 -- authenticated private routes): whether the camera is private (its own
 -- visibility or its location's; such a camera's frames 404 on the public
 -- route), and the account it belongs to, which says where in the archive its
--- frames are (DAN-585). No row for an unknown id.
+-- frames are (DAN-585). No row for an unknown id. The billing columns are what
+-- plans.Resolve reads (DAN-627): a private camera's stills and frames are not
+-- served to its members while its account's service is off.
 -- name: GetVideoArchiveOwner :one
 SELECT (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
-       v.account_id
+       v.account_id,
+       COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
+       a.service_override, a.service_override_until
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
+LEFT JOIN accounts a ON a.account_id = v.account_id
 WHERE v.video_id = $1;
 
 -- SetVideoVisibility is the NationCam-admin visibility switch for a camera.
+-- A camera that went live without a review (auto_approved, DAN-627) is made
+-- public only with confirm_unreviewed, and that clears the flag: the switch
+-- is its review. Without it the statement matches no row; the caller tells
+-- "no such camera" from "not confirmed" with IsVideoUnreviewed.
 -- name: SetVideoVisibility :execrows
-UPDATE videos SET visibility = $2 WHERE video_id = $1;
+UPDATE videos
+SET visibility = sqlc.arg(visibility),
+    auto_approved = auto_approved AND sqlc.arg(visibility)::text <> 'public'
+WHERE video_id = sqlc.arg(video_id)
+  AND (sqlc.arg(visibility)::text <> 'public' OR NOT auto_approved OR sqlc.arg(confirm_unreviewed)::bool);
+
+-- name: IsVideoUnreviewed :one
+SELECT auto_approved FROM videos WHERE video_id = $1;
 
 -- SetVideoProjection is the NationCam-admin dewarp switch for a camera
 -- (DAN-567). The handler stores dewarp's canonical JSON, or NULL to clear.
@@ -252,7 +281,8 @@ UPDATE videos SET still_src = $2 WHERE video_id = $1;
 -- keeps the standard rule (DAN-586).
 -- name: ListCameraRetention :many
 SELECT v.video_id, a.account_id, a.plan, a.photo_retention,
-       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date
+       COALESCE(sub.project_end_date, a.project_end_date)::date AS project_end_date,
+       a.billing_status, a.grace_ends_at, a.service_override, a.service_override_until
 FROM videos v
 JOIN accounts a ON a.account_id = v.account_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -263,8 +293,12 @@ ORDER BY v.video_id;
 -- (accounts/{account_id}) by the account in the path, including directories
 -- of cameras that have since been deleted (DAN-585). An account not listed
 -- does not exist; its directory is kept whole.
+-- The billing columns are read with the rule, in this one query (DAN-627):
+-- a frozen account's photos are held whole, and if this read fails the pass
+-- deletes nothing of any account's.
 -- name: ListAccountRetention :many
-SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date
+SELECT a.account_id, a.plan, a.photo_retention, a.project_end_date,
+       a.billing_status, a.grace_ends_at, a.service_override, a.service_override_until
 FROM accounts a
 ORDER BY a.account_id;
 

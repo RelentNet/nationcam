@@ -1065,7 +1065,10 @@ func TestMCPWithTheSiteCredentialOffersOnlyTheCatalogue(t *testing.T) {
 		t.Fatal("no tools for the site credential")
 	}
 	for _, tool := range r.Result.Tools {
-		if tool.Name != "get_credential" && !strings.Contains(tool.Name, "catalogue") {
+		// get_billing_config is the one operation outside /catalogue the
+		// website may read: a visitor who is not signed in is shown "Start
+		// now" only where the server takes cards (payments.go).
+		if tool.Name != "get_credential" && tool.Name != "get_billing_config" && !strings.Contains(tool.Name, "catalogue") {
 			t.Errorf("the site credential is offered %s", tool.Name)
 		}
 	}

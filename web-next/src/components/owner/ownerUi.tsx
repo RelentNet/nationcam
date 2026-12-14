@@ -6,7 +6,10 @@ import {
   Lock,
   PauseCircle,
   ShieldCheck,
+  Snowflake,
 } from 'lucide-react'
+import type { BillingState } from '@/lib/types'
+import { stateLabel } from '@/lib/billing'
 
 /* ════════════════════════════════════════════════
    Shared — Owner dashboard primitives (DAN-41).
@@ -95,6 +98,13 @@ export function StateBadge({ state }: { state: string }) {
       className: 'bg-surface2 text-subtext0',
       dot: 'bg-overlay1',
     },
+    // Not a state of the stream: the camera's account is not in service
+    // (DAN-627), whatever the streaming server says.
+    frozen: {
+      label: 'Frozen',
+      className: 'bg-live/10 text-live',
+      dot: 'bg-live',
+    },
   }
   const c = config[state] ?? config.unknown
   return (
@@ -161,5 +171,35 @@ export function ReviewNote({ note }: { note: string }) {
     <p className="mb-0 mt-1 text-xs text-subtext0">
       <span className="font-medium text-text">Note from review:</span> {note}
     </p>
+  )
+}
+
+/** An account's billing state (DAN-627), on the staff list and dialog and
+ *  on the customer's billing page. */
+export function BillingStatePill({ state }: { state: BillingState }) {
+  const className =
+    state === 'active'
+      ? 'bg-teal/10 text-teal'
+      : state === 'past_due'
+        ? 'bg-accent/10 text-accent'
+        : state === 'frozen' || state === 'ended'
+          ? 'bg-live/10 text-live'
+          : 'bg-surface2 text-subtext0'
+  const Icon =
+    state === 'active'
+      ? Check
+      : state === 'past_due'
+        ? AlertTriangle
+        : state === 'frozen' || state === 'ended'
+          ? Snowflake
+          : Clock
+  return (
+    <span
+      data-billing-state={state}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[11px] font-medium tracking-[0.02em] uppercase ${className}`}
+    >
+      <Icon size={12} />
+      {stateLabel(state)}
+    </span>
   )
 }

@@ -131,7 +131,9 @@ func mcpTools(api huma.API) ([]*mcpTool, error) {
 					}
 				}
 			}
-			if file || op.OperationID == "" {
+			// An operation that takes no credential is not for a person or a
+			// script (the payment provider's webhook): never a tool.
+			if file || op.OperationID == "" || len(op.Security) == 0 {
 				continue
 			}
 			t := &mcpTool{

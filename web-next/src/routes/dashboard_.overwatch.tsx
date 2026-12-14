@@ -19,6 +19,7 @@ import Dropdown from '@/components/Dropdown'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
 import WallTile from '@/components/wall/WallTile'
+import BillingBanner from '@/components/owner/BillingBanner'
 import { fetchMyAccounts, fetchMyVideoStatuses, fetchMyVideos } from '@/lib/api'
 import {
   LAYOUT_COLUMNS,
@@ -434,6 +435,7 @@ function Overwatch() {
       <div className={WIDE}>
         {back}
         <SectionHead as="h1" eyebrow="Overwatch" title="All your cameras" />
+        <BillingBanner accounts={accounts} className="mb-6" />
         {toolbar}
         <Panel className="mx-auto mt-8 max-w-md text-center">
           <VideoOff size={24} className="mx-auto mb-3 text-subtext0" />
@@ -499,6 +501,8 @@ function Overwatch() {
           className="mb-0"
         />
       </div>
+
+      <BillingBanner accounts={accounts} />
 
       {toolbar}
 

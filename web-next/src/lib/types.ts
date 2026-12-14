@@ -88,6 +88,8 @@ export interface Sublocation
   visibility?: Visibility
   /** Only on the admin list: review status. */
   status?: SublocationStatus
+  /** Only on the admin list: approved with no review (DAN-627). */
+  unreviewed?: boolean
   /** Only on the staff list (DAN-586): the day the project here ends,
    *  `YYYY-MM-DD`, or null. It wins over the account's own date. */
   project_end_date?: string | null
@@ -306,6 +308,9 @@ export interface Video extends Editorial {
   /** Only on the admin list: the camera's location visibility, '' when it
    *  has no location. */
   sublocation_visibility?: Visibility | ''
+  /** Only on the admin list: went live with no review (DAN-627), so making
+   *  it public is the review and has to be confirmed. */
+  unreviewed?: boolean
   /** Only on the admin list: the owning account, null with none. */
   account_id?: number | null
   /** Only on the admin list (DAN-208): how often the camera is really
@@ -643,6 +648,17 @@ export interface SubmitContactInput {
   details?: SubmissionDetails
 }
 
+/**
+ * True when a player, a poster or a stream link may be built for the camera.
+ * A frozen camera (DAN-627) comes with an empty address and no stream id, and
+ * the API refuses its stream and stills: every screen shows a placeholder
+ * instead. An empty address alone is treated the same way, whatever the
+ * reason, so nothing is ever built from ''.
+ */
+export function canPlay(v: { src?: string; service?: CameraService }): boolean {
+  return v.service !== 'frozen' && Boolean(v.src)
+}
+
 /** A camera is private when its own visibility or its location's is. */
 export function isPrivateCamera(v: {
   visibility?: string
@@ -712,6 +728,9 @@ export interface Me {
 export interface AccountLimits {
   max_cameras: number
   per_day: number
+  /** True when `max_cameras` is the number of cameras the account pays for
+   *  (DAN-627), false for the fixed limit of an account nobody bills. */
+  from_plan: boolean
 }
 
 /* ──── Accounts and members (DAN-381/DAN-382) ──── */
@@ -732,12 +751,145 @@ export interface MyAccount {
   /** The plan the account is on (DAN-586); absent with none. Read-only:
    *  only NationCam staff change it. */
   plan?: AccountPlan
+  /** Where the account stands with its payments (DAN-627). `exempt` for an
+   *  account nobody bills, which is every account from before billing. */
+  billing: BillingSummary
+}
+
+/* ──── Billing (DAN-627) ──── */
+
+/** What an account gets right now. `exempt`: not billed here, its plan alone
+ *  decides. `unknown`: a state this build does not know, served as exempt. */
+export type BillingState =
+  'exempt' | 'unpaid' | 'active' | 'past_due' | 'frozen' | 'ended' | 'unknown'
+
+export type BillingSource = 'stripe' | 'invoice'
+
+/** `frozen`: a private camera of an account that is not in service. It
+ *  cannot be watched and is not photographed; its photos are kept. */
+export type CameraService = 'on' | 'frozen'
+
+/** The billing part of one of the caller's accounts. The dates are ISO
+ *  instants, null unless the state has one. */
+export interface BillingSummary {
+  state: BillingState
+  /** When a past-due account's private cameras stop. */
+  grace_ends_at: string | null
+  /** Until when a frozen account's photos are all kept. */
+  hold_ends_at: string | null
+  /** Set, for the account's admins, while it has more private cameras in
+   *  service than it pays for. */
+  over_seats: OverSeats | null
+}
+
+/** An account with more private cameras in service than it pays for
+ *  (DAN-627): it can add and resume nothing, and at `stops_at` its newest
+ *  private cameras beyond the seats are stopped until seats cover them. */
+export interface OverSeats {
+  seats: number
+  cameras: number
+  /** The API's sentence: "You are paying for N cameras and have M. ..." */
+  message: string
+  /** ISO instants; null until the hourly job has seen the account over. */
+  since: string | null
+  stops_at: string | null
+}
+
+/** `GET /accounts/{id}/billing`. `full` is false for a viewer, who gets the
+ *  state, plan, message and the two dates their banner shows
+ *  (`grace_ends_at`, `hold_ends_at`); every other field is then null. */
+export interface AccountBilling {
+  state: BillingState
+  plan: string | null
+  message: string
+  full: boolean
+  status: BillingState | null
+  source: BillingSource | null
+  camera_seats: number | null
+  cameras_used: number | null
+  paid_through: string | null
+  grace_ends_at: string | null
+  frozen_at: string | null
+  hold_ends_at: string | null
+  override: BillingOverride | null
+  /** The caller may start a card payment for this account now. */
+  can_checkout: boolean
+  /** The caller may open the payment provider's own page for it. */
+  can_manage: boolean
+  /** The subscription ends when the paid period does. */
+  cancel_at_period_end: boolean
+  /** Account admins and staff only; null when within its seats. */
+  over_seats: OverSeats | null
+}
+
+/** `GET /billing/config`. `self_serve` false: plans are arranged with
+ *  NationCam and nothing on the site offers a card payment. */
+export interface BillingConfig {
+  self_serve: boolean
+  currency: string
+  grace_days: number
+  hold_days: number
+}
+
+/** Staff holding an account active or frozen whatever its status. */
+export interface BillingOverride {
+  mode: 'active' | 'frozen'
+  /** ISO instant, or null: until staff clear it. */
+  until: string | null
+  /** Only staff see it. */
+  note: string
+}
+
+/** `GET /staff/accounts/{id}/billing` (NationCam staff). */
+export interface StaffBilling extends AccountBilling {
+  account_id: number
+  stripe_customer_id: string | null
+  stripe_subscription_id: string | null
+  /** Set while a freeze is holding the account's private streams stopped. */
+  streams_stopped_at: string | null
+  /** Everything the account adds is reviewed, whatever it pays for. */
+  always_review: boolean
+}
+
+/** One row of an account's billing ledger. */
+export interface BillingEvent {
+  event_id: number
+  provider: 'stripe' | 'staff' | 'job'
+  kind: string
+  from_status: string
+  to_status: string
+  detail: Record<string, unknown>
+  actor: string
+  created_at: string
+}
+
+/** What the "New customer" dialog sends (`POST /staff/accounts`). */
+export interface NewCustomerInput {
+  name: string
+  /** A plan id, or '' for none. */
+  plan: string
+  /** Bill by invoice from the start; false leaves the account not billed. */
+  invoice: boolean
+  /** Cameras paid for, or null to leave it unset. */
+  camera_seats: number | null
+  /** ISO instant, or null for open-ended. */
+  paid_through: string | null
+  /** The first person's role. */
+  role: AccountRole
+}
+
+/** The new account and the invitation for its first person. The token is
+ *  returned this once only. */
+export interface CreatedCustomer {
+  account: AdminAccount
+  invite_token: string
+  invite_expires_at: string
 }
 
 /** How long an account's photos are kept. `unknown`: a rule this API build
  *  does not know, under which nothing is deleted. */
 export type PhotoRetention =
-  'standard' | 'project_plus_1y' | '3y' | 'permanent' | 'unknown'
+  'standard' | 'project_plus_1y' | '3y' | 'permanent' | 'hold' | 'unknown'
 
 /** One plan an account can be on (`GET /plans`). */
 export interface Plan {
@@ -745,6 +897,8 @@ export interface Plan {
   name: string
   photo_retention: string
   fastest_capture_minutes: number
+  /** US cents per camera per month; 0 when the API did not say. */
+  monthly_cents: number
 }
 
 /** The plan on one of the caller's accounts, with the rule in force. */
@@ -803,6 +957,23 @@ export interface AdminAccount {
   /** `YYYY-MM-DD`, or null while the project is running. */
   project_end_date: string | null
   fastest_capture_minutes: number
+  /** What the account gets right now (DAN-627); `exempt` when not billed. */
+  billing_state: BillingState
+  billing_source: BillingSource | null
+  /** Cameras paid for, or null when not set. */
+  camera_seats: number | null
+  /** ISO instants; null when the account has none. */
+  paid_through: string | null
+  grace_ends_at: string | null
+  hold_ends_at: string | null
+  /** More private cameras in service than it pays for (DAN-627). */
+  over_seats: boolean
+  /** Private cameras in service: what counts against `camera_seats`. */
+  seat_cameras: number
+  /** ISO instant the account was first seen over, or null. */
+  over_seats_since: string | null
+  /** Everything the account adds is reviewed. */
+  always_review: boolean
 }
 
 export type SublocationStatus = 'pending' | 'approved' | 'rejected'
@@ -836,6 +1007,12 @@ export interface OwnerSublocation {
   account_id?: number | null
   /** The day the project here ends (DAN-586), `YYYY-MM-DD`, or null. */
   project_end_date?: string | null
+  /** Read-only for members (DAN-205). On a paying account a location is
+   *  private unless it was asked to be public (DAN-627). */
+  visibility?: Visibility
+  /** Staff only (the review queue): why a location that would have been
+   *  approved with no review is waiting for one. '' otherwise. */
+  review_reason?: string
 }
 
 /** A camera's live state on the Overwatch wall (`GET /accounts/{id}/cameras/status`). */
@@ -880,6 +1057,9 @@ export interface OwnerVideo {
   projection?: Projection | null
   /** The owning account (DAN-381); null on legacy admin-owned rows. */
   account_id?: number | null
+  /** Staff only (the review queue): why a camera that would have gone live
+   *  with no review is waiting for one. '' otherwise. */
+  review_reason?: string
   /** The camera's own visibility and its location's (DAN-205). A camera is
    *  private when either is — see `isPrivateCamera`. */
   visibility?: Visibility
@@ -887,6 +1067,9 @@ export interface OwnerVideo {
   /** How often the camera is photographed for the archive, in minutes
    *  (DAN-208). Read-only for members: NationCam sets it. */
   capture_interval_minutes?: number
+  /** `frozen` when the camera is private and its account is not in service
+   *  (DAN-627): show a placeholder, ask for no stream and no still. */
+  service?: CameraService
 }
 
 /** The answer to setting a camera's capture interval (DAN-208). */
@@ -966,6 +1149,10 @@ export interface OwnerSublocationInput {
   host_name?: string
   host_url?: string
   host_since?: string | null
+  /** Create only (DAN-627). `private` needs a paying account, where it is
+   *  the default and skips review; `public` is reviewed on every account.
+   *  Omitted = the account's default. */
+  visibility?: Visibility
 }
 
 /** A new camera for an account (`POST /accounts/{id}/cameras`). */

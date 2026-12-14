@@ -52,7 +52,7 @@ func TestOwnerReviewVisibility(t *testing.T) {
 	// A legacy sublocation takes the 'approved' default; the owner one is pending.
 	approvedSub := insertSublocation(t, ctx, tx, stateID, "Approved Place")
 	pendingSub, err := q.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{
-		Name: "Pending Place", StateID: stateID, OwnerID: "owner-1",
+		Name: "Pending Place", StateID: stateID, OwnerID: "owner-1", Status: "pending", Visibility: "public",
 	})
 	if err != nil {
 		t.Fatalf("create owner sublocation: %v", err)
@@ -215,7 +215,7 @@ func TestOwnerReviewVisibility(t *testing.T) {
 	}
 
 	// Rejecting a place cascades to its pending cameras only and returns their stream ids.
-	cascadeSub, _ := q.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{Name: "Cascade Place", StateID: stateID, OwnerID: "owner-2"})
+	cascadeSub, _ := q.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{Name: "Cascade Place", StateID: stateID, OwnerID: "owner-2", Status: "pending", Visibility: "public"})
 	cp := insertVideo("cascade-pending", "pending", cascadeSub, "owner-2")
 	ca := insertVideo("cascade-active", "active", cascadeSub, "owner-2")
 	rejected, err := q.RejectPendingVideosInSublocation(ctx, db.RejectPendingVideosInSublocationParams{SublocationID: &cascadeSub, ReviewNote: "no"})

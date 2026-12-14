@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { LogOut } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ArrowRight, LogOut, Receipt } from 'lucide-react'
 import type { MyAccount, OwnerSublocation, OwnerVideo } from '@/lib/types'
 import Button, { buttonClasses } from '@/components/Button'
 import { ModalShell } from '@/components/dashboardUi'
@@ -11,6 +12,8 @@ import ApiTokensPanel from '@/components/owner/ApiTokensPanel'
 import { RolePill } from '@/components/owner/ownerUi'
 import { removeAccountMember } from '@/lib/api'
 import { formatDay, retentionShort } from '@/lib/plans'
+import { isBilled } from '@/lib/billing'
+import { isPayingAccount, isUnpaidAccount } from '@/lib/onboarding'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -22,6 +25,13 @@ import { useAuth } from '@/hooks/useAuth'
    brand-new user with no personal account yet: the
    section then offers the add forms, and the API
    creates the personal account on the first location.
+   An account that is billed (DAN-627) also gets a
+   "Billing" link to /dashboard/billing/$accountId; an
+   account nobody bills shows nothing of it. A company
+   account that has not been paid for yet is a shell
+   (the API refuses locations and cameras on it): it
+   shows its people and a link to /dashboard/start
+   instead of the two empty panels.
    ════════════════════════════════════════════════ */
 
 export default function AccountSection({
@@ -39,7 +49,8 @@ export default function AccountSection({
   videos: Array<OwnerVideo>
   /** Every location the caller can see (GET /accounts/{id}/locations). */
   locations: Array<OwnerSublocation>
-  /** The per-account camera cap, from GET /accounts. */
+  /** The per-account camera cap, from GET /accounts: the cameras the
+   *  account pays for when `limits.from_plan`, else the fixed limit. */
   maxCameras: number | null
   currentUserId: string | null
   loading: boolean
@@ -60,10 +71,13 @@ export default function AccountSection({
   const locationCount = account?.sublocation_count ?? 0
   const limits = [
     isAdmin && maxCameras !== null
-      ? `${cameraCount} of ${maxCameras} cameras`
+      ? `${cameraCount} of ${maxCameras} cameras${account?.limits?.from_plan ? ' on your plan' : ''}`
       : `${cameraCount} camera${cameraCount === 1 ? '' : 's'}`,
     `${locationCount} location${locationCount === 1 ? '' : 's'}`,
   ].join(' · ')
+
+  const paying = isPayingAccount(account)
+  const unpaid = isUnpaidAccount(account)
 
   // Read-only (DAN-586): only NationCam staff change a plan. Nothing is
   // shown for an account with no plan.
@@ -94,6 +108,16 @@ export default function AccountSection({
             <p className="mb-0 mt-1 text-xs text-subtext1">{planLine}</p>
           )}
         </div>
+        {account !== null && isBilled(account.billing.state) && (
+          <Link
+            to="/dashboard/billing/$accountId"
+            params={{ accountId: String(account.account_id) }}
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          >
+            <Receipt size={14} />
+            Billing
+          </Link>
+        )}
         {account !== null && !account.personal && (
           <Button
             variant="secondary"
@@ -106,22 +130,49 @@ export default function AccountSection({
         )}
       </Panel>
 
-      <MyLocationsPanel
-        locations={myLocations}
-        accountId={accountId}
-        canEdit={isAdmin}
-        loading={loading}
-        loadError={loadError}
-        onChanged={onChanged}
-      />
-      <MyCamerasPanel
-        videos={myVideos}
-        locations={myLocations}
-        canEdit={isAdmin}
-        loading={loading}
-        loadError={loadError}
-        onChanged={onChanged}
-      />
+      {unpaid && account !== null ? (
+        <Panel className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1" data-testid="account-unpaid">
+            <p className="mb-0 text-sm font-medium text-text">
+              This account is not on a plan yet
+            </p>
+            <p className="mb-0 text-xs text-subtext1">
+              It can hold people and invitations. Locations and cameras come
+              once it is on a plan.
+            </p>
+          </div>
+          {isAdmin && (
+            <Link
+              to="/dashboard/start"
+              search={{ account: account.account_id }}
+              className={buttonClasses({ variant: 'primary', size: 'sm' })}
+            >
+              Finish setting up
+              <ArrowRight size={14} />
+            </Link>
+          )}
+        </Panel>
+      ) : (
+        <>
+          <MyLocationsPanel
+            locations={myLocations}
+            accountId={accountId}
+            canEdit={isAdmin}
+            paying={paying}
+            loading={loading}
+            loadError={loadError}
+            onChanged={onChanged}
+          />
+          <MyCamerasPanel
+            videos={myVideos}
+            locations={myLocations}
+            canEdit={isAdmin}
+            loading={loading}
+            loadError={loadError}
+            onChanged={onChanged}
+          />
+        </>
+      )}
       {account !== null && isAdmin && (
         <MembersPanel
           accountId={account.account_id}

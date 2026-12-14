@@ -36,9 +36,9 @@ func TestFor(t *testing.T) {
 // The table is the price list: one row per plan, in order.
 func TestTable(t *testing.T) {
 	want := []Plan{
-		{Essential, "Essential", RetentionProjectPlus1Y, 15},
-		{Pro, "Pro", Retention3Y, 1},
-		{Premium, "Premium", RetentionPermanent, 1},
+		{Essential, "Essential", RetentionProjectPlus1Y, 15, 7900},
+		{Pro, "Pro", Retention3Y, 1, 22900},
+		{Premium, "Premium", RetentionPermanent, 1, 34900},
 	}
 	got := All()
 	if len(got) != len(want) {

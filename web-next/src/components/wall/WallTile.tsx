@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { ImageOff, Lock, Play, Square } from 'lucide-react'
+import { ImageOff, Lock, Play, Snowflake, Square } from 'lucide-react'
 import type { OwnerVideo, VideoState } from '@/lib/types'
-import { isPrivateCamera } from '@/lib/types'
+import { canPlay, isPrivateCamera } from '@/lib/types'
 import { fetchPrivateImage, privateVideoPath } from '@/lib/api'
 import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
@@ -76,9 +76,10 @@ function useWallPrivateStill(
   return state
 }
 
-/** True when the camera is in a state worth asking a player to connect to. */
+/** True when the camera is in a state worth asking a player to connect to.
+ *  A frozen camera never is: the API refuses its stream and its stills. */
 function canPlayLive(camera: OwnerVideo, state: VideoState | undefined) {
-  return camera.status === 'active' && state !== 'offline'
+  return canPlay(camera) && camera.status === 'active' && state !== 'offline'
 }
 
 export interface WallTileProps {
@@ -106,7 +107,11 @@ export default function WallTile({
   onStopLive,
 }: WallTileProps) {
   const isPrivate = isPrivateCamera(camera)
-  const showsStill = camera.status === 'active' || camera.status === 'paused'
+  // A private camera of an account that is not in service (DAN-627): no
+  // still is asked for and no player started, since the API refuses both.
+  const frozen = camera.service === 'frozen'
+  const showsStill =
+    !frozen && (camera.status === 'active' || camera.status === 'paused')
   const playable = canPlayLive(camera, state)
 
   // Public cameras use the public still (no bearer, shared 60 s cache);
@@ -200,7 +205,18 @@ export default function WallTile({
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}
-      {!stillUrl && !isLive && (
+      {frozen && (
+        <div
+          data-testid="wall-tile-frozen"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-subtext0"
+        >
+          <Snowflake size={18} />
+          <span className="font-mono text-xs">
+            Frozen: this account's payment is overdue
+          </span>
+        </div>
+      )}
+      {!frozen && !stillUrl && !isLive && (
         <div className="absolute inset-0 flex items-center justify-center text-subtext0">
           {stillFailed || !showsStill ? (
             <span className="flex flex-col items-center gap-1.5 px-3 text-center font-mono text-xs">
@@ -259,7 +275,7 @@ export default function WallTile({
             {location}
           </p>
         </div>
-        <StateBadge state={state ?? 'unknown'} />
+        <StateBadge state={frozen ? 'frozen' : (state ?? 'unknown')} />
       </div>
 
       {/* Live toggle sits above the link so it is its own click target */}

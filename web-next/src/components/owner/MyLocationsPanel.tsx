@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Landmark, Pencil, Trash2 } from 'lucide-react'
-import type { OwnerSublocation, State } from '@/lib/types'
+import type { OwnerSublocation, State, Visibility } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import {
   ActionBtn,
@@ -16,7 +16,11 @@ import {
   staggerStyle,
   useAutoHide,
 } from '@/components/dashboardUi'
-import { ReviewNote, StatusPill } from '@/components/owner/ownerUi'
+import {
+  ReviewNote,
+  StatusPill,
+  VisibilityPill,
+} from '@/components/owner/ownerUi'
 import {
   createMySublocation,
   deleteMySublocation,
@@ -33,6 +37,11 @@ import { useAuth } from '@/hooks/useAuth'
    description, address, optional coordinates, host
    name/url. Delete only while it has no cameras (the
    API 409s otherwise; the message surfaces inline).
+   On a paying account (`paying`, DAN-627) the add form
+   also asks who can see the place: private (the default
+   there, live at once) or public (reviewed first). The
+   API decides; an account that is not paying never
+   sends the field and gets a public, reviewed place.
    ════════════════════════════════════════════════ */
 
 type LocationForm = {
@@ -44,10 +53,12 @@ type LocationForm = {
   lng: string
   hostName: string
   hostUrl: string
+  visibility: Visibility
 }
 
 function emptyLocationForm(): LocationForm {
   return {
+    visibility: 'private',
     name: '',
     description: '',
     stateId: '',
@@ -69,6 +80,8 @@ function locationToForm(s: OwnerSublocation): LocationForm {
     lng: s.lng?.toString() ?? '',
     hostName: s.host_name,
     hostUrl: s.host_url,
+    // The edit form never sends it: only NationCam changes visibility.
+    visibility: s.visibility ?? 'public',
   }
 }
 
@@ -76,10 +89,14 @@ export default function MyLocationsPanel({
   locations,
   accountId,
   canEdit,
+  paying = false,
   loading,
   loadError,
   onChanged,
 }: {
+  /** True when the account is on a plan and in service: its locations may
+   *  be private, and those skip review. */
+  paying?: boolean
   /** This account's locations only (the dashboard fetches and filters). */
   locations: Array<OwnerSublocation>
   /** The account new locations are filed under; null = the caller's
@@ -138,6 +155,9 @@ export default function MyLocationsPanel({
     lng: f.lng.trim() === '' ? null : Number(f.lng),
     host_name: f.hostName || undefined,
     host_url: f.hostUrl || undefined,
+    // Only a paying account chooses; anywhere else the API's default
+    // (public, reviewed) applies and `private` would be refused.
+    visibility: paying ? f.visibility : undefined,
   })
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -150,8 +170,14 @@ export default function MyLocationsPanel({
     setMsg(null)
     try {
       const token = await getToken()
-      await createMySublocation(buildInput(form), token)
-      setMsg({ text: 'Location submitted for review!', ok: true })
+      const made = await createMySublocation(buildInput(form), token)
+      setMsg({
+        text:
+          made.status === 'approved'
+            ? 'Location added. It is private: only people in this account can see it.'
+            : 'Location submitted for review!',
+        ok: true,
+      })
       setForm(emptyLocationForm())
       setShowCreate(false)
       await refresh()
@@ -190,7 +216,11 @@ export default function MyLocationsPanel({
         {canEdit ? (
           <PanelHeader
             title="Locations"
-            subtitle="Places in this account — review takes place before they go public"
+            subtitle={
+              paying
+                ? 'Places in this account — private ones are ready at once, public ones are reviewed first'
+                : 'Places in this account — review takes place before they go public'
+            }
             showCreate={showCreate}
             onToggleCreate={() => {
               setShowCreate(!showCreate)
@@ -268,10 +298,42 @@ export default function MyLocationsPanel({
                   placeholder="https://www.venicemarina.com"
                 />
               </div>
+              {paying && (
+                <div>
+                  <SelectField
+                    label="Who can see it"
+                    options={[
+                      {
+                        value: 'private',
+                        label: 'Private: only people in this account',
+                      },
+                      {
+                        value: 'public',
+                        label: 'Public: listed on NationCam after review',
+                      },
+                    ]}
+                    selectedValue={form.visibility}
+                    onSelect={(v) =>
+                      update({
+                        visibility: v === 'public' ? 'public' : 'private',
+                      })
+                    }
+                  />
+                  <p className="mb-0 mt-1.5 text-xs text-subtext0">
+                    {form.visibility === 'private'
+                      ? 'Ready at once. Cameras you add here are live straight away and only your account can watch them.'
+                      : 'NationCam reviews a public place and its cameras before anyone else can see them.'}
+                  </p>
+                </div>
+              )}
               <FormFooter
                 msg={msg}
                 submitting={submitting}
-                label="Submit for review"
+                label={
+                  paying && form.visibility === 'private'
+                    ? 'Add location'
+                    : 'Submit for review'
+                }
               />
             </form>
           </CreatePanel>
@@ -368,6 +430,9 @@ function LocationRow({
             {location.name}
           </p>
           <StatusPill status={location.status} />
+          {location.visibility && (
+            <VisibilityPill isPrivate={location.visibility === 'private'} />
+          )}
         </div>
         <p className="mb-0 mt-0.5 truncate text-xs text-subtext0">
           {location.state_name} &middot; {location.video_count} camera

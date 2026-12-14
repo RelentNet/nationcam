@@ -225,6 +225,7 @@ function SublocationReviewRow({
             {s.owner_id}
           </span>
         </div>
+        <ReviewReason reason={s.review_reason} />
       </div>
       <ReviewActions busy={busy} onApprove={onApprove} onReject={onReject} />
     </div>
@@ -278,6 +279,7 @@ function VideoReviewRow({
               {v.owner_id}
             </span>
           </div>
+          <ReviewReason reason={v.review_reason} />
           <button
             type="button"
             onClick={() => setShowPreview((p) => !p)}
@@ -306,6 +308,18 @@ function VideoReviewRow({
         </div>
       )}
     </div>
+  )
+}
+
+/* ──── Why a row that would have gone live is waiting (DAN-627) ──── */
+
+function ReviewReason({ reason }: { reason?: string }) {
+  if (!reason) return null
+  return (
+    <p className="mb-0 mt-1 text-xs text-text" data-testid="review-reason">
+      <span className="font-medium text-accent-ink">Held for review:</span>{' '}
+      {reason}
+    </p>
   )
 }
 

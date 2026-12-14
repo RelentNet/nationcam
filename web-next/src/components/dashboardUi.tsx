@@ -727,6 +727,127 @@ export function VisibilitySwitch({
   )
 }
 
+/**
+ * Asked before a camera or location that was never reviewed is made public
+ * (DAN-627). A paying account's private ones go live with no review, so this
+ * switch is the review: the API refuses it without `confirm_unreviewed`, and
+ * the panels send that only from this dialog's confirm.
+ */
+export function ConfirmUnreviewedDialog({
+  name,
+  kind,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  name: string
+  kind: 'camera' | 'location'
+  busy: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  return (
+    <ModalShell title={`Make this ${kind} public?`} onClose={onCancel}>
+      <p className="mb-4 text-sm text-subtext1">
+        <span className="font-semibold text-text">{name}</span> has never been
+        reviewed. It went live as a private {kind} of a paying account, seen
+        only by that account's people.{' '}
+        {kind === 'location'
+          ? 'Making it public lists the place on NationCam; each of its cameras stays private until it is made public too.'
+          : 'Making it public shows it to everyone on NationCam, as long as its location is public too.'}{' '}
+        Look at it first: confirming is the review.
+      </p>
+      <div className="flex gap-3">
+        <Button
+          variant="secondary"
+          onClick={onCancel}
+          disabled={busy}
+          className="flex-1"
+        >
+          Cancel
+        </Button>
+        <Button onClick={onConfirm} disabled={busy} className="flex-1">
+          {busy ? 'Saving...' : 'I have reviewed it. Make it public'}
+        </Button>
+      </div>
+    </ModalShell>
+  )
+}
+
+/**
+ * Rejecting a camera or location that went live with no review (DAN-627).
+ * The API stops its stream (for a location: the streams of its unreviewed
+ * cameras, which are rejected with it) and remembers the rejection on the
+ * account, so the same camera address or location name added again waits in
+ * the review queue instead of going live. Nothing is deleted.
+ */
+export function RejectUnreviewedDialog({
+  name,
+  kind,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  name: string
+  kind: 'camera' | 'location'
+  busy: boolean
+  onConfirm: (note: string) => void
+  onCancel: () => void
+}) {
+  const [note, setNote] = useState('')
+  return (
+    <ModalShell title={`Reject this ${kind}?`} onClose={onCancel}>
+      <p className="mb-4 text-sm text-subtext1">
+        <span className="font-semibold text-text">{name}</span> went live with
+        no review.{' '}
+        {kind === 'location'
+          ? 'Rejecting it rejects the cameras in it that were never reviewed and stops their streams. Cameras that were reviewed are left alone.'
+          : 'Rejecting it stops its stream.'}{' '}
+        If the account adds the same{' '}
+        {kind === 'location' ? 'location name' : 'camera address'} again, it
+        waits for a review instead of going live. Nothing is deleted.
+      </p>
+      <div className="space-y-4">
+        <FormField
+          label="Note to the owner (optional)"
+          value={note}
+          onChange={setNote}
+          placeholder="Why this was rejected"
+        />
+        <div className="flex gap-3">
+          <Button
+            variant="secondary"
+            onClick={onCancel}
+            disabled={busy}
+            className="flex-1"
+          >
+            Cancel
+          </Button>
+          <Button
+            onClick={() => onConfirm(note)}
+            disabled={busy}
+            className="flex-1"
+          >
+            {busy ? 'Rejecting...' : 'Reject'}
+          </Button>
+        </div>
+      </div>
+    </ModalShell>
+  )
+}
+
+/** The tag on an admin row that went live with no review (DAN-627). */
+export function UnreviewedTag() {
+  return (
+    <span
+      className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
+      title="Went live as a private item of a paying account, with no review"
+    >
+      Never reviewed
+    </span>
+  )
+}
+
 export function ActionBtn({
   icon: Icon,
   onClick,

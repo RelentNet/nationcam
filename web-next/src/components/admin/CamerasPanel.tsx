@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Code, Copy, Film, Pencil, Trash2 } from 'lucide-react'
+import { Ban, Check, Code, Copy, Film, Pencil, Trash2 } from 'lucide-react'
 import type { State, Sublocation, Video, Visibility } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
@@ -7,6 +7,7 @@ import {
   AboutField,
   ActionBtn,
   ConfirmDeleteDialog,
+  ConfirmUnreviewedDialog,
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
@@ -17,9 +18,11 @@ import {
   PER_PAGE,
   PaginationBar,
   PanelHeader,
+  RejectUnreviewedDialog,
   SelectField,
   StatusBanner,
   StatusDot,
+  UnreviewedTag,
   VisibilitySwitch,
   staggerStyle,
   useAutoHide,
@@ -27,11 +30,13 @@ import {
 import {
   createVideo,
   deleteVideo,
+  rejectVideo,
   setVideoVisibility,
   updateVideo,
 } from '@/lib/api'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { photoEvery } from '@/lib/capture'
+import { canRejectUnreviewed } from '@/lib/review'
 import EmbedSnippet from '@/components/EmbedSnippet'
 import ProjectionEditor from '@/components/admin/ProjectionEditor'
 import CaptureIntervalEditor from '@/components/admin/CaptureIntervalEditor'
@@ -103,12 +108,25 @@ export default function CamerasPanel({
   const [listMsg, setListMsg] = useState<FormMsg>(null)
   useAutoHide(listMsg, setListMsg)
 
-  const handleVisibility = async (v: Video, next: Visibility) => {
+  // A row that was never reviewed (DAN-627) is made public only from the
+  // confirm dialog, which is what sends `confirm_unreviewed`.
+  const [confirmPublic, setConfirmPublic] = useState<Video | null>(null)
+
+  const handleVisibility = async (
+    v: Video,
+    next: Visibility,
+    confirmed = false,
+  ) => {
+    if (next === 'public' && v.unreviewed && !confirmed) {
+      setConfirmPublic(v)
+      return
+    }
     setVisBusy(v.video_id)
     setListMsg(null)
     try {
       const token = await getToken()
-      await setVideoVisibility(v.video_id, next, token)
+      await setVideoVisibility(v.video_id, next, token, confirmed)
+      setConfirmPublic(null)
       setListMsg({
         text: `${v.title} is now ${next}.`,
         ok: true,
@@ -125,13 +143,47 @@ export default function CamerasPanel({
     }
   }
 
+  // Rejecting a camera that went live with no review (DAN-627): its stream
+  // stops and the account's same address waits for a review next time.
+  const [rejecting, setRejecting] = useState<Video | null>(null)
+  const [rejectBusy, setRejectBusy] = useState(false)
+  const handleReject = async (v: Video, note: string) => {
+    setRejectBusy(true)
+    setListMsg(null)
+    try {
+      await rejectVideo(v.video_id, note, await getToken())
+      setRejecting(null)
+      setListMsg({ text: `${v.title} was rejected.`, ok: true })
+      onSuccess()
+    } catch (err) {
+      setRejecting(null)
+      setListMsg({
+        text: err instanceof Error ? err.message : 'Failed to reject.',
+        ok: false,
+      })
+    } finally {
+      setRejectBusy(false)
+    }
+  }
+
   // Search + sort + client-side pagination
   const [search, setSearch] = useState('')
   const [sortKey, setSortKey] = useState('a-z')
   const [page, setPage] = useState(1)
 
+  // "New private cameras" (DAN-627): the ones that went live on a paying
+  // account with no review, so staff can look at what nobody has seen. The
+  // list here already holds every camera; `GET /staff/cameras?unreviewed=true`
+  // is the same filter for API callers.
+  const [onlyUnreviewed, setOnlyUnreviewed] = useState(false)
+  const unreviewedCount = useMemo(
+    () => allVideos.filter((v) => v.unreviewed).length,
+    [allVideos],
+  )
+
   const filtered = useMemo(() => {
     let result = [...allVideos]
+    if (onlyUnreviewed) result = result.filter((v) => v.unreviewed)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       result = result.filter(
@@ -162,7 +214,7 @@ export default function CamerasPanel({
         break
     }
     return result
-  }, [allVideos, search, sortKey])
+  }, [allVideos, search, sortKey, onlyUnreviewed])
 
   const total = filtered.length
   const totalPages = Math.ceil(total / PER_PAGE)
@@ -333,6 +385,26 @@ export default function CamerasPanel({
 
         <StatusBanner msg={listMsg} />
 
+        {(unreviewedCount > 0 || onlyUnreviewed) && (
+          <button
+            type="button"
+            aria-pressed={onlyUnreviewed}
+            data-testid="filter-unreviewed"
+            onClick={() => {
+              setOnlyUnreviewed((v) => !v)
+              setPage(1)
+            }}
+            className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors duration-150 ${
+              onlyUnreviewed
+                ? 'border-accent bg-accent/10 text-accent-ink'
+                : 'border-border text-subtext1 hover:text-text'
+            }`}
+          >
+            New private cameras
+            <span className="font-mono text-xs">{unreviewedCount}</span>
+          </button>
+        )}
+
         {/* List */}
         <DataList
           loading={loading}
@@ -370,6 +442,7 @@ export default function CamerasPanel({
                   sublocations={sublocations}
                   visibilityBusy={visBusy === v.video_id}
                   onVisibility={(next) => handleVisibility(v, next)}
+                  onReject={() => setRejecting(v)}
                   onEdit={() => setEditing(v)}
                   onDelete={() =>
                     setConfirmDelete({ id: v.video_id, name: v.title })
@@ -387,6 +460,24 @@ export default function CamerasPanel({
         </DataList>
       </div>
 
+      {confirmPublic && (
+        <ConfirmUnreviewedDialog
+          name={confirmPublic.title}
+          kind="camera"
+          busy={visBusy === confirmPublic.video_id}
+          onConfirm={() => handleVisibility(confirmPublic, 'public', true)}
+          onCancel={() => setConfirmPublic(null)}
+        />
+      )}
+      {rejecting && (
+        <RejectUnreviewedDialog
+          name={rejecting.title}
+          kind="camera"
+          busy={rejectBusy}
+          onConfirm={(note) => void handleReject(rejecting, note)}
+          onCancel={() => setRejecting(null)}
+        />
+      )}
       {confirmDelete && (
         <ConfirmDeleteDialog
           name={confirmDelete.name}
@@ -422,6 +513,7 @@ function VideoRow({
   sublocations,
   visibilityBusy,
   onVisibility,
+  onReject,
   onEdit,
   onDelete,
 }: {
@@ -431,6 +523,7 @@ function VideoRow({
   sublocations: Array<Sublocation>
   visibilityBusy: boolean
   onVisibility: (next: Visibility) => void
+  onReject: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -474,6 +567,7 @@ function VideoRow({
                 {photoEvery(video.capture_interval_minutes)}
               </span>
             )}
+            {video.unreviewed && <UnreviewedTag />}
             {video.projection && (
               <span
                 className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
@@ -506,12 +600,20 @@ function VideoRow({
         {/* Actions */}
         {/* min-w keeps the columns aligned when a private camera has no
             Embed button */}
-        <div className="flex min-w-[104px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+        <div className="flex min-w-[136px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
           {canEmbed && (
             <ActionBtn
               icon={Code}
               onClick={() => setShowEmbed((v) => !v)}
               label="Embed code"
+            />
+          )}
+          {canRejectUnreviewed(video) && (
+            <ActionBtn
+              icon={Ban}
+              onClick={onReject}
+              label="Reject"
+              variant="danger"
             />
           )}
           <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />

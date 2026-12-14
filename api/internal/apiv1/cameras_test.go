@@ -26,12 +26,16 @@ func (f *fakeStore) ListCamerasV1(_ context.Context, arg db.ListCamerasV1Params)
 		case arg.AccountID != nil && (c.AccountID == nil || *c.AccountID != *arg.AccountID):
 		case arg.CameraID != nil && c.VideoID != *arg.CameraID:
 		case arg.Status.Valid && c.Status != arg.Status.String:
+		case arg.Unreviewed && !c.AutoApproved:
 		case c.VideoID <= arg.AfterID:
 		case arg.PickedFor != "" && !slices.Contains(f.picks[arg.PickedFor], c.VideoID):
 		default:
 			// The query joins the camera's account for its plan.
 			if c.AccountID != nil {
 				c.AccountPlan = f.plans[*c.AccountID].Plan
+				b := f.billingLocked(*c.AccountID)
+				c.BillingStatus, c.GraceEndsAt = b.BillingStatus, b.GraceEndsAt
+				c.ServiceOverride, c.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
 			}
 			rows = append(rows, c)
 		}

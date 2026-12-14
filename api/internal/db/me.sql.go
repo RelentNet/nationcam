@@ -62,25 +62,33 @@ func (q *Queries) CountVideosInSublocation(ctx context.Context, sublocationID *i
 }
 
 const createOwnerSublocation = `-- name: CreateOwnerSublocation :one
-INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')
+INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+        $15)
 RETURNING sublocation_id
 `
 
 type CreateOwnerSublocationParams struct {
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	StateID     int32         `json:"state_id"`
-	Address     string        `json:"address"`
-	Lat         pgtype.Float8 `json:"lat"`
-	Lng         pgtype.Float8 `json:"lng"`
-	HostName    string        `json:"host_name"`
-	HostUrl     string        `json:"host_url"`
-	HostSince   pgtype.Date   `json:"host_since"`
-	OwnerID     string        `json:"owner_id"`
-	AccountID   *int32        `json:"account_id"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	StateID      int32         `json:"state_id"`
+	Address      string        `json:"address"`
+	Lat          pgtype.Float8 `json:"lat"`
+	Lng          pgtype.Float8 `json:"lng"`
+	HostName     string        `json:"host_name"`
+	HostUrl      string        `json:"host_url"`
+	HostSince    pgtype.Date   `json:"host_since"`
+	OwnerID      string        `json:"owner_id"`
+	AccountID    *int32        `json:"account_id"`
+	Status       string        `json:"status"`
+	Visibility   string        `json:"visibility"`
+	AutoApproved bool          `json:"auto_approved"`
+	ReviewReason string        `json:"review_reason"`
 }
 
+// status, visibility and auto_approved are what plans.Creation decided
+// (DAN-627): pending + public, or, for a private location of a paying
+// account, approved + private + auto_approved. No caller chooses them freely.
 func (q *Queries) CreateOwnerSublocation(ctx context.Context, arg CreateOwnerSublocationParams) (int32, error) {
 	row := q.db.QueryRow(ctx, createOwnerSublocation,
 		arg.Name,
@@ -94,6 +102,10 @@ func (q *Queries) CreateOwnerSublocation(ctx context.Context, arg CreateOwnerSub
 		arg.HostSince,
 		arg.OwnerID,
 		arg.AccountID,
+		arg.Status,
+		arg.Visibility,
+		arg.AutoApproved,
+		arg.ReviewReason,
 	)
 	var sublocation_id int32
 	err := row.Scan(&sublocation_id)
@@ -101,8 +113,9 @@ func (q *Queries) CreateOwnerSublocation(ctx context.Context, arg CreateOwnerSub
 }
 
 const createOwnerVideo = `-- name: CreateOwnerVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved, source_key, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+        $14, $15)
 RETURNING video_id
 `
 
@@ -117,8 +130,17 @@ type CreateOwnerVideoParams struct {
 	AccountID     *int32      `json:"account_id"`
 	StreamID      pgtype.Text `json:"stream_id"`
 	CreatedBy     string      `json:"created_by"`
+	Status        string      `json:"status"`
+	Visibility    string      `json:"visibility"`
+	AutoApproved  bool        `json:"auto_approved"`
+	SourceKey     string      `json:"source_key"`
+	ReviewReason  string      `json:"review_reason"`
 }
 
+// status, visibility and auto_approved: as CreateOwnerSublocation. A camera
+// that skips review is stored private itself, not only through its location:
+// its location is ON DELETE SET NULL, and a camera with none stands on its
+// own setting.
 func (q *Queries) CreateOwnerVideo(ctx context.Context, arg CreateOwnerVideoParams) (int32, error) {
 	row := q.db.QueryRow(ctx, createOwnerVideo,
 		arg.Title,
@@ -131,6 +153,11 @@ func (q *Queries) CreateOwnerVideo(ctx context.Context, arg CreateOwnerVideoPara
 		arg.AccountID,
 		arg.StreamID,
 		arg.CreatedBy,
+		arg.Status,
+		arg.Visibility,
+		arg.AutoApproved,
+		arg.SourceKey,
+		arg.ReviewReason,
 	)
 	var video_id int32
 	err := row.Scan(&video_id)
@@ -143,7 +170,8 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 LEFT JOIN videos v ON v.sublocation_id = sub.sublocation_id
@@ -172,6 +200,7 @@ type GetSublocationForOwnerRow struct {
 	StateName     string        `json:"state_name"`
 	StateSlug     string        `json:"state_slug"`
 	VideoCount    int32         `json:"video_count"`
+	Visibility    string        `json:"visibility"`
 }
 
 func (q *Queries) GetSublocationForOwner(ctx context.Context, sublocationID int32) (GetSublocationForOwnerRow, error) {
@@ -198,6 +227,7 @@ func (q *Queries) GetSublocationForOwner(ctx context.Context, sublocationID int3
 		&i.StateName,
 		&i.StateSlug,
 		&i.VideoCount,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -281,7 +311,8 @@ SELECT sub.sublocation_id, sub.name, sub.description, sub.state_id, sub.slug,
        sub.lat, sub.lng, sub.host_name, sub.host_url, sub.host_since, sub.address,
        sub.created_at, sub.updated_at,
        s.name AS state_name, s.slug AS state_slug,
-       COUNT(v.video_id)::int AS video_count
+       COUNT(v.video_id)::int AS video_count,
+       sub.visibility
 FROM sublocations sub
 JOIN states s ON s.state_id = sub.state_id
 JOIN account_members m ON m.account_id = sub.account_id AND m.user_id = $1::text
@@ -317,6 +348,7 @@ type ListOwnerSublocationsRow struct {
 	StateName     string        `json:"state_name"`
 	StateSlug     string        `json:"state_slug"`
 	VideoCount    int32         `json:"video_count"`
+	Visibility    string        `json:"visibility"`
 }
 
 // ListOwnerSublocations lists the locations the user can see through their
@@ -353,6 +385,7 @@ func (q *Queries) ListOwnerSublocations(ctx context.Context, userID string) ([]L
 			&i.StateName,
 			&i.StateSlug,
 			&i.VideoCount,
+			&i.Visibility,
 		); err != nil {
 			return nil, err
 		}

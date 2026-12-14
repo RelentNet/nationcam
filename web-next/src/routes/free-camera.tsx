@@ -1,6 +1,7 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { ArrowRight, CheckCircle } from 'lucide-react'
+import StartNow from '@/components/billing/StartNow'
 import Button, { buttonClasses } from '@/components/Button'
 import Eyebrow from '@/components/ui/Eyebrow'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
@@ -308,6 +309,8 @@ function FreeCameraPage() {
                 See construction cameras.
               </Link>
             </p>
+            {/* Only while card payment is on; otherwise nothing renders. */}
+            <StartNow plan="pro" variant="inline" />
           </aside>
           <ApplyForm />
         </div>

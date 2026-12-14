@@ -6,7 +6,9 @@ import {
   KeyRound,
   Loader2,
   Pencil,
+  Receipt,
   Trash2,
+  UserPlus,
 } from 'lucide-react'
 import type {
   AccountStorage,
@@ -16,6 +18,7 @@ import type {
   Video,
 } from '@/lib/types'
 import type { PlanDraft } from '@/lib/plans'
+import type { BillingFilter } from '@/lib/billing'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
 import {
@@ -36,6 +39,16 @@ import {
 } from '@/components/dashboardUi'
 import Button, { buttonClasses } from '@/components/Button'
 import Panel from '@/components/ui/Panel'
+import AccountBillingDialog from '@/components/admin/AccountBillingDialog'
+import NewCustomerDialog from '@/components/admin/NewCustomerDialog'
+import { BillingStatePill } from '@/components/owner/ownerUi'
+import {
+  BILLING_FILTERS,
+  billingFilterCounts,
+  matchesBillingFilter,
+  overSeatsColumn,
+  stateColumn,
+} from '@/lib/billing'
 import {
   createAccount,
   deleteAccount,
@@ -81,6 +94,10 @@ import { useAuth } from '@/hooks/useAuth'
    of the account's archived photos from
    GET /staff/accounts/{id}/storage, with the per-camera
    breakdown in "Plan and photos".
+   Billing (DAN-627): "New customer" sets up a sold
+   customer in one call (NewCustomerDialog), each row
+   shows the account's billing state, the list filters
+   by it, and "Billing" opens AccountBillingDialog.
    ════════════════════════════════════════════════ */
 
 export default function AccountsPanel({
@@ -201,15 +218,28 @@ export default function AccountsPanel({
   const [apiAccess, setApiAccess] = useState<AdminAccount | null>(null)
   const [planning, setPlanning] = useState<AdminAccount | null>(null)
   const [removing, setRemoving] = useState<AdminAccount | null>(null)
+  const [billing, setBilling] = useState<AdminAccount | null>(null)
+  const [newCustomer, setNewCustomer] = useState(false)
+  const [filter, setFilter] = useState<BillingFilter>('all')
 
+  // The filter is applied here, not by the API: the whole list is already
+  // loaded, and "hold ending" is a date, not a state the API filters by.
+  // ("Over seats" is `GET /staff/accounts?over_seats=true` there.)
+  const now = useMemo(() => new Date(), [accounts])
+  const counts = useMemo(
+    () => billingFilterCounts(accounts, now),
+    [accounts, now],
+  )
   const sorted = useMemo(
     () =>
-      [...accounts].sort(
-        (a, b) =>
-          Number(a.personal) - Number(b.personal) ||
-          a.name.localeCompare(b.name),
-      ),
-    [accounts],
+      accounts
+        .filter((a) => matchesBillingFilter(a, filter, now))
+        .sort(
+          (a, b) =>
+            Number(a.personal) - Number(b.personal) ||
+            a.name.localeCompare(b.name),
+        ),
+    [accounts, filter, now],
   )
 
   return (
@@ -251,6 +281,36 @@ export default function AccountsPanel({
         )}
 
         {!showCreate && msg && <StatusBanner msg={msg} />}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="flex flex-wrap gap-1"
+            role="group"
+            aria-label="Filter by billing state"
+          >
+            {BILLING_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => setFilter(f.value)}
+                aria-pressed={filter === f.value}
+                className={`h-8 rounded-md border px-2.5 font-mono text-xs font-medium transition-colors ${
+                  filter === f.value
+                    ? 'border-accent bg-accent/10 text-accent-ink'
+                    : 'border-border text-subtext1 hover:border-accent hover:text-text'
+                }`}
+              >
+                {f.label}
+                <span className="ml-1.5 text-subtext0">{counts[f.value]}</span>
+              </button>
+            ))}
+          </div>
+          <Button size="sm" onClick={() => setNewCustomer(true)}>
+            <UserPlus size={15} />
+            New customer
+          </Button>
+        </div>
+
         {loadError && (
           <p className="mb-0 rounded-lg bg-live/10 px-3.5 py-2.5 text-sm text-live">
             {loadError}
@@ -261,7 +321,9 @@ export default function AccountsPanel({
           loading={loading}
           empty={!loadError && sorted.length === 0}
           emptyIcon={Building2}
-          emptyText="No accounts yet"
+          emptyText={
+            filter === 'all' ? 'No accounts yet' : 'No accounts in this state'
+          }
         >
           {sorted.map((a, i) => (
             <div
@@ -308,7 +370,13 @@ export default function AccountsPanel({
                   {retentionLabel(a.photo_retention)}
                 </p>
               </div>
+              <BillingCell account={a} />
               <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                <ActionBtn
+                  icon={Receipt}
+                  onClick={() => setBilling(a)}
+                  label={`Billing for ${a.personal ? 'this personal account' : a.name}`}
+                />
                 <ActionBtn
                   icon={Images}
                   onClick={() => setPlanning(a)}
@@ -372,6 +440,21 @@ export default function AccountsPanel({
           }}
         />
       )}
+      {billing && (
+        <AccountBillingDialog
+          account={billing}
+          onChanged={() => void load()}
+          onClose={() => setBilling(null)}
+        />
+      )}
+      {newCustomer && (
+        <NewCustomerDialog
+          plans={plans}
+          plansError={plansError}
+          onCreated={() => void load()}
+          onClose={() => setNewCustomer(false)}
+        />
+      )}
       {removing && (
         <DeleteAccountModal
           account={removing}
@@ -390,6 +473,33 @@ export default function AccountsPanel({
         sublocations={sublocations}
         onMoved={load}
       />
+    </div>
+  )
+}
+
+/* ──── Billing state (DAN-627) ──── */
+
+/** The State column: the state, and under it the date that matters next. */
+function BillingCell({ account }: { account: AdminAccount }) {
+  const { detail } = stateColumn(account)
+  const over = overSeatsColumn(account)
+  return (
+    <div className="hidden w-36 shrink-0 md:block" data-testid="account-state">
+      <BillingStatePill state={account.billing_state} />
+      {over && (
+        <p
+          className="mb-0 mt-1 truncate font-mono text-[11px] font-medium text-live"
+          title="More private cameras in service than it pays for. It can add and resume none; after 14 days the newest beyond its seats are stopped."
+          data-testid="account-over-seats"
+        >
+          {over}
+        </p>
+      )}
+      {detail && (
+        <p className="mb-0 mt-1 truncate text-xs text-subtext0" title={detail}>
+          {detail}
+        </p>
+      )}
     </div>
   )
 }

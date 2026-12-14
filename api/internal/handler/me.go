@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -99,6 +101,10 @@ type ownerSublocationRequest struct {
 	// on update — moving a location between accounts is a NationCam admin
 	// action (PUT /sublocations/{id}/account).
 	AccountID *int32 `json:"account_id,omitempty"`
+	// Visibility (create only, optional): public or private. Left out it is
+	// private on an account that pays for private cameras and public on any
+	// other; private on an account that does not pay for it is a 403.
+	Visibility string `json:"visibility,omitempty"`
 	hostInput
 }
 
@@ -119,6 +125,9 @@ func (req *ownerSublocationRequest) normalize() string {
 	}
 	if len(req.Description) > ownerMaxDescription {
 		return "description must be at most 2000 characters"
+	}
+	if v := req.Visibility; v != "" && v != visibilityPublic && v != visibilityPrivate {
+		return "visibility must be public or private"
 	}
 	return req.normalizeHost()
 }
@@ -164,18 +173,38 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 		if !requireAccountAdmin(w, r, store, accountID, "account") {
 			return
 		}
+		rule, ok := accountCreating(w, r, store, accountID, time.Now())
+		if !ok {
+			return
+		}
+		stored, refusal := rule.Location(req.Visibility)
+		if refusal != "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": refusal})
+			return
+		}
+		// A location staff turned down on this account before is held for a
+		// review instead of going live (as /api/v1).
+		stored, err := billing.Reviewed(ctx, store, *accountID, billing.BlockLocation, plans.LocationKey(req.Name), stored)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
 		id, err := store.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{
-			Name:        req.Name,
-			Description: req.Description,
-			StateID:     req.StateID,
-			Address:     req.Address,
-			Lat:         req.Lat,
-			Lng:         req.Lng,
-			HostName:    req.HostName,
-			HostUrl:     req.HostURL,
-			HostSince:   req.HostSince,
-			OwnerID:     middleware.UserID(ctx),
-			AccountID:   accountID,
+			Status:       stored.Status,
+			Visibility:   stored.Visibility,
+			AutoApproved: stored.AutoApproved,
+			ReviewReason: stored.ReviewReason,
+			Name:         req.Name,
+			Description:  req.Description,
+			StateID:      req.StateID,
+			Address:      req.Address,
+			Lat:          req.Lat,
+			Lng:          req.Lng,
+			HostName:     req.HostName,
+			HostUrl:      req.HostURL,
+			HostSince:    req.HostSince,
+			OwnerID:      middleware.UserID(ctx),
+			AccountID:    accountID,
 		})
 		if err != nil {
 			if isForeignKeyViolation(err) {
@@ -301,7 +330,12 @@ func ListMyVideos(store ownerStore) http.HandlerFunc {
 			writeInternalError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, redactOwnerVideos(rows))
+		out, err := memberVideosOf(r.Context(), store, rows)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -361,6 +395,10 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 		if !requireAccountAdmin(w, r, store, sub.AccountID, "sublocation") {
 			return
 		}
+		rule, ok := accountCreating(w, r, store, sub.AccountID, now())
+		if !ok {
+			return
+		}
 		if sub.Status == statusRejected {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "this sublocation was rejected"})
 			return
@@ -372,12 +410,6 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			writeInternalError(w, r, err)
 			return
 		}
-		if total >= ownerMaxCameras {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"error": "camera limit reached: an account may have at most " + strconv.Itoa(ownerMaxCameras) + " cameras",
-			})
-			return
-		}
 		today, err := store.CountAccountVideosSince(ctx, db.CountAccountVideosSinceParams{
 			AccountID: sub.AccountID,
 			CreatedAt: now().Add(-24 * time.Hour),
@@ -386,10 +418,13 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			writeInternalError(w, r, err)
 			return
 		}
-		if today >= ownerCamerasPerDay {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"error": "daily limit reached: at most " + strconv.Itoa(ownerCamerasPerDay) + " cameras may be added per 24 hours",
-			})
+		// Over its seats: nothing is added until it is back within them.
+		if why := rule.OverSeats(); why != "" {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": why})
+			return
+		}
+		if why := rule.OverLimit(int(total), int(today)); why != "" {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": why})
 			return
 		}
 
@@ -400,24 +435,47 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			return
 		}
 
+		// The row, under the account's lock (billing.AddCamera, the same as
+		// /api/v1): the checks above were made without it, so cameras added
+		// in parallel could each have passed them. It counts again and
+		// decides how the camera is stored: pending, or live at once in a
+		// private location of a paying account, unless the account's switch
+		// or a block holds it for review.
 		subID := sub.SublocationID
-		id, err := store.CreateOwnerVideo(ctx, db.CreateOwnerVideoParams{
-			Title:         req.Title,
-			Src:           rc.HLSURL(streamID),
-			Type:          "application/x-mpegURL",
-			StateID:       sub.StateID,
-			SublocationID: &subID,
-			About:         req.About,
-			OwnerID:       owner,
-			AccountID:     sub.AccountID,
-			StreamID:      pgtype.Text{String: streamID, Valid: true},
-			CreatedBy:     owner,
+		var id int32
+		err = store.Tx(ctx, func(q ownerQueries) error {
+			var err error
+			id, err = billing.AddCamera(ctx, q, ownerLimits, now(), billing.NewCamera{
+				LocationVisibility: sub.Visibility, LocationStatus: sub.Status, SourceAddress: req.RTSPURL,
+				Row: db.CreateOwnerVideoParams{
+					Title:         req.Title,
+					Src:           rc.HLSURL(streamID),
+					Type:          "application/x-mpegURL",
+					StateID:       sub.StateID,
+					SublocationID: &subID,
+					About:         req.About,
+					OwnerID:       owner,
+					AccountID:     sub.AccountID,
+					StreamID:      pgtype.Text{String: streamID, Valid: true},
+					CreatedBy:     owner,
+				},
+			})
+			return err
 		})
 		if err != nil {
-			// The row failed after the process was created: take the process
-			// back down so it does not run unowned.
+			// The row was not stored after the process was created: take the
+			// process back down so it does not run unowned.
 			if derr := deleteIngestStream(ctx, rc, streamID); derr != nil {
 				slog.Error("orphaned stream after failed camera insert", "stream_id", streamID, "error", derr)
+			}
+			var refused *billing.Refused
+			if errors.As(err, &refused) {
+				status := http.StatusTooManyRequests
+				if refused.Forbidden {
+					status = http.StatusForbidden
+				}
+				writeJSON(w, status, map[string]string{"error": refused.Why})
+				return
 			}
 			writeInternalError(w, r, err)
 			return
@@ -429,7 +487,12 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusCreated, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, out)
 	}
 }
 
@@ -473,7 +536,12 @@ func UpdateMyVideo(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusOK, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -505,6 +573,13 @@ func ownerVideoAction(store ownerStore, c *cache.Cache, rc *restreamer.Client, a
 			return
 		}
 
+		// Resuming a private camera would start the stream a freeze stopped
+		// (DAN-627). Pausing, and resuming a public camera, are not affected.
+		if action == actionResume && isPrivateVisibility(v.Visibility, v.SublocationVisibility) &&
+			!accountServiceOn(w, r, store, v.AccountID) {
+			return
+		}
+
 		ctx := r.Context()
 		if v.StreamID.Valid {
 			if rc == nil {
@@ -530,7 +605,12 @@ func ownerVideoAction(store ownerStore, c *cache.Cache, rc *restreamer.Client, a
 			return
 		}
 		invalidateCatalog(ctx, c)
-		writeJSON(w, http.StatusOK, redactOwnerVideo(row))
+		out, err := memberVideoOf(ctx, store, row)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 

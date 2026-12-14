@@ -6,6 +6,7 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/lightning"
@@ -37,7 +38,10 @@ var v1StillClient = NewSnapshotClient()
 // JSON route answer 410; media and /v1 are not affected (legacy.go).
 // archiveStats is the capture job's per-camera counters, read by the staff
 // API; nil (tests) reads as empty.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker) *chi.Mux {
+// payments is the card-payment seam (DAN-627); nil means card payment is not
+// set up, the state the server ships in. billingReturnOrigin is the website's
+// origin the payment provider sends customers back to ("" for the default).
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -50,6 +54,11 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// Marks the unversioned JSON routes deprecated (and, switched off, answers
 	// 410 for them). Last, so everything above behaves as it always has.
 	r.Use(deprecatedRoutes(legacyRoutes))
+
+	// After a camera or a location changes account or visibility, a stream a
+	// billing freeze had stopped is started if the camera is now in service
+	// (DAN-627): see billing.Syncer.
+	follow := streamsFollow(pool, rc)
 
 	// Health.
 	r.Get("/health", Health(pool, c))
@@ -66,13 +75,20 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 
 	r.Route("/v1", func(r chi.Router) {
 		apiv1.Mount(r, v1Catalogue(apiv1.Deps{
-			Store:          db.New(pool),
-			PlaybackURL:    hlsPublicSrc,
-			StreamState:    streamStateProber(rc, time.Now),
-			Streams:        v1Streams(rc),
-			Limits:         apiv1.Limits{MaxCameras: ownerMaxCameras, CamerasPerDay: ownerCamerasPerDay},
+			Store:       db.New(pool),
+			PlaybackURL: hlsPublicSrc,
+			StreamState: streamStateProber(rc, time.Now),
+			Streams:     v1Streams(rc),
+			Limits:      ownerLimits,
+			// Card payment (DAN-627, the payment step). nil until the
+			// STRIPE_* settings are all there: a company account a customer
+			// makes is then not billed, like one staff make. With a provider
+			// whose prices were checked, it starts unpaid and pays by card.
+			Payments:       payments,
+			ReturnOrigin:   billingReturnOrigin,
 			CatalogChanged: func(ctx context.Context) { invalidateCatalog(ctx, c) },
 			Tx:             v1Tx(pool),
+			Notifier:       billing.LogNotifier{Q: db.New(pool)},
 			RateLimits:     apiv1.RateLimits{SitePerMinute: siteRatePerMinute, Hit: v1RateCounter(c)},
 			Snapshots:      snapshots,
 			ArchiveStats:   archiveStats.Snapshot,
@@ -209,8 +225,8 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// and /hls like a public camera. Admins set visibility and list every
 	// camera (GET /videos/paginated carries visibility).
 	mountPrivateRoutes(r, pgHLSStore{pool}, c, snapshots, NewSnapshotClient())
-	r.With(mw.RequireAdmin).Put("/videos/{id}/visibility", SetVideoVisibility(db.New(pool), c))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", SetSublocationVisibility(db.New(pool), c))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/visibility", thenStreamsFollow(SetVideoVisibility(db.New(pool), c), follow))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/visibility", thenStreamsFollow(SetSublocationVisibility(db.New(pool), c), follow))
 	// Camera projection (DAN-567): how a multi-sensor camera is dewarped.
 	r.With(mw.RequireAdmin).Put("/videos/{id}/projection", SetVideoProjection(db.New(pool), c))
 
@@ -266,14 +282,14 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 	// not configured): creating a camera then answers 503, and pause/resume/
 	// delete on a camera that has a stream id do too.
 	owners := newOwnerStore(pool)
-	mountOwnerRoutes(r, owners, c, rc, snapshots)
+	mountOwnerRoutes(r, owners, c, rc, snapshots, follow)
 
 	return r
 }
 
 // mountOwnerRoutes wires the /me and review endpoints; split out so the
 // handler tests can mount them on a fake store without the rest of NewRouter.
-func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store) {
+func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restreamer.Client, snapshots *archive.Store, follow func(context.Context)) {
 	r.Route("/me", func(r chi.Router) {
 		r.Use(mw.RequireUser)
 		r.Get("/", GetMe(owners))
@@ -305,8 +321,8 @@ func mountOwnerRoutes(r chi.Router, owners ownerStore, c *cache.Cache, rc *restr
 	r.With(mw.RequireAdmin).Post("/accounts", CreateAccount(owners))
 	r.With(mw.RequireAdmin).Put("/accounts/{id}", RenameAccount(owners))
 	r.With(mw.RequireAdmin).Delete("/accounts/{id}", DeleteAccount(owners))
-	r.With(mw.RequireAdmin).Put("/videos/{id}/account", AssignVideoAccount(owners, c, snapshots))
-	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", AssignSublocationAccount(owners, c, snapshots))
+	r.With(mw.RequireAdmin).Put("/videos/{id}/account", thenStreamsFollow(AssignVideoAccount(owners, c, snapshots), follow))
+	r.With(mw.RequireAdmin).Put("/sublocations/{id}/account", thenStreamsFollow(AssignSublocationAccount(owners, c, snapshots), follow))
 
 	r.With(mw.RequireAdmin).Get("/review", ReviewQueue(owners))
 	r.With(mw.RequireAdmin).Post("/videos/{id}/approve", ApproveVideo(owners, c))

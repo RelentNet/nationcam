@@ -11,12 +11,9 @@ import { ApiV1Error } from '@/lib/v1/http'
    ════════════════════════════════════════════════ */
 
 /** The rules an account can be given, in the order the dialog lists them. */
-export const RETENTION_RULES: Array<Exclude<PhotoRetention, 'unknown'>> = [
-  'standard',
-  'project_plus_1y',
-  '3y',
-  'permanent',
-]
+export const RETENTION_RULES: Array<
+  Exclude<PhotoRetention, 'unknown' | 'hold'>
+> = ['standard', 'project_plus_1y', '3y', 'permanent']
 
 /** A rule as a short option label. */
 export function retentionLabel(rule: string): string {
@@ -29,6 +26,8 @@ export function retentionLabel(rule: string): string {
       return '3 years'
     case 'permanent':
       return 'Permanently'
+    case 'hold':
+      return 'Everything, while frozen'
     default:
       return 'Unknown rule'
   }
@@ -78,6 +77,8 @@ export function retentionSentence(
       return 'Photos are kept 3 years.'
     case 'permanent':
       return 'Photos are kept permanently.'
+    case 'hold':
+      return 'The account is frozen: every photo is kept until it is paid or the hold ends.'
     default:
       return 'This rule is not one this page knows, so nothing is deleted.'
   }
@@ -94,6 +95,8 @@ export function retentionShort(rule: string): string {
       return 'Photos kept 3 years'
     case 'permanent':
       return 'Photos kept permanently'
+    case 'hold':
+      return 'Every photo kept while the account is frozen'
     default:
       return ''
   }

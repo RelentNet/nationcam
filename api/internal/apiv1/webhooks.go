@@ -15,6 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	mw "github.com/brandon-relentnet/nationcam/api/internal/middleware"
 	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
@@ -52,6 +53,7 @@ var WebhookEvents = []WebhookEvent{
 	{"member.joined", "Someone accepted an invitation. data is the member."},
 	{"member.updated", "A member's role or cameras changed. data is the member."},
 	{"member.removed", "A member was removed or left. data is their user id."},
+	{billing.EventChanged, "The account's billing state changed: it was paid, went past due, was frozen or ended. data is {state, plan, camera_seats}. Sent whoever made the change: staff, the payment provider or the hourly job."},
 }
 
 func knownEvent(name string) bool {
@@ -65,15 +67,7 @@ func (d Deps) emit(ctx context.Context, accountID *int32, event string, data any
 	if accountID == nil {
 		return
 	}
-	var id [12]byte
-	_, _ = rand.Read(id[:])
-	payload, err := json.Marshal(map[string]any{
-		"id":         "evt_" + hex.EncodeToString(id[:]),
-		"type":       event,
-		"created_at": time.Now().UTC().Format(time.RFC3339),
-		"account_id": *accountID,
-		"data":       data,
-	})
+	payload, err := webhooks.Envelope(event, *accountID, data, time.Now())
 	if err == nil {
 		_, err = d.Store.EnqueueWebhookEvent(ctx, db.EnqueueWebhookEventParams{AccountID: *accountID, Event: event, Payload: payload})
 	}
@@ -195,7 +189,7 @@ func registerWebhooks(api huma.API, d Deps) {
 			"It carries `NationCam-Event`, `NationCam-Delivery` and `NationCam-Signature: t=<unix seconds>,v1=<hex>`, " +
 			"where the hex is HMAC-SHA256, keyed with the webhook's secret, of `<t>.<body>`. " +
 			"Answer 2xx within 10 seconds to accept it; anything else is retried after 1 minute, 5 minutes, 30 minutes, 2 hours and 6 hours, then given up on. " +
-			"Events are sent for changes made through this API.",
+			"Events are sent for changes made through this API; `account.billing_changed` is also sent when the payment provider or the hourly billing job moves the account.",
 		Tags:     tags,
 		Security: requires(),
 	}, func(context.Context, *struct{}) (*listEventsOutput, error) {

@@ -29,9 +29,11 @@ import { Route as CamerasNewRouteImport } from './routes/cameras.new'
 import { Route as CamerasPopularRouteImport } from './routes/cameras.popular'
 import { Route as DashboardCommandCenterRouteImport } from './routes/dashboard_.command-center'
 import { Route as DashboardOverwatchRouteImport } from './routes/dashboard_.overwatch'
+import { Route as DashboardStartRouteImport } from './routes/dashboard_.start'
 import { Route as LocationsIndexRouteImport } from './routes/locations/index'
 import { Route as NotesIndexRouteImport } from './routes/notes.index'
 import { Route as NotesSlugRouteImport } from './routes/notes.$slug'
+import { Route as DashboardBillingAccountIdRouteImport } from './routes/dashboard_.billing.$accountId'
 import { Route as DashboardCamerasVideoIdRouteImport } from './routes/dashboard_.cameras.$videoId'
 import { Route as LocationsSlugIndexRouteImport } from './routes/locations/$slug.index'
 import { Route as EmbedSlugSublocationSlugCameraSlugRouteImport } from './routes/embed.$slug.$sublocationSlug.$cameraSlug'
@@ -140,6 +142,11 @@ const DashboardOverwatchRoute = DashboardOverwatchRouteImport.update({
   path: '/dashboard/overwatch',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardStartRoute = DashboardStartRouteImport.update({
+  id: '/dashboard_/start',
+  path: '/dashboard/start',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LocationsIndexRoute = LocationsIndexRouteImport.update({
   id: '/locations/',
   path: '/locations/',
@@ -155,6 +162,12 @@ const NotesSlugRoute = NotesSlugRouteImport.update({
   path: '/notes/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardBillingAccountIdRoute =
+  DashboardBillingAccountIdRouteImport.update({
+    id: '/dashboard_/billing/$accountId',
+    path: '/dashboard/billing/$accountId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const DashboardCamerasVideoIdRoute = DashboardCamerasVideoIdRouteImport.update({
   id: '/dashboard_/cameras/$videoId',
   path: '/dashboard/cameras/$videoId',
@@ -217,9 +230,11 @@ export interface FileRoutesByFullPath {
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard/command-center': typeof DashboardCommandCenterRoute
   '/dashboard/overwatch': typeof DashboardOverwatchRoute
+  '/dashboard/start': typeof DashboardStartRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
+  '/dashboard/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug/': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -249,9 +264,11 @@ export interface FileRoutesByTo {
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard/command-center': typeof DashboardCommandCenterRoute
   '/dashboard/overwatch': typeof DashboardOverwatchRoute
+  '/dashboard/start': typeof DashboardStartRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations': typeof LocationsIndexRoute
   '/notes': typeof NotesIndexRoute
+  '/dashboard/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -282,9 +299,11 @@ export interface FileRoutesById {
   '/cameras/popular': typeof CamerasPopularRoute
   '/dashboard_/command-center': typeof DashboardCommandCenterRoute
   '/dashboard_/overwatch': typeof DashboardOverwatchRoute
+  '/dashboard_/start': typeof DashboardStartRoute
   '/notes/$slug': typeof NotesSlugRoute
   '/locations/': typeof LocationsIndexRoute
   '/notes/': typeof NotesIndexRoute
+  '/dashboard_/billing/$accountId': typeof DashboardBillingAccountIdRoute
   '/dashboard_/cameras/$videoId': typeof DashboardCamerasVideoIdRoute
   '/locations/$slug/': typeof LocationsSlugIndexRoute
   '/embed/$slug/$sublocationSlug/$cameraSlug': typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -316,9 +335,11 @@ export interface FileRouteTypes {
     | '/cameras/popular'
     | '/dashboard/command-center'
     | '/dashboard/overwatch'
+    | '/dashboard/start'
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
+    | '/dashboard/billing/$accountId'
     | '/dashboard/cameras/$videoId'
     | '/locations/$slug/'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -348,9 +369,11 @@ export interface FileRouteTypes {
     | '/cameras/popular'
     | '/dashboard/command-center'
     | '/dashboard/overwatch'
+    | '/dashboard/start'
     | '/notes/$slug'
     | '/locations'
     | '/notes'
+    | '/dashboard/billing/$accountId'
     | '/dashboard/cameras/$videoId'
     | '/locations/$slug'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -380,9 +403,11 @@ export interface FileRouteTypes {
     | '/cameras/popular'
     | '/dashboard_/command-center'
     | '/dashboard_/overwatch'
+    | '/dashboard_/start'
     | '/notes/$slug'
     | '/locations/'
     | '/notes/'
+    | '/dashboard_/billing/$accountId'
     | '/dashboard_/cameras/$videoId'
     | '/locations/$slug/'
     | '/embed/$slug/$sublocationSlug/$cameraSlug'
@@ -413,9 +438,11 @@ export interface RootRouteChildren {
   CamerasPopularRoute: typeof CamerasPopularRoute
   DashboardCommandCenterRoute: typeof DashboardCommandCenterRoute
   DashboardOverwatchRoute: typeof DashboardOverwatchRoute
+  DashboardStartRoute: typeof DashboardStartRoute
   NotesSlugRoute: typeof NotesSlugRoute
   LocationsIndexRoute: typeof LocationsIndexRoute
   NotesIndexRoute: typeof NotesIndexRoute
+  DashboardBillingAccountIdRoute: typeof DashboardBillingAccountIdRoute
   DashboardCamerasVideoIdRoute: typeof DashboardCamerasVideoIdRoute
   LocationsSlugIndexRoute: typeof LocationsSlugIndexRoute
   EmbedSlugSublocationSlugCameraSlugRoute: typeof EmbedSlugSublocationSlugCameraSlugRoute
@@ -567,6 +594,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardOverwatchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard_/start': {
+      id: '/dashboard_/start'
+      path: '/dashboard/start'
+      fullPath: '/dashboard/start'
+      preLoaderRoute: typeof DashboardStartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/locations/': {
       id: '/locations/'
       path: '/locations'
@@ -586,6 +620,13 @@ declare module '@tanstack/react-router' {
       path: '/notes/$slug'
       fullPath: '/notes/$slug'
       preLoaderRoute: typeof NotesSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard_/billing/$accountId': {
+      id: '/dashboard_/billing/$accountId'
+      path: '/dashboard/billing/$accountId'
+      fullPath: '/dashboard/billing/$accountId'
+      preLoaderRoute: typeof DashboardBillingAccountIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard_/cameras/$videoId': {
@@ -661,9 +702,11 @@ const rootRouteChildren: RootRouteChildren = {
   CamerasPopularRoute: CamerasPopularRoute,
   DashboardCommandCenterRoute: DashboardCommandCenterRoute,
   DashboardOverwatchRoute: DashboardOverwatchRoute,
+  DashboardStartRoute: DashboardStartRoute,
   NotesSlugRoute: NotesSlugRoute,
   LocationsIndexRoute: LocationsIndexRoute,
   NotesIndexRoute: NotesIndexRoute,
+  DashboardBillingAccountIdRoute: DashboardBillingAccountIdRoute,
   DashboardCamerasVideoIdRoute: DashboardCamerasVideoIdRoute,
   LocationsSlugIndexRoute: LocationsSlugIndexRoute,
   EmbedSlugSublocationSlugCameraSlugRoute:

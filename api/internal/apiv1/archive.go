@@ -78,6 +78,10 @@ func jpegResponse(desc string) map[string]*huma.Response {
 	}}
 }
 
+// frozenNote is added to the description of every operation that serves a
+// camera's pictures.
+const frozenNote = " A private camera whose account is frozen for non-payment answers 403 until the bill is paid (see the camera's `service`); nothing is deleted meanwhile."
+
 func registerArchive(api huma.API, d Deps) {
 	store := d.Store
 	tags := []string{"Archive"}
@@ -88,12 +92,15 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/frames/days",
 		Summary:     "List the days a camera has archived frames for",
-		Description: "How far back the archive goes depends on the plan; days that have been cleared out are not listed.",
+		Description: "How far back the archive goes depends on the plan; days that have been cleared out are not listed." + frozenNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
 	}, func(ctx context.Context, in *cameraPath) (*cameraFrameDaysOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
 		if err != nil {
+			return nil, err
+		}
+		if err := d.mediaAllowed(ctx, row); err != nil {
 			return nil, err
 		}
 		out := &cameraFrameDaysOutput{}
@@ -111,12 +118,15 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/frames",
 		Summary:     "List a camera's archived frames for one day",
-		Description: "Every still the archive holds for that day, oldest first. A day with none answers an empty list.",
+		Description: "Every still the archive holds for that day, oldest first. A day with none answers an empty list." + frozenNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
 	}, func(ctx context.Context, in *cameraFramesInput) (*cameraFramesOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
 		if err != nil {
+			return nil, err
+		}
+		if err := d.mediaAllowed(ctx, row); err != nil {
 			return nil, err
 		}
 		day := in.Day
@@ -154,7 +164,7 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/frames/{day}/{file}",
 		Summary:     "Get one archived frame",
-		Description: "The JPEG itself. Use the `url` from the frame list rather than building this address. " + imageRateNote,
+		Description: "The JPEG itself. Use the `url` from the frame list rather than building this address. " + imageRateNote + frozenNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
 		Metadata:    map[string]any{metaSessionUncounted: true},
@@ -162,6 +172,9 @@ func registerArchive(api huma.API, d Deps) {
 	}, func(ctx context.Context, in *frameFileInput) (*jpegOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
 		if err != nil {
+			return nil, err
+		}
+		if err := d.mediaAllowed(ctx, row); err != nil {
 			return nil, err
 		}
 		notFound := fail(ctx, http.StatusNotFound, "frame not found")
@@ -206,7 +219,7 @@ func registerArchive(api huma.API, d Deps) {
 		Method:      http.MethodGet,
 		Path:        "/cameras/{camera_id}/still.jpg",
 		Summary:     "Get a camera's latest still",
-		Description: "A JPEG of what the camera shows now, refreshed about once a minute. 404 if the camera has no picture to take one from; 502 if the streaming server could not supply it. " + imageRateNote,
+		Description: "A JPEG of what the camera shows now, refreshed about once a minute. 404 if the camera has no picture to take one from; 502 if the streaming server could not supply it. " + imageRateNote + frozenNote,
 		Tags:        tags,
 		Security:    requires(scopeReadArchive),
 		Metadata:    map[string]any{metaSessionUncounted: true},
@@ -214,6 +227,9 @@ func registerArchive(api huma.API, d Deps) {
 	}, func(ctx context.Context, in *stillInput) (*jpegOutput, error) {
 		row, err := oneCamera(ctx, store, in.CameraID)
 		if err != nil {
+			return nil, err
+		}
+		if err := d.mediaAllowed(ctx, row); err != nil {
 			return nil, err
 		}
 		if d.Still == nil {

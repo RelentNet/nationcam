@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
@@ -18,8 +19,9 @@ import (
 //   - its account's plan does not cover the need (Essential asked for a photo
 //     a minute).
 //
-// What a plan gives is plans.For's answer; this only reads the camera's
-// account and words the refusal.
+// What an account gets is plans.Resolve's answer (its plan, as far as its
+// billing state leaves it: a frozen account has nothing paid); this only
+// reads the camera's account and words the refusal.
 //
 // Staff do not bypass it. The gate is about what the camera is entitled to,
 // not who is asking, and staff are the ones who would otherwise switch a paid
@@ -45,8 +47,13 @@ func (d Deps) entitled(ctx context.Context, cam db.ListCamerasV1Row, need plans.
 	if err != nil {
 		return plans.Spec{}, fail(ctx, http.StatusInternalServerError, "account plan lookup failed", err)
 	}
-	spec := plans.For(true, textPtr(r.Plan), textPtr(r.PhotoRetention))
+	svc := billing.OfPlan(r).Resolve(d.now())
+	spec := svc.Spec
 	if !spec.Paid {
+		if !svc.PrivateOn {
+			// The plan is there but the account is not in service (DAN-627).
+			return refuse(spec, fmt.Sprintf("camera %d's account is not in service: paid settings are off until its bill is paid", cam.VideoID))
+		}
 		if spec.Plan != "" {
 			return refuse(spec, notPaid+"its account's plan is not one this server knows")
 		}
@@ -59,8 +66,7 @@ func (d Deps) entitled(ctx context.Context, cam db.ListCamerasV1Row, need plans.
 }
 
 // effectiveCaptureMinutes is how often a camera is really photographed: what
-// is stored, or its plan's fastest when that is slower.
-func effectiveCaptureMinutes(r db.ListCamerasV1Row) int {
-	return plans.EffectiveCaptureMinutes(int(r.CaptureIntervalMinutes),
-		plans.For(r.AccountID != nil, textPtr(r.AccountPlan), nil))
+// is stored, or the fastest its account is entitled to when that is slower.
+func (d Deps) effectiveCaptureMinutes(r db.ListCamerasV1Row) int {
+	return plans.EffectiveCaptureMinutes(int(r.CaptureIntervalMinutes), d.cameraService(r).Spec)
 }
