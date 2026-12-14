@@ -32,6 +32,7 @@ import type {
   EventItem,
   FramesResponse,
   LightningResult,
+  LightningStrike,
   Me,
   MemberSelectionInput,
   MyAccount,
@@ -46,6 +47,7 @@ import type {
   RelatedPost,
   ReviewQueue,
   ServedAd,
+  SiteConditionsLine,
   StaffBilling,
   State,
   StreamDetail,
@@ -90,6 +92,7 @@ import type {
   V1Redirect,
   V1ReviewQueue,
   V1ServedAd,
+  V1SiteConditions,
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
@@ -156,6 +159,7 @@ import {
   toPost,
   toRelatedPost,
   toServedAd,
+  toSiteConditionsLine,
   toStaffBilling,
   toState,
   toStreamDetail,
@@ -416,6 +420,112 @@ export async function fetchAlerts(slug: string): Promise<Array<Alert>> {
   )
     .then((r) => (r.data ?? []).map(toAlert))
     .catch(() => [])
+}
+
+/* ──── Site conditions for members, by location id (DAN-588) ────
+   The same readings as the four functions above, for a location the signed-in
+   caller may see through an account, private ones included. They go to
+   `/v1/locations/{id}/…` with the caller's bearer token, never through the
+   public catalogue and never by slug. */
+
+/** Current conditions at one of the caller's locations. Null when it has no
+ *  coordinates, the caller may not see it, or on any failure: no panel. */
+export async function fetchSiteWeather(
+  locationId: number,
+  token?: string | null,
+): Promise<Weather | null> {
+  return v1<Parameters<typeof toWeather>[0]>(
+    'GET',
+    `/locations/${locationId}/weather`,
+    token,
+  )
+    .then(toWeather)
+    .catch(() => null)
+}
+
+/** Forecast, tides and river stage at one of the caller's locations. */
+export async function fetchSiteConditions(
+  locationId: number,
+  token?: string | null,
+): Promise<Conditions | null> {
+  return v1<Parameters<typeof toConditions>[0]>(
+    'GET',
+    `/locations/${locationId}/conditions`,
+    token,
+  )
+    .then(toConditions)
+    .catch(() => null)
+}
+
+/**
+ * Satellite lightning status at one of the caller's locations, with the same
+ * three outcomes as `fetchLightning`: the status; `null` when there is
+ * nothing to show (404: no coordinates or not theirs; 403: the account is
+ * not in service); `'unavailable'` for a stale feed (503) or any other
+ * failure, which must never read as "clear".
+ */
+export async function fetchSiteLightning(
+  locationId: number,
+  token?: string | null,
+): Promise<LightningResult> {
+  try {
+    return toLightning(
+      await v1<Parameters<typeof toLightning>[0]>(
+        'GET',
+        `/locations/${locationId}/lightning`,
+        token,
+      ),
+    )
+  } catch (err) {
+    if (err instanceof ApiV1Error && (err.status === 404 || err.status === 403))
+      return null
+    return 'unavailable'
+  }
+}
+
+/** Each strike seen within 30 miles in the last hour, newest first. Throws
+ *  when the feed is stale (503): an empty list means none were seen. */
+export async function fetchSiteLightningStrikes(
+  locationId: number,
+  token?: string | null,
+): Promise<Array<LightningStrike>> {
+  const res = await v1<V1List<LightningStrike>>(
+    'GET',
+    `/locations/${locationId}/lightning/strikes`,
+    token,
+  )
+  return res.data ?? []
+}
+
+/** NWS alerts in force at one of the caller's locations; `[]` on any failure. */
+export async function fetchSiteAlerts(
+  locationId: number,
+  token?: string | null,
+): Promise<Array<Alert>> {
+  return v1<V1List<Parameters<typeof toAlert>[0]>>(
+    'GET',
+    `/locations/${locationId}/alerts`,
+    token,
+  )
+    .then((r) => (r.data ?? []).map(toAlert))
+    .catch(() => [])
+}
+
+/**
+ * The latest stored conditions of each location of an account the caller
+ * may see: one call for a whole wall, answered from what the recorder
+ * stored. Throws on failure; the caller keeps what it had.
+ */
+export async function fetchAccountSiteConditions(
+  accountId: number,
+  token?: string | null,
+): Promise<Array<SiteConditionsLine>> {
+  const res = await v1<V1List<V1SiteConditions>>(
+    'GET',
+    `/accounts/${accountId}/site-conditions`,
+    token,
+  )
+  return (res.data ?? []).map(toSiteConditionsLine)
 }
 
 /** `GET /staff/locations` — every location, any status and visibility. */

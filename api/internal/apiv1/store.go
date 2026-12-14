@@ -39,6 +39,10 @@ type Store interface {
 	DeleteSublocation(ctx context.Context, sublocationID int32) error
 	LockSublocation(ctx context.Context, sublocationID int32) (int32, error)
 
+	// Site conditions (DAN-588): what the weather recorder stored.
+	ListLatestSiteObservations(ctx context.Context, arg db.ListLatestSiteObservationsParams) ([]db.ListLatestSiteObservationsRow, error)
+	CountSiteAlertsInForce(ctx context.Context, arg db.CountSiteAlertsInForceParams) ([]db.CountSiteAlertsInForceRow, error)
+
 	GetAccountV1(ctx context.Context, accountID int32) (db.GetAccountV1Row, error)
 	GetAccountPlan(ctx context.Context, accountID int32) (db.GetAccountPlanRow, error)
 	// Billing state (DAN-627).

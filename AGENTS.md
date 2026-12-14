@@ -368,7 +368,7 @@ new-nationcam/                        # Repo root
         me.sql                        # Owner (/me) queries — DAN-39
         review.sql                    # Admin review queue + reject cascade — DAN-39
         accounts.sql                  # Accounts, members, picks, invites, ownership moves — DAN-381
-        siteweather.sql               # Weather recording: who is recorded, samples, alerts, placements — DAN-587
+        siteweather.sql               # Weather recording: who is recorded, samples, alerts, placements — DAN-587; latest stored readings — DAN-588
     internal/
       config/config.go                # Env var loading
       cache/redis.go                  # Redis client wrapper (GET/SET/Invalidate)
@@ -435,6 +435,7 @@ new-nationcam/                        # Repo root
         cached.go                     # Response caching wrapper
         lightning.go                  # GET /sublocations/{slug}/lightning
         alerts.go                     # GET /sublocations/{slug}/alerts
+        sitefeed.go                   # sitePoint, strikes, and the by-id feed behind /v1 site conditions — DAN-588
   web/                                # React SPA
     package.json
     Dockerfile                        # Multi-stage: npm build → nginx serve
@@ -2132,8 +2133,8 @@ Recording ships first because a day not recorded cannot be got back.
   additive and idempotent: one nullable column (`accounts.weather_day_rules`)
   and five tables, all `IF NOT EXISTS`, at the end of `schema.sql`.
 - **Not here yet** (later steps of phase 3): conditions on frames and in the
-  viewer, site conditions for members, day summaries and weather days, gap
-  fill and backfill.
+  viewer, day summaries and weather days, gap fill and backfill. Site
+  conditions for members are the next section.
 - **Tests**: `internal/siteweather/recorder_test.go` (the real clients against
   the recorded payloads in `testdata/`, a fake store and a fake clock:
   batching, one call per distinct station, gap rows, the 429 pause, the second
@@ -2146,6 +2147,94 @@ Recording ships first because a day not recorded cannot be got back.
   (`handler.RecorderAlerts`, which the recorder no longer uses),
   `lightning` (`TestMinutesIn`) and `sql/siteweather_test.go`
   (`TEST_DATABASE_URL`).
+
+### Site conditions for members
+
+DAN-588, step 2 of Overwatch phase 3. The weather, forecast, lightning and
+alerts of a location, for the people and tokens of its account, by location
+id. The four public routes (`/sublocations/{slug}/weather` and the rest, and
+`/v1/catalogue/locations/{slug}/…`) read by slug and 404 for a private
+location; nothing about them changed.
+
+- **One core per reading, two ways in.** `handler/weather.go`,
+  `conditions.go`, `alerts.go` and `lightning.go` each keep their public
+  handler, which now only resolves the slug and calls `weatherAt`,
+  `conditionsAt`, `alertsAt` or `lightningAt` with a `sitePoint` (cache key
+  part, coordinates, pinned tide station and river gauge). `handler/sitefeed.go`
+  holds `sitePoint`, `strikesAt` and `v1SiteFeed`, which runs the same cores
+  for `apiv1.Deps.SiteFeed`. The public responses are pinned byte for byte by
+  `handler/site_golden_test.go` and `testdata/golden/*.golden`, written before
+  the refactor: change a public body and those fail. `UPDATE_GOLDEN=1`
+  rewrites them; do that only for a change that is meant.
+- **Operations** (`apiv1/siteconditions.go`, tag "Site conditions", scope
+  `read:weather`, which needs no plan): `get-location-weather`,
+  `get-location-conditions`, `get-location-lightning`,
+  `list-location-lightning-strikes`, `list-location-alerts` under
+  `/v1/locations/{location_id}/…`, and `list-account-site-conditions`,
+  `GET /v1/accounts/{account_id}/site-conditions`. The contract is in
+  `docs/api-v1-conventions.md`, "Site conditions".
+- **The order of the checks is the security of it.** `siteLocation` is the one
+  way in for the five location operations: `oneLocation` first (the membership
+  rule every v1 location operation uses, so a non-member, another account's
+  token and an unknown id get the identical 404), then `siteAllowed` (a
+  private location of an account whose `billing…Resolve().PrivateOn` is false
+  is the 403 `billing.FrozenViewing` the media routes give; staff pass), and
+  only then the coordinates check, whose 404 says coordinates are missing.
+  Checking coordinates earlier would tell a stranger the location exists.
+- **Cache keys.** The member path passes `loc:{id}` where the public path
+  passes the slug: `conditions:loc:{id}`, `conditions:tide-station:loc:{id}`,
+  `conditions:river-site:loc:{id}`, `alerts:loc:{id}`. `generate_slug` strips
+  `:`, so no slug can equal one and no public route can read them
+  (`TestMemberSiteFeedKeepsNoSlug`, `TestPrivateSlugIs404OnEveryPublicRouteDB`).
+  Current weather stays keyed by rounded coordinates
+  (`weather:{lat}:{lng}`), which names no location. Lightning is never cached.
+  Member responses are `Cache-Control: private, no-store` (`no-store` for
+  lightning and strikes).
+- **Strikes**: every flash in the in-memory GLM buffer within
+  `StrikesRadiusMi` (30) of the location in the last `StrikesWindow` (60 min),
+  newest first, with distance and bearing; 503 when the feed is stale. The
+  buffer only holds flashes within 100 km of a location with coordinates, and
+  the job's site list refreshes every 10 minutes, so a location that just got
+  its coordinates reads "clear" with no strikes until then.
+- **`list-account-site-conditions` reads the database only**
+  (`ListLatestSiteObservations`, `CountSiteAlertsInForce` in
+  `sql/queries/siteweather.sql`): no weather service is called, so a wall of
+  locations costs two queries. `siteSummaries` picks, per location, the
+  newest good sample of the source `siteweather.Rank` prefers from the last
+  90 minutes, the stored lightning status if under 20 minutes old, and the
+  count of alerts seen in the last 35 minutes that have not ended. Each part
+  is left out when not known; a location is only given `alerts_in_force`
+  (even 0) when the recorder is demonstrably running for it. Without
+  `OPEN_METEO_API_KEY` the reading is the nearest NWS station's, with its
+  distance. A frozen location is a row with `service: "frozen"` and nothing
+  else, for everyone but staff.
+- **Web** (`web-next` only): `fetchSiteWeather`, `fetchSiteConditions`,
+  `fetchSiteLightning`, `fetchSiteLightningStrikes`, `fetchSiteAlerts` and
+  `fetchAccountSiteConditions` in `lib/api.ts` go to `/api/v1` with the
+  bearer, never through `/_site`. `NowPanel`, `LightningCard` and
+  `AlertsBanner` take an optional member mode (`member` / `refetch`): they
+  poll through the by-id functions, and the panel drops the hosted-by row, the
+  link to the public conditions page and the Windy map (which would send a
+  private site's coordinates to a third party), and credits "Weather data by
+  Open-Meteo.com". Without it they behave exactly as before.
+  `/dashboard/cameras/$videoId` shows the panel for the camera's location
+  (`SiteConditions`; nothing when the location has no coordinates or the API
+  refuses). Overwatch shows `components/wall/SiteBadge.tsx` on each location
+  heading (temperature, lightning dot, alert count) from one
+  `fetchAccountSiteConditions` call per shown account, refreshed every 5
+  minutes while the tab is visible; `lib/siteBadge.ts` holds the rules: a
+  part that is missing or too old is not drawn, and with nothing to draw
+  there is no badge. The lightning footnote ("Satellite-detected (NOAA GOES).
+  Informational only — not a certified safety system.") shows under the wall
+  whenever a lightning dot does.
+- **Not here** (step 4): the site page, alert history, a location's
+  observations, weather days. None of the new paths is in `siteRoutes.ts`.
+- **Deploy order**: api first, then web-next. An old API 404s the new calls,
+  and the screens then show nothing, not an error.
+- **Tests**: `handler/site_golden_test.go` and `sitefeed_test.go`,
+  `apiv1/siteconditions_test.go`, `sql/siteconditions_test.go`
+  (`TEST_DATABASE_URL`); `web-next/src/lib/siteBadge.test.ts`,
+  `lib/v1/siteConditions.test.ts` and the site cases in `lib/api.test.ts`.
 
 ### Still source (cameras on an outside stream)
 

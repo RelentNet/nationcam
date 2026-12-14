@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
-	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -606,40 +605,51 @@ func fetchWeather(ctx context.Context, lat, lng float64) (*weatherResponse, erro
 // the sublocation's coordinates. 404 when it has none. Cached in Redis per
 // coordinate pair (2dp ≈ 1km) so nearby sublocations share one upstream call.
 func GetWeather(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
+	return getWeather(publicSiteFromDB(pool), c)
+}
+
+func getWeather(site publicSite, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sub, err := db.New(pool).GetSublocationBySlug(r.Context(), chi.URLParam(r, "slug"))
-		if err != nil || !sub.Lat.Valid || !sub.Lng.Valid {
+		p, ok := site(r.Context(), chi.URLParam(r, "slug"))
+		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no coordinates for this sublocation"})
 			return
 		}
-
-		key := fmt.Sprintf("weather:%.2f:%.2f", sub.Lat.Float64, sub.Lng.Float64)
-		if cached, err := c.Get(r.Context(), key); err == nil && cached != "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Cache", "HIT")
-			_, _ = w.Write([]byte(cached))
-			return
-		}
-
-		staleKey := "stale:" + key
-		wx, err := fetchWeather(r.Context(), sub.Lat.Float64, sub.Lng.Float64)
-		if err != nil {
-			slog.Warn("weather fetch failed", "slug", sub.Slug, "error", err)
-			// Serve the last good reading rather than blanking the panel; its
-			// fetched_at tells the client how old it is.
-			if stale, serr := c.Get(r.Context(), staleKey); serr == nil && stale != "" {
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("X-Cache", "STALE")
-				_, _ = w.Write([]byte(stale))
-				return
-			}
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "weather unavailable"})
-			return
-		}
-		body, _ := json.Marshal(wx)
-		_ = c.Set(r.Context(), key, string(body), weatherTTL)
-		_ = c.Set(r.Context(), staleKey, string(body), staleWeatherTTL)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		weatherAt(w, r.Context(), c, p)
 	}
+}
+
+// weatherAt answers the current conditions at a point: the part of
+// GetWeather after the lookup, and what a member's read of a location by id
+// runs (DAN-588). The cache key is the coordinates alone, so it names no
+// location, public or private.
+func weatherAt(w http.ResponseWriter, ctx context.Context, c *cache.Cache, p sitePoint) {
+	key := fmt.Sprintf("weather:%.2f:%.2f", p.Lat, p.Lng)
+	if cached, err := c.Get(ctx, key); err == nil && cached != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "HIT")
+		_, _ = w.Write([]byte(cached))
+		return
+	}
+
+	staleKey := "stale:" + key
+	wx, err := fetchWeather(ctx, p.Lat, p.Lng)
+	if err != nil {
+		slog.Warn("weather fetch failed", "slug", p.Key, "error", err)
+		// Serve the last good reading rather than blanking the panel; its
+		// fetched_at tells the client how old it is.
+		if stale, serr := c.Get(ctx, staleKey); serr == nil && stale != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Cache", "STALE")
+			_, _ = w.Write([]byte(stale))
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "weather unavailable"})
+		return
+	}
+	body, _ := json.Marshal(wx)
+	_ = c.Set(ctx, key, string(body), weatherTTL)
+	_ = c.Set(ctx, staleKey, string(body), staleWeatherTTL)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }

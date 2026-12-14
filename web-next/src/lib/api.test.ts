@@ -304,6 +304,117 @@ describe('public reads', () => {
     expect(await api.fetchAlerts('yard')).toEqual([])
   })
 
+  it('read a location by id with the bearer, never by slug', async () => {
+    const base = 'GET /v1/locations/7'
+    routes[`${base}/weather`] = () => ({ temp_f: 68, fetched_at: T })
+    routes[`${base}/conditions`] = () => ({ forecast: null, hourly: null })
+    routes[`${base}/lightning`] = () => ({
+      status: 'caution',
+      nearest_mi: 20.7,
+      strikes_10mi_30min: 0,
+      strikes_30mi_30min: 1,
+      source: 'GOES',
+      updated_at: T,
+    })
+    routes[`${base}/lightning/strikes`] = () => ({
+      data: [{ at: T, distance_mi: 20.7, bearing_deg: 90 }],
+    })
+    routes[`${base}/alerts`] = () => ({
+      data: [{ id: 'a', event: 'Flood', severity: 'Severe' }],
+    })
+    expect(await api.fetchSiteWeather(7, 'tok')).toMatchObject({
+      temp_f: 68,
+      marine: null,
+    })
+    expect(await api.fetchSiteConditions(7, 'tok')).toEqual({
+      forecast: [],
+      hourly: [],
+      tides: null,
+      river: null,
+    })
+    expect(await api.fetchSiteLightning(7, 'tok')).toMatchObject({
+      status: 'caution',
+      all_clear_at: null,
+    })
+    expect(await api.fetchSiteLightningStrikes(7, 'tok')).toEqual([
+      { at: T, distance_mi: 20.7, bearing_deg: 90 },
+    ])
+    expect(await api.fetchSiteAlerts(7, 'tok')).toMatchObject([
+      { id: 'a', instruction: null, ends: null },
+    ])
+    expect(calls).toHaveLength(5)
+    for (const c of calls) {
+      expect(c.headers.get('authorization')).toBe('Bearer tok')
+      expect(c.path).toMatch(/\/v1\/locations\/7\//)
+      expect(c.path).not.toMatch(/catalogue|_site/)
+    }
+  })
+
+  it("keep a member's lightning outcomes apart", async () => {
+    const path = 'GET /v1/locations/7/lightning'
+    routes[path] = () => v1err(404, 'not_found', 'location not found')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBeNull()
+    routes[path] = () => v1err(403, 'forbidden', 'frozen')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBeNull()
+    routes[path] = () => v1err(503, 'unavailable', 'stale')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBe('unavailable')
+    routes[path] = () => v1err(429, 'rate_limited', 'slow down')
+    expect(await api.fetchSiteLightning(7, 'tok')).toBe('unavailable')
+    // A stale strikes feed is an error, never an empty list.
+    routes['GET /v1/locations/7/lightning/strikes'] = () =>
+      v1err(503, 'unavailable', 'stale')
+    await expect(api.fetchSiteLightningStrikes(7, 'tok')).rejects.toThrow()
+  })
+
+  it('fall back to no panel and no alerts for a member', async () => {
+    routes['GET /v1/locations/7/weather'] = () => v1err(404, 'not_found', 'x')
+    routes['GET /v1/locations/7/conditions'] = () =>
+      v1err(403, 'forbidden', 'x')
+    routes['GET /v1/locations/7/alerts'] = () => v1err(404, 'not_found', 'x')
+    expect(await api.fetchSiteWeather(7, 'tok')).toBeNull()
+    expect(await api.fetchSiteConditions(7, 'tok')).toBeNull()
+    expect(await api.fetchSiteAlerts(7, 'tok')).toEqual([])
+  })
+
+  it("read an account's stored site conditions in one call", async () => {
+    routes['GET /v1/accounts/1/site-conditions'] = () => ({
+      data: [
+        {
+          location_id: 7,
+          name: 'Pier',
+          service: 'on',
+          has_coordinates: true,
+          reading: {
+            source: 'open-meteo',
+            kind: 'model',
+            observed_at: T,
+            temp_f: 68.4,
+          },
+          alerts_in_force: 0,
+        },
+        {
+          location_id: 71,
+          name: 'Dock',
+          service: 'on',
+          has_coordinates: false,
+        },
+      ],
+    })
+    const lines = await api.fetchAccountSiteConditions(1, 'tok')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].headers.get('authorization')).toBe('Bearer tok')
+    expect(lines[0]).toMatchObject({
+      location_id: 7,
+      reading: { temp_f: 68.4, distance_mi: null },
+      lightning: null,
+      alerts_in_force: 0,
+    })
+    expect(lines[1]).toMatchObject({ reading: null, alerts_in_force: null })
+    routes['GET /v1/accounts/1/site-conditions'] = () =>
+      v1err(404, 'not_found', 'account not found')
+    await expect(api.fetchAccountSiteConditions(1, 'tok')).rejects.toThrow()
+  })
+
   it('treat 200 {} as no ad, and any failure too', async () => {
     routes['GET /v1/catalogue/ads/next'] = () => ({})
     expect(await api.fetchNextAd(42)).toBeNull()

@@ -538,8 +538,9 @@ with no plan, and an account whose service is off (frozen, ended, never paid)
 are not recorded. Like every other answer about a plan it comes from
 `plans.Resolve`.
 
-No operation returns what was recorded yet; the operations that do (conditions
-on a frame, a location's observations, weather days) come in the next steps.
+`list-account-site-conditions` (see "Site conditions") returns the latest
+stored reading of each location; conditions on a frame, a location's
+observations and weather days come in the next steps.
 The one operation here is for staff: `get-weather-recorder`, `GET
 /staff/weather/recorder` (admin, sign-in only). It answers `enabled`,
 `sources`, `open_meteo_commercial_key`, `last_tick_at`, `sites_recorded`,
@@ -999,6 +1000,66 @@ paying is hidden unless `self_serve` is true.
 - The two JPEG operations are the only v1 operations that do not answer in JSON.
   Use the `url` a frame carries; do not build the address.
 
+## Site conditions
+
+What the weather is doing at a location the caller may see through an
+account, a private location included (DAN-588). The catalogue has the same
+readings for public locations by slug; these are by numeric id, for members
+and tokens.
+
+| Operation | Path | Scope |
+| --- | --- | --- |
+| `get-location-weather` | `GET /locations/{location_id}/weather` | `read:weather` |
+| `get-location-conditions` | `GET /locations/{location_id}/conditions` | `read:weather` |
+| `get-location-lightning` | `GET /locations/{location_id}/lightning` | `read:weather` |
+| `list-location-lightning-strikes` | `GET /locations/{location_id}/lightning/strikes` | `read:weather` |
+| `list-location-alerts` | `GET /locations/{location_id}/alerts` | `read:weather` |
+| `list-account-site-conditions` | `GET /accounts/{account_id}/site-conditions` | `read:weather` |
+
+- **Who may read.** The same rule as every other location operation: members
+  of the location's account (a restricted viewer only where one of their
+  picked cameras stands), a token of that account, and staff. Anyone else, and
+  an id that does not exist, gets the one 404 `location not found`. The
+  account list answers 404 `account not found` the same way and lists only
+  the locations the caller may see.
+- **An account that is not in service.** A private location of an account
+  whose private viewing is off (frozen, ended, never paid) answers 403 with
+  the text the camera media operations use. Staff pass. In the account list
+  such a location is a row with `service: "frozen"` and no readings.
+- **No coordinates.** 404 `this location has no coordinates; set them on the
+  location to turn its site conditions on`. It is checked after the two rules
+  above, so only a caller already allowed to see the location learns it.
+- **The bodies** of the first three and of alerts are the catalogue's
+  (`Weather`, `Conditions`, `Lightning`, `{data: [Alert]}`), built by the same
+  code. Lightning and strikes answer 503 `unavailable` when the satellite feed
+  is more than five minutes old: never read that as "clear". Strikes are each
+  flash within 30 miles in the last 60 minutes, newest first: `at`,
+  `distance_mi`, `bearing_deg` (from the location to the strike, clockwise
+  from north), with `source` and `updated_at`. Lightning is satellite
+  detection, informational only, not a safety system.
+- **`list-account-site-conditions`** is one call for a whole wall, answered
+  from what the recorder stored (see "Weather recording"); it calls no weather
+  service. Each row: `location_id`, `name`, `service` (`on` | `frozen`),
+  `has_coordinates`, and three parts that are each **absent when not known**:
+  `reading` (the newest good sample from the last 90 minutes of the source
+  `siteweather.Precedence` prefers, with its `source`, `kind`, `observed_at`
+  and `distance_mi` for a station), `lightning` (the last stored status, if
+  under 20 minutes old) and `alerts_in_force` (present, possibly 0, only when
+  the location is being recorded now). Absent means unknown, never "clear" and
+  never zero. A location that is not recorded (no plan, no coordinates) has
+  none of the three. At most 500 locations.
+- **Caching.** Every response is `Cache-Control: private, no-store`, or
+  `no-store` for lightning and strikes. Server-side, a location read this way
+  is cached under its id (`conditions:loc:{id}`, `alerts:loc:{id}`), never its
+  slug, and a slug cannot contain `:`, so no public route can read those keys.
+  Current weather is cached by coordinates rounded to two decimals, as on the
+  public route; that key names no location.
+- **Credit.** A screen that shows a weather or conditions reading, or a
+  stored reading whose `source` is `open-meteo`, shows "Weather data by
+  Open-Meteo.com".
+- **Not here yet.** Alert history, a location's observations and weather
+  days.
+
 ## Webhooks
 
 | Operation | Path | Scope |
@@ -1093,6 +1154,7 @@ Only the prose about conventions is written by hand
 | `write:cameras` | Create, edit, pause, resume, delete the account's cameras |
 | `read:locations` / `write:locations` | The account's locations |
 | `read:archive` | Stills and archived frames |
+| `read:weather` | Weather, forecast, lightning and alerts at the account's locations. Needs no plan |
 | `read:members` / `write:members` | Members and invites |
 | `read:tokens` | See the account's API tokens (never the secrets) |
 | `read:webhooks` / `write:webhooks` | Webhook subscriptions |

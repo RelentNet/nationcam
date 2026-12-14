@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
-	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -602,10 +601,10 @@ func resolveTidesWith(slug string, override pgtype.Text,
 }
 
 // resolveTides wires resolveTidesWith to the real NOAA calls for one request.
-func resolveTides(ctx context.Context, c *cache.Cache, sub db.GetSublocationBySlugRow, lat, lng float64) *tideBlock {
-	return resolveTidesWith(sub.Slug, sub.NoaaStationID,
-		func() (tideStation, error) { return fetchTideStationMeta(ctx, c, sub.NoaaStationID.String) },
-		func() (tideStation, bool) { return findTideStation(ctx, c, sub.Slug, lat, lng) },
+func resolveTides(ctx context.Context, c *cache.Cache, p sitePoint) *tideBlock {
+	return resolveTidesWith(p.Key, p.NoaaStationID,
+		func() (tideStation, error) { return fetchTideStationMeta(ctx, c, p.NoaaStationID.String) },
+		func() (tideStation, bool) { return findTideStation(ctx, c, p.Key, p.Lat, p.Lng) },
 		func(st tideStation) (*tideBlock, error) { return fetchTides(ctx, st) },
 	)
 }
@@ -639,10 +638,10 @@ func resolveRiverWith(slug string, override pgtype.Text,
 }
 
 // resolveRiver wires resolveRiverWith to the real USGS calls for one request.
-func resolveRiver(ctx context.Context, c *cache.Cache, sub db.GetSublocationBySlugRow, lat, lng float64) *riverBlock {
-	return resolveRiverWith(sub.Slug, sub.UsgsSiteID,
+func resolveRiver(ctx context.Context, c *cache.Cache, p sitePoint) *riverBlock {
+	return resolveRiverWith(p.Key, p.UsgsSiteID,
 		func(id string) (*riverSite, error) { return fetchRiverSiteByID(ctx, id) },
-		func() (riverSite, bool) { return findRiverSite(ctx, c, sub.Slug, lat, lng) },
+		func() (riverSite, bool) { return findRiverSite(ctx, c, p.Key, p.Lat, p.Lng) },
 	)
 }
 
@@ -654,40 +653,51 @@ func resolveRiver(ctx context.Context, c *cache.Cache, sub db.GetSublocationBySl
 // independent: a failure in one source only nulls that section, never the
 // whole response.
 func GetConditions(pool *pgxpool.Pool, c *cache.Cache) http.HandlerFunc {
+	return getConditions(publicSiteFromDB(pool), c)
+}
+
+func getConditions(site publicSite, c *cache.Cache) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		sub, err := db.New(pool).GetSublocationBySlug(r.Context(), chi.URLParam(r, "slug"))
-		if err != nil || !sub.Lat.Valid || !sub.Lng.Valid {
+		p, ok := site(r.Context(), chi.URLParam(r, "slug"))
+		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no coordinates for this sublocation"})
 			return
 		}
-
-		key := "conditions:" + sub.Slug
-		if cached, err := c.Get(r.Context(), key); err == nil && cached != "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Cache", "HIT")
-			_, _ = w.Write([]byte(cached))
-			return
-		}
-
-		lat, lng := sub.Lat.Float64, sub.Lng.Float64
-		out := conditionsResponse{Forecast: []forecastDay{}, Hourly: []hourlyPoint{}}
-
-		forecast, hourly, err := fetchForecast(r.Context(), lat, lng)
-		if err != nil {
-			slog.Warn("forecast fetch failed", "slug", sub.Slug, "error", err)
-		} else {
-			out.Forecast = forecast
-			if hourly != nil {
-				out.Hourly = hourly
-			}
-		}
-
-		out.Tides = resolveTides(r.Context(), c, sub, lat, lng)
-		out.River = resolveRiver(r.Context(), c, sub, lat, lng)
-
-		body, _ := json.Marshal(out)
-		_ = c.Set(r.Context(), key, string(body), conditionsTTL)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		conditionsAt(w, r.Context(), c, p)
 	}
+}
+
+// conditionsAt answers the forecast, tides and river stage at a point: the
+// part of GetConditions after the lookup, and what a member's read of a
+// location by id runs (DAN-588). Everything it keeps in Redis is named by
+// p.Key: the slug on the public route, "loc:{id}" for a member, so the two
+// never read each other's entries.
+func conditionsAt(w http.ResponseWriter, ctx context.Context, c *cache.Cache, p sitePoint) {
+	key := "conditions:" + p.Key
+	if cached, err := c.Get(ctx, key); err == nil && cached != "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Cache", "HIT")
+		_, _ = w.Write([]byte(cached))
+		return
+	}
+
+	out := conditionsResponse{Forecast: []forecastDay{}, Hourly: []hourlyPoint{}}
+
+	forecast, hourly, err := fetchForecast(ctx, p.Lat, p.Lng)
+	if err != nil {
+		slog.Warn("forecast fetch failed", "slug", p.Key, "error", err)
+	} else {
+		out.Forecast = forecast
+		if hourly != nil {
+			out.Hourly = hourly
+		}
+	}
+
+	out.Tides = resolveTides(ctx, c, p)
+	out.River = resolveRiver(ctx, c, p)
+
+	body, _ := json.Marshal(out)
+	_ = c.Set(ctx, key, string(body), conditionsTTL)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }

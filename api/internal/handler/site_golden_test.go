@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/lightning"
 	dbschema "github.com/brandon-relentnet/nationcam/api/sql"
@@ -426,4 +427,57 @@ func TestPublicLightningGolden(t *testing.T) {
 	b.WriteString(goldenExchange(lightningRouter(clear, now), "not found", path(goldenPrivate)))
 	b.WriteString(goldenExchange(lightningRouter(clear, now), "lookup failed", path("broken")))
 	checkGolden(t, "public_lightning.golden", b.String())
+}
+
+// A private location's slug (and a pending one's) is a 404 on every public
+// route, against the real query: the four unversioned routes and the feed
+// behind /v1/catalogue/locations/{slug}/…, which the website's /_site proxy
+// also goes through. A member reading it by id does not change that.
+func TestPrivateSlugIs404OnEveryPublicRouteDB(t *testing.T) {
+	pool := publicSiteDB(t)
+	useGoldenUpstream(t)
+	c, _ := newReadableCache(t)
+	now := time.Now()
+	store := lightning.NewStore()
+	store.MarkFetched(now)
+
+	var privateID int32
+	if err := pool.QueryRow(context.Background(), `SELECT sublocation_id FROM sublocations WHERE slug = $1`, goldenPrivate).Scan(&privateID); err != nil {
+		t.Fatal(err)
+	}
+	// The member's read works and fills the cache first.
+	member := v1SiteFeed(c, store)
+	for _, f := range []string{apiv1.FeedWeather, apiv1.FeedConditions, apiv1.FeedLightning, apiv1.FeedStrikes} {
+		if status, body := member(context.Background(), f, apiv1.Site{LocationID: privateID, Lat: testLat, Lng: testLon}); status != http.StatusOK {
+			t.Fatalf("member %s: %d %s", f, status, body)
+		}
+	}
+
+	r := chi.NewRouter()
+	r.Get("/sublocations/{slug}/weather", GetWeather(pool, c))
+	r.Get("/sublocations/{slug}/conditions", GetConditions(pool, c))
+	r.Get("/sublocations/{slug}/lightning", GetLightning(LightningSiteFromDB(pool), store))
+	r.Get("/sublocations/{slug}/alerts", GetAlerts(AlertsSiteFromDB(pool), c))
+	catalogue := v1LocationFeed(GetWeather(pool, c), GetConditions(pool, c),
+		GetLightning(LightningSiteFromDB(pool), store), GetAlerts(AlertsSiteFromDB(pool), c))
+
+	feeds := []string{apiv1.FeedWeather, apiv1.FeedConditions, apiv1.FeedLightning, apiv1.FeedAlerts}
+	for _, slug := range []string{goldenPrivate, goldenPending, fmt.Sprintf("loc:%d", privateID)} {
+		for _, f := range feeds {
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sublocations/"+slug+"/"+f, nil))
+			if rec.Code != http.StatusNotFound || rec.Body.String() != "{\"error\":\"no coordinates for this sublocation\"}\n" {
+				t.Errorf("GET /sublocations/%s/%s = %d %s", slug, f, rec.Code, rec.Body.String())
+			}
+			if status, _ := catalogue(context.Background(), f, slug); status != http.StatusNotFound {
+				t.Errorf("catalogue %s of %s = %d", f, slug, status)
+			}
+		}
+	}
+	// The public one beside it still answers.
+	for _, f := range []string{apiv1.FeedWeather, apiv1.FeedConditions, apiv1.FeedLightning} {
+		if status, _ := catalogue(context.Background(), f, goldenVenice); status != http.StatusOK {
+			t.Errorf("catalogue %s of the public location = %d", f, status)
+		}
+	}
 }

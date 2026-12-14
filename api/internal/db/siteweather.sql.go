@@ -26,6 +26,50 @@ func (q *Queries) CloseCameraPlacement(ctx context.Context, arg CloseCameraPlace
 	return err
 }
 
+const countSiteAlertsInForce = `-- name: CountSiteAlertsInForce :many
+SELECT a.sublocation_id, COUNT(*)::int AS alerts
+FROM site_alerts a
+WHERE a.sublocation_id = ANY($1::int[])
+  AND a.last_seen_at >= $2::timestamptz
+  AND (a.ends IS NULL OR a.ends > $3::timestamptz)
+GROUP BY a.sublocation_id
+ORDER BY a.sublocation_id
+`
+
+type CountSiteAlertsInForceParams struct {
+	LocationIds []int32   `json:"location_ids"`
+	SeenSince   time.Time `json:"seen_since"`
+	At          time.Time `json:"at"`
+}
+
+type CountSiteAlertsInForceRow struct {
+	SublocationID int32 `json:"sublocation_id"`
+	Alerts        int32 `json:"alerts"`
+}
+
+// CountSiteAlertsInForce is how many recorded alerts are in force at each of
+// the given locations: seen by the recorder since seen_since and not ended.
+// A location with none has no row.
+func (q *Queries) CountSiteAlertsInForce(ctx context.Context, arg CountSiteAlertsInForceParams) ([]CountSiteAlertsInForceRow, error) {
+	rows, err := q.db.Query(ctx, countSiteAlertsInForce, arg.LocationIds, arg.SeenSince, arg.At)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountSiteAlertsInForceRow{}
+	for rows.Next() {
+		var i CountSiteAlertsInForceRow
+		if err := rows.Scan(&i.SublocationID, &i.Alerts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countSiteObservationGaps = `-- name: CountSiteObservationGaps :many
 SELECT sublocation_id, COUNT(*)::int AS gaps
 FROM site_observations
@@ -211,6 +255,93 @@ func (q *Queries) InsertSiteObservation(ctx context.Context, arg InsertSiteObser
 	return result.RowsAffected(), nil
 }
 
+const listLatestSiteObservations = `-- name: ListLatestSiteObservations :many
+SELECT DISTINCT ON (o.sublocation_id, o.source)
+       o.sublocation_id, o.source, o.kind, o.observed_at, o.distance_mi,
+       o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.precip_in, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
+       o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi
+FROM site_observations o
+WHERE o.sublocation_id = ANY($1::int[])
+  AND o.status = 'ok' AND NOT o.backfilled
+  AND o.observed_at >= $2::timestamptz
+  AND o.observed_at <= $3::timestamptz
+ORDER BY o.sublocation_id, o.source, o.observed_at DESC
+`
+
+type ListLatestSiteObservationsParams struct {
+	LocationIds []int32   `json:"location_ids"`
+	Since       time.Time `json:"since"`
+	Until       time.Time `json:"until"`
+}
+
+type ListLatestSiteObservationsRow struct {
+	SublocationID      int32         `json:"sublocation_id"`
+	Source             string        `json:"source"`
+	Kind               string        `json:"kind"`
+	ObservedAt         time.Time     `json:"observed_at"`
+	DistanceMi         pgtype.Float4 `json:"distance_mi"`
+	TempF              pgtype.Float4 `json:"temp_f"`
+	FeelsF             pgtype.Float4 `json:"feels_f"`
+	HumidityPct        pgtype.Float4 `json:"humidity_pct"`
+	WindMph            pgtype.Float4 `json:"wind_mph"`
+	GustMph            pgtype.Float4 `json:"gust_mph"`
+	WindDirDeg         pgtype.Float4 `json:"wind_dir_deg"`
+	PrecipIn           pgtype.Float4 `json:"precip_in"`
+	VisibilityMi       pgtype.Float4 `json:"visibility_mi"`
+	CloudCoverPct      pgtype.Float4 `json:"cloud_cover_pct"`
+	WeatherCode        pgtype.Int2   `json:"weather_code"`
+	LightningStatus    pgtype.Text   `json:"lightning_status"`
+	LightningNearestMi pgtype.Float4 `json:"lightning_nearest_mi"`
+	Strikes10mi        *int32        `json:"strikes_10mi"`
+	Strikes30mi        *int32        `json:"strikes_30mi"`
+}
+
+// ListLatestSiteObservations is the newest good sample of each source for
+// each of the given locations inside a window: what list-account-site-conditions
+// shows (DAN-588). A gap row and a sample filled in later are never "the
+// latest reading". Which source is the primary one is siteweather.Precedence's
+// answer, applied by the caller.
+func (q *Queries) ListLatestSiteObservations(ctx context.Context, arg ListLatestSiteObservationsParams) ([]ListLatestSiteObservationsRow, error) {
+	rows, err := q.db.Query(ctx, listLatestSiteObservations, arg.LocationIds, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestSiteObservationsRow{}
+	for rows.Next() {
+		var i ListLatestSiteObservationsRow
+		if err := rows.Scan(
+			&i.SublocationID,
+			&i.Source,
+			&i.Kind,
+			&i.ObservedAt,
+			&i.DistanceMi,
+			&i.TempF,
+			&i.FeelsF,
+			&i.HumidityPct,
+			&i.WindMph,
+			&i.GustMph,
+			&i.WindDirDeg,
+			&i.PrecipIn,
+			&i.VisibilityMi,
+			&i.CloudCoverPct,
+			&i.WeatherCode,
+			&i.LightningStatus,
+			&i.LightningNearestMi,
+			&i.Strikes10mi,
+			&i.Strikes30mi,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenCameraPlacements = `-- name: ListOpenCameraPlacements :many
 SELECT video_id, sublocation_id, from_at FROM camera_placements WHERE to_at IS NULL ORDER BY video_id
 `
@@ -276,8 +407,9 @@ type ListRecorderSitesRow struct {
 	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 }
 
-// Weather recording (DAN-587). internal/siteweather is the only reader and
-// writer. Nothing here deletes.
+// Weather recording (DAN-587). internal/siteweather is the only writer; the
+// last two queries are read by /v1 for an account's members (DAN-588).
+// Nothing here deletes.
 // ListRecorderSites is every camera whose location the weather recorder may
 // record: active or paused, at a location, owned by an account that has a
 // plan. A camera with no account, and one whose account has no plan (a free

@@ -622,3 +622,41 @@ export interface V1StaffRole {
 
 /** The `placement` an ad may be written with (never ''). */
 export type V1AdPlacement = AdPlacement
+
+/* ──── Site conditions (DAN-588) ──── */
+
+/** A stored weather sample; every value is absent when its source gave none. */
+export interface V1SiteReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  distance_mi?: number
+  temp_f?: number
+  feels_f?: number
+  humidity_pct?: number
+  wind_mph?: number
+  gust_mph?: number
+  wind_dir_deg?: number
+  precip_in?: number
+  visibility_mi?: number
+  cloud_cover_pct?: number
+  weather_code?: number
+}
+
+/** `GET /accounts/{id}/site-conditions`: one location's line. */
+export interface V1SiteConditions {
+  location_id: number
+  name: string
+  service: 'on' | 'frozen'
+  has_coordinates: boolean
+  reading?: V1SiteReading
+  lightning?: {
+    status: 'clear' | 'caution' | 'alert'
+    nearest_mi?: number
+    strikes_10mi: number
+    strikes_30mi: number
+    observed_at: string
+    source: string
+  }
+  alerts_in_force?: number
+}

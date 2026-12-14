@@ -11,16 +11,28 @@ import {
   Plus,
   VideoOff,
 } from 'lucide-react'
-import type { MyAccount, OwnerVideo, VideoState } from '@/lib/types'
+import type {
+  MyAccount,
+  OwnerVideo,
+  SiteConditionsLine,
+  VideoState,
+} from '@/lib/types'
 import type { WallLayout } from '@/lib/wall'
 import { useAuth } from '@/hooks/useAuth'
 import Button, { buttonClasses } from '@/components/Button'
 import Dropdown from '@/components/Dropdown'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
+import SiteBadge from '@/components/wall/SiteBadge'
 import WallTile from '@/components/wall/WallTile'
 import BillingBanner from '@/components/owner/BillingBanner'
-import { fetchMyAccounts, fetchMyVideoStatuses, fetchMyVideos } from '@/lib/api'
+import {
+  fetchAccountSiteConditions,
+  fetchMyAccounts,
+  fetchMyVideoStatuses,
+  fetchMyVideos,
+} from '@/lib/api'
+import { SITE_CONDITIONS_POLL_MS, byLocation, siteBadge } from '@/lib/siteBadge'
 import {
   LAYOUT_COLUMNS,
   STATUS_POLL_MS,
@@ -122,6 +134,12 @@ function Overwatch() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [states, setStates] = useState<Map<number, VideoState>>(new Map())
+  // The stored conditions of the shown account's locations (DAN-588), by
+  // location id, and when they were read (the badge drops what has aged).
+  const [site, setSite] = useState<{
+    lines: Map<number, SiteConditionsLine>
+    at: Date
+  } | null>(null)
 
   const [layout, setLayout] = useState<WallLayout>(() => loadLayout())
   const [accountId, setAccountId] = useState<number | null>(() =>
@@ -235,6 +253,41 @@ function Overwatch() {
     }
   }, [shownAccountId])
 
+  // One call for every location heading of the shown account: now, every
+  // five minutes while the tab is visible, and when the tab is shown again.
+  // A failure keeps what was there; the badge itself drops what is too old.
+  useEffect(() => {
+    setSite(null)
+    if (shownAccountId === null) return
+    let cancelled = false
+    const load = async () => {
+      try {
+        const lines = await fetchAccountSiteConditions(
+          shownAccountId,
+          await tokenFn(),
+        )
+        if (!cancelled) setSite({ lines: byLocation(lines), at: new Date() })
+      } catch {
+        // Nothing new to show. Re-render so stale parts are dropped.
+        if (!cancelled) setSite((s) => (s ? { ...s, at: new Date() } : s))
+      }
+    }
+    const visible = () => document.visibilityState !== 'hidden'
+    load()
+    const timer = setInterval(() => {
+      if (visible()) load()
+    }, SITE_CONDITIONS_POLL_MS)
+    const onVisible = () => {
+      if (visible()) load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [shownAccountId])
+
   const cameras = useMemo(
     () =>
       sortForWall(
@@ -249,6 +302,19 @@ function Overwatch() {
   const safePage = Math.min(page, pages - 1)
   const pageCameras = cameras.slice(safePage * layout, (safePage + 1) * layout)
   const groups = useMemo(() => groupByLocation(pageCameras), [pageCameras])
+  // The badge of each location heading on this page; none where nothing
+  // recent is stored.
+  const badges = useMemo(() => {
+    const out = new Map<number, NonNullable<ReturnType<typeof siteBadge>>>()
+    if (!site) return out
+    for (const g of groups) {
+      const badge = g.key > 0 ? siteBadge(site.lines.get(g.key), site.at) : null
+      if (badge) out.set(g.key, badge)
+    }
+    return out
+  }, [groups, site])
+  const showsOpenMeteo = [...badges.values()].some((b) => b.openMeteo)
+  const showsLightning = [...badges.values()].some((b) => b.lightning !== null)
 
   // A camera that scrolled off the page (or was removed) stops playing and
   // frees its slot under the cap.
@@ -506,20 +572,43 @@ function Overwatch() {
 
       {toolbar}
 
-      {groups.map((g) => (
-        <section
-          key={`${g.key}-${g.cameras[0].video_id}`}
-          className="space-y-3"
-        >
-          <h2 className="mono-label mb-0 border-b border-border pb-2">
-            {g.heading}
-            <span className="ml-2 text-subtext0">{g.cameras.length}</span>
-          </h2>
-          <div className={`grid gap-3 ${GRID_CLASSES[layout]}`}>
-            {g.cameras.map(tile)}
-          </div>
-        </section>
-      ))}
+      {groups.map((g) => {
+        const badge = badges.get(g.key) ?? null
+        return (
+          <section
+            key={`${g.key}-${g.cameras[0].video_id}`}
+            className="space-y-3"
+          >
+            <h2 className="mono-label mb-0 border-b border-border pb-2">
+              {g.heading}
+              <span className="ml-2 text-subtext0">{g.cameras.length}</span>
+              {badge && <SiteBadge badge={badge} />}
+            </h2>
+            <div className={`grid gap-3 ${GRID_CLASSES[layout]}`}>
+              {g.cameras.map(tile)}
+            </div>
+          </section>
+        )
+      })}
+
+      {showsLightning && (
+        <p className="mb-0 font-mono text-[11px] leading-normal text-label">
+          Lightning: Satellite-detected (NOAA GOES). Informational only — not a
+          certified safety system.
+        </p>
+      )}
+      {showsOpenMeteo && (
+        <p className="mb-0 font-mono text-[11px] leading-normal text-label">
+          <a
+            href="https://open-meteo.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-accent-ink"
+          >
+            Weather data by Open-Meteo.com
+          </a>
+        </p>
+      )}
     </div>
   )
 }

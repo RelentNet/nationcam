@@ -132,6 +132,13 @@ type Deps struct {
 	// does: its status and its JSON.
 	LocationFeed func(ctx context.Context, feed, locationSlug string) (status int, body []byte)
 
+	// SiteFeed answers one reading (FeedWeather, FeedConditions, FeedLightning,
+	// FeedStrikes, FeedAlerts) for a location read by id, worked out for its
+	// coordinates by the same code as the public routes (DAN-588). The caller
+	// has already been allowed to see the location; nothing behind this takes
+	// a slug. nil: 503.
+	SiteFeed func(ctx context.Context, feed string, site Site) (status int, body []byte)
+
 	// AudioStations lists the stations for a camera's player; cameraID 0
 	// means no camera.
 	AudioStations func(ctx context.Context, cameraID int32) []AudioStation
@@ -195,6 +202,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 		{Name: "Cameras", Description: "An account's cameras: list, read, add, edit, pause, resume, delete, and whether each is sending video."},
 		{Name: "Locations", Description: "The places cameras are grouped under, and the states they are in."},
 		{Name: "Archive", Description: "Stills: the latest frame of a camera and the frames kept from earlier."},
+		{Name: "Site conditions", Description: "Weather, satellite-detected lightning and National Weather Service alerts at an account's own locations, private ones included, by location id. The lightning data is informational only: not a certified safety system."},
 		{Name: "Accounts", Description: "The accounts a credential can reach, and the plans an account can be on."},
 		{Name: "Billing", Description: "Where an account stands with its payments: in service, past due, frozen or ended. Members read it; an account's admin starts and manages a card payment where the server takes them; NationCam staff change everything else. Sign-in only, except get-billing-config (any credential) and the payment provider's own webhook."},
 		{Name: "Members", Description: "Who belongs to an account, what they may see, and invitations."},
@@ -231,6 +239,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerStaff(api, d)
 	registerCapture(api, d)
 	registerWeatherRecorder(api, d)
+	registerSiteConditions(api, d)
 	registerStaffAccounts(api, d)
 	registerBilling(api, d)
 	registerPayments(api, d)

@@ -23,6 +23,7 @@ import type {
   V1PublicLocation,
   V1PublicState,
   V1ServedAd,
+  V1SiteConditions,
   V1StaffAccount,
   V1StaffAd,
   V1StaffAudioStation,
@@ -80,6 +81,7 @@ import type {
   PostInput,
   RelatedPost,
   ServedAd,
+  SiteConditionsLine,
   StaffBilling,
   State,
   StreamDetail,
@@ -1065,4 +1067,34 @@ export function toAlert(
     Partial<Pick<Alert, 'instruction' | 'ends'>>,
 ): Alert {
   return { ...a, instruction: a.instruction ?? null, ends: a.ends ?? null }
+}
+
+/** A location's stored conditions (DAN-588). What the API leaves out is
+ *  null here: unknown, never "clear" and never zero. */
+export function toSiteConditionsLine(l: V1SiteConditions): SiteConditionsLine {
+  return {
+    location_id: l.location_id,
+    name: l.name,
+    service: l.service,
+    has_coordinates: l.has_coordinates,
+    reading: l.reading
+      ? {
+          source: l.reading.source,
+          kind: l.reading.kind,
+          observed_at: l.reading.observed_at,
+          distance_mi: l.reading.distance_mi ?? null,
+          temp_f: l.reading.temp_f ?? null,
+          wind_mph: l.reading.wind_mph ?? null,
+          gust_mph: l.reading.gust_mph ?? null,
+        }
+      : null,
+    lightning: l.lightning
+      ? {
+          status: l.lightning.status,
+          nearest_mi: l.lightning.nearest_mi ?? null,
+          observed_at: l.lightning.observed_at,
+        }
+      : null,
+    alerts_in_force: l.alerts_in_force ?? null,
+  }
 }

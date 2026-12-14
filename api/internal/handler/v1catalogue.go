@@ -151,6 +151,8 @@ func v1Catalogue(d apiv1.Deps, pool *pgxpool.Pool, c *cache.Cache, azuracastURL 
 		GetWeather(pool, c), GetConditions(pool, c),
 		GetLightning(LightningSiteFromDB(pool), lightningStore), GetAlerts(AlertsSiteFromDB(pool), c),
 	)
+	// A member's read of a location by id (DAN-588): the same cores, no slug.
+	d.SiteFeed = v1SiteFeed(c, lightningStore)
 	d.AudioStations = v1AudioStations(AudioStations(pool, c, azuracastURL))
 	d.Ad = v1Ad(pool, c)
 	d.CheckSubmission = v1CheckSubmission

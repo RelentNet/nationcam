@@ -234,6 +234,49 @@ export interface Lightning {
  */
 export type LightningResult = Lightning | 'unavailable' | null
 
+/** One strike near a location, from `GET /locations/{id}/lightning/strikes`. */
+export interface LightningStrike {
+  at: string
+  distance_mi: number
+  /** Direction from the location to the strike, degrees clockwise from north. */
+  bearing_deg: number
+}
+
+/**
+ * A weather sample the recorder stored (DAN-587): which source it came from
+ * and what kind of value it is. `open-meteo` is a weather model's value for
+ * the location's coordinates; `nws:{station}` was measured at a station
+ * `distance_mi` away.
+ */
+export interface SiteReading {
+  source: string
+  kind: 'observed' | 'model' | 'reanalysis'
+  observed_at: string
+  distance_mi: number | null
+  temp_f: number | null
+  wind_mph: number | null
+  gust_mph: number | null
+}
+
+/**
+ * One location's line in `GET /accounts/{id}/site-conditions` (DAN-588): the
+ * latest stored reading, lightning status and alert count. Each part is null
+ * when nothing recent is stored, which means unknown, never "clear" or zero.
+ */
+export interface SiteConditionsLine {
+  location_id: number
+  name: string
+  service: 'on' | 'frozen'
+  has_coordinates: boolean
+  reading: SiteReading | null
+  lightning: {
+    status: LightningStatus
+    nearest_mi: number | null
+    observed_at: string
+  } | null
+  alerts_in_force: number | null
+}
+
 /** `severity` on `Alert` — NWS's fixed vocabulary, most to least severe. */
 export type AlertSeverity =
   'Extreme' | 'Severe' | 'Moderate' | 'Minor' | 'Unknown'

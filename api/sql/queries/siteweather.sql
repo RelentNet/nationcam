@@ -1,5 +1,6 @@
--- Weather recording (DAN-587). internal/siteweather is the only reader and
--- writer. Nothing here deletes.
+-- Weather recording (DAN-587). internal/siteweather is the only writer; the
+-- last two queries are read by /v1 for an account's members (DAN-588).
+-- Nothing here deletes.
 
 -- ListRecorderSites is every camera whose location the weather recorder may
 -- record: active or paused, at a location, owned by an account that has a
@@ -158,3 +159,33 @@ FROM site_observations
 WHERE status = 'failed' AND observed_at >= $1
 GROUP BY sublocation_id
 ORDER BY sublocation_id;
+
+-- ListLatestSiteObservations is the newest good sample of each source for
+-- each of the given locations inside a window: what list-account-site-conditions
+-- shows (DAN-588). A gap row and a sample filled in later are never "the
+-- latest reading". Which source is the primary one is siteweather.Precedence's
+-- answer, applied by the caller.
+-- name: ListLatestSiteObservations :many
+SELECT DISTINCT ON (o.sublocation_id, o.source)
+       o.sublocation_id, o.source, o.kind, o.observed_at, o.distance_mi,
+       o.temp_f, o.feels_f, o.humidity_pct, o.wind_mph, o.gust_mph, o.wind_dir_deg,
+       o.precip_in, o.visibility_mi, o.cloud_cover_pct, o.weather_code,
+       o.lightning_status, o.lightning_nearest_mi, o.strikes_10mi, o.strikes_30mi
+FROM site_observations o
+WHERE o.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+  AND o.status = 'ok' AND NOT o.backfilled
+  AND o.observed_at >= sqlc.arg(since)::timestamptz
+  AND o.observed_at <= sqlc.arg(until)::timestamptz
+ORDER BY o.sublocation_id, o.source, o.observed_at DESC;
+
+-- CountSiteAlertsInForce is how many recorded alerts are in force at each of
+-- the given locations: seen by the recorder since seen_since and not ended.
+-- A location with none has no row.
+-- name: CountSiteAlertsInForce :many
+SELECT a.sublocation_id, COUNT(*)::int AS alerts
+FROM site_alerts a
+WHERE a.sublocation_id = ANY(sqlc.arg(location_ids)::int[])
+  AND a.last_seen_at >= sqlc.arg(seen_since)::timestamptz
+  AND (a.ends IS NULL OR a.ends > sqlc.arg(at)::timestamptz)
+GROUP BY a.sublocation_id
+ORDER BY a.sublocation_id;
