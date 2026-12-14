@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,12 +19,15 @@ import (
 // fakeStreams is the streaming server: it records what it was asked and can
 // be told to fail.
 type fakeStreams struct {
+	mu    sync.Mutex // cameras are added in parallel by the race tests
 	calls []string
 	fail  error
 	n     int
 }
 
 func (s *fakeStreams) Create(_ context.Context, name, rtsp string) (string, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.fail != nil {
 		return "", "", s.fail
 	}
@@ -34,6 +38,8 @@ func (s *fakeStreams) Create(_ context.Context, name, rtsp string) (string, stri
 }
 
 func (s *fakeStreams) Command(_ context.Context, id, cmd string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.fail != nil {
 		return s.fail
 	}
@@ -42,6 +48,8 @@ func (s *fakeStreams) Command(_ context.Context, id, cmd string) error {
 }
 
 func (s *fakeStreams) Delete(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.fail != nil {
 		return s.fail
 	}
@@ -61,12 +69,16 @@ func (f *fakeStore) GetSublocationForOwner(_ context.Context, id int32) (db.GetS
 
 func (f *fakeStore) CountAccountVideos(_ context.Context, account *int32) (int32, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	var n int32
 	for _, c := range f.cameras {
 		if c.AccountID != nil && *c.AccountID == *account {
 			n++
 		}
+	}
+	f.mu.Unlock()
+	// Between the count and whatever the caller does with it.
+	if f.onCount != nil {
+		f.onCount()
 	}
 	return n, nil
 }
@@ -91,13 +103,16 @@ func (f *fakeStore) CreateOwnerVideo(_ context.Context, arg db.CreateOwnerVideoP
 		return 0, err
 	}
 	id := int32(100 + len(f.cameras))
+	for f.camera(id) != nil { // one was deleted: never hand out an id twice
+		id++
+	}
 	loc := f.locations[*arg.SublocationID]
 	f.cameras = append(f.cameras, db.ListCamerasV1Row{
 		VideoID: id, Title: arg.Title, Slug: strings.ToLower(strings.ReplaceAll(arg.Title, " ", "-")),
 		Src: arg.Src, Type: arg.Type, Status: arg.Status, AccountID: arg.AccountID, StreamID: arg.StreamID,
 		About: arg.About, CreatedAt: time.Now(), UpdatedAt: time.Now(), Visibility: arg.Visibility,
-		AutoApproved: arg.AutoApproved,
-		StateID:      arg.StateID, StateName: "Louisiana", StateSlug: "louisiana",
+		AutoApproved: arg.AutoApproved, SourceKey: arg.SourceKey, ReviewReason: arg.ReviewReason,
+		StateID: arg.StateID, StateName: "Louisiana", StateSlug: "louisiana",
 		SublocationID: arg.SublocationID, SublocationName: loc.Name, SublocationSlug: loc.Slug,
 		SublocationVisibility: loc.Visibility, SublocationStatus: loc.Status,
 	})

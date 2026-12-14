@@ -99,7 +99,13 @@ func (d Deps) planOf(ctx context.Context, store Store, accountID int32, acct *Ac
 	}
 	now := d.now()
 	acct.Plan, acct.Billing = accountPlan(r), billingSummary(r, now)
-	acct.Limits = accountLimits(billing.CreationOf(r, d.Limits, now))
+	rule := billing.CreationOf(r, d.Limits, now)
+	acct.Limits = accountLimits(rule)
+	// Over its seats: said to the account's admins, who can do something
+	// about it (the same people who see the seats in its billing).
+	if s := rule.Seats; s.Over() && acct.Role == "admin" {
+		acct.Billing.OverSeats = &OverSeats{Seats: s.Paid, Cameras: s.Used, Message: s.Message()}
+	}
 	return nil
 }
 

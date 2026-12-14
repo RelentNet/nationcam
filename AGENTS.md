@@ -501,6 +501,7 @@ Tables (no users table — Logto handles authentication; accounts reference Logt
 - **accounts — billing** (DAN-627): `billing_status` (default `exempt`), `billing_source`, `camera_seats`, `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`, `cancel_at_period_end`, `service_override` / `_until` / `_note`, `stripe_customer_id`, `stripe_subscription_id`, `streams_stopped_at` — see "Billing state"
 - **auto_approved** (DAN-627) on `videos` and `sublocations`: `BOOLEAN NOT NULL DEFAULT FALSE`. TRUE on a row that went live with no review (a paying account's private location or camera); cleared when staff confirm it public. See "Self-serve accounts and the review rule"
 - **billing_events**: `event_id` (bigint), `account_id` (nullable FK, `ON DELETE SET NULL`), `provider` (`staff` | `job` | `stripe`), `provider_event_id` (nullable; unique per provider), `kind`, `from_status`, `to_status`, `detail` (JSONB), `actor`, `created_at`
+- **account_review_blocks** (DAN-627): `block_id`, `account_id` (FK, cascade), `kind` (`camera` | `location`), `match_key` (the normalised camera address without credentials, or the lower-cased location name; never empty), `note`, `created_by`, `created_at`; unique on `(account_id, kind, match_key)`. See "Self-serve accounts and the review rule". The same schema section adds `accounts.over_seats_since` (nullable) and `accounts.always_review` (default false), `videos.source_key` and `videos.review_reason`, `sublocations.review_reason` (all `TEXT NOT NULL DEFAULT ''`) and the SQL function `account_seat_cameras(account_id)`
 - **account_invites**: `invite_id`, `account_id` (FK, cascade), `token_hash` (unique hex SHA-256; the token is never stored), `role`, `all_cameras`, `video_ids` (`INT[]`), `created_by`, `expires_at`, `accepted_by`/`accepted_at` (NULL until used), `created_at`
 - **submissions**: `submission_id`, `name`, `email`, `message` (readable summary, always kept), `kind` (`construction` | `free-camera` | `camera` from /contact | default `contact`), `handled`, `company`, `phone`, `site_city`, `site_state` (all `TEXT NOT NULL DEFAULT ''`), `details` (`JSONB NOT NULL DEFAULT '{}'` — a flat object of readable per-form answers, DAN-226), `created_at`; index on `(kind, created_at DESC)`. The DAN-226 `ALTER ... ADD COLUMN IF NOT EXISTS` statements sit right after the table in its own schema.sql section (the "Column additions" section runs before the table exists on a fresh DB). Old rows keep the empty defaults.
 
@@ -1989,7 +1990,8 @@ payments" below), through the same guarded paths.
   `ADD COLUMN IF NOT EXISTS`, every one nullable or defaulted):
   `billing_status` (`exempt` default | `unpaid` | `active` | `past_due` |
   `frozen` | `ended`), `billing_source` (`stripe` | `invoice`, NULL),
-  `camera_seats` (1–500, stored and returned, not yet a limit),
+  `camera_seats` (1–500: the cameras the account pays for; see "Seats"
+  below),
   `paid_through`, `grace_ends_at`, `frozen_at`, `hold_ends_at`,
   `cancel_at_period_end`, `service_override` (`active` | `frozen`, NULL) with
   `service_override_until` and `service_override_note`, `stripe_customer_id`,
@@ -2172,6 +2174,38 @@ payments" below), through the same guarded paths.
   the three new fields the operation is unchanged
   (`TestCreateAccountUnchangedWithoutTheNewFields`). The screens are in
   "Owner dashboard and admin console", "Billing screens".
+- **Seats** (review finding 3). Two rules, both in `plans`:
+  - *Adding* (unchanged): a billed account with `camera_seats` may hold that
+    many cameras of **any** visibility and status (`Creation.OverLimit`).
+  - *Over its seats* (`plans/seats.go`): `camera_seats` is the number of
+    **private cameras in service** the account pays for: private by its own
+    setting or its location's, status `active` or `paused` (the SQL function
+    `account_seat_cameras`). **Public cameras never count**: they are the
+    free, reviewed product. It is enforced (`plans.SeatsOf`) only on a
+    company account with seats recorded whose stored status is `active` or
+    `past_due`; exempt, unpaid, frozen, ended and personal accounts are not
+    counted. Staff lowering the seats, a card subscription's quantity going
+    down, or a public camera being made private can all put an account over.
+  - While over: **no camera can be added** (429, by anyone, staff included)
+    and **no private camera resumed** (403; a public camera still resumes),
+    with the one sentence `Seats.Message()`: "You are paying for N cameras
+    and have M. Remove cameras or add seats." `get-account-billing` and the
+    staff billing carry `over_seats: {seats, cameras, message, since?,
+    stops_at?}`, `Account.billing.over_seats` carries the first three (both
+    for the account's admins and staff only), `list-all-accounts` rows carry
+    `over_seats`, `seat_cameras`, `over_seats_since` and take
+    `?over_seats=true`.
+  - **Grace, then stop.** The hourly job stamps `accounts.over_seats_since`
+    the first time it sees an account over (`MarkAccountsOverSeats`, ledger
+    `seats.over`, notice `over_seats`) and clears it when it is back within
+    (`ClearAccountsWithinSeats`, ledger `seats.within`; a freeze clears it
+    too, so the grace starts again after reactivation). 14 days after the
+    stamp (`plans.SeatGraceDays`) the **newest** private cameras beyond the
+    seat count are stopped, by the same per-camera `Syncer` as a freeze:
+    `plans.OverSeats(paid, cameras)` is the pure function (oldest `paid`
+    covered, ties by id), `videos.billing_stopped_at` marks them, and the
+    job's `stopped` pass starts them again once seats cover them. A camera's
+    status never changes and **no camera or photo is ever deleted**.
 - **Card payments** (checkout, portal, webhook, sync) are "Card payments"
   below; company sign-up and the review rule are "Self-serve accounts and the
   review rule".
@@ -2189,7 +2223,12 @@ payments" below), through the same guarded paths.
   `cmd/server/billing_test.go`, `handler/billing_freeze_test.go` and
   `apiv1/billing_test.go` (each media route: member refused, allowed after
   reactivation, staff allowed, public cameras unaffected; exempt accounts
-  unchanged), `sql/billing_test.go` (`TEST_DATABASE_URL`).
+  unchanged), `sql/billing_test.go` (`TEST_DATABASE_URL`). Seats:
+  `plans/seats_test.go` (which cameras are over), `billing/job_test.go`
+  (`TestJobSeats`, `TestJobSeatsAndAFreeze` on the fake clock),
+  `apiv1/review_findings_test.go` (`TestOverSeats`),
+  `handler/selfserve_test.go` (`TestMeSeatsReviewSwitchAndBlocks`),
+  `sql/review_findings_test.go` (`TEST_DATABASE_URL`).
 
 ### Self-serve accounts and the review rule
 
@@ -2251,6 +2290,45 @@ account that pays, private cameras skip review.
   set may hold that many cameras and add `max(5, seats)` a day; exempt and
   personal accounts keep 10 and 5. `limits` on an account says which
   (`from_plan`). Both are checked before the stream is created.
+- **A limit is counted under a lock** (review finding 4). Counting and then
+  inserting in separate statements let parallel calls all pass. Company
+  accounts: `create-company-account` takes `LockUser` (a Postgres advisory
+  transaction lock on the person's id) first in its transaction, then
+  counts, then inserts. Cameras (the same race, in `create-account-camera`
+  and `POST /me/videos`): the row is written by `billing.AddCamera`
+  (`billing/create.go`) inside a transaction that takes `LockAccount`, reads
+  the rule again, counts again and only then inserts; a caller that lost the
+  race gets the same 429 and its stream is deleted again. Write a new
+  counted limit the same way: lock, count, insert, in one transaction.
+  `sql/review_findings_test.go` fires parallel transactions at real Postgres
+  (and shows the unlocked count failing);
+  `apiv1/review_findings_test.go` does it on the fake store.
+- **A rejection of something unreviewed sticks** (review finding 5).
+  - Staff rejecting a camera that is `auto_approved` (`reject-camera`, or
+    the unversioned reject) also writes a row in **`account_review_blocks`**
+    (`account_id`, `kind` `camera` | `location`, `match_key`, `note`,
+    `created_by`, `created_at`; unique per account, kind and key; goes with
+    its account). The key is `plans.SourceKey(address)` for a camera (host,
+    port unless 554, path and query, lower-cased host, **never the
+    credentials**; stored on the camera as `videos.source_key`) and
+    `plans.LocationKey(name)` for a location.
+  - `reject-location` now also takes a location that is `approved` and
+    `auto_approved`: it and the cameras in it that are pending or
+    `auto_approved` are rejected (`RejectUnreviewedVideosInSublocation`),
+    their streams stopped, and a block written for the location's name and
+    each such camera's address. Reviewed cameras are left alone. A reviewed,
+    approved location is still 409.
+  - Creation asks `billing.Reviewed(ctx, q, account, kind, key, row)`: a row
+    that would have gone live with a block on its key is stored `pending`
+    instead (`Row.Held`), with `review_reason` saying why ("a camera at this
+    address was turned down on this account on …"), shown to staff only (`review_reason` on
+    the staff camera and location shapes and in the review queue).
+    Approving it from the queue is the review; the block stays.
+  - **`accounts.always_review`** (default false): staff set it with
+    `update-account-billing` `{always_review: true}` (ledger
+    `billing.updated`). Everything the account adds is then stored `pending`
+    with `review_reason`, whatever it pays for. What it already has is not
+    changed.
 - **Paying** is by card when card payment is on ("Card payments" below),
   and otherwise by invoice: staff put the account on a plan and mark it
   active (`PATCH /staff/accounts/{id}` and `.../billing`).
@@ -2270,11 +2348,23 @@ account that pays, private cameras skip review.
   setting up" link in place of its empty panels. Admin: Cameras has a "New
   private cameras" filter and a "Never reviewed" tag, and switching such a
   row to public opens a confirm dialog, the only thing that sends
-  `confirm_unreviewed`.
+  `confirm_unreviewed`. A row that was never reviewed and is still in
+  service (`canRejectUnreviewed` in `lib/review.ts`) also has a **Reject**
+  action on the Cameras and Locations lists (`RejectUnreviewedDialog`); the
+  review queue shows "Held for review: …" from `review_reason`; the Billing
+  dialog has the **Review every camera** switch; the Accounts list has an
+  **Over seats** filter and state; and the customer's banner and billing
+  page say the over-seats sentence (`overSeatsText` in `lib/billing.ts`).
 - **No player from an empty address.** A frozen camera comes with
   `playback.url: ""`; `toOwnerVideo` forces `src: ''` for it and `canPlay` in
   `lib/types.ts` is what the wall and the camera page ask before building a
   player.
+- **Tests** for the two findings above: `plans/seats_test.go`
+  (`TestHeldAndKeys`, `TestAlwaysReviewHoldsWhatWouldGoLive`),
+  `apiv1/review_findings_test.go` (parallel limits, a rejected camera coming
+  back pending, rejecting an unreviewed location, the switch),
+  `handler/selfserve_test.go` (`TestMeSeatsReviewSwitchAndBlocks`),
+  `sql/review_findings_test.go` (`TEST_DATABASE_URL`).
 - **Tests**: `plans/creation_test.go`, `apiv1/selfserve_test.go` (both
   switch positions, the shell with zero stream calls, limits, the paid path
   by invoice, member plays / non-member 404, confirm, unchanged old
@@ -2325,16 +2415,31 @@ be checked against real Stripe is listed at the end.
   dollars; the boot check holds Stripe to the table.
 - **Fetch, then apply.** An event is never trusted for what it says, only for
   which customer it is about. `Reconciler` (`billing/sync.go`) finds the
-  account by `stripe_customer_id` (the checkout's `account_id` metadata is
-  used only for an account that has no customer recorded, never to point an
-  event at an account with another customer), locks it (`LockAccount`), asks
-  the provider for the customer's subscription **inside the lock**, runs
+  account **only** by `stripe_customer_id`, locks it (`LockAccount`), asks
+  the provider for the customer's subscriptions **inside the lock**, picks
+  the one the account follows (`billing.Follow`, below), runs
   `billing.Apply`, writes the ledger row and the columns
   (`ApplyAccountSubscription`) in that transaction, and after commit settles
   the streams through the same `Syncer` every other path uses, queues
   `account.billing_changed` and sends the notice. So a late, repeated or
   out-of-order event does what any other would. `sync-account-billing` and
   the boot pass are the same code with no event.
+- **Only our own checkout binds a customer to an account** (review finding
+  2). `start-account-checkout` creates the customer and stores its id before
+  anything else; nothing an event says ever sets or changes
+  `stripe_customer_id`. A signed event about a customer no account has is
+  recorded with no account and changes nothing, whatever account its
+  metadata names. A `checkout.session.completed` whose account reference is
+  not the account its customer belongs to is recorded on that account
+  flagged `account_reference_mismatch` and changes nothing.
+- **One subscription per account** (review finding 1). `billing.Follow`
+  (pure, `provider.go`): the stored `stripe_subscription_id` while it is not
+  over; otherwise the newest live one (`active`, `trialing`, `past_due`,
+  `unpaid`) on a price in the map; otherwise none. A subscription whose
+  first payment never went through (`incomplete`, `incomplete_expired`) is
+  never picked and never stands in front of a live or a cancelled one.
+  `Subscription(ctx, customer, stored)` reads the stored one by id and lists
+  the customer's others.
 - **Idempotency** is the ledger: `billing_events` is unique on
   `(provider, provider_event_id)`. A repeat is answered 200 without asking
   Stripe; two deliveries racing are settled by the insert. An event that
@@ -2343,14 +2448,18 @@ be checked against real Stripe is listed at the end.
   has is recorded with no account and answers 200.
 - **`billing.Apply`** (`apply.go`, pure, the one place; `apply_test.go` runs
   every subscription status against every account status):
-  `active`/`trialing` → `active` (clocks cleared, `paid_through`, seats, plan,
-  subscription id); `past_due`/`unpaid` → `past_due` with a 14-day grace
-  **only from `active`** (a repeat never moves it); `canceled`/`paused` →
-  `frozen` with the 90-day hold only from `active`; anything else changes
-  nothing. Guards, repeated in the SQL so no caller can break them: **never
-  `ended`** (only the hourly job writes it), a running grace or hold is never
-  moved earlier, an account billed by invoice and a personal account are not
-  moved at all, a plan is never taken away. Reactivation from `past_due`,
+  it takes the customer's `Standing` (what `Follow` picked), not one
+  subscription. `active`/`trialing` → `active` (clocks cleared,
+  `paid_through`, seats, plan, subscription id); `past_due`/`unpaid` →
+  `past_due` with a 14-day grace **only from `active`** (a repeat never
+  moves it); **no live subscription** (cancelled, paused, never completed,
+  on a price not in the map, or none at all) → an account that is `active`
+  or `past_due` by card is `frozen` with the 90-day hold, at once; anything
+  else changes nothing. Guards, repeated in the SQL so no caller can break
+  them: **never `ended`** (only the hourly job writes it), a running hold is
+  never moved, an account billed by invoice, an **exempt** account and a
+  personal account are not moved at all by any event (`not_billed_by_card`;
+  `TestEventsNeverMoveAStaffArrangedAccount`), a plan is never taken away. Reactivation from `past_due`,
   `frozen` or `ended` clears the clocks and the `Syncer` starts the streams a
   freeze stopped.
 - **Under a staff `active` override** the status and its clock are recorded
@@ -2362,8 +2471,12 @@ be checked against real Stripe is listed at the end.
   photos for less time than the old one and no rule is pinned, Apply pins the
   old rule in `photo_retention` (`plans.Shorter`), flagged `retention_kept`.
   Staff shorten it deliberately with the existing confirm. A subscription on
-  a price not in `STRIPE_PRICES` moves the status but sets no plan
-  (`price_not_in_map`); the flags show in the staff ledger view.
+  a price not in `STRIPE_PRICES` **never puts an account in service** and
+  counts as no live subscription (`price_not_in_map`); the flags show in the
+  staff ledger view. **So a wrong or missing `STRIPE_PRICES` entry freezes
+  the card accounts on that price** at their next event or the boot pass
+  (nothing is deleted, and they return when the entry is fixed): change the
+  map with care.
 - **Operations** (`apiv1/payments.go`, tag Billing):
   - `GET /v1/billing/config` (`get-billing-config`, any credential, also
     tagged Catalogue so the website credential may read it): `{ self_serve,
@@ -2371,8 +2484,12 @@ be checked against real Stripe is listed at the end.
   - `POST /v1/accounts/{id}/billing/checkout` (`start-account-checkout`,
     sign-in only, account admin): `{ plan, cameras 1..100 }` → `{ url }`.
     Creates the Stripe customer first and stores it, so sync works before
-    any event arrives. 409 for a personal account, one billed by invoice, one
-    staff put on a plan, or one with a subscription (Stripe is asked too);
+    any event arrives. 409 for a personal account, one billed by invoice, an
+    exempt one (arranged with NationCam), and **while a checkout page is
+    still open** (they last 30 minutes) **or the customer has any
+    subscription that is not over** (`incomplete`, `trialing`, `active`,
+    `past_due`, `unpaid`, `paused`; Stripe is asked, on the first call too),
+    so two pages can never make two subscriptions;
     429 past 10 a day per account (counted from `checkout.started` ledger
     rows); 502 when Stripe fails (the cause is logged, never returned).
   - `POST .../billing/portal` (`open-account-billing-portal`, account admin
@@ -2454,7 +2571,10 @@ be checked against real Stripe is listed at the end.
   signatures: good, tampered, stale, wrong secret, two `v1`),
   `billing/apply_test.go`, `billing/sync_test.go` (the whole lifecycle with
   the hourly job on a clock, duplicate, out of order, unknown customer, price
-  not in the map, override), `apiv1/payments_test.go` (not set up; unsigned
+  not in the map, override; a cancelled subscription behind a newer failed
+  one, a checkout event naming another account, events against exempt and
+  invoice accounts; `TestApplyOverTwoSubscriptions` in `apply_test.go` is
+  the table over pairs of subscriptions), `apiv1/payments_test.go` (not set up; unsigned
   calls change nothing and read nothing; return addresses; limits; the spec),
   `cmd/server/payments_test.go` (boot: unset, mismatch, retry; no secret in a
   log), `handler/legacy_test.go` (`TestRouterBootsWithCardPaymentNotSetUp`),

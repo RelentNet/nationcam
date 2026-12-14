@@ -207,6 +207,35 @@ func (q *Queries) BillingToPastDue(ctx context.Context, arg BillingToPastDuePara
 	return result.RowsAffected(), nil
 }
 
+const clearAccountsWithinSeats = `-- name: ClearAccountsWithinSeats :many
+UPDATE accounts a SET over_seats_since = NULL
+WHERE a.over_seats_since IS NOT NULL
+  AND NOT (a.personal_owner_id IS NULL AND a.camera_seats IS NOT NULL
+           AND a.billing_status IN ('active', 'past_due')
+           AND account_seat_cameras(a.account_id) > a.camera_seats)
+RETURNING a.account_id
+`
+
+func (q *Queries) ClearAccountsWithinSeats(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, clearAccountsWithinSeats)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var account_id int32
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countBillingEventsSince = `-- name: CountBillingEventsSince :one
 SELECT COUNT(*)::int FROM billing_events
 WHERE account_id = $1::int AND kind = $2::text
@@ -241,6 +270,10 @@ SELECT a.account_id, a.name, (a.personal_owner_id IS NOT NULL)::bool AS personal
         WHERE v.account_id = a.account_id AND v.billing_stopped_at IS NOT NULL
         ORDER BY v.billing_stopped_at LIMIT 1) AS streams_stopped_at,
        (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used,
+       -- The cameras that count against camera_seats (private, in service),
+       -- since when there have been more of them than that, and the
+       -- account's "review everything" switch.
+       account_seat_cameras(a.account_id)::int AS seat_cameras, a.over_seats_since, a.always_review,
        (SELECT COUNT(*) FROM sublocations sl WHERE sl.account_id = a.account_id)::int AS locations_used
 FROM accounts a
 WHERE a.account_id = $1
@@ -267,6 +300,9 @@ type GetAccountBillingRow struct {
 	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
 	StreamsStoppedAt     pgtype.Timestamptz `json:"streams_stopped_at"`
 	CamerasUsed          int32              `json:"cameras_used"`
+	SeatCameras          int32              `json:"seat_cameras"`
+	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
+	AlwaysReview         bool               `json:"always_review"`
 	LocationsUsed        int32              `json:"locations_used"`
 }
 
@@ -297,6 +333,9 @@ func (q *Queries) GetAccountBilling(ctx context.Context, accountID int32) (GetAc
 		&i.StripeSubscriptionID,
 		&i.StreamsStoppedAt,
 		&i.CamerasUsed,
+		&i.SeatCameras,
+		&i.OverSeatsSince,
+		&i.AlwaysReview,
 		&i.LocationsUsed,
 	)
 	return i, err
@@ -322,7 +361,9 @@ const getCameraStream = `-- name: GetCameraStream :one
 SELECT v.video_id, v.account_id, v.status, v.stream_id, v.billing_stopped_at,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
        a.plan, COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
-       a.service_override, a.service_override_until
+       a.service_override, a.service_override_until,
+       -- Seats: what plans.SeatsOf reads.
+       a.camera_seats, a.over_seats_since, COALESCE(a.personal_owner_id IS NOT NULL, FALSE)::bool AS personal
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 LEFT JOIN accounts a ON a.account_id = v.account_id
@@ -341,6 +382,9 @@ type GetCameraStreamRow struct {
 	GraceEndsAt          pgtype.Timestamptz `json:"grace_ends_at"`
 	ServiceOverride      pgtype.Text        `json:"service_override"`
 	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
+	CameraSeats          *int32             `json:"camera_seats"`
+	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
+	Personal             bool               `json:"personal"`
 }
 
 // One camera as billing.Syncer reads it, immediately before it stops or
@@ -361,6 +405,9 @@ func (q *Queries) GetCameraStream(ctx context.Context, videoID int32) (GetCamera
 		&i.GraceEndsAt,
 		&i.ServiceOverride,
 		&i.ServiceOverrideUntil,
+		&i.CameraSeats,
+		&i.OverSeatsSince,
+		&i.Personal,
 	)
 	return i, err
 }
@@ -401,6 +448,43 @@ func (q *Queries) InsertBillingEvent(ctx context.Context, arg InsertBillingEvent
 	var event_id int64
 	err := row.Scan(&event_id)
 	return event_id, err
+}
+
+const listAccountSeatCameras = `-- name: ListAccountSeatCameras :many
+SELECT v.video_id, v.created_at
+FROM videos v
+LEFT JOIN sublocations sl ON sl.sublocation_id = v.sublocation_id
+WHERE v.account_id = $1::int AND v.status IN ('active', 'paused')
+  AND (v.visibility = 'private' OR COALESCE(sl.visibility, 'public') = 'private')
+ORDER BY v.created_at, v.video_id
+`
+
+type ListAccountSeatCamerasRow struct {
+	VideoID   int32     `json:"video_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// The cameras of an account that count against its seats (the same rule as
+// account_seat_cameras), oldest first: plans.OverSeats says which of them are
+// beyond the seat count.
+func (q *Queries) ListAccountSeatCameras(ctx context.Context, accountID int32) ([]ListAccountSeatCamerasRow, error) {
+	rows, err := q.db.Query(ctx, listAccountSeatCameras, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountSeatCamerasRow{}
+	for rows.Next() {
+		var i ListAccountSeatCamerasRow
+		if err := rows.Scan(&i.VideoID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAccountStreams = `-- name: ListAccountStreams :many
@@ -447,6 +531,34 @@ func (q *Queries) ListAccountStreams(ctx context.Context, accountID int32) ([]Li
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountsSeatsDue = `-- name: ListAccountsSeatsDue :many
+SELECT account_id FROM accounts
+WHERE over_seats_since IS NOT NULL AND over_seats_since <= $1::timestamptz
+ORDER BY account_id
+`
+
+// The accounts whose grace for being over their seats has run out: the ones
+// whose newest private cameras the job stops.
+func (q *Queries) ListAccountsSeatsDue(ctx context.Context, cutoff time.Time) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listAccountsSeatsDue, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var account_id int32
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -695,6 +807,60 @@ func (q *Queries) ListStripeAccounts(ctx context.Context) ([]int32, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAccountsOverSeats = `-- name: MarkAccountsOverSeats :many
+
+UPDATE accounts a SET over_seats_since = $1::timestamptz
+WHERE a.over_seats_since IS NULL
+  AND a.personal_owner_id IS NULL AND a.camera_seats IS NOT NULL
+  AND a.billing_status IN ('active', 'past_due')
+  AND account_seat_cameras(a.account_id) > a.camera_seats
+RETURNING a.account_id
+`
+
+// ── Seats (DAN-627) ──────────────────────────────────────────
+// An account billed for a number of cameras, in service, with more private
+// cameras in service than that is over its seats (plans.Seats says the same
+// from the same columns). The job stamps the first time it sees an account
+// over and clears the stamp when it is back within; the stamp is only the
+// start of the grace, never what decides whether an account is over.
+func (q *Queries) MarkAccountsOverSeats(ctx context.Context, now time.Time) ([]int32, error) {
+	rows, err := q.db.Query(ctx, markAccountsOverSeats, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var account_id int32
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setAccountAlwaysReview = `-- name: SetAccountAlwaysReview :execrows
+UPDATE accounts SET always_review = $1, updated_at = now()
+WHERE account_id = $2
+`
+
+type SetAccountAlwaysReviewParams struct {
+	AlwaysReview bool  `json:"always_review"`
+	AccountID    int32 `json:"account_id"`
+}
+
+func (q *Queries) SetAccountAlwaysReview(ctx context.Context, arg SetAccountAlwaysReviewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAccountAlwaysReview, arg.AlwaysReview, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setAccountBilling = `-- name: SetAccountBilling :execrows

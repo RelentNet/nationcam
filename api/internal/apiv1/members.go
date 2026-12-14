@@ -397,6 +397,12 @@ func registerMembers(api huma.API, d Deps) {
 		var id int32
 		err := d.Tx(ctx, func(q Store) error {
 			if !p.Admin {
+				// One at a time per person: without this, calls made in
+				// parallel all counted before any of them had inserted, and
+				// every one of them passed the limit.
+				if err := q.LockUser(ctx, p.UserID); err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account limit lock failed", err)
+				}
 				n, err := q.CountAccountsCreatedBy(ctx, db.CountAccountsCreatedByParams{CreatedBy: p.UserID, Since: d.now().Add(-24 * time.Hour)})
 				if err != nil {
 					return fail(ctx, http.StatusInternalServerError, "account count failed", err)

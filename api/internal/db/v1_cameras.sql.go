@@ -27,7 +27,7 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.capture_interval_minutes, a.plan AS account_plan,
        COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
        a.service_override, a.service_override_until,
-       v.auto_approved
+       v.auto_approved, v.source_key, v.review_reason
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -87,6 +87,8 @@ type ListCamerasV1Row struct {
 	ServiceOverride        pgtype.Text        `json:"service_override"`
 	ServiceOverrideUntil   pgtype.Timestamptz `json:"service_override_until"`
 	AutoApproved           bool               `json:"auto_approved"`
+	SourceKey              string             `json:"source_key"`
+	ReviewReason           string             `json:"review_reason"`
 }
 
 // Cameras as /api/v1 serves them (DAN-584). One query backs the list, the
@@ -159,6 +161,8 @@ func (q *Queries) ListCamerasV1(ctx context.Context, arg ListCamerasV1Params) ([
 			&i.ServiceOverride,
 			&i.ServiceOverrideUntil,
 			&i.AutoApproved,
+			&i.SourceKey,
+			&i.ReviewReason,
 		); err != nil {
 			return nil, err
 		}

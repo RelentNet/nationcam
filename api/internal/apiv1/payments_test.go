@@ -285,9 +285,22 @@ func TestStartAccountCheckout(t *testing.T) {
 		t.Errorf("ledger row = %+v %s", last, last.Detail)
 	}
 
-	// A second try reuses the customer, and asks the provider first.
-	want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), 200, "second checkout")
-	if len(p.fake.Customers) != 1 || len(p.fake.Reads) != 1 {
+	// One payment at a time: while that page is open a second is refused,
+	// the first call included (it used to skip the check, so two could be
+	// started before either was paid). The customer is reused, never remade.
+	rec = call(t, p.h, http.MethodPost, path, as("alice"), body)
+	if rec.Code != http.StatusConflict || !strings.Contains(decodeError(t, rec).Message, "already open") {
+		t.Errorf("a second checkout while the first is open: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = call(t, p.h, http.MethodPost, path, as("alice"), map[string]any{"plan": "essential", "cameras": 1})
+	want(t, rec, http.StatusConflict, "another plan while the first is open")
+	if len(p.fake.Customers) != 1 || len(p.fake.Checkouts) != 1 || len(p.store.ledger) != 1 {
+		t.Errorf("customers %v, checkouts %d, ledger %d", p.fake.Customers, len(p.fake.Checkouts), len(p.store.ledger))
+	}
+	// The page ran out unpaid: another may be started.
+	p.fake.ExpireCheckouts()
+	want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), 200, "after the first page expired")
+	if len(p.fake.Customers) != 1 || len(p.fake.Reads) == 0 {
 		t.Errorf("customers %v, reads %v", p.fake.Customers, p.fake.Reads)
 	}
 	// A subscription we have not heard about yet still stands in the way.
@@ -296,13 +309,31 @@ func TestStartAccountCheckout(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(decodeError(t, rec).Message, "already has a subscription") {
 		t.Errorf("with a live subscription: %d %s", rec.Code, rec.Body.String())
 	}
-	// One whose first payment never went through does not.
-	p.fake.Set("cus_test_1", proSub(billing.SubIncomplete))
-	want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), 200, "after an incomplete subscription")
+	// So does any that is not over, behind however many that are: one whose
+	// first payment is still going through may yet be paid. (This used to be
+	// allowed, which is how an account came to have two subscriptions.)
+	for _, status := range []string{billing.SubIncomplete, billing.SubTrialing, billing.SubPastDue, billing.SubUnpaid, billing.SubPaused} {
+		p.fake.Set("cus_test_1", proSub(status))
+		older := proSub(status)
+		older.Ref = "sub_test_OLDER"
+		p.fake.Add("cus_test_1", older)
+		newer := proSub(billing.SubIncompleteExpired)
+		newer.Ref = "sub_test_NEWER"
+		p.fake.Add("cus_test_1", newer)
+		want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), http.StatusConflict, "with a subscription that is "+status)
+	}
+	// Only ones that are over for good do not.
+	p.fake.Set("cus_test_1", proSub(billing.SubIncompleteExpired))
+	gone := proSub(billing.SubCanceled)
+	gone.Ref = "sub_test_GONE"
+	p.fake.Add("cus_test_1", gone)
+	want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), 200, "after subscriptions that are over")
+	p.fake.ExpireCheckouts()
 
 	// Ten a day per account.
 	for i := len(p.fake.Checkouts); i < checkoutsPerDay; i++ {
 		want(t, call(t, p.h, http.MethodPost, path, as("alice"), body), 200, fmt.Sprintf("checkout %d", i+1))
+		p.fake.ExpireCheckouts()
 	}
 	rec = call(t, p.h, http.MethodPost, path, as("alice"), body)
 	if rec.Code != http.StatusTooManyRequests || len(p.fake.Checkouts) != checkoutsPerDay {
@@ -352,10 +383,18 @@ func TestCheckoutRefusedForAccountsThatDoNotPayByCard(t *testing.T) {
 	if len(p.fake.Checkouts) != 0 || len(p.fake.Customers) != 0 {
 		t.Error("a refused account reached the provider")
 	}
-	// An account that is exempt with no plan (made while self-serve was off)
-	// can pay.
+	// An exempt account, with no plan either, is refused too: a card
+	// subscription never moves an exempt account (billing.Apply), so one is
+	// not sold to it. (This used to be allowed, "made while self-serve was
+	// off"; such an account is put on a plan by NationCam.)
 	p.store.personal, p.store.plans, p.store.billing = map[int32]bool{}, nil, nil
-	want(t, call(t, p.h, http.MethodPost, "/v1/accounts/1/billing/checkout", as("alice"), body), 200, "exempt with no plan")
+	want(t, call(t, p.h, http.MethodPost, "/v1/accounts/1/billing/checkout", as("alice"), body), http.StatusConflict, "exempt with no plan")
+	if len(p.fake.Checkouts) != 0 || len(p.fake.Customers) != 0 {
+		t.Error("an exempt account reached the provider")
+	}
+	// An unpaid one is what pays.
+	p.unpaid()
+	want(t, call(t, p.h, http.MethodPost, "/v1/accounts/1/billing/checkout", as("alice"), body), 200, "unpaid")
 }
 
 func TestOpenBillingPortalAndSync(t *testing.T) {
@@ -555,7 +594,7 @@ func TestWebhookLifecycle(t *testing.T) {
 	// A payment fails: past due, a grace 14 days out, service still on.
 	*p.now = p.now.AddDate(0, 1, 0)
 	failedAt := *p.now
-	p.fake.Subs["cus_test_1"].Status = billing.SubPastDue
+	p.fake.Subs["cus_test_1"][0].Status = billing.SubPastDue
 	want(t, p.hook(stripeFixture(t, "invoice.payment_failed")), 200, "payment failed")
 	b = p.billing(1)
 	if b.BillingStatus != plans.StatusPastDue || !b.GraceEndsAt.Time.Equal(plans.GraceEnd(failedAt)) {
@@ -588,7 +627,7 @@ func TestWebhookLifecycle(t *testing.T) {
 
 	// A webhook can not end the account, nor move its hold.
 	hold := p.billing(1).HoldEndsAt.Time
-	p.fake.Subs["cus_test_1"].Status = billing.SubCanceled
+	p.fake.Subs["cus_test_1"][0].Status = billing.SubCanceled
 	want(t, p.hook(stripeFixture(t, "customer.subscription.deleted")), 200, "deleted while frozen")
 	if b = p.billing(1); b.BillingStatus != plans.StatusFrozen || !b.HoldEndsAt.Time.Equal(hold) {
 		t.Fatalf("after a cancel while frozen: %s, hold %v", b.BillingStatus, b.HoldEndsAt.Time)
@@ -653,7 +692,7 @@ func TestWebhookOutOfOrderUnknownCustomerAndFailure(t *testing.T) {
 
 	// The provider cannot be asked: 500, nothing recorded, so Stripe sends
 	// it again; then it works.
-	p.fake.Subs["cus_test_1"].Status = billing.SubPastDue
+	p.fake.Subs["cus_test_1"][0].Status = billing.SubPastDue
 	p.fake.Err = errors.New("stripe: HTTP 503")
 	rows := len(p.store.ledger)
 	ev := hookEvent(t, "invoice.payment_failed", "evt_test_retry")
@@ -781,5 +820,42 @@ func TestPaymentsInTheSpec(t *testing.T) {
 		if pl.MonthlyCents != row.MonthlyCents || pl.MonthlyCents <= 0 {
 			t.Errorf("%s: monthly_cents = %d", pl.ID, pl.MonthlyCents)
 		}
+	}
+}
+
+// A signed event cannot tie a customer to an account: only
+// start-account-checkout does. An event whose customer no account has is
+// recorded and changes nothing, whatever account its contents name; a
+// checkout that names another account than its customer's is flagged.
+func TestWebhookNeverBindsACustomerToAnAccount(t *testing.T) {
+	p := newPayHarness(t, "ready")
+	p.unpaid() // account 1: unpaid, and no customer at the provider
+	p.store.setBilling(2, func(b *db.GetAccountBillingRow) { b.BillingStatus = plans.StatusUnpaid })
+	// A buyer of something else on the same Stripe account, who wrote account
+	// 1 on the purchase (client_reference_id and metadata, as the recorded
+	// checkout carries them).
+	p.fake.Set("cus_test_1", proSub(billing.SubActive))
+	before := p.billing(1)
+	for i, name := range []string{"checkout.session.completed", "customer.subscription.created", "invoice.paid", "customer.subscription.updated"} {
+		want(t, p.hook(hookEvent(t, name, fmt.Sprintf("evt_test_bind_%d", i))), 200, name)
+		if last := p.store.ledger[len(p.store.ledger)-1]; last.AccountID != nil {
+			t.Errorf("%s was recorded against account %d", name, *last.AccountID)
+		}
+	}
+	if got := p.billing(1); got != before || got.StripeCustomerID.Valid || p.fake.Calls() != 0 {
+		t.Fatalf("an event bound a customer to the account or moved it: %+v (provider asked %d times)", got, p.fake.Calls())
+	}
+
+	// The customer belongs to account 2 (we made it there); the checkout
+	// event says account 1. Neither is touched, and staff can see why.
+	p.store.setBilling(2, func(b *db.GetAccountBillingRow) { b.StripeCustomerID = pgText("cus_test_1") })
+	before2 := p.billing(2)
+	want(t, p.hook(hookEvent(t, "checkout.session.completed", "evt_test_cross")), 200, "a checkout naming another account")
+	last := p.store.ledger[len(p.store.ledger)-1]
+	if last.AccountID == nil || *last.AccountID != 2 || !strings.Contains(string(last.Detail), billing.FlagAccountMismatch) {
+		t.Errorf("ledger row: %+v %s", last, last.Detail)
+	}
+	if p.billing(1) != before || p.billing(2) != before2 || p.fake.Calls() != 0 {
+		t.Error("a checkout naming another account changed something")
 	}
 }

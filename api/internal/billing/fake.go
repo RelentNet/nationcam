@@ -12,33 +12,39 @@ import (
 )
 
 // Fake is a payment provider that lives in memory, for tests here and in
-// apiv1. It keeps one subscription per customer, which a test sets to play
-// what the customer did at the provider, and records what was asked of it.
+// apiv1. It keeps each customer's subscriptions, newest first, which a test
+// sets to play what the customer did at the provider, and records what was
+// asked of it.
 // Events are checked and read exactly as Stripe's are (ParseStripeEvent), so
 // a test sends the real payload shapes with a real signature.
 type Fake struct {
 	mu sync.Mutex
 	// Secret signs the events ParseEvent accepts.
 	Secret string
-	// Subs is each customer's subscription; none means the customer has none.
-	Subs map[string]*Subscription
+	// Subs is each customer's subscriptions, newest first.
+	Subs map[string][]*Subscription
+	// Open is the customers with a payment page started and not yet paid or
+	// expired. Checkout puts a customer here; Set, Add and ExpireCheckouts
+	// take it out.
+	Open map[string]bool
 	// Err, when set, fails every call that talks to the provider.
 	Err error
 	// PriceErr is what VerifyPrices answers.
 	PriceErr error
-	// OnSubscription runs before each Subscription call, to play something
-	// happening at the provider meanwhile.
+	// OnSubscription runs before each read of a customer's subscriptions, to
+	// play something happening at the provider meanwhile.
 	OnSubscription func(customerRef string)
 
 	Checkouts []CheckoutRequest
 	Portals   []string // "customer return-url"
-	Reads     []string // customers whose subscription was read
+	Reads     []string // customers whose subscriptions were listed
+	ByRef     []string // subscriptions read by their id
 	Customers map[int32]string
 }
 
 // NewFake returns a Fake that signs with secret.
 func NewFake(secret string) *Fake {
-	return &Fake{Secret: secret, Subs: map[string]*Subscription{}, Customers: map[int32]string{}}
+	return &Fake{Secret: secret, Subs: map[string][]*Subscription{}, Open: map[string]bool{}, Customers: map[int32]string{}}
 }
 
 // FakeCustomerRef is the customer a Fake makes for an account.
@@ -62,6 +68,7 @@ func (f *Fake) Checkout(_ context.Context, req CheckoutRequest) (string, error) 
 		return "", f.Err
 	}
 	f.Checkouts = append(f.Checkouts, req)
+	f.Open[req.CustomerRef] = true
 	return fmt.Sprintf("https://pay.example.test/checkout/%d", len(f.Checkouts)), nil
 }
 
@@ -75,7 +82,32 @@ func (f *Fake) Portal(_ context.Context, customerRef, returnURL string) (string,
 	return "https://pay.example.test/portal/" + customerRef, nil
 }
 
-func (f *Fake) Subscription(_ context.Context, customerRef string) (*Subscription, error) {
+func (f *Fake) copyOf(sub *Subscription, customerRef string) *Subscription {
+	cp := *sub
+	if cp.CustomerRef == "" {
+		cp.CustomerRef = customerRef
+	}
+	return &cp
+}
+
+func (f *Fake) SubscriptionByRef(_ context.Context, ref string) (*Subscription, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	f.ByRef = append(f.ByRef, ref)
+	for customer, subs := range f.Subs {
+		for _, s := range subs {
+			if s.Ref == ref {
+				return f.copyOf(s, customer), nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (f *Fake) Subscriptions(_ context.Context, customerRef string) ([]*Subscription, error) {
 	if f.OnSubscription != nil {
 		f.OnSubscription(customerRef)
 	}
@@ -85,29 +117,62 @@ func (f *Fake) Subscription(_ context.Context, customerRef string) (*Subscriptio
 		return nil, f.Err
 	}
 	f.Reads = append(f.Reads, customerRef)
-	sub := f.Subs[customerRef]
-	if sub == nil {
-		return nil, nil
+	var out []*Subscription
+	for _, s := range f.Subs[customerRef] {
+		out = append(out, f.copyOf(s, customerRef))
 	}
-	cp := *sub
-	if cp.CustomerRef == "" {
-		cp.CustomerRef = customerRef
-	}
-	return &cp, nil
+	return out, nil
 }
 
-// Set puts a customer's subscription in a state.
+func (f *Fake) OpenCheckout(_ context.Context, customerRef string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return false, f.Err
+	}
+	return f.Open[customerRef], nil
+}
+
+// Set makes sub the customer's only subscription (nil: none), and closes any
+// payment page: the customer paid, or it went away.
 func (f *Fake) Set(customerRef string, sub *Subscription) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.Subs[customerRef] = sub
+	delete(f.Open, customerRef)
+	if sub == nil {
+		delete(f.Subs, customerRef)
+		return
+	}
+	f.Subs[customerRef] = []*Subscription{sub}
 }
 
-// Calls is how many times the provider was asked for a subscription.
+// Add puts sub among the customer's subscriptions: in place of the one with
+// the same Ref, else in front as the newest. It closes any payment page.
+func (f *Fake) Add(customerRef string, sub *Subscription) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.Open, customerRef)
+	for i, s := range f.Subs[customerRef] {
+		if s.Ref == sub.Ref {
+			f.Subs[customerRef][i] = sub
+			return
+		}
+	}
+	f.Subs[customerRef] = append([]*Subscription{sub}, f.Subs[customerRef]...)
+}
+
+// ExpireCheckouts plays every open payment page running out unpaid.
+func (f *Fake) ExpireCheckouts() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Open = map[string]bool{}
+}
+
+// Calls is how many times the provider was asked about subscriptions.
 func (f *Fake) Calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.Reads)
+	return len(f.Reads) + len(f.ByRef)
 }
 
 func (f *Fake) ParseEvent(payload []byte, signature string, now time.Time) (Event, error) {

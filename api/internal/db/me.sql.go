@@ -62,8 +62,9 @@ func (q *Queries) CountVideosInSublocation(ctx context.Context, sublocationID *i
 }
 
 const createOwnerSublocation = `-- name: CreateOwnerSublocation :one
-INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+        $15)
 RETURNING sublocation_id
 `
 
@@ -82,6 +83,7 @@ type CreateOwnerSublocationParams struct {
 	Status       string        `json:"status"`
 	Visibility   string        `json:"visibility"`
 	AutoApproved bool          `json:"auto_approved"`
+	ReviewReason string        `json:"review_reason"`
 }
 
 // status, visibility and auto_approved are what plans.Creation decided
@@ -103,6 +105,7 @@ func (q *Queries) CreateOwnerSublocation(ctx context.Context, arg CreateOwnerSub
 		arg.Status,
 		arg.Visibility,
 		arg.AutoApproved,
+		arg.ReviewReason,
 	)
 	var sublocation_id int32
 	err := row.Scan(&sublocation_id)
@@ -110,8 +113,9 @@ func (q *Queries) CreateOwnerSublocation(ctx context.Context, arg CreateOwnerSub
 }
 
 const createOwnerVideo = `-- name: CreateOwnerVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved, source_key, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+        $14, $15)
 RETURNING video_id
 `
 
@@ -129,6 +133,8 @@ type CreateOwnerVideoParams struct {
 	Status        string      `json:"status"`
 	Visibility    string      `json:"visibility"`
 	AutoApproved  bool        `json:"auto_approved"`
+	SourceKey     string      `json:"source_key"`
+	ReviewReason  string      `json:"review_reason"`
 }
 
 // status, visibility and auto_approved: as CreateOwnerSublocation. A camera
@@ -150,6 +156,8 @@ func (q *Queries) CreateOwnerVideo(ctx context.Context, arg CreateOwnerVideoPara
 		arg.Status,
 		arg.Visibility,
 		arg.AutoApproved,
+		arg.SourceKey,
+		arg.ReviewReason,
 	)
 	var video_id int32
 	err := row.Scan(&video_id)

@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -27,6 +28,9 @@ const (
 	// KindSubscriptionSynced: the subscription was re-read outside an event
 	// (the sync operation, or the pass at boot) and something had changed.
 	KindSubscriptionSynced = "subscription.synced"
+	// EventCheckoutCompleted is the provider's name for "a payment page was
+	// paid".
+	EventCheckoutCompleted = "checkout.session.completed"
 )
 
 // Errors a Provider returns.
@@ -89,10 +93,146 @@ type Subscription struct {
 	CancelAtPeriodEnd bool
 }
 
-// Live says whether the subscription still exists as something to pay or
-// manage: anything but one that was cancelled or never completed.
+// Live says whether the subscription is one an account is served on: being
+// paid (active, trialing) or owed for (past_due, unpaid). One that is
+// cancelled, paused or was never completed is not.
 func (s *Subscription) Live() bool {
-	return s != nil && s.Status != SubCanceled && s.Status != SubIncompleteExpired
+	if s == nil {
+		return false
+	}
+	switch s.Status {
+	case SubActive, SubTrialing, SubPastDue, SubUnpaid:
+		return true
+	}
+	return false
+}
+
+// Serves says whether an account can be in service on the subscription: it
+// is Live and its price is one of the configured plans'.
+func (s *Subscription) Serves() bool { return s.Live() && s.Plan != "" }
+
+// Terminal says whether the subscription is over for good: cancelled, or its
+// first payment never went through. Nothing more will happen to it.
+func (s *Subscription) Terminal() bool {
+	return s != nil && (s.Status == SubCanceled || s.Status == SubIncompleteExpired)
+}
+
+// neverStarted says whether the subscription's first payment has not gone
+// through (yet, or ever). Such a subscription is never followed, never chosen
+// over another, and never hides one.
+func (s *Subscription) neverStarted() bool {
+	return s != nil && (s.Status == SubIncomplete || s.Status == SubIncompleteExpired)
+}
+
+// Standing is what the payment provider says about an account's customer, as
+// Apply takes it: the one subscription the account follows.
+type Standing struct {
+	// Asked is false when the account has no customer at the provider, so
+	// there was nothing to ask. Apply then changes nothing.
+	Asked bool
+	// Sub is the subscription the account follows (Follow); nil when the
+	// customer has none worth the name.
+	Sub *Subscription
+	// Flags are things Follow noticed (FlagPriceNotInMap).
+	Flags []string
+}
+
+// Follow picks, from the customer's subscriptions, the one the account
+// follows. It is pure. stored is accounts.stripe_subscription_id; subs is
+// every subscription of the customer the caller read, newest first, with the
+// stored one among them when the provider still has it.
+//
+//  1. The stored subscription, while it is not over (Terminal). An account
+//     follows one subscription from its first payment to its end, whatever
+//     else the customer has.
+//  2. Otherwise the newest one the account can be served on (Serves): a
+//     customer who cancelled and bought again is on the new subscription.
+//  3. Otherwise there is no live subscription. The stored one is returned if
+//     the provider still has it, else the newest that ever started, else
+//     nil; whichever it is does not Serve, and Apply freezes a card account
+//     that was in service.
+//
+// A subscription whose first payment never went through (incomplete,
+// incomplete_expired) is never returned and never stands in front of
+// another. One on a price that is not in the configured map is flagged and
+// never Serves: it cannot put an account in service, and an account
+// following it has no live subscription.
+func Follow(stored string, subs []*Subscription) Standing {
+	st := Standing{Asked: true}
+	var mine *Subscription
+	for _, s := range subs {
+		if s == nil {
+			continue
+		}
+		if stored != "" && s.Ref == stored && mine == nil {
+			mine = s
+		}
+		if s.Live() && s.Plan == "" && !slices.Contains(st.Flags, FlagPriceNotInMap) {
+			st.Flags = append(st.Flags, FlagPriceNotInMap)
+		}
+	}
+	if mine != nil && mine.neverStarted() {
+		mine = nil
+	}
+	if mine != nil && !mine.Terminal() && (mine.Serves() || !mine.Live()) {
+		st.Sub = mine
+		return st
+	}
+	for _, s := range subs {
+		if s.Serves() {
+			st.Sub = s
+			return st
+		}
+	}
+	if mine != nil {
+		st.Sub = mine
+		return st
+	}
+	for _, s := range subs {
+		if s != nil && !s.neverStarted() {
+			st.Sub = s
+			return st
+		}
+	}
+	return st
+}
+
+// Stand asks the provider for the customer's standing: the stored
+// subscription by its id and, only when there is none or it is over, the
+// customer's other subscriptions. An account with no customer is not asked
+// about.
+func Stand(ctx context.Context, p Provider, customerRef, stored string) (Standing, error) {
+	if customerRef == "" {
+		return Standing{}, nil
+	}
+	var subs []*Subscription
+	if stored != "" {
+		mine, err := p.SubscriptionByRef(ctx, stored)
+		if err != nil {
+			return Standing{}, err
+		}
+		// One that belongs to another customer is not this account's.
+		if mine != nil && (mine.CustomerRef == "" || mine.CustomerRef == customerRef) {
+			mine.CustomerRef = customerRef
+			// Still running: the account follows it and nothing else is
+			// looked at.
+			if st := Follow(stored, []*Subscription{mine}); st.Sub == mine && !mine.Terminal() && len(st.Flags) == 0 {
+				return st, nil
+			}
+			subs = append(subs, mine)
+		}
+	}
+	all, err := p.Subscriptions(ctx, customerRef)
+	if err != nil {
+		return Standing{}, err
+	}
+	for _, s := range all {
+		if s == nil || (len(subs) > 0 && s.Ref == subs[0].Ref) {
+			continue
+		}
+		subs = append(subs, s)
+	}
+	return Follow(stored, subs), nil
 }
 
 // Event is a notice from the provider that something about a customer
@@ -103,8 +243,9 @@ type Event struct {
 	ID          string // the provider's id for the event: recorded once
 	Type        string // the provider's name for it, e.g. invoice.payment_failed
 	CustomerRef string // "" when the event names no customer
-	// AccountID is the account the checkout was started for, as we told the
-	// provider then; 0 when the event does not carry it.
+	// AccountID is the account the event says its checkout was started for;
+	// 0 when it carries none. It never decides whose the event is (the
+	// customer does): it is only compared with the customer's account.
 	AccountID int32
 }
 
@@ -119,9 +260,16 @@ type Provider interface {
 	// customer changes their card, plan and camera count, reads invoices and
 	// cancels.
 	Portal(ctx context.Context, customerRef, returnURL string) (url string, err error)
-	// Subscription returns the customer's subscription as it is now: the one
-	// that is live if there is one, else the newest, else nil.
-	Subscription(ctx context.Context, customerRef string) (*Subscription, error)
+	// SubscriptionByRef returns one subscription by the provider's id for
+	// it, as it is now; nil when the provider has no such subscription.
+	SubscriptionByRef(ctx context.Context, ref string) (*Subscription, error)
+	// Subscriptions returns every subscription of the customer, in any
+	// status, newest first. Which of them an account follows is Follow's to
+	// say, never the provider's.
+	Subscriptions(ctx context.Context, customerRef string) ([]*Subscription, error)
+	// OpenCheckout says whether the customer has a payment page that was
+	// started and neither paid nor expired.
+	OpenCheckout(ctx context.Context, customerRef string) (bool, error)
 	// ParseEvent checks that payload was signed by the provider (signature
 	// is the header it sent) and reads it. It reads no database and makes no
 	// request. ErrBadSignature or ErrBadEvent on failure.

@@ -5,6 +5,7 @@ import type {
   BillingState,
   BillingSummary,
   MyAccount,
+  OverSeats,
 } from '@/lib/types'
 
 /* ════════════════════════════════════════════════
@@ -190,7 +191,7 @@ export function stateSentence(
 
 export interface BillingWarning {
   account_id: number
-  kind: 'past_due' | 'frozen' | 'ended'
+  kind: 'past_due' | 'frozen' | 'ended' | 'over_seats'
   /** The warning, with the account's name in front when the viewer belongs
    *  to more than one account. */
   text: string
@@ -230,8 +231,28 @@ function warningText(
 }
 
 /**
+ * What an account over its seats is told: the API's own sentence ("You are
+ * paying for 2 cameras and have 3. Remove cameras or add seats."), then the
+ * day its newest cameras stop once the grace is counting.
+ */
+export function overSeatsText(
+  o: Pick<OverSeats, 'seats' | 'cameras' | 'message' | 'stops_at'>,
+  fmt: DayFormat = {},
+): string {
+  const said =
+    o.message ||
+    `You are paying for ${o.seats} camera${o.seats === 1 ? '' : 's'} and have ${o.cameras}. Remove cameras or add seats.`
+  const day = formatInstantDay(o.stops_at, fmt)
+  return day
+    ? `${said} The newest cameras beyond what you pay for stop on ${day}.`
+    : said
+}
+
+/**
  * The warnings to show a viewer: one for each of their accounts that is past
- * due, frozen or ended, frozen and ended first. None for an exempt, unpaid
+ * due, frozen or ended, frozen and ended first, and one for each that has
+ * more private cameras than it pays for (its admins only: the API tells
+ * nobody else). None for an exempt, unpaid
  * or paid-up account, so an account nobody bills changes nothing on screen.
  * `only` narrows it to one account (the camera page).
  */
@@ -246,16 +267,24 @@ export function billingWarnings(
   const out: Array<BillingWarning> = []
   for (const a of accounts) {
     if (only !== undefined && only !== null && a.account_id !== only) continue
-    const w = warningText(a.billing, fmt)
-    if (!w) continue
     const name = a.personal ? 'Personal' : a.name
-    out.push({
-      account_id: a.account_id,
-      kind: w.kind,
-      text: named ? `${name}: ${w.text}` : w.text,
-    })
+    const found = [warningText(a.billing, fmt)]
+    if (a.billing.over_seats) {
+      found.push({
+        kind: 'over_seats',
+        text: overSeatsText(a.billing.over_seats, fmt),
+      })
+    }
+    for (const w of found) {
+      if (!w) continue
+      out.push({
+        account_id: a.account_id,
+        kind: w.kind,
+        text: named ? `${name}: ${w.text}` : w.text,
+      })
+    }
   }
-  const rank = { frozen: 0, ended: 0, past_due: 1 }
+  const rank = { frozen: 0, ended: 0, past_due: 1, over_seats: 2 }
   return out.sort((x, y) => rank[x.kind] - rank[y.kind])
 }
 
@@ -287,20 +316,36 @@ export function sourceLabel(source: AccountBilling['source']): string {
 
 /* ──── The staff list ──── */
 
-export type BillingFilter = 'all' | 'past_due' | 'frozen' | 'hold_ending'
+export type BillingFilter =
+  'all' | 'past_due' | 'frozen' | 'hold_ending' | 'over_seats'
 
 export const BILLING_FILTERS: Array<{ value: BillingFilter; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'past_due', label: 'Past due' },
   { value: 'frozen', label: 'Frozen' },
   { value: 'hold_ending', label: 'Hold ending' },
+  { value: 'over_seats', label: 'Over seats' },
 ]
 
 /** Staff are warned this many days before a frozen account's hold ends,
  *  the same window as the API's "hold ending" notice. */
 export const HOLD_ENDING_DAYS = 14
 
-type Billed = Pick<AdminAccount, 'billing_state' | 'hold_ends_at'>
+type Billed = Pick<AdminAccount, 'billing_state' | 'hold_ends_at'> &
+  Partial<
+    Pick<
+      AdminAccount,
+      'over_seats' | 'seat_cameras' | 'camera_seats' | 'over_seats_since'
+    >
+  >
+
+/** "Over seats: 3 of 2", for the staff list. '' when within its seats. */
+export function overSeatsColumn(a: Billed): string {
+  if (!a.over_seats) return ''
+  return a.camera_seats === null || a.camera_seats === undefined
+    ? 'Over seats'
+    : `Over seats: ${a.seat_cameras ?? 0} of ${a.camera_seats}`
+}
 
 /** A frozen account whose hold ends within 14 days: after it, its photos
  *  fall to the standard rule. */
@@ -322,6 +367,8 @@ export function matchesBillingFilter(
       return a.billing_state === 'frozen'
     case 'hold_ending':
       return holdEnding(a, now)
+    case 'over_seats':
+      return a.over_seats === true
     default:
       return true
   }
@@ -337,8 +384,10 @@ export function billingFilterCounts(
     past_due: 0,
     frozen: 0,
     hold_ending: 0,
+    over_seats: 0,
   }
   for (const a of accounts) {
+    if (a.over_seats) out.over_seats++
     if (a.billing_state === 'past_due') out.past_due++
     if (a.billing_state === 'frozen') out.frozen++
     if (holdEnding(a, now)) out.hold_ending++
@@ -387,6 +436,13 @@ export interface BillingChange {
     until?: string | null
     note?: string
   }
+  /** Review everything the account adds, whatever it pays for. */
+  always_review?: boolean
+}
+
+/** Turn "review every camera" on or off for an account. */
+export function alwaysReviewChange(on: boolean): BillingChange {
+  return { always_review: on }
 }
 
 /** Start billing an account by invoice: active from now. */
@@ -507,8 +563,24 @@ export function eventSentence(e: BillingEvent, fmt: DayFormat = {}): string {
       const day = detailDay(d, 'hold_ends_at', fmt)
       if (day) parts.push(`hold until ${day}`)
     }
+    if ('always_review' in d) {
+      parts.push(
+        d.always_review === true
+          ? 'everything it adds is reviewed'
+          : 'back to the usual review rule',
+      )
+    }
     return parts.length > 0 ? `Updated: ${parts.join(', ')}` : 'Updated'
   }
+  if (e.kind === 'seats.over') {
+    const counts =
+      typeof d.cameras === 'number' && typeof d.camera_seats === 'number'
+        ? `: ${d.cameras} private cameras, ${d.camera_seats} paid for`
+        : ''
+    const day = detailDay(d, 'stops_at', fmt)
+    return `Over its seats${counts}${day ? `. The newest stop on ${day}` : ''}`
+  }
+  if (e.kind === 'seats.within') return 'Back within its seats'
   if (e.kind.startsWith('notice.')) {
     const words: Record<string, string> = {
       payment_failed: 'payment failed',
@@ -517,6 +589,7 @@ export function eventSentence(e: BillingEvent, fmt: DayFormat = {}): string {
       hold_ending: 'the photo hold is about to end',
       reactivated: 'the account is back in service',
       welcome: 'welcome',
+      over_seats: 'more cameras than it pays for',
     }
     const kind = e.kind.slice('notice.'.length)
     return `Notice: ${words[kind] ?? kind}`

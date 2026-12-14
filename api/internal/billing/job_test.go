@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ type memCam struct {
 	streamID string
 	private  bool
 	stopped  pgtype.Timestamptz // videos.billing_stopped_at
+	created  time.Time
 }
 
 // memStore applies the same conditions as the SQL in sql/queries/billing.sql
@@ -192,7 +195,74 @@ func (m *memStore) GetAccountBilling(_ context.Context, id int32) (db.GetAccount
 	}
 	row := a.GetAccountBillingRow
 	row.StreamsStoppedAt = m.stoppedLocked(id)
+	row.SeatCameras = int32(len(m.seatCamsLocked(id)))
 	return row, nil
+}
+
+// seatCamsLocked is the account's cameras that count against its seats, as
+// account_seat_cameras and ListAccountSeatCameras have it: private, and
+// active or paused; oldest first.
+func (m *memStore) seatCamsLocked(account int32) []db.ListAccountSeatCamerasRow {
+	rows := []db.ListAccountSeatCamerasRow{}
+	for _, id := range m.camIDs() {
+		c := m.cams[id]
+		if c.account != nil && *c.account == account && c.private && (c.status == "active" || c.status == "paused") {
+			rows = append(rows, db.ListAccountSeatCamerasRow{VideoID: id, CreatedAt: c.created})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].CreatedAt.Before(rows[j].CreatedAt) })
+	return rows
+}
+
+func (m *memStore) ListAccountSeatCameras(_ context.Context, account int32) ([]db.ListAccountSeatCamerasRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seatCamsLocked(account), nil
+}
+
+// overSeatsLocked is the condition of MarkAccountsOverSeats.
+func (m *memStore) overSeatsLocked(a *memAccount) bool {
+	return !a.Personal && a.CameraSeats != nil &&
+		(a.BillingStatus == plans.StatusActive || a.BillingStatus == plans.StatusPastDue) &&
+		len(m.seatCamsLocked(a.AccountID)) > int(*a.CameraSeats)
+}
+
+func (m *memStore) MarkAccountsOverSeats(_ context.Context, now time.Time) ([]int32, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []int32
+	for _, id := range m.ids() {
+		if a := m.accounts[id]; !a.OverSeatsSince.Valid && m.overSeatsLocked(a) {
+			a.OverSeatsSince = ts(now)
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (m *memStore) ClearAccountsWithinSeats(context.Context) ([]int32, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []int32
+	for _, id := range m.ids() {
+		if a := m.accounts[id]; a.OverSeatsSince.Valid && !m.overSeatsLocked(a) {
+			a.OverSeatsSince = pgtype.Timestamptz{}
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (m *memStore) ListAccountsSeatsDue(_ context.Context, cutoff time.Time) ([]int32, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []int32
+	for _, id := range m.ids() {
+		if a := m.accounts[id]; a.OverSeatsSince.Valid && !a.OverSeatsSince.Time.After(cutoff) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // stoppedLocked is since when a freeze has held any of the account's streams.
@@ -246,6 +316,7 @@ func (m *memStore) GetCameraStream(_ context.Context, id int32) (db.GetCameraStr
 		if a := m.accounts[*c.account]; a != nil {
 			row.Plan, row.BillingStatus, row.GraceEndsAt = a.Plan, a.BillingStatus, a.GraceEndsAt
 			row.ServiceOverride, row.ServiceOverrideUntil = a.ServiceOverride, a.ServiceOverrideUntil
+			row.CameraSeats, row.OverSeatsSince, row.Personal = a.CameraSeats, a.OverSeatsSince, a.Personal
 		}
 	}
 	return row, nil
@@ -377,7 +448,9 @@ func newJob(accounts ...*memAccount) (*Job, *memStore, *fakeStreams, *clock) {
 		st.accounts[a.AccountID] = a
 		for _, c := range a.streams {
 			id := a.AccountID
-			st.cams[c.VideoID] = &memCam{id: c.VideoID, account: &id, status: "active", streamID: c.StreamID, private: c.Private}
+			// Older cameras have lower ids.
+			st.cams[c.VideoID] = &memCam{id: c.VideoID, account: &id, status: "active", streamID: c.StreamID, private: c.Private,
+				created: t0.Add(-365*day + time.Duration(c.VideoID)*time.Hour)}
 		}
 	}
 	fs, c := &fakeStreams{}, &clock{t: t0}
@@ -778,5 +851,171 @@ func TestRunStopsWithItsContext(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop")
+	}
+}
+
+// Seats, on the job's clock: an account with more private cameras in service
+// than it pays for is stamped the first time it is seen over, keeps every
+// camera for the grace, then has its newest private cameras beyond the seats
+// stopped; they start again when seats cover them. Nothing is deleted, no
+// camera changes status, and public cameras never count.
+func TestJobSeats(t *testing.T) {
+	seats := func(n int32) func(*memAccount) { return func(a *memAccount) { a.CameraSeats = &n } }
+	j, st, fs, c := newJob(
+		invoice(1, plans.StatusActive, seats(2), streams(
+			db.ListAccountStreamsRow{VideoID: 1, StreamID: "old", Private: true},
+			db.ListAccountStreamsRow{VideoID: 2, StreamID: "pub", Private: false},
+			db.ListAccountStreamsRow{VideoID: 3, StreamID: "mid", Private: true},
+			db.ListAccountStreamsRow{VideoID: 4, StreamID: "new", Private: true},
+			db.ListAccountStreamsRow{VideoID: 5, StreamID: "newest", Private: true},
+		)),
+		// Within its seats, and one whose seats are not counted (exempt).
+		invoice(2, plans.StatusActive, seats(1), streams(db.ListAccountStreamsRow{VideoID: 20, StreamID: "fine", Private: true},
+			db.ListAccountStreamsRow{VideoID: 21, StreamID: "fine-pub", Private: false})),
+		func() *memAccount {
+			a := &memAccount{}
+			a.AccountID, a.BillingStatus = 3, plans.StatusExempt
+			seats(1)(a)
+			streams(db.ListAccountStreamsRow{VideoID: 30, StreamID: "ex-a", Private: true}, db.ListAccountStreamsRow{VideoID: 31, StreamID: "ex-b", Private: true})(a)
+			return a
+		}(),
+	)
+	ctx := context.Background()
+	cams := len(st.cams)
+
+	// First pass: seen over (4 private cameras, 2 seats), told once, nothing
+	// stopped.
+	res := j.RunOnce(ctx)
+	if res.OverSeats != 1 || res.Notices != 1 || len(fs.take()) != 0 {
+		t.Fatalf("first pass: %+v", res)
+	}
+	if got := st.accounts[1].OverSeatsSince; !got.Valid || !got.Time.Equal(t0) || st.accounts[2].OverSeatsSince.Valid || st.accounts[3].OverSeatsSince.Valid {
+		t.Fatalf("over_seats_since: 1=%v 2=%v 3=%v", got, st.accounts[2].OverSeatsSince, st.accounts[3].OverSeatsSince)
+	}
+	if got := kinds(st); !slices.Equal(got, []string{KindSeatsOver, "notice." + NoticeOverSeats}) {
+		t.Errorf("ledger = %v", got)
+	}
+	if d := string(st.events[0].Detail); !strings.Contains(d, `"camera_seats":2`) || !strings.Contains(d, `"cameras":4`) ||
+		!strings.Contains(d, plans.SeatGraceEnd(t0).Format(time.RFC3339)) {
+		t.Errorf("seats.over detail: %s", d)
+	}
+	// Through the grace: the stamp keeps its first time, nothing is stopped,
+	// nothing more is written.
+	for _, at := range []time.Duration{time.Hour, 5 * day, plans.SeatGraceDays*day - time.Second} {
+		c.t = t0.Add(at)
+		if res := j.RunOnce(ctx); res.OverSeats != 0 || res.Notices != 0 || res.Streams.Stopped != 0 {
+			t.Fatalf("at +%v: %+v", at, res)
+		}
+	}
+	if calls := fs.take(); len(calls) != 0 || !st.accounts[1].OverSeatsSince.Time.Equal(t0) || len(st.events) != 2 {
+		t.Fatalf("within the grace: %v, since %v, ledger %v", calls, st.accounts[1].OverSeatsSince, kinds(st))
+	}
+
+	// The grace runs out: the two newest private cameras stop. The two oldest
+	// and the public one keep running.
+	c.t = t0.Add(plans.SeatGraceDays * day)
+	res = j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[stop new stop newest]" || res.Streams.Stopped != 2 {
+		t.Fatalf("grace over: %v %+v", calls, res)
+	}
+	for id, want := range map[int32]bool{1: false, 2: false, 3: false, 4: true, 5: true, 20: false, 30: false, 31: false} {
+		if got := st.cams[id].stopped.Valid; got != want {
+			t.Errorf("camera %d stopped by billing = %v, want %v", id, got, want)
+		}
+		if st.cams[id].status != "active" {
+			t.Errorf("camera %d changed status to %s", id, st.cams[id].status)
+		}
+	}
+	// Later passes hold them stopped (someone may have started one).
+	c.t = c.t.Add(time.Hour)
+	j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[stop new stop newest]" {
+		t.Fatalf("held: %v", calls)
+	}
+
+	// One more seat: the older of the two is covered again and starts; the
+	// newest stays stopped, and the account is still over.
+	three := int32(3)
+	st.accounts[1].CameraSeats = &three
+	c.t = c.t.Add(time.Hour)
+	res = j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[start new stop newest]" || res.WithinSeats != 0 {
+		t.Fatalf("a third seat: %v %+v", calls, res)
+	}
+	if st.cams[4].stopped.Valid || !st.cams[5].stopped.Valid || !st.accounts[1].OverSeatsSince.Time.Equal(t0) {
+		t.Errorf("after a third seat: cam4 %v cam5 %v since %v", st.cams[4].stopped, st.cams[5].stopped, st.accounts[1].OverSeatsSince)
+	}
+
+	// The oldest camera is removed by its owner: the seats cover the rest,
+	// the stamp is cleared, the last one starts.
+	st.mu.Lock()
+	delete(st.cams, 1)
+	st.mu.Unlock()
+	c.t = c.t.Add(time.Hour)
+	res = j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[start newest]" || res.WithinSeats != 1 {
+		t.Fatalf("back within seats: %v %+v", calls, res)
+	}
+	if st.accounts[1].OverSeatsSince.Valid || st.cams[5].stopped.Valid {
+		t.Errorf("back within seats: since %v, cam5 %v", st.accounts[1].OverSeatsSince, st.cams[5].stopped)
+	}
+	if got := kinds(st); got[len(got)-1] != KindSeatsWithin {
+		t.Errorf("ledger = %v", got)
+	}
+	j.RunOnce(ctx)
+	if calls := fs.take(); len(calls) != 0 {
+		t.Fatalf("settled: %v", calls)
+	}
+
+	// Over again later: a new stamp and a whole new grace.
+	one := int32(1)
+	st.accounts[1].CameraSeats = &one
+	c.t = c.t.Add(day)
+	again := c.t
+	if res := j.RunOnce(ctx); res.OverSeats != 1 || !st.accounts[1].OverSeatsSince.Time.Equal(again) || len(fs.take()) != 0 {
+		t.Fatalf("over again: %+v since %v", res, st.accounts[1].OverSeatsSince)
+	}
+	// A paused camera still counts (it holds a seat) but has nothing to stop;
+	// a rejected one does not count.
+	st.cams[5].status, st.cams[4].status = "paused", "rejected"
+	c.t = again.Add(plans.SeatGraceDays * day)
+	j.RunOnce(ctx) // cameras 3 (covered) and 5 (paused, over): nothing runs that should not
+	if calls := fs.take(); len(calls) != 0 || !st.accounts[1].OverSeatsSince.Valid {
+		t.Fatalf("paused and rejected: %v", calls)
+	}
+	// Nothing was ever deleted by the job.
+	if len(st.cams) != cams-1 {
+		t.Errorf("cameras: %d, want %d", len(st.cams), cams-1)
+	}
+}
+
+// A freeze and the seats do not fight over a camera: a frozen account's
+// seats are not counted (everything private is off already), and when it is
+// paid again the seat grace starts afresh.
+func TestJobSeatsAndAFreeze(t *testing.T) {
+	one := int32(1)
+	j, st, fs, c := newJob(invoice(1, plans.StatusActive, func(a *memAccount) { a.CameraSeats = &one }, streams(
+		db.ListAccountStreamsRow{VideoID: 1, StreamID: "a", Private: true},
+		db.ListAccountStreamsRow{VideoID: 2, StreamID: "b", Private: true},
+	)))
+	ctx := context.Background()
+	c.t = t0.Add(plans.SeatGraceDays * day)
+	st.accounts[1].OverSeatsSince = ts(t0)
+	j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[stop b]" {
+		t.Fatalf("over seats: %v", calls)
+	}
+	a := st.accounts[1]
+	a.BillingStatus, a.FrozenAt, a.HoldEndsAt = plans.StatusFrozen, ts(c.t), ts(plans.HoldEnd(c.t))
+	c.t = c.t.Add(time.Hour)
+	j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[stop a stop b]" || a.OverSeatsSince.Valid {
+		t.Fatalf("frozen: %v since %v", calls, a.OverSeatsSince)
+	}
+	a.BillingStatus, a.FrozenAt, a.HoldEndsAt = plans.StatusActive, pgtype.Timestamptz{}, pgtype.Timestamptz{}
+	c.t = c.t.Add(time.Hour)
+	j.RunOnce(ctx)
+	if calls := fs.take(); fmt.Sprint(calls) != "[start a start b]" || !a.OverSeatsSince.Time.Equal(c.t) {
+		t.Fatalf("paid again: %v since %v", calls, a.OverSeatsSince)
 	}
 }

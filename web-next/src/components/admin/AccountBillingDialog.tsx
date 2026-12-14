@@ -9,6 +9,7 @@ import {
   ModalShell,
   SelectField,
   StatusBanner,
+  ToggleRow,
 } from '@/components/dashboardUi'
 import Button from '@/components/Button'
 import { BillingStatePill } from '@/components/owner/ownerUi'
@@ -18,12 +19,14 @@ import {
   updateStaffBilling,
 } from '@/lib/api'
 import {
+  alwaysReviewChange,
   eventActor,
   eventSentence,
   formatInstant,
   formatInstantDay,
   nextPaidThrough,
   overSeats,
+  overSeatsText,
   overrideChange,
   overrideDraft,
   overrideSentence,
@@ -220,10 +223,21 @@ export default function AccountBillingDialog({
               </div>
             ))}
           </dl>
-          {overSeats(billing.cameras_used, billing.camera_seats) && (
-            <p className="mb-0 text-xs text-live">
-              This account has more cameras than it pays for.
+          {billing.over_seats ? (
+            <p
+              className="mb-0 text-xs text-live"
+              data-testid="billing-over-seats"
+            >
+              Over seats. The customer is told: "
+              {overSeatsText(billing.over_seats)}" It can add no camera and
+              resume no private one. Nothing is deleted.
             </p>
+          ) : (
+            overSeats(billing.cameras_used, billing.camera_seats) && (
+              <p className="mb-0 text-xs text-live">
+                This account has more cameras than it pays for.
+              </p>
+            )
           )}
           {(billing.stripe_customer_id || billing.stripe_subscription_id) && (
             <p className="mono-label mb-0 break-all">
@@ -374,6 +388,23 @@ export default function AccountBillingDialog({
           >
             Save override
           </Button>
+        </Section>
+
+        {/* ── Review ── */}
+        <Section title="Review">
+          <ToggleRow
+            label="Review every camera"
+            description="Everything this account adds waits for a review, even the private cameras and locations it pays for, which otherwise go live at once. What it already has is not changed."
+            checked={billing.always_review}
+            onChange={(on) =>
+              void save(
+                alwaysReviewChange(on),
+                on
+                  ? 'Everything this account adds is now reviewed.'
+                  : 'Back to the usual review rule.',
+              )
+            }
+          />
         </Section>
 
         {/* ── Ledger ── */}

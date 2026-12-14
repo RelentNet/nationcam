@@ -225,7 +225,7 @@ func TestCardAccountLifecycle(t *testing.T) {
 
 	// Payment fails: past due, everything still works, the grace is set.
 	failedAt := r.c.t
-	r.fake.Subs[r.cus].Status = SubPastDue
+	r.fake.Subs[r.cus][0].Status = SubPastDue
 	if out := r.event("invoice.payment_failed"); out.To != plans.StatusPastDue {
 		t.Fatalf("payment failed: %+v", out)
 	}
@@ -237,7 +237,7 @@ func TestCardAccountLifecycle(t *testing.T) {
 	// Stripe tries again and fails again, days later: the grace does not move.
 	r.c.t = failedAt.Add(5 * day)
 	r.event("invoice.payment_failed")
-	r.fake.Subs[r.cus].Status = SubUnpaid // retries exhausted
+	r.fake.Subs[r.cus][0].Status = SubUnpaid // retries exhausted
 	r.event("customer.subscription.updated")
 	if !r.acct().GraceEndsAt.Time.Equal(grace) {
 		t.Fatalf("a repeat moved the grace to %v", r.acct().GraceEndsAt.Time)
@@ -269,7 +269,7 @@ func TestCardAccountLifecycle(t *testing.T) {
 	// hold, and never "ended".
 	r.c.t = grace.Add(20 * day)
 	for _, s := range []string{SubUnpaid, SubCanceled, SubPaused} {
-		r.fake.Subs[r.cus].Status = s
+		r.fake.Subs[r.cus][0].Status = s
 		r.event("customer.subscription.updated")
 		if got := r.st.status(1); got != plans.StatusFrozen || !r.acct().HoldEndsAt.Time.Equal(hold) {
 			t.Fatalf("%s while frozen: status %s hold %v", s, got, r.acct().HoldEndsAt.Time)
@@ -304,7 +304,7 @@ func TestCardAccountLifecycle(t *testing.T) {
 
 	// The customer cancels: active until the period ends, then frozen with
 	// the 90-day hold and no grace.
-	r.fake.Subs[r.cus].CancelAtPeriodEnd = true
+	r.fake.Subs[r.cus][0].CancelAtPeriodEnd = true
 	r.event("customer.subscription.updated")
 	r.want("cancel scheduled", plans.StatusActive, true)
 	if !r.acct().CancelAtPeriodEnd {
@@ -312,7 +312,7 @@ func TestCardAccountLifecycle(t *testing.T) {
 	}
 	r.c.t = r.c.t.Add(30 * day)
 	cancelledAt := r.c.t
-	r.fake.Subs[r.cus].Status = SubCanceled
+	r.fake.Subs[r.cus][0].Status = SubCanceled
 	r.event("customer.subscription.deleted")
 	r.want("cancelled", plans.StatusFrozen, false)
 	if a := r.acct(); !a.HoldEndsAt.Time.Equal(plans.HoldEnd(cancelledAt)) || a.GraceEndsAt.Valid || a.StripeSubscriptionID.Valid || a.Plan.String != plans.Pro {
@@ -386,7 +386,7 @@ func TestEventDuplicateIsDoneOnce(t *testing.T) {
 	}
 	// The provider says something else by the time the same event comes
 	// again: a repeat must not even ask.
-	r.fake.Subs[r.cus].Status = SubCanceled
+	r.fake.Subs[r.cus][0].Status = SubCanceled
 	calls, events := r.fake.Calls(), len(r.st.events)
 	second, err := r.rec.Event(context.Background(), ev)
 	if err != nil || !second.Duplicate || second.Changed {
@@ -470,20 +470,32 @@ func TestEventForAnUnknownCustomerIsRecordedAndChangesNothing(t *testing.T) {
 	if out, err := r.rec.Event(context.Background(), Event{ID: "evt_test_stranger", Type: "invoice.paid", CustomerRef: "cus_test_NOBODY"}); err != nil || !out.Duplicate {
 		t.Errorf("again: %+v %v", out, err)
 	}
-	// The account id an event carries is only a way to find an account
-	// whose customer was never recorded. It cannot point an event at an
-	// account that has another customer.
+	// The account id an event carries decides nothing. It cannot point an
+	// event at an account that has another customer...
 	r.fake.Set("cus_test_ATTACKER", &Subscription{Ref: "sub_test_x", Status: SubActive, Plan: plans.Premium, Quantity: 50})
 	out, err = r.rec.Event(context.Background(), Event{ID: "evt_test_wrong", Type: "invoice.paid", CustomerRef: "cus_test_ATTACKER", AccountID: 1})
 	if err != nil || !out.Unknown || r.st.status(1) != plans.StatusUnpaid {
 		t.Errorf("an event naming account 1 with another customer: %+v %v, status %s", out, err, r.st.status(1))
 	}
-	// An account with no customer yet is found by it, and the customer kept.
+	// ...and it cannot give a customer to an account that has none. (This
+	// test used to expect exactly that: the account was "found by" the id in
+	// the event and took the event's customer, which let anyone who could put
+	// an account id on a purchase from the same Stripe account capture it.)
 	r.acct().StripeCustomerID = pgtype.Text{}
+	before = r.acct().GetAccountBillingRow
 	r.fake.Set("cus_test_late", &Subscription{Ref: "sub_test_l", Status: SubActive, Plan: plans.Pro, Quantity: 1})
-	out, err = r.rec.Event(context.Background(), Event{ID: "evt_test_adopt", Type: "checkout.session.completed", CustomerRef: "cus_test_late", AccountID: 1})
-	if err != nil || !out.Changed || r.acct().StripeCustomerID.String != "cus_test_late" || r.st.status(1) != plans.StatusActive {
-		t.Errorf("found by account id: %+v %v, customer %v", out, err, r.acct().StripeCustomerID)
+	calls := r.fake.Calls()
+	for i, kind := range []string{"checkout.session.completed", "customer.subscription.created", "invoice.paid"} {
+		out, err = r.rec.Event(context.Background(), Event{ID: fmt.Sprintf("evt_test_adopt_%d", i), Type: kind, CustomerRef: "cus_test_late", AccountID: 1})
+		if err != nil || !out.Unknown || out.Changed || out.AccountID != 0 {
+			t.Errorf("%s naming an account with no customer: %+v %v", kind, out, err)
+		}
+		if last := r.st.events[len(r.st.events)-1]; last.AccountID != nil {
+			t.Errorf("%s was recorded against account %d", kind, *last.AccountID)
+		}
+	}
+	if r.acct().GetAccountBillingRow != before || r.fake.Calls() != calls {
+		t.Errorf("an event bound a customer or moved the account: %+v", r.acct().GetAccountBillingRow)
 	}
 	// No event id: not an event.
 	if _, err := r.rec.Event(context.Background(), Event{Type: "invoice.paid", CustomerRef: r.cus}); !errors.Is(err, ErrBadEvent) {
@@ -519,21 +531,176 @@ func TestEventThatCannotBeAppliedIsNotRecorded(t *testing.T) {
 
 func TestSubscriptionOnAPriceNotInTheMapIsFlagged(t *testing.T) {
 	r := newPayRig(t)
+	// Something else sold on the same Stripe account, bought by this
+	// customer: it is recorded and flagged and the account stays as it was.
+	// (This test used to expect the account to become active with no plan.)
 	r.fake.Set(r.cus, &Subscription{Ref: "sub_test_1", Status: SubActive, PriceRef: "price_test_UNKNOWN", Quantity: 3, MonthlyCents: 5000})
 	out := r.event("checkout.session.completed")
-	if out.To != plans.StatusActive || !slices.Contains(out.Flags, FlagPriceNotInMap) {
+	if out.Changed || out.To != plans.StatusUnpaid || !slices.Contains(out.Flags, FlagPriceNotInMap) {
 		t.Fatalf("outcome: %+v", out)
 	}
-	if a := r.acct(); a.Plan.Valid || *a.CameraSeats != 3 {
-		t.Errorf("account: plan %v seats %v", a.Plan, a.CameraSeats)
+	if a := r.acct(); a.Plan.Valid || a.CameraSeats != nil || a.BillingSource.Valid || a.StripeSubscriptionID.Valid {
+		t.Errorf("account: %+v", a.GetAccountBillingRow)
 	}
-	// Active, but with no plan it is entitled to nothing paid.
-	if svc := r.service(); svc.Spec.Paid {
-		t.Errorf("service = %+v", svc)
-	}
+	r.want("a price that is no plan's", plans.StatusUnpaid, false)
 	detail := string(r.st.events[len(r.st.events)-1].Detail)
 	if !strings.Contains(detail, FlagPriceNotInMap) || !strings.Contains(detail, "price_test_UNKNOWN") {
 		t.Errorf("the ledger row does not flag it: %s", detail)
+	}
+
+	// An account that is paid up, whose subscription is moved to such a
+	// price: it has no live subscription any more.
+	r.fake.Set(r.cus, &Subscription{Ref: "sub_test_2", Status: SubActive, Plan: plans.Pro, PriceRef: "price_test_pro", Quantity: 1})
+	r.event("invoice.paid")
+	r.want("paid", plans.StatusActive, true)
+	r.fake.Subs[r.cus][0].Plan, r.fake.Subs[r.cus][0].PriceRef = "", "price_test_UNKNOWN"
+	out = r.event("customer.subscription.updated")
+	if out.To != plans.StatusFrozen || !slices.Contains(out.Flags, FlagPriceNotInMap) || r.acct().Plan.String != plans.Pro {
+		t.Errorf("moved to an unknown price: %+v, plan %v", out, r.acct().Plan)
+	}
+	// Back on a plan's price: in service again.
+	r.fake.Subs[r.cus][0].Plan, r.fake.Subs[r.cus][0].PriceRef = plans.Pro, "price_test_pro"
+	r.event("customer.subscription.updated")
+	r.want("back on a plan", plans.StatusActive, true)
+}
+
+// The review's sequence, through the Reconciler: two payments started, one
+// paid (A), the other failed and expired (B, the newer), then A is cancelled.
+// The newer, failed subscription must not hide that the account's own one
+// ended.
+func TestCancelledSubscriptionBehindANewerFailedOneFreezes(t *testing.T) {
+	r := newPayRig(t)
+	a := &Subscription{Ref: "sub_test_A", Status: SubActive, Plan: plans.Pro, PriceRef: "price_test_pro", Quantity: 2, PeriodEnd: t0.Add(30 * day)}
+	b := &Subscription{Ref: "sub_test_B", Status: SubIncomplete, Plan: plans.Essential, PriceRef: "price_test_essential", Quantity: 1}
+	r.fake.Add(r.cus, a)
+	r.fake.Add(r.cus, b) // newer
+	r.event("checkout.session.completed")
+	r.want("A paid, B incomplete", plans.StatusActive, true)
+	if got := r.acct(); got.StripeSubscriptionID.String != "sub_test_A" || got.Plan.String != plans.Pro || *got.CameraSeats != 2 {
+		t.Fatalf("the account does not follow A: %+v", got.GetAccountBillingRow)
+	}
+	// B gives up. Nothing about the account changes, and A is still the one.
+	b.Status = SubIncompleteExpired
+	if out := r.event("customer.subscription.updated"); out.Changed {
+		t.Errorf("B expiring changed the account: %+v", out)
+	}
+	r.want("B expired", plans.StatusActive, true)
+	if r.acct().StripeSubscriptionID.String != "sub_test_A" {
+		t.Fatalf("B expiring took A's id: %v", r.acct().StripeSubscriptionID)
+	}
+	// While A runs it is read by its id and nothing else is listed.
+	reads := len(r.fake.Reads)
+	r.event("invoice.paid")
+	if len(r.fake.Reads) != reads || r.fake.ByRef[len(r.fake.ByRef)-1] != "sub_test_A" {
+		t.Errorf("a running subscription was not read by its id alone: lists %d->%d, by id %v", reads, len(r.fake.Reads), r.fake.ByRef)
+	}
+	// A is cancelled: frozen, with the hold, its private stream stopped.
+	r.fs.take()
+	cancelledAt := r.c.t
+	a.Status = SubCanceled
+	out := r.event("customer.subscription.deleted")
+	if out.From != plans.StatusActive || out.To != plans.StatusFrozen {
+		t.Fatalf("A cancelled: %+v", out)
+	}
+	r.want("A cancelled", plans.StatusFrozen, false)
+	if got := r.acct(); !got.HoldEndsAt.Time.Equal(plans.HoldEnd(cancelledAt)) || got.StripeSubscriptionID.Valid {
+		t.Errorf("after A was cancelled: %+v", got.GetAccountBillingRow)
+	}
+	if got := r.fs.take(); !slices.Equal(got, []string{"stop s10"}) {
+		t.Errorf("stream commands = %v", got)
+	}
+	// And every later read says the same, whatever order the two are in.
+	for i := 0; i < 3; i++ {
+		if out, err := r.rec.Account(context.Background(), 1, "alice"); err != nil || out.Changed || r.st.status(1) != plans.StatusFrozen {
+			t.Errorf("re-read %d: %+v %v", i, out, err)
+		}
+	}
+
+	// The same with no event at all for A's end (the sync and the boot pass):
+	// a card account with nothing live is frozen whatever is newest.
+	r2 := newPayRig(t)
+	r2.fake.Add(r2.cus, &Subscription{Ref: "sub_test_A", Status: SubActive, Plan: plans.Pro, Quantity: 1})
+	r2.event("invoice.paid")
+	r2.fake.Add(r2.cus, &Subscription{Ref: "sub_test_A", Status: SubCanceled, Plan: plans.Pro, Quantity: 1})
+	r2.fake.Add(r2.cus, &Subscription{Ref: "sub_test_B", Status: SubIncompleteExpired, Plan: plans.Pro, Quantity: 1})
+	if changed, failed := r2.rec.All(context.Background()); changed != 1 || failed != 0 {
+		t.Errorf("boot pass: changed %d failed %d", changed, failed)
+	}
+	r2.want("boot pass", plans.StatusFrozen, false)
+	// A subscription gone from the provider altogether: the same.
+	r3 := newPayRig(t)
+	r3.fake.Add(r3.cus, &Subscription{Ref: "sub_test_A", Status: SubActive, Plan: plans.Pro, Quantity: 1})
+	r3.event("invoice.paid")
+	r3.fake.Set(r3.cus, nil)
+	r3.event("customer.subscription.deleted")
+	r3.want("nothing at the provider", plans.StatusFrozen, false)
+}
+
+// A checkout event that names another account than its customer's is not one
+// we started: recorded against the customer's account, flagged, and nothing
+// is read or changed on either.
+func TestCheckoutEventNamingAnotherAccountChangesNothing(t *testing.T) {
+	r := newPayRig(t)
+	victim := &memAccount{}
+	victim.AccountID, victim.BillingStatus = 2, plans.StatusUnpaid
+	r.st.accounts[2] = victim
+	r.fake.Set(r.cus, &Subscription{Ref: "sub_test_1", Status: SubActive, Plan: plans.Premium, Quantity: 50})
+	before1, before2 := r.acct().GetAccountBillingRow, victim.GetAccountBillingRow
+	out, err := r.rec.Event(context.Background(), Event{ID: "evt_test_cross", Type: EventCheckoutCompleted, CustomerRef: r.cus, AccountID: 2})
+	if err != nil || out.Changed || out.AccountID != 1 || !slices.Contains(out.Flags, FlagAccountMismatch) {
+		t.Fatalf("outcome: %+v %v", out, err)
+	}
+	if r.acct().GetAccountBillingRow != before1 || victim.GetAccountBillingRow != before2 || r.fake.Calls() != 0 {
+		t.Error("a checkout naming another account moved something or asked the provider")
+	}
+	last := r.st.events[len(r.st.events)-1]
+	if last.AccountID == nil || *last.AccountID != 1 || last.ProviderEventID.String != "evt_test_cross" ||
+		!strings.Contains(string(last.Detail), FlagAccountMismatch) || !strings.Contains(string(last.Detail), `"referenced_account":2`) {
+		t.Errorf("ledger row: %+v %s", last, last.Detail)
+	}
+	// Sent again: a duplicate.
+	if out, err := r.rec.Event(context.Background(), Event{ID: "evt_test_cross", Type: EventCheckoutCompleted, CustomerRef: r.cus, AccountID: 2}); err != nil || !out.Duplicate {
+		t.Errorf("again: %+v %v", out, err)
+	}
+	// One that agrees is applied as ever.
+	if out := r.event(EventCheckoutCompleted); !out.Changed || out.To != plans.StatusActive {
+		t.Errorf("a checkout for its own account: %+v", out)
+	}
+}
+
+// An account NationCam arranged cannot be captured by anything the payment
+// provider sends, even with a customer recorded on it: exempt (with a plan or
+// without) and billed by invoice.
+func TestEventsNeverMoveAStaffArrangedAccount(t *testing.T) {
+	for name, set := range map[string]func(a *memAccount){
+		"exempt": func(a *memAccount) { a.BillingStatus = plans.StatusExempt },
+		"exempt on a plan": func(a *memAccount) {
+			a.BillingStatus, a.Plan = plans.StatusExempt, text(plans.Premium)
+		},
+		"invoice": func(a *memAccount) {
+			a.BillingStatus, a.BillingSource, a.Plan = plans.StatusActive, text("invoice"), text(plans.Essential)
+		},
+	} {
+		for _, sub := range []string{SubActive, SubPastDue, SubCanceled} {
+			r := newPayRig(t)
+			set(r.acct())
+			before := r.acct().GetAccountBillingRow
+			r.fake.Set(r.cus, &Subscription{Ref: "sub_test_1", Status: sub, Plan: plans.Pro, Quantity: 40, PeriodEnd: t0.Add(30 * day)})
+			for _, kind := range []string{EventCheckoutCompleted, "customer.subscription.updated", "invoice.paid", "customer.subscription.deleted"} {
+				if out := r.event(kind); out.Changed || !slices.Contains(out.Flags, FlagNotByCard) {
+					t.Errorf("%s, %s, %s: %+v", name, sub, kind, out)
+				}
+			}
+			if out, err := r.rec.Account(context.Background(), 1, "alice"); err != nil || out.Changed {
+				t.Errorf("%s, %s, sync: %+v %v", name, sub, out, err)
+			}
+			if r.acct().GetAccountBillingRow != before {
+				t.Errorf("%s, %s: the account was moved: %+v", name, sub, r.acct().GetAccountBillingRow)
+			}
+			if got := r.fs.take(); len(got) != 0 {
+				t.Errorf("%s, %s: streams were touched: %v", name, sub, got)
+			}
+		}
 	}
 }
 
@@ -587,7 +754,7 @@ func TestEventUnderAStaffActiveOverride(t *testing.T) {
 	until := r.c.t.Add(20 * day)
 	r.acct().ServiceOverride, r.acct().ServiceOverrideUntil = text(plans.OverrideActive), ts(until)
 
-	r.fake.Subs[r.cus].Status = SubCanceled
+	r.fake.Subs[r.cus][0].Status = SubCanceled
 	r.event("customer.subscription.deleted")
 	if r.st.status(1) != plans.StatusFrozen {
 		t.Fatalf("status = %s", r.st.status(1))

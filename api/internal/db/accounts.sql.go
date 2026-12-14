@@ -385,7 +385,10 @@ SELECT plan, photo_retention, project_end_date,
        billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until,
        -- What plans.Creating reads on top (DAN-627): cameras paid for, and
        -- whether this is a person's own account.
-       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal
+       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal,
+       -- How many of its cameras count against those seats (private, in
+       -- service), and whether everything it adds is reviewed.
+       account_seat_cameras(account_id)::int AS seat_cameras, always_review
 FROM accounts WHERE account_id = $1
 `
 
@@ -400,6 +403,8 @@ type GetAccountPlanRow struct {
 	ServiceOverrideUntil pgtype.Timestamptz `json:"service_override_until"`
 	CameraSeats          *int32             `json:"camera_seats"`
 	Personal             bool               `json:"personal"`
+	SeatCameras          int32              `json:"seat_cameras"`
+	AlwaysReview         bool               `json:"always_review"`
 }
 
 // ── Plans and photo retention (DAN-586) ──────────────────────
@@ -419,6 +424,8 @@ func (q *Queries) GetAccountPlan(ctx context.Context, accountID int32) (GetAccou
 		&i.ServiceOverrideUntil,
 		&i.CameraSeats,
 		&i.Personal,
+		&i.SeatCameras,
+		&i.AlwaysReview,
 	)
 	return i, err
 }
@@ -681,6 +688,19 @@ func (q *Queries) LockAccount(ctx context.Context, accountID int32) (int32, erro
 	var account_id int32
 	err := row.Scan(&account_id)
 	return account_id, err
+}
+
+const lockUser = `-- name: LockUser :exec
+SELECT pg_advisory_xact_lock(hashtextextended('nc:user:' || $1::text, 0))
+`
+
+// LockUser makes one person's account-making one at a time: a transaction
+// that holds it is the only one counting and inserting for that person, so
+// parallel calls cannot all pass the limit. Released when the transaction
+// ends.
+func (q *Queries) LockUser(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, lockUser, userID)
+	return err
 }
 
 const markInviteAccepted = `-- name: MarkInviteAccepted :execrows

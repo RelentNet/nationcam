@@ -38,3 +38,43 @@ ORDER BY v.created_at;
 UPDATE videos SET status = 'rejected', review_note = $2
 WHERE sublocation_id = $1 AND status = 'pending'
 RETURNING video_id, stream_id;
+
+-- RejectUnreviewedVideosInSublocation is the cascade when staff turn down a
+-- location that went live without a review (DAN-627): its cameras that nobody
+-- reviewed either (still pending, or live and auto_approved) are rejected
+-- with the same note. A camera staff approved is left alone. The stream ids
+-- come back so each process can be stopped, and the source keys so each
+-- address can be blocked.
+-- name: RejectUnreviewedVideosInSublocation :many
+UPDATE videos SET status = 'rejected', review_note = $2
+WHERE sublocation_id = $1
+  AND (status = 'pending' OR (auto_approved AND status IN ('active', 'paused')))
+RETURNING video_id, stream_id, source_key, account_id;
+
+-- ── Review blocks (DAN-627) ──────────────────────────────────
+-- What staff turned down on an account that had gone live unreviewed. The
+-- create paths look here before storing something live.
+
+-- name: AddReviewBlock :exec
+INSERT INTO account_review_blocks (account_id, kind, match_key, note, created_by)
+VALUES (sqlc.arg(account_id), sqlc.arg(kind), sqlc.arg(match_key), sqlc.arg(note), sqlc.arg(created_by))
+ON CONFLICT (account_id, kind, match_key)
+DO UPDATE SET note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = now();
+
+-- BlockUnreviewedVideo records the block for one camera, when it is one that
+-- went live with no review and has an address to match on; otherwise it
+-- writes nothing. For the unversioned reject route, which reads no more of
+-- the camera than its status.
+-- name: BlockUnreviewedVideo :exec
+INSERT INTO account_review_blocks (account_id, kind, match_key, note, created_by)
+SELECT v.account_id, 'camera', v.source_key, sqlc.arg(note)::text, sqlc.arg(created_by)::text
+FROM videos v
+WHERE v.video_id = sqlc.arg(video_id)::int AND v.auto_approved
+  AND v.account_id IS NOT NULL AND v.source_key <> ''
+ON CONFLICT (account_id, kind, match_key)
+DO UPDATE SET note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = now();
+
+-- name: GetReviewBlock :one
+SELECT block_id, account_id, kind, match_key, note, created_by, created_at
+FROM account_review_blocks
+WHERE account_id = sqlc.arg(account_id) AND kind = sqlc.arg(kind) AND match_key = sqlc.arg(match_key);

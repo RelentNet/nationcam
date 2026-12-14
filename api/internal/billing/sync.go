@@ -20,7 +20,6 @@ import (
 type ReconcileStore interface {
 	GetAccountBilling(ctx context.Context, accountID int32) (db.GetAccountBillingRow, error)
 	GetAccountByStripeCustomer(ctx context.Context, customer string) (int32, error)
-	SetAccountStripeCustomer(ctx context.Context, arg db.SetAccountStripeCustomerParams) (int64, error)
 	ListStripeAccounts(ctx context.Context) ([]int32, error)
 	ApplyAccountSubscription(ctx context.Context, arg db.ApplyAccountSubscriptionParams) (int64, error)
 	BillingEventSeen(ctx context.Context, arg db.BillingEventSeenParams) (bool, error)
@@ -35,9 +34,14 @@ type ReconcileStore interface {
 // an event (Event), an account admin asking for a re-read (Account) and the
 // pass at boot (All).
 //
-// It never believes an event. An event names a customer; the Reconciler takes
-// the account's lock, asks the provider what that customer's subscription is
-// now, and applies that (Apply). So an event that arrives late, twice, or
+// It never believes an event. An event names a customer; the account is the
+// one that customer was made for by start-account-checkout, found by
+// accounts.stripe_customer_id and by nothing else. Nothing an event carries
+// can attach a customer to an account: a customer no account has is a
+// customer of some other thing sold on the same Stripe account, and its
+// events are recorded and change nothing. The Reconciler takes the account's
+// lock, asks the provider what that customer's standing is now (Stand: the
+// one subscription the account follows), and applies that (Apply). So an event that arrives late, twice, or
 // before the one it follows does exactly what any other would: the account
 // ends up as the provider has it at that moment. The fetch is made while the
 // account's row is locked, so two events for one account cannot apply an
@@ -111,9 +115,9 @@ func (r Reconciler) Event(ctx context.Context, ev Event) (Outcome, error) {
 		return Outcome{Duplicate: true}, nil
 	}
 
-	// Whose is it? The customer decides: we made it for one account and it
-	// is never moved. The account we named at checkout is only a way to find
-	// an account whose customer was not recorded.
+	// Whose is it? The customer decides, and only the customer: we made it
+	// for one account, wrote it on that account before the customer was sent
+	// to pay, and it is never moved.
 	var accountID int32
 	if ev.CustomerRef != "" {
 		id, err := r.Store.GetAccountByStripeCustomer(ctx, ev.CustomerRef)
@@ -122,12 +126,6 @@ func (r Reconciler) Event(ctx context.Context, ev Event) (Outcome, error) {
 			accountID = id
 		case !errors.Is(err, pgx.ErrNoRows):
 			return Outcome{}, fmt.Errorf("billing: customer lookup: %w", err)
-		case ev.AccountID > 0:
-			if a, err := r.Store.GetAccountBilling(ctx, ev.AccountID); err == nil && !a.StripeCustomerID.Valid {
-				accountID = ev.AccountID
-			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return Outcome{}, fmt.Errorf("billing: account lookup: %w", err)
-			}
 		}
 	}
 	if accountID == 0 {
@@ -141,6 +139,22 @@ func (r Reconciler) Event(ctx context.Context, ev Event) (Outcome, error) {
 		}
 		slog.Warn("billing: event for a customer no account has", "event_id", ev.ID, "type", ev.Type, "customer", ev.CustomerRef)
 		return Outcome{Unknown: true, Duplicate: err != nil}, nil
+	}
+	// A checkout that says it was for another account than its customer's is
+	// not one we started. Written down for staff; nothing is read or changed.
+	if ev.Type == EventCheckoutCompleted && ev.AccountID > 0 && ev.AccountID != accountID {
+		detail, _ := json.Marshal(map[string]any{"customer": ev.CustomerRef, "referenced_account": ev.AccountID,
+			"flags": []string{FlagAccountMismatch}})
+		_, err := r.Store.InsertBillingEvent(ctx, db.InsertBillingEventParams{
+			AccountID: &accountID, Provider: ProviderStripe, ProviderEventID: pgtype.Text{String: ev.ID, Valid: true},
+			Kind: ev.Type, Detail: detail, Actor: ProviderStripe,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Outcome{}, fmt.Errorf("billing: event insert: %w", err)
+		}
+		slog.Warn("billing: a checkout names another account than its customer's; nothing changed",
+			"event_id", ev.ID, "account_id", accountID, "referenced_account", ev.AccountID)
+		return Outcome{AccountID: accountID, Duplicate: err != nil, Flags: []string{FlagAccountMismatch}}, nil
 	}
 	return r.reconcile(ctx, accountID, &ev, ev.Type, ProviderStripe)
 }
@@ -200,26 +214,16 @@ func (r Reconciler) reconcile(ctx context.Context, accountID int32, ev *Event, k
 		}
 		before = cur
 
-		// The account's customer: the one recorded, or, for an account that
-		// has none, the one the event names (we were found by the account id
-		// we gave the provider at checkout).
-		customer, adopt := cur.StripeCustomerID.String, false
-		if !cur.StripeCustomerID.Valid && ev != nil && ev.CustomerRef != "" {
-			customer, adopt = ev.CustomerRef, true
-			cur.StripeCustomerID = pgtype.Text{String: customer, Valid: true}
+		// The account's customer is the one recorded on it, and the
+		// subscription it follows is the one recorded on it. Asked while the
+		// account is locked: see the type's comment.
+		customer := cur.StripeCustomerID.String
+		st, err := Stand(ctx, r.Provider, customer, cur.StripeSubscriptionID.String)
+		if err != nil {
+			return fmt.Errorf("subscription read: %w", err)
 		}
-
-		var applied Applied
-		var sub *Subscription
-		if customer != "" {
-			// Asked while the account is locked: see the type's comment.
-			if sub, err = r.Provider.Subscription(ctx, customer); err != nil {
-				return fmt.Errorf("subscription read: %w", err)
-			}
-			applied = Apply(cur, sub, now)
-		} else {
-			applied = Apply(cur, nil, now)
-		}
+		sub := st.Sub
+		applied := Apply(cur, st, now)
 		out.From, out.To, out.Flags = applied.From, applied.To, applied.Flags
 
 		// The ledger row. For an event it is also what makes the event
@@ -238,11 +242,6 @@ func (r Reconciler) reconcile(ctx context.Context, accountID int32, ev *Event, k
 				return errDuplicate
 			} else if err != nil {
 				return fmt.Errorf("event insert: %w", err)
-			}
-		}
-		if adopt {
-			if _, err := q.SetAccountStripeCustomer(ctx, db.SetAccountStripeCustomerParams{AccountID: accountID, Customer: customer}); err != nil {
-				return fmt.Errorf("customer write: %w", err)
 			}
 		}
 		if applied.Changed {

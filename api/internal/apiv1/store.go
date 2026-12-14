@@ -58,6 +58,14 @@ type Store interface {
 	GetCameraStream(ctx context.Context, videoID int32) (db.GetCameraStreamRow, error)
 	ListStoppedStreams(ctx context.Context) ([]int32, error)
 	SetCameraStreamStopped(ctx context.Context, arg db.SetCameraStreamStoppedParams) error
+	// Seats and review (DAN-627, the review findings).
+	ListAccountSeatCameras(ctx context.Context, accountID int32) ([]db.ListAccountSeatCamerasRow, error)
+	SetAccountAlwaysReview(ctx context.Context, arg db.SetAccountAlwaysReviewParams) (int64, error)
+	AddReviewBlock(ctx context.Context, arg db.AddReviewBlockParams) error
+	GetReviewBlock(ctx context.Context, arg db.GetReviewBlockParams) (db.AccountReviewBlock, error)
+	RejectUnreviewedVideosInSublocation(ctx context.Context, arg db.RejectUnreviewedVideosInSublocationParams) ([]db.RejectUnreviewedVideosInSublocationRow, error)
+	// LockUser makes one person's account-making one at a time.
+	LockUser(ctx context.Context, userID string) error
 	// Company accounts a customer makes, and their limits (DAN-627).
 	CreateCompanyAccount(ctx context.Context, arg db.CreateCompanyAccountParams) (int32, error)
 	CountAccountsCreatedBy(ctx context.Context, arg db.CountAccountsCreatedByParams) (db.CountAccountsCreatedByRow, error)

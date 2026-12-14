@@ -176,9 +176,15 @@ func accountServiceOn(w http.ResponseWriter, r *http.Request, store ownerQueries
 		writeInternalError(w, r, err)
 		return false
 	}
-	if billing.OfPlan(row).Resolve(time.Now()).PrivateOn {
-		return true
+	if !billing.OfPlan(row).Resolve(time.Now()).PrivateOn {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": billing.FrozenWrites})
+		return false
 	}
-	writeJSON(w, http.StatusForbidden, map[string]string{"error": billing.FrozenWrites})
-	return false
+	// An account with more private cameras in service than it pays for
+	// resumes none (accountServiceOn is asked for private cameras only).
+	if why := billing.CreationOf(row, ownerLimits, time.Now()).Seats.Message(); why != "" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": why})
+		return false
+	}
+	return true
 }

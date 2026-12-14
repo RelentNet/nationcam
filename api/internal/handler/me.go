@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
 	"github.com/brandon-relentnet/nationcam/api/internal/middleware"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -180,10 +182,18 @@ func CreateMySublocation(store ownerStore, c *cache.Cache) http.HandlerFunc {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": refusal})
 			return
 		}
+		// A location staff turned down on this account before is held for a
+		// review instead of going live (as /api/v1).
+		stored, err := billing.Reviewed(ctx, store, *accountID, billing.BlockLocation, plans.LocationKey(req.Name), stored)
+		if err != nil {
+			writeInternalError(w, r, err)
+			return
+		}
 		id, err := store.CreateOwnerSublocation(ctx, db.CreateOwnerSublocationParams{
 			Status:       stored.Status,
 			Visibility:   stored.Visibility,
 			AutoApproved: stored.AutoApproved,
+			ReviewReason: stored.ReviewReason,
 			Name:         req.Name,
 			Description:  req.Description,
 			StateID:      req.StateID,
@@ -408,13 +418,16 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			writeInternalError(w, r, err)
 			return
 		}
+		// Over its seats: nothing is added until it is back within them.
+		if why := rule.OverSeats(); why != "" {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": why})
+			return
+		}
 		if why := rule.OverLimit(int(total), int(today)); why != "" {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": why})
 			return
 		}
 
-		// Pending, or live at once in a private location of a paying account.
-		stored := rule.Camera(sub.Visibility, sub.Status)
 		streamID, err := createIngestStream(ctx, rc, req.Title, req.RTSPURL)
 		if err != nil {
 			status, msg := mapRestreamerError(err)
@@ -422,27 +435,47 @@ func createMyVideo(store ownerStore, c *cache.Cache, rc *restreamer.Client, now 
 			return
 		}
 
+		// The row, under the account's lock (billing.AddCamera, the same as
+		// /api/v1): the checks above were made without it, so cameras added
+		// in parallel could each have passed them. It counts again and
+		// decides how the camera is stored: pending, or live at once in a
+		// private location of a paying account, unless the account's switch
+		// or a block holds it for review.
 		subID := sub.SublocationID
-		id, err := store.CreateOwnerVideo(ctx, db.CreateOwnerVideoParams{
-			Title:         req.Title,
-			Src:           rc.HLSURL(streamID),
-			Type:          "application/x-mpegURL",
-			StateID:       sub.StateID,
-			SublocationID: &subID,
-			About:         req.About,
-			OwnerID:       owner,
-			AccountID:     sub.AccountID,
-			StreamID:      pgtype.Text{String: streamID, Valid: true},
-			CreatedBy:     owner,
-			Status:        stored.Status,
-			Visibility:    stored.Visibility,
-			AutoApproved:  stored.AutoApproved,
+		var id int32
+		err = store.Tx(ctx, func(q ownerQueries) error {
+			var err error
+			id, err = billing.AddCamera(ctx, q, ownerLimits, now(), billing.NewCamera{
+				LocationVisibility: sub.Visibility, LocationStatus: sub.Status, SourceAddress: req.RTSPURL,
+				Row: db.CreateOwnerVideoParams{
+					Title:         req.Title,
+					Src:           rc.HLSURL(streamID),
+					Type:          "application/x-mpegURL",
+					StateID:       sub.StateID,
+					SublocationID: &subID,
+					About:         req.About,
+					OwnerID:       owner,
+					AccountID:     sub.AccountID,
+					StreamID:      pgtype.Text{String: streamID, Valid: true},
+					CreatedBy:     owner,
+				},
+			})
+			return err
 		})
 		if err != nil {
-			// The row failed after the process was created: take the process
-			// back down so it does not run unowned.
+			// The row was not stored after the process was created: take the
+			// process back down so it does not run unowned.
 			if derr := deleteIngestStream(ctx, rc, streamID); derr != nil {
 				slog.Error("orphaned stream after failed camera insert", "stream_id", streamID, "error", derr)
+			}
+			var refused *billing.Refused
+			if errors.As(err, &refused) {
+				status := http.StatusTooManyRequests
+				if refused.Forbidden {
+					status = http.StatusForbidden
+				}
+				writeJSON(w, status, map[string]string{"error": refused.Why})
+				return
 			}
 			writeInternalError(w, r, err)
 			return

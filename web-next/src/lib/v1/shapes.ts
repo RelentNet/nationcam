@@ -311,6 +311,21 @@ export interface V1BillingSummary {
   grace_ends_at?: string
   /** Only while frozen. */
   hold_ends_at?: string
+  /** Set while the account has more private cameras in service than it
+   *  pays for, and only for its admins. */
+  over_seats?: V1OverSeats
+}
+
+/** An account with more private cameras in service than it pays for
+ *  (DAN-627). Absent from an API older than seat enforcement. */
+export interface V1OverSeats {
+  seats: number
+  cameras: number
+  message: string
+  /** When the hourly job first saw it over; absent until it has. */
+  since?: string
+  /** When the newest cameras beyond the seats stop: 14 days after `since`. */
+  stops_at?: string
 }
 
 /** `GET /accounts/{account_id}/billing`. A viewer gets `state`, `plan`,
@@ -333,6 +348,8 @@ export interface V1AccountBilling {
   hold_ends_at?: string
   cancel_at_period_end?: boolean
   override?: { mode: 'active' | 'frozen'; until?: string; note?: string }
+  /** Account admins and staff only. */
+  over_seats?: V1OverSeats
 }
 
 /** `GET` and `PATCH /staff/accounts/{account_id}/billing`. */
@@ -341,6 +358,9 @@ export interface V1StaffBilling extends V1AccountBilling {
   stripe_customer_id?: string
   stripe_subscription_id?: string
   streams_stopped_at?: string
+  /** Everything the account adds is reviewed (DAN-627). Absent from an API
+   *  older than the switch. */
+  always_review?: boolean
 }
 
 /** One row of `GET /staff/accounts/{account_id}/billing/events`. */
@@ -419,6 +439,9 @@ export interface V1StaffCamera extends V1Camera {
   /** Went live with no review: a private camera of a paying account
    *  (DAN-627). Making it public needs `confirm_unreviewed`. */
   unreviewed?: boolean
+  /** Why a camera that would have gone live with no review is waiting for
+   *  one (DAN-627). Staff only. */
+  review_reason?: string
   /** The interval as set; `capture_interval_minutes` is the effective one. */
   capture_interval_set_minutes?: number
 }
@@ -502,6 +525,8 @@ export interface V1StaffLocation extends V1Location {
   owner_id?: string
   /** Approved with no review (DAN-627), as on a camera. */
   unreviewed?: boolean
+  /** As on a camera. */
+  review_reason?: string
 }
 
 export interface V1CameraStatus {
@@ -550,6 +575,12 @@ export interface V1StaffAccount {
   paid_through?: string
   grace_ends_at?: string
   hold_ends_at?: string
+  /** More private cameras in service than it pays for (DAN-627). Absent
+   *  from an API older than seat enforcement. */
+  over_seats?: boolean
+  seat_cameras?: number
+  over_seats_since?: string
+  always_review?: boolean
   member_count: number
   location_count: number
   camera_count: number

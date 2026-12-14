@@ -46,6 +46,7 @@ import {
   BILLING_FILTERS,
   billingFilterCounts,
   matchesBillingFilter,
+  overSeatsColumn,
   stateColumn,
 } from '@/lib/billing'
 import {
@@ -223,6 +224,7 @@ export default function AccountsPanel({
 
   // The filter is applied here, not by the API: the whole list is already
   // loaded, and "hold ending" is a date, not a state the API filters by.
+  // ("Over seats" is `GET /staff/accounts?over_seats=true` there.)
   const now = useMemo(() => new Date(), [accounts])
   const counts = useMemo(
     () => billingFilterCounts(accounts, now),
@@ -480,9 +482,19 @@ export default function AccountsPanel({
 /** The State column: the state, and under it the date that matters next. */
 function BillingCell({ account }: { account: AdminAccount }) {
   const { detail } = stateColumn(account)
+  const over = overSeatsColumn(account)
   return (
     <div className="hidden w-36 shrink-0 md:block" data-testid="account-state">
       <BillingStatePill state={account.billing_state} />
+      {over && (
+        <p
+          className="mb-0 mt-1 truncate font-mono text-[11px] font-medium text-live"
+          title="More private cameras in service than it pays for. It can add and resume none; after 14 days the newest beyond its seats are stopped."
+          data-testid="account-over-seats"
+        >
+          {over}
+        </p>
+      )}
       {detail && (
         <p className="mb-0 mt-1 truncate text-xs text-subtext0" title={detail}>
           {detail}

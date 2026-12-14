@@ -2,6 +2,8 @@ package plans
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -52,6 +54,46 @@ type Creation struct {
 	// cameras the account pays for rather than the fixed one.
 	Limits  Limits
 	BySeats bool
+	// Seats is where the account stands against the cameras it pays for
+	// (seats.go). Set by WithSeats; the zero value is "not counted".
+	Seats Seats
+	// AlwaysReview is the account's "review everything" switch: nothing it
+	// adds goes live without a review. Set by the caller from the account.
+	AlwaysReview bool
+}
+
+// WithSeats records how many of the account's cameras count against its
+// seats. status, personal and seats are the account's, as Creating took them.
+func (c Creation) WithSeats(status string, personal bool, seats *int32, used int) Creation {
+	c.Seats = SeatsOf(status, personal, seats, used)
+	return c
+}
+
+// OverSeats says why the account may not add or resume a camera for being
+// over its seats; "" when it is not.
+func (c Creation) OverSeats() string {
+	if c.Refusal != "" {
+		return ""
+	}
+	return c.Seats.Message()
+}
+
+// Why something that would have gone live without a review is held for one
+// (Row.ReviewReason). For staff; never shown to the account.
+const ReasonAlwaysReview = "this account is set to have everything it adds reviewed"
+
+// BlockReason is the ReviewReason of a row held because staff turned the
+// same thing down on this account before. kind is "camera" or "location".
+func BlockReason(kind, note string, at time.Time) string {
+	what := "a camera at this address"
+	if kind == "location" {
+		what = "a location with this name"
+	}
+	msg := what + " was turned down on this account on " + at.UTC().Format("2 January 2006")
+	if note != "" {
+		msg += ": " + note
+	}
+	return msg
 }
 
 // Creating is the rule.
@@ -88,6 +130,27 @@ type Row struct {
 	Status       string
 	Visibility   string
 	AutoApproved bool
+	// ReviewReason is set on a row Held for a review it would have skipped.
+	ReviewReason string
+}
+
+// Held is the row stored instead of one that would have gone live without a
+// review: pending, for a normal review, and still private (it must not turn
+// public by being held). A row that was going to be reviewed anyway is
+// returned as it is.
+func (r Row) Held(reason string) Row {
+	if !r.AutoApproved {
+		return r
+	}
+	return Row{Status: "pending", Visibility: r.Visibility, ReviewReason: reason}
+}
+
+// reviewed applies the account's "review everything" switch.
+func (c Creation) reviewed(r Row) Row {
+	if c.AlwaysReview {
+		return r.Held(ReasonAlwaysReview)
+	}
+	return r
 }
 
 // Location says how a new location is stored. requested is the visibility
@@ -105,7 +168,7 @@ func (c Creation) Location(requested string) (row Row, refusal string) {
 		if !c.Paid {
 			return Row{}, RefusePrivate
 		}
-		return Row{Status: "approved", Visibility: Private, AutoApproved: true}, ""
+		return c.reviewed(Row{Status: "approved", Visibility: Private, AutoApproved: true}), ""
 	}
 	return Row{Status: "pending", Visibility: Public}, ""
 }
@@ -118,7 +181,7 @@ func (c Creation) Location(requested string) (row Row, refusal string) {
 // approved anyway.)
 func (c Creation) Camera(locationVisibility, locationStatus string) Row {
 	if c.Paid && locationVisibility == Private && locationStatus == "approved" {
-		return Row{Status: "active", Visibility: Private, AutoApproved: true}
+		return c.reviewed(Row{Status: "active", Visibility: Private, AutoApproved: true})
 	}
 	return Row{Status: "pending", Visibility: Public}
 }
@@ -136,4 +199,34 @@ func (c Creation) OverLimit(total, lastDay int) string {
 		return fmt.Sprintf("daily limit reached: at most %d cameras may be added in 24 hours", m)
 	}
 	return ""
+}
+
+// SourceKey is a camera's source address as it is compared between cameras:
+// host (lower case), port unless it is RTSP's own, path and query. The user
+// name and password are left out, so the key can be stored and shown, and so
+// that changing them does not make a camera look like another one. "" when
+// the address cannot be read.
+func SourceKey(address string) string {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	key := strings.ToLower(u.Hostname())
+	if strings.Contains(key, ":") { // an IPv6 address
+		key = "[" + key + "]"
+	}
+	if p := u.Port(); p != "" && p != "554" {
+		key += ":" + p
+	}
+	key += strings.TrimRight(u.EscapedPath(), "/")
+	if u.RawQuery != "" {
+		key += "?" + u.RawQuery
+	}
+	return key
+}
+
+// LocationKey is a location's name as it is compared between locations:
+// lower case, with runs of spaces made one.
+func LocationKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
 }

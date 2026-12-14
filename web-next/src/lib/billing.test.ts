@@ -9,6 +9,7 @@ import type {
 } from '@/lib/types'
 import {
   BILLING_FILTERS,
+  alwaysReviewChange,
   billingFilterCounts,
   billingWarnings,
   dateInputToInstant,
@@ -24,6 +25,8 @@ import {
   matchesBillingFilter,
   nextPaidThrough,
   overSeats,
+  overSeatsColumn,
+  overSeatsText,
   overrideChange,
   overrideDraft,
   overrideSentence,
@@ -44,7 +47,13 @@ function summary(
   state: BillingState,
   dates: Partial<BillingSummary> = {},
 ): BillingSummary {
-  return { state, grace_ends_at: null, hold_ends_at: null, ...dates }
+  return {
+    state,
+    grace_ends_at: null,
+    hold_ends_at: null,
+    over_seats: null,
+    ...dates,
+  }
 }
 
 function mine(
@@ -303,6 +312,70 @@ describe('the customer’s banner', () => {
     // No account to narrow to: every warning.
     expect(billingWarnings(accounts, UTC, null)).toHaveLength(2)
   })
+
+  const MESSAGE =
+    'You are paying for 2 cameras and have 3. Remove cameras or add seats.'
+  const over = { seats: 2, cameras: 3, message: MESSAGE }
+
+  it('warns an account over its seats, in the API’s words', () => {
+    const a = mine(
+      4,
+      'Docks',
+      summary('active', {
+        over_seats: { ...over, since: null, stops_at: null },
+      }),
+    )
+    expect(billingWarnings([a], UTC)).toEqual([
+      { account_id: 4, kind: 'over_seats', text: MESSAGE },
+    ])
+  })
+
+  it('says when the newest cameras stop, once the grace is counting', () => {
+    expect(
+      overSeatsText({ ...over, stops_at: '2027-03-15T12:00:00Z' }, UTC),
+    ).toBe(
+      `${MESSAGE} The newest cameras beyond what you pay for stop on Mar 15, 2027.`,
+    )
+    expect(overSeatsText({ ...over, stops_at: null }, UTC)).toBe(MESSAGE)
+    // An answer with no sentence still says the two numbers.
+    expect(
+      overSeatsText({ seats: 1, cameras: 2, message: '', stops_at: null }, UTC),
+    ).toBe(
+      'You are paying for 1 camera and have 2. Remove cameras or add seats.',
+    )
+  })
+
+  it('keeps a payment warning and the seats warning apart, payment first', () => {
+    const accounts = [
+      mine(
+        4,
+        'Docks',
+        summary('active', {
+          over_seats: { ...over, since: null, stops_at: null },
+        }),
+      ),
+      mine(
+        5,
+        'Harbour',
+        summary('past_due', {
+          grace_ends_at: '2027-03-03T18:00:00Z',
+          over_seats: { ...over, since: null, stops_at: null },
+        }),
+      ),
+    ]
+    expect(
+      billingWarnings(accounts, UTC).map((w) => [w.account_id, w.kind]),
+    ).toEqual([
+      [5, 'past_due'],
+      [4, 'over_seats'],
+      [5, 'over_seats'],
+    ])
+    expect(billingWarnings(accounts, UTC)[1].text).toBe(`Docks: ${MESSAGE}`)
+    // An account within its seats says nothing about them.
+    expect(billingWarnings([mine(6, 'Quiet', summary('active'))], UTC)).toEqual(
+      [],
+    )
+  })
 })
 
 describe('cameras used of paid', () => {
@@ -333,7 +406,8 @@ describe('the staff list', () => {
   type Row = Pick<
     AdminAccount,
     'billing_state' | 'paid_through' | 'grace_ends_at' | 'hold_ends_at'
-  >
+  > &
+    Partial<Pick<AdminAccount, 'over_seats' | 'camera_seats' | 'seat_cameras'>>
   const row = (billing_state: BillingState, dates: Partial<Row> = {}): Row => ({
     billing_state,
     paid_through: null,
@@ -351,13 +425,40 @@ describe('the staff list', () => {
     row('ended', { hold_ends_at: '2027-02-01T12:00:00Z' }),
   ]
 
-  it('offers All, Past due, Frozen and Hold ending', () => {
+  it('offers All, Past due, Frozen, Hold ending and Over seats', () => {
     expect(BILLING_FILTERS.map((f) => f.label)).toEqual([
       'All',
       'Past due',
       'Frozen',
       'Hold ending',
+      'Over seats',
     ])
+  })
+
+  it('finds the accounts over their seats, whatever their state', () => {
+    const over = [
+      row('active', { over_seats: true, camera_seats: 2, seat_cameras: 3 }),
+      row('past_due', { over_seats: true, camera_seats: 1, seat_cameras: 4 }),
+      row('active', { camera_seats: 2, seat_cameras: 2 }),
+      row('exempt'),
+    ]
+    expect(over.map((r) => matchesBillingFilter(r, 'over_seats', NOW))).toEqual(
+      [true, true, false, false],
+    )
+    expect(billingFilterCounts(over, NOW).over_seats).toBe(2)
+    expect(over.map(overSeatsColumn)).toEqual([
+      'Over seats: 3 of 2',
+      'Over seats: 4 of 1',
+      '',
+      '',
+    ])
+    // The other filters are not moved by it.
+    expect(billingFilterCounts(over, NOW)).toMatchObject({
+      all: 4,
+      past_due: 1,
+      frozen: 0,
+      hold_ending: 0,
+    })
   })
 
   it('finds a hold that ends within 14 days, on frozen accounts only', () => {
@@ -375,7 +476,13 @@ describe('the staff list', () => {
 
   it('filters and counts by the same rule', () => {
     const counts = billingFilterCounts(rows, NOW)
-    expect(counts).toEqual({ all: 7, past_due: 1, frozen: 3, hold_ending: 2 })
+    expect(counts).toEqual({
+      all: 7,
+      past_due: 1,
+      frozen: 3,
+      hold_ending: 2,
+      over_seats: 0,
+    })
     for (const f of BILLING_FILTERS) {
       expect(
         rows.filter((r) => matchesBillingFilter(r, f.value, NOW)),
@@ -386,6 +493,7 @@ describe('the staff list', () => {
       past_due: 0,
       frozen: 0,
       hold_ending: 0,
+      over_seats: 0,
     })
   })
 
@@ -426,6 +534,11 @@ describe('what the staff dialog sends', () => {
   it('records a payment by moving paid-through only', () => {
     expect(recordPaymentChange(day)).toEqual({ paid_through: instant })
     expect(recordPaymentChange('')).toEqual({ paid_through: null })
+  })
+
+  it('turns "review every camera" on and off, touching nothing else', () => {
+    expect(alwaysReviewChange(true)).toEqual({ always_review: true })
+    expect(alwaysReviewChange(false)).toEqual({ always_review: false })
   })
 
   it('stops billing by going back to exempt with no source', () => {
@@ -486,6 +599,46 @@ describe('the ledger', () => {
     actor: 'user-1',
     created_at: '2027-03-01T12:00:00Z',
     ...over,
+  })
+
+  it('says an account going over its seats and coming back', () => {
+    expect(
+      eventSentence(
+        event({
+          provider: 'job',
+          kind: 'seats.over',
+          detail: {
+            camera_seats: 2,
+            cameras: 3,
+            stops_at: '2027-03-15T12:00:00Z',
+          },
+        }),
+        UTC,
+      ),
+    ).toBe(
+      'Over its seats: 3 private cameras, 2 paid for. The newest stop on Mar 15, 2027',
+    )
+    expect(eventSentence(event({ kind: 'seats.over' }), UTC)).toBe(
+      'Over its seats',
+    )
+    expect(eventSentence(event({ kind: 'seats.within' }), UTC)).toBe(
+      'Back within its seats',
+    )
+    expect(eventSentence(event({ kind: 'notice.over_seats' }), UTC)).toBe(
+      'Notice: more cameras than it pays for',
+    )
+    expect(
+      eventSentence(
+        event({ kind: 'billing.updated', detail: { always_review: true } }),
+        UTC,
+      ),
+    ).toBe('Updated: everything it adds is reviewed')
+    expect(
+      eventSentence(
+        event({ kind: 'billing.updated', detail: { always_review: false } }),
+        UTC,
+      ),
+    ).toBe('Updated: back to the usual review rule')
   })
 
   it('says a change of state', () => {

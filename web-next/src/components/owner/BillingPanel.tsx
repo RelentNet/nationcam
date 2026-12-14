@@ -7,6 +7,7 @@ import { BillingStatePill } from '@/components/owner/ownerUi'
 import {
   formatInstantDay,
   overSeats,
+  overSeatsText,
   overrideSentence,
   seatsLine,
   stateSentence,
@@ -116,12 +117,22 @@ export default function BillingPanel({
             ))}
           </dl>
         )}
-        {billing.full &&
+        {billing.over_seats ? (
+          <p
+            className="mb-0 text-sm font-medium text-text"
+            data-testid="billing-over-seats"
+          >
+            {overSeatsText(billing.over_seats)} Until then no camera can be
+            added, and no private camera resumed. No camera or photo is deleted.
+          </p>
+        ) : (
+          billing.full &&
           overSeats(billing.cameras_used, billing.camera_seats) && (
             <p className="mb-0 text-sm text-subtext1">
               This account has more cameras than it pays for.
             </p>
-          )}
+          )
+        )}
 
         {billing.full && billing.source === 'invoice' && (
           <p className="mb-0 border-t border-border pt-4 text-sm text-subtext1">

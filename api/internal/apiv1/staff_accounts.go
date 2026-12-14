@@ -37,6 +37,11 @@ type StaffAccount struct {
 	GraceEndsAt   *time.Time `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop"`
 	HoldEndsAt    *time.Time `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept"`
 
+	OverSeats      bool       `json:"over_seats" doc:"true while the account has more private cameras in service than it pays for (camera_seats). See over_seats in its billing"`
+	SeatCameras    int32      `json:"seat_cameras" doc:"Private cameras in service: what counts against camera_seats"`
+	OverSeatsSince *time.Time `json:"over_seats_since,omitempty" doc:"When the account was first seen over its seats; 14 days later its newest private cameras beyond the seats are stopped. Absent when it is within them"`
+	AlwaysReview   bool       `json:"always_review" doc:"true when everything the account adds is reviewed, whatever it pays for"`
+
 	MemberCount   int32     `json:"member_count"`
 	LocationCount int32     `json:"location_count"`
 	CameraCount   int32     `json:"camera_count"`
@@ -51,10 +56,22 @@ func (d Deps) staffAccountService(r db.ListAccountsStaffV1Row) plans.Service {
 		GraceEndsAt: r.GraceEndsAt, Override: r.ServiceOverride, OverrideUntil: r.ServiceOverrideUntil}.Resolve(d.now())
 }
 
+// staffAccountSeats is where the account stands against the cameras it pays
+// for.
+func staffAccountSeats(r db.ListAccountsStaffV1Row) plans.Seats {
+	return plans.SeatsOf(r.BillingStatus, r.PersonalOwnerID.Valid, r.CameraSeats, int(r.SeatCameras))
+}
+
 func (d Deps) staffAccount(r db.ListAccountsStaffV1Row) StaffAccount {
 	svc := d.staffAccountService(r)
 	spec := svc.Spec
+	over := staffAccountSeats(r).Over()
+	var since *time.Time
+	if over {
+		since = timePtr(r.OverSeatsSince)
+	}
 	return StaffAccount{
+		OverSeats: over, SeatCameras: r.SeatCameras, OverSeatsSince: since, AlwaysReview: r.AlwaysReview,
 		ID: r.AccountID, Name: r.Name, Personal: r.PersonalOwnerID.Valid, PersonalOwnerID: r.PersonalOwnerID.String,
 		APIAccess: r.ApiAccess,
 		Plan:      r.Plan.String, PhotoRetention: spec.Retention, PhotoRetentionOverride: r.PhotoRetention.String,
@@ -90,6 +107,7 @@ type staffAccountsInput struct {
 	Limit        int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"How many to return"`
 	Cursor       string `query:"cursor" doc:"The next_cursor of the previous page; leave out for the first page"`
 	BillingState string `query:"billing_state" enum:"exempt,unpaid,active,past_due,frozen,ended,unknown" doc:"Only accounts in this billing state, as billing_state shows it"`
+	OverSeats    bool   `query:"over_seats" doc:"true: only accounts that have more private cameras in service than they pay for"`
 }
 
 type staffAccountsOutput struct {
@@ -105,7 +123,7 @@ type staffAccountOutput struct{ Body StaffAccount }
 // invoice.
 type createAccountBilling struct {
 	Source      string     `json:"source" enum:"invoice" doc:"invoice: NationCam bills the account. The account starts active, and the hourly job follows paid_through from there"`
-	CameraSeats *int32     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for. Recorded only: it is not yet a limit"`
+	CameraSeats *int32     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for: the account's camera limit, and the number of private cameras it may have in service"`
 	PaidThrough *time.Time `json:"paid_through,omitempty" doc:"The end of the period paid for, in the future. Left out: open-ended, the account never lapses"`
 }
 
@@ -152,7 +170,7 @@ func registerStaffAccounts(api huma.API, d Deps) {
 	}
 
 	huma.Register(api, staffOp("list-all-accounts", http.MethodGet, "/staff/accounts", "List every account",
-		"Every account, personal ones included, oldest first, with its plan, its billing state, how long its photos are kept, and how many members, locations and cameras it has. `billing_state` narrows the list to one state, for example `frozen` or `past_due`."),
+		"Every account, personal ones included, oldest first, with its plan, its billing state, how long its photos are kept, and how many members, locations and cameras it has. `billing_state` narrows the list to one state, for example `frozen` or `past_due`; `over_seats=true` to the accounts that have more private cameras in service than they pay for."),
 		func(ctx context.Context, in *staffAccountsInput) (*staffAccountsOutput, error) {
 			after, err := decodeCursor(ctx, in.Cursor)
 			if err != nil {
@@ -171,7 +189,8 @@ func registerStaffAccounts(api huma.API, d Deps) {
 					return nil, fail(ctx, http.StatusInternalServerError, "account list failed", err)
 				}
 				for _, r := range page {
-					if in.BillingState == "" || d.staffAccountService(r).State == in.BillingState {
+					if (in.BillingState == "" || d.staffAccountService(r).State == in.BillingState) &&
+						(!in.OverSeats || staffAccountSeats(r).Over()) {
 						rows = append(rows, r)
 					}
 				}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Code, Copy, Film, Pencil, Trash2 } from 'lucide-react'
+import { Ban, Check, Code, Copy, Film, Pencil, Trash2 } from 'lucide-react'
 import type { State, Sublocation, Video, Visibility } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import { isPrivateCamera } from '@/lib/types'
@@ -18,6 +18,7 @@ import {
   PER_PAGE,
   PaginationBar,
   PanelHeader,
+  RejectUnreviewedDialog,
   SelectField,
   StatusBanner,
   StatusDot,
@@ -29,11 +30,13 @@ import {
 import {
   createVideo,
   deleteVideo,
+  rejectVideo,
   setVideoVisibility,
   updateVideo,
 } from '@/lib/api'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { photoEvery } from '@/lib/capture'
+import { canRejectUnreviewed } from '@/lib/review'
 import EmbedSnippet from '@/components/EmbedSnippet'
 import ProjectionEditor from '@/components/admin/ProjectionEditor'
 import CaptureIntervalEditor from '@/components/admin/CaptureIntervalEditor'
@@ -136,6 +139,29 @@ export default function CamerasPanel({
       })
     } finally {
       setVisBusy(null)
+    }
+  }
+
+  // Rejecting a camera that went live with no review (DAN-627): its stream
+  // stops and the account's same address waits for a review next time.
+  const [rejecting, setRejecting] = useState<Video | null>(null)
+  const [rejectBusy, setRejectBusy] = useState(false)
+  const handleReject = async (v: Video, note: string) => {
+    setRejectBusy(true)
+    setListMsg(null)
+    try {
+      await rejectVideo(v.video_id, note, await getToken())
+      setRejecting(null)
+      setListMsg({ text: `${v.title} was rejected.`, ok: true })
+      onSuccess()
+    } catch (err) {
+      setRejecting(null)
+      setListMsg({
+        text: err instanceof Error ? err.message : 'Failed to reject.',
+        ok: false,
+      })
+    } finally {
+      setRejectBusy(false)
     }
   }
 
@@ -400,6 +426,7 @@ export default function CamerasPanel({
                   sublocations={sublocations}
                   visibilityBusy={visBusy === v.video_id}
                   onVisibility={(next) => handleVisibility(v, next)}
+                  onReject={() => setRejecting(v)}
                   onEdit={() => setEditing(v)}
                   onDelete={() =>
                     setConfirmDelete({ id: v.video_id, name: v.title })
@@ -424,6 +451,15 @@ export default function CamerasPanel({
           busy={visBusy === confirmPublic.video_id}
           onConfirm={() => handleVisibility(confirmPublic, 'public', true)}
           onCancel={() => setConfirmPublic(null)}
+        />
+      )}
+      {rejecting && (
+        <RejectUnreviewedDialog
+          name={rejecting.title}
+          kind="camera"
+          busy={rejectBusy}
+          onConfirm={(note) => void handleReject(rejecting, note)}
+          onCancel={() => setRejecting(null)}
         />
       )}
       {confirmDelete && (
@@ -461,6 +497,7 @@ function VideoRow({
   sublocations,
   visibilityBusy,
   onVisibility,
+  onReject,
   onEdit,
   onDelete,
 }: {
@@ -470,6 +507,7 @@ function VideoRow({
   sublocations: Array<Sublocation>
   visibilityBusy: boolean
   onVisibility: (next: Visibility) => void
+  onReject: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -546,12 +584,20 @@ function VideoRow({
         {/* Actions */}
         {/* min-w keeps the columns aligned when a private camera has no
             Embed button */}
-        <div className="flex min-w-[104px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+        <div className="flex min-w-[136px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
           {canEmbed && (
             <ActionBtn
               icon={Code}
               onClick={() => setShowEmbed((v) => !v)}
               label="Embed code"
+            />
+          )}
+          {canRejectUnreviewed(video) && (
+            <ActionBtn
+              icon={Ban}
+              onClick={onReject}
+              label="Reject"
+              variant="danger"
             />
           )}
           <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />

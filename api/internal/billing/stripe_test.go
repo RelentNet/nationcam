@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -172,6 +173,9 @@ func TestStripeCheckout(t *testing.T) {
 		"metadata[account_id]": "7", "subscription_data[metadata][account_id]": "7",
 		"line_items[0][price]": "price_test_pro", "line_items[0][quantity]": "3",
 		"success_url": req.SuccessURL, "cancel_url": req.CancelURL,
+		// The page closes by itself: half an hour (the least Stripe takes)
+		// from the end of the minute it was made in.
+		"expires_at": strconv.FormatInt(s.now().UTC().Truncate(time.Minute).Add(CheckoutLifetime+time.Minute).Unix(), 10),
 	}
 	for k, v := range want {
 		if r.Form.Get(k) != v {
@@ -248,10 +252,10 @@ const subscriptionList = `{"object":"list","data":[
   "items":{"data":[{"quantity":9,"price":{"id":"price_test_premium","unit_amount":34900}}]}}
 ]}`
 
-func TestStripeSubscription(t *testing.T) {
+func TestStripeSubscriptions(t *testing.T) {
 	body := subscriptionList
 	s, st := newStripeStub(t, func(recorded) (int, string) { return 200, body })
-	sub, err := s.Subscription(context.Background(), "cus_test_7")
+	subs, err := s.Subscriptions(context.Background(), "cus_test_7")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,11 +264,18 @@ func TestStripeSubscription(t *testing.T) {
 		r.Query.Get("customer") != "cus_test_7" || r.Query.Get("status") != "all" || r.Query.Get("limit") == "" {
 		t.Errorf("request = %+v", r)
 	}
-	// The live one, not the newest: the newest never completed.
+	// Every one of the customer's, newest first; another customer's never.
+	if len(subs) != 2 || subs[0].Ref != "sub_test_new" || subs[0].Status != SubIncompleteExpired || subs[1].Ref != "sub_test_live" {
+		t.Fatalf("Subscriptions = %+v", subs)
+	}
 	want := Subscription{Ref: "sub_test_live", CustomerRef: "cus_test_7", Status: SubActive, Plan: "pro", PriceRef: "price_test_pro",
 		Quantity: 4, MonthlyCents: 22900, PeriodEnd: time.Unix(1806580800, 0).UTC(), CancelAtPeriodEnd: true}
-	if sub == nil || *sub != want {
-		t.Errorf("Subscription = %+v\nwant %+v", sub, want)
+	if *subs[1] != want {
+		t.Errorf("Subscription = %+v\nwant %+v", subs[1], want)
+	}
+	// The live one is followed, not the newest: the newest never completed.
+	if st := Follow("", subs); st.Sub == nil || *st.Sub != want {
+		t.Errorf("followed = %+v", st.Sub)
 	}
 
 	// The paid period on the subscription itself (older API versions), a
@@ -273,27 +284,80 @@ func TestStripeSubscription(t *testing.T) {
 	body = `{"data":[{"id":"sub_test_old","customer":{"id":"cus_test_7","object":"customer"},"status":"past_due",
 	  "cancel_at":1806580800,"current_period_end":1805000000,
 	  "items":{"data":[{"quantity":2,"price":{"id":"price_test_UNKNOWN","unit_amount":5000}}]}}]}`
-	sub, err = s.Subscription(context.Background(), "cus_test_7")
-	if err != nil || sub == nil {
-		t.Fatalf("Subscription = %v, %v", sub, err)
+	subs, err = s.Subscriptions(context.Background(), "cus_test_7")
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("Subscriptions = %v, %v", subs, err)
 	}
+	sub := subs[0]
 	if sub.Plan != "" || sub.PriceRef != "price_test_UNKNOWN" || sub.Quantity != 2 || !sub.CancelAtPeriodEnd ||
 		!sub.PeriodEnd.Equal(time.Unix(1805000000, 0)) || sub.Status != SubPastDue || sub.CustomerRef != "cus_test_7" {
 		t.Errorf("Subscription = %+v", sub)
 	}
+	if sub.Serves() {
+		t.Error("a subscription on a price that is not in the map serves")
+	}
 
-	// Only cancelled ones: the newest. None: nil. Another customer's: never.
+	// Only cancelled ones: the newest first. None: none. Another customer's: never.
 	body = `{"data":[{"id":"sub_test_b","customer":"cus_test_7","status":"canceled"},{"id":"sub_test_a","customer":"cus_test_7","status":"canceled"}]}`
-	if sub, _ = s.Subscription(context.Background(), "cus_test_7"); sub == nil || sub.Ref != "sub_test_b" || sub.Live() {
-		t.Errorf("only cancelled: %+v", sub)
+	if subs, _ = s.Subscriptions(context.Background(), "cus_test_7"); len(subs) != 2 || subs[0].Ref != "sub_test_b" || subs[0].Live() {
+		t.Errorf("only cancelled: %+v", subs)
 	}
 	body = `{"data":[]}`
-	if sub, err = s.Subscription(context.Background(), "cus_test_7"); sub != nil || err != nil {
-		t.Errorf("none: %+v, %v", sub, err)
+	if subs, err = s.Subscriptions(context.Background(), "cus_test_7"); len(subs) != 0 || err != nil {
+		t.Errorf("none: %+v, %v", subs, err)
 	}
 	body = `{"data":[{"id":"sub_test_x","customer":"cus_test_SOMEONE_ELSE","status":"active"}]}`
-	if sub, err = s.Subscription(context.Background(), "cus_test_7"); sub != nil || err != nil {
-		t.Errorf("another customer's subscription was returned: %+v, %v", sub, err)
+	if subs, err = s.Subscriptions(context.Background(), "cus_test_7"); len(subs) != 0 || err != nil {
+		t.Errorf("another customer's subscription was returned: %+v, %v", subs, err)
+	}
+}
+
+func TestStripeSubscriptionByRefAndOpenCheckout(t *testing.T) {
+	status, body := 200, `{"id":"sub_test_live","customer":"cus_test_7","status":"canceled",
+	  "items":{"data":[{"quantity":4,"current_period_end":1806580800,"price":{"id":"price_test_pro","unit_amount":22900}}]}}`
+	s, st := newStripeStub(t, func(recorded) (int, string) { return status, body })
+	sub, err := s.SubscriptionByRef(context.Background(), "sub_test_live")
+	r := st.last(t)
+	if err != nil || sub == nil || sub.Ref != "sub_test_live" || sub.Status != SubCanceled || sub.CustomerRef != "cus_test_7" || sub.Plan != "pro" || sub.Quantity != 4 {
+		t.Fatalf("SubscriptionByRef = %+v, %v", sub, err)
+	}
+	if r.Method != "GET" || r.Path != "/v1/subscriptions/sub_test_live" || r.Idem != "" || len(r.Query) != 0 {
+		t.Errorf("request = %+v", r)
+	}
+	// One Stripe does not have is no subscription, not an error; an answer
+	// about another subscription is not believed.
+	status, body = 404, `{"error":{"type":"invalid_request_error","code":"resource_missing"}}`
+	if sub, err = s.SubscriptionByRef(context.Background(), "sub_test_gone"); sub != nil || err != nil {
+		t.Errorf("a missing subscription: %+v, %v", sub, err)
+	}
+	status, body = 200, `{"id":"sub_test_OTHER","customer":"cus_test_7","status":"active"}`
+	if sub, err = s.SubscriptionByRef(context.Background(), "sub_test_live"); sub != nil || err != nil {
+		t.Errorf("another subscription was returned: %+v, %v", sub, err)
+	}
+	status, body = 500, `{}`
+	if _, err = s.SubscriptionByRef(context.Background(), "sub_test_live"); err == nil {
+		t.Error("a failing read must be an error, never \"no subscription\"")
+	}
+	n := len(st.got)
+	if _, err = s.SubscriptionByRef(context.Background(), ""); err == nil || len(st.got) != n {
+		t.Error("no id must be refused before anything is sent")
+	}
+
+	// Open payment pages.
+	status, body = 200, `{"object":"list","data":[{"id":"cs_test_1","status":"open"}]}`
+	open, err := s.OpenCheckout(context.Background(), "cus_test_7")
+	r = st.last(t)
+	if err != nil || !open || r.Method != "GET" || r.Path != "/v1/checkout/sessions" ||
+		r.Query.Get("customer") != "cus_test_7" || r.Query.Get("status") != "open" || r.Idem != "" {
+		t.Errorf("OpenCheckout = %v, %v; request %+v", open, err, r)
+	}
+	body = `{"object":"list","data":[]}`
+	if open, err = s.OpenCheckout(context.Background(), "cus_test_7"); open || err != nil {
+		t.Errorf("no open page: %v, %v", open, err)
+	}
+	status = 500
+	if _, err = s.OpenCheckout(context.Background(), "cus_test_7"); err == nil {
+		t.Error("a failing read must be an error, never \"none open\"")
 	}
 }
 
@@ -411,7 +475,7 @@ func TestStripeTimesOutAndFollowsNoRedirect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := s.Subscription(ctx, "cus_test_1")
+	_, err := s.Subscriptions(ctx, "cus_test_1")
 	if err == nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("a call that hangs must fail fast: %v after %v", err, time.Since(start))
 	}
@@ -420,7 +484,7 @@ func TestStripeTimesOutAndFollowsNoRedirect(t *testing.T) {
 	}
 	// And by its own clock, with no deadline from the caller.
 	s.hc.Timeout = 100 * time.Millisecond
-	if _, err := s.Subscription(context.Background(), "cus_test_1"); err == nil {
+	if _, err := s.Subscriptions(context.Background(), "cus_test_1"); err == nil {
 		t.Error("the client's own timeout did not fire")
 	}
 
@@ -434,7 +498,7 @@ func TestStripeTimesOutAndFollowsNoRedirect(t *testing.T) {
 	defer redirecting.Close()
 	s2, _ := NewStripe(StripeConfig{SecretKey: testKey, WebhookSecret: testSecret, Prices: testPrices})
 	s2.base = redirecting.URL
-	if _, err := s2.Subscription(context.Background(), "cus_test_1"); err == nil {
+	if _, err := s2.Subscriptions(context.Background(), "cus_test_1"); err == nil {
 		t.Error("a redirect must be an error")
 	}
 	if elsewhere != 0 {

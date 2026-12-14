@@ -35,6 +35,8 @@ type Account struct {
 	ServiceOverrideNote  string             `json:"service_override_note"`
 	StripeCustomerID     pgtype.Text        `json:"stripe_customer_id"`
 	StripeSubscriptionID pgtype.Text        `json:"stripe_subscription_id"`
+	OverSeatsSince       pgtype.Timestamptz `json:"over_seats_since"`
+	AlwaysReview         bool               `json:"always_review"`
 }
 
 type AccountInvite struct {
@@ -64,6 +66,16 @@ type AccountMemberVideo struct {
 	AccountID int32  `json:"account_id"`
 	UserID    string `json:"user_id"`
 	VideoID   int32  `json:"video_id"`
+}
+
+type AccountReviewBlock struct {
+	BlockID   int64     `json:"block_id"`
+	AccountID int32     `json:"account_id"`
+	Kind      string    `json:"kind"`
+	MatchKey  string    `json:"match_key"`
+	Note      string    `json:"note"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Ad struct {
@@ -217,6 +229,7 @@ type Sublocation struct {
 	AccountID      *int32        `json:"account_id"`
 	ProjectEndDate pgtype.Date   `json:"project_end_date"`
 	AutoApproved   bool          `json:"auto_approved"`
+	ReviewReason   string        `json:"review_reason"`
 }
 
 type Submission struct {
@@ -257,6 +270,8 @@ type Video struct {
 	CaptureIntervalMinutes int16              `json:"capture_interval_minutes"`
 	BillingStoppedAt       pgtype.Timestamptz `json:"billing_stopped_at"`
 	AutoApproved           bool               `json:"auto_approved"`
+	SourceKey              string             `json:"source_key"`
+	ReviewReason           string             `json:"review_reason"`
 }
 
 type Webhook struct {

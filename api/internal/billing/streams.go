@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 	"github.com/brandon-relentnet/nationcam/api/internal/restreamer"
 )
 
@@ -37,6 +38,7 @@ type StreamStore interface {
 	ListAccountStreams(ctx context.Context, accountID int32) ([]db.ListAccountStreamsRow, error)
 	ListStoppedStreams(ctx context.Context) ([]int32, error)
 	SetCameraStreamStopped(ctx context.Context, arg db.SetCameraStreamStoppedParams) error
+	ListAccountSeatCameras(ctx context.Context, accountID int32) ([]db.ListAccountSeatCamerasRow, error)
 }
 
 // StreamResult says what a Syncer did.
@@ -58,11 +60,14 @@ func (r *StreamResult) add(o StreamResult) {
 // says, one camera at a time. It is the one place a freeze stops a stream and
 // the one place a stream a freeze stopped is started again.
 //
-// The rule, per camera: a private, active camera of an account whose private
-// service is off has its process stopped and is marked
-// (videos.billing_stopped_at). A marked camera that is no longer in that
-// position (the account is back in service, the camera moved to an account
-// that is, or it became public) is started and unmarked. Nothing else is
+// The rule, per camera: a private, active camera has its process stopped and
+// is marked (videos.billing_stopped_at) when its account's private service is
+// off, or when the account has been over its seats for longer than the grace
+// and this camera is one of the newest beyond the seat count
+// (plans.SeatStopped). A marked camera that is no longer in either position
+// (the account is back in service or its seats cover the camera again, the
+// camera moved to an account where that is so, or it became public) is
+// started and unmarked. Nothing else is
 // touched: a public camera is never stopped, an unmarked camera is never
 // started, and a camera's status is never changed.
 //
@@ -130,6 +135,21 @@ func (s Syncer) Camera(ctx context.Context, videoID int32) StreamResult {
 		now := s.now()
 		off := c.Private && c.AccountID != nil && !Columns{HasAccount: true, Plan: c.Plan, Status: c.BillingStatus,
 			GraceEndsAt: c.GraceEndsAt, Override: c.ServiceOverride, OverrideUntil: c.ServiceOverrideUntil}.Resolve(now).PrivateOn
+		// Beyond its account's seats, past the grace. Read from the account's
+		// cameras as they are under the lock, so a camera is covered again as
+		// soon as seats are added or an older camera goes.
+		if !off && c.Private && c.AccountID != nil && c.OverSeatsSince.Valid && !now.Before(plans.SeatGraceEnd(c.OverSeatsSince.Time)) {
+			rows, err := q.ListAccountSeatCameras(ctx, *c.AccountID)
+			if err != nil {
+				return err
+			}
+			cams := make([]plans.SeatCamera, len(rows))
+			for i, r := range rows {
+				cams[i] = plans.SeatCamera{ID: r.VideoID, CreatedAt: r.CreatedAt}
+			}
+			seats := plans.SeatsOf(c.BillingStatus, c.Personal, c.CameraSeats, len(cams))
+			off = plans.SeatStopped(seats, &c.OverSeatsSince.Time, cams, videoID, now)
+		}
 		running := c.Status == "active" && c.StreamID.Valid
 		mark := func(at pgtype.Timestamptz) error {
 			return q.SetCameraStreamStopped(ctx, db.SetCameraStreamStoppedParams{VideoID: videoID, StoppedAt: at})

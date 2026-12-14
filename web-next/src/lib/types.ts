@@ -763,6 +763,22 @@ export interface BillingSummary {
   grace_ends_at: string | null
   /** Until when a frozen account's photos are all kept. */
   hold_ends_at: string | null
+  /** Set, for the account's admins, while it has more private cameras in
+   *  service than it pays for. */
+  over_seats: OverSeats | null
+}
+
+/** An account with more private cameras in service than it pays for
+ *  (DAN-627): it can add and resume nothing, and at `stops_at` its newest
+ *  private cameras beyond the seats are stopped until seats cover them. */
+export interface OverSeats {
+  seats: number
+  cameras: number
+  /** The API's sentence: "You are paying for N cameras and have M. ..." */
+  message: string
+  /** ISO instants; null until the hourly job has seen the account over. */
+  since: string | null
+  stops_at: string | null
 }
 
 /** `GET /accounts/{id}/billing`. `full` is false for a viewer, who gets the
@@ -788,6 +804,8 @@ export interface AccountBilling {
   can_manage: boolean
   /** The subscription ends when the paid period does. */
   cancel_at_period_end: boolean
+  /** Account admins and staff only; null when within its seats. */
+  over_seats: OverSeats | null
 }
 
 /** `GET /billing/config`. `self_serve` false: plans are arranged with
@@ -815,6 +833,8 @@ export interface StaffBilling extends AccountBilling {
   stripe_subscription_id: string | null
   /** Set while a freeze is holding the account's private streams stopped. */
   streams_stopped_at: string | null
+  /** Everything the account adds is reviewed, whatever it pays for. */
+  always_review: boolean
 }
 
 /** One row of an account's billing ledger. */
@@ -932,6 +952,14 @@ export interface AdminAccount {
   paid_through: string | null
   grace_ends_at: string | null
   hold_ends_at: string | null
+  /** More private cameras in service than it pays for (DAN-627). */
+  over_seats: boolean
+  /** Private cameras in service: what counts against `camera_seats`. */
+  seat_cameras: number
+  /** ISO instant the account was first seen over, or null. */
+  over_seats_since: string | null
+  /** Everything the account adds is reviewed. */
+  always_review: boolean
 }
 
 export type SublocationStatus = 'pending' | 'approved' | 'rejected'
@@ -968,6 +996,9 @@ export interface OwnerSublocation {
   /** Read-only for members (DAN-205). On a paying account a location is
    *  private unless it was asked to be public (DAN-627). */
   visibility?: Visibility
+  /** Staff only (the review queue): why a location that would have been
+   *  approved with no review is waiting for one. '' otherwise. */
+  review_reason?: string
 }
 
 /** A camera's live state on the Overwatch wall (`GET /accounts/{id}/cameras/status`). */
@@ -1012,6 +1043,9 @@ export interface OwnerVideo {
   projection?: Projection | null
   /** The owning account (DAN-381); null on legacy admin-owned rows. */
   account_id?: number | null
+  /** Staff only (the review queue): why a camera that would have gone live
+   *  with no review is waiting for one. '' otherwise. */
+  review_reason?: string
   /** The camera's own visibility and its location's (DAN-205). A camera is
    *  private when either is — see `isPrivateCamera`. */
   visibility?: Visibility

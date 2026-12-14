@@ -57,6 +57,14 @@ type fakeStore struct {
 	made         map[int32]madeAccount        // company accounts customers made (selfserve_test.go)
 	clock        func() time.Time             // when "now" is for rows the fake stamps; nil is time.Now
 
+	// Review blocks and locks (review_seats_fakes_test.go).
+	blocks    map[string]db.AccountReviewBlock // "account|kind|key"
+	userLocks []string                         // LockUser calls, in order
+	// onCount runs when a limit is counted (accounts made by a person,
+	// cameras of an account), outside the store's mutex: a race test parks
+	// every caller there until all of them have counted.
+	onCount func()
+
 	cat fakeCatalogue // the public catalogue: catalogue_test.go
 	con fakeContent   // content admin: content_test.go
 

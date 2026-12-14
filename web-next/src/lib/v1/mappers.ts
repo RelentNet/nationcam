@@ -16,6 +16,7 @@ import type {
   V1FrameList,
   V1Location,
   V1Member,
+  V1OverSeats,
   V1Plan,
   V1Post,
   V1PublicCamera,
@@ -70,6 +71,7 @@ import type {
   MemberSelectionInput,
   MyAccount,
   NewCustomerInput,
+  OverSeats,
   OwnerSublocation,
   OwnerSublocationInput,
   OwnerVideo,
@@ -222,6 +224,7 @@ export function toOwnerSublocation(
     account_id: l.account_id ?? null,
     project_end_date: l.project_end_date || null,
     visibility: l.visibility,
+    review_reason: isStaffLocation(l) ? (l.review_reason ?? '') : '',
     created_at: l.created_at,
     updated_at: l.updated_at,
   }
@@ -319,6 +322,7 @@ export function toOwnerVideo(c: V1Camera | V1StaffCamera): OwnerVideo {
     review_note: c.review_note ?? '',
     projection: c.projection,
     account_id: c.account_id ?? null,
+    review_reason: staff ? (c.review_reason ?? '') : '',
     visibility: staff ? c.camera_visibility : c.visibility,
     sublocation_visibility: staff ? (c.location_visibility ?? '') : '',
     // An API older than capture intervals sends none: every camera was 15.
@@ -439,6 +443,19 @@ export function toBillingSummary(
     state: billingState(b?.state, 'exempt'),
     grace_ends_at: b?.grace_ends_at || null,
     hold_ends_at: b?.hold_ends_at || null,
+    over_seats: toOverSeats(b?.over_seats),
+  }
+}
+
+/** An API older than seat enforcement sends none: no account was over. */
+export function toOverSeats(o: V1OverSeats | undefined): OverSeats | null {
+  if (!o) return null
+  return {
+    seats: o.seats,
+    cameras: o.cameras,
+    message: o.message,
+    since: o.since || null,
+    stops_at: o.stops_at || null,
   }
 }
 
@@ -468,6 +485,7 @@ export function toAccountBilling(b: V1AccountBilling): AccountBilling {
     can_checkout: b.can_checkout === true,
     can_manage: b.can_manage === true,
     cancel_at_period_end: b.cancel_at_period_end === true,
+    over_seats: toOverSeats(b.over_seats),
   }
 }
 
@@ -490,6 +508,7 @@ export function toStaffBilling(b: V1StaffBilling): StaffBilling {
     stripe_customer_id: b.stripe_customer_id || null,
     stripe_subscription_id: b.stripe_subscription_id || null,
     streams_stopped_at: b.streams_stopped_at || null,
+    always_review: b.always_review === true,
   }
 }
 
@@ -585,6 +604,11 @@ export function toAdminAccount(a: V1StaffAccount): AdminAccount {
     paid_through: a.paid_through || null,
     grace_ends_at: a.grace_ends_at || null,
     hold_ends_at: a.hold_ends_at || null,
+    // An API older than seat enforcement sends none of these.
+    over_seats: a.over_seats === true,
+    seat_cameras: a.seat_cameras ?? 0,
+    over_seats_since: a.over_seats_since || null,
+    always_review: a.always_review === true,
   }
 }
 

@@ -203,6 +203,7 @@ func (f *fakeStore) ListAccountsStaffV1(_ context.Context, arg db.ListAccountsSt
 		b := f.billingLocked(id)
 		r.BillingStatus, r.BillingSource, r.CameraSeats, r.PaidThrough = b.BillingStatus, b.BillingSource, b.CameraSeats, b.PaidThrough
 		r.GraceEndsAt, r.HoldEndsAt, r.ServiceOverride, r.ServiceOverrideUntil = b.GraceEndsAt, b.HoldEndsAt, b.ServiceOverride, b.ServiceOverrideUntil
+		r.SeatCameras, r.OverSeatsSince, r.AlwaysReview = int32(len(f.seatCamsLocked(id))), b.OverSeatsSince, b.AlwaysReview
 		for _, c := range f.cameras {
 			if c.AccountID != nil && *c.AccountID == id {
 				r.VideoCount++
@@ -268,7 +269,6 @@ func (f *fakeStore) CreateCompanyAccount(_ context.Context, arg db.CreateCompany
 
 func (f *fakeStore) CountAccountsCreatedBy(_ context.Context, arg db.CountAccountsCreatedByParams) (db.CountAccountsCreatedByRow, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	var out db.CountAccountsCreatedByRow
 	for id, m := range f.made {
 		if m.by != arg.CreatedBy {
@@ -281,6 +281,11 @@ func (f *fakeStore) CountAccountsCreatedBy(_ context.Context, arg db.CountAccoun
 		if m.at.After(arg.Since) {
 			out.Recent++
 		}
+	}
+	f.mu.Unlock()
+	// Between the count and whatever the caller does with it.
+	if f.onCount != nil {
+		f.onCount()
 	}
 	return out, nil
 }
@@ -321,6 +326,7 @@ func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPl
 	p.BillingStatus, p.GraceEndsAt, p.HoldEndsAt = b.BillingStatus, b.GraceEndsAt, b.HoldEndsAt
 	p.ServiceOverride, p.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
 	p.CameraSeats, p.Personal = b.CameraSeats, f.personal[id]
+	p.SeatCameras, p.AlwaysReview = int32(len(f.seatCamsLocked(id))), b.AlwaysReview
 	return p, nil
 }
 

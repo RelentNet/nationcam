@@ -21,7 +21,12 @@ function account(
     all_cameras: true,
     sublocation_count: 0,
     video_count: 0,
-    billing: { state, grace_ends_at: null, hold_ends_at: null },
+    billing: {
+      state,
+      grace_ends_at: null,
+      hold_ends_at: null,
+      over_seats: null,
+    },
     ...over,
   }
   return a

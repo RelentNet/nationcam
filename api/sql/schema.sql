@@ -869,3 +869,58 @@ CREATE INDEX IF NOT EXISTS idx_videos_auto_approved
 -- Who made a company account, for the per-person limits on making them.
 CREATE INDEX IF NOT EXISTS idx_accounts_created_by
   ON accounts(created_by) WHERE personal_owner_id IS NULL;
+
+-- ── Billing review findings (DAN-627) ───────────────────────
+-- Seats. An account billed for a number of cameras (camera_seats) that has
+-- more private cameras in service than that is "over its seats". The first
+-- time the hourly job sees it over, it writes over_seats_since; when the
+-- account is back within its seats (cameras removed, or seats added) the
+-- column is cleared. plans.SeatGraceDays after it, the newest private
+-- cameras beyond the seat count are stopped through billing.Syncer
+-- (videos.billing_stopped_at) and started again when the seats cover them.
+-- NULL for every existing account.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS over_seats_since TIMESTAMPTZ;
+
+-- The cameras that count against an account's seats: private (the camera's
+-- own setting or its location's) and in service (active or paused). A public
+-- camera never counts; nor does one that is pending, rejected or switched
+-- off. The one place this is written.
+CREATE OR REPLACE FUNCTION account_seat_cameras(acct INTEGER) RETURNS INTEGER
+LANGUAGE sql STABLE AS $$
+  SELECT COUNT(*)::int FROM videos v
+  LEFT JOIN sublocations sl ON sl.sublocation_id = v.sublocation_id
+  WHERE v.account_id = acct AND v.status IN ('active', 'paused')
+    AND (v.visibility = 'private' OR COALESCE(sl.visibility, 'public') = 'private')
+$$;
+
+-- Review. always_review turns off, for one account, the rule that lets a
+-- paying account's private cameras and locations go live without a review:
+-- everything it adds is stored pending. Staff set it; FALSE for every
+-- existing account.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS always_review BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- The address a camera's video is read from, normalised (plans.SourceKey:
+-- host, port and path, never the user name or password), kept so that a
+-- camera staff turned down is recognised when the account adds it again. ''
+-- for every existing camera and for one staff added.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS source_key TEXT NOT NULL DEFAULT '';
+-- Why a row that would have gone live without a review was held for one: the
+-- account's always_review switch, or a block. For staff, in the review queue;
+-- never shown to the account. '' otherwise.
+ALTER TABLE videos       ADD COLUMN IF NOT EXISTS review_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE sublocations ADD COLUMN IF NOT EXISTS review_reason TEXT NOT NULL DEFAULT '';
+
+-- What staff turned down on an account without ever having approved it: a
+-- camera by its source address, a location by its name (both normalised, see
+-- plans.SourceKey and plans.LocationKey). The account adding the same thing
+-- again gets it stored pending, for a normal review, instead of live.
+CREATE TABLE IF NOT EXISTS account_review_blocks (
+  block_id   BIGSERIAL PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('camera', 'location')),
+  match_key  TEXT NOT NULL CHECK (match_key <> ''),
+  note       TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (account_id, kind, match_key)
+);

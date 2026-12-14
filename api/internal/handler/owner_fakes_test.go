@@ -47,6 +47,11 @@ type fakeStore struct {
 	billing map[int32]db.GetAccountPlanRow
 	// autoSubs and autoVids are the rows stored auto_approved (DAN-627).
 	autoSubs, autoVids map[int32]bool
+	// Review blocks (DAN-627): the blocks, and each camera's source key and
+	// each row's review reason as stored.
+	blocks                map[string]db.AccountReviewBlock
+	srcKeys               map[int32]string
+	vidReason, subReasons map[int32]string
 	// txDepth counts nested Tx calls so a test can assert a cascade ran in one.
 	txCalls int
 }
@@ -64,6 +69,9 @@ func newFakeStore() *fakeStore {
 		billing:  map[int32]db.GetAccountPlanRow{},
 		autoSubs: map[int32]bool{},
 		autoVids: map[int32]bool{},
+
+		blocks: map[string]db.AccountReviewBlock{}, srcKeys: map[int32]string{},
+		vidReason: map[int32]string{}, subReasons: map[int32]string{},
 	}
 }
 
@@ -333,6 +341,7 @@ func (f *fakeStore) CreateOwnerSublocation(_ context.Context, arg db.CreateOwner
 	if arg.AutoApproved {
 		f.autoSubs[id] = true
 	}
+	f.subReasons[id] = arg.ReviewReason
 	return id, nil
 }
 
@@ -409,6 +418,7 @@ func (f *fakeStore) CreateOwnerVideo(_ context.Context, arg db.CreateOwnerVideoP
 	if arg.AutoApproved {
 		f.autoVids[id] = true
 	}
+	f.srcKeys[id], f.vidReason[id] = arg.SourceKey, arg.ReviewReason
 	return id, nil
 }
 
@@ -707,4 +717,48 @@ func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, want int) {
 	if rec.Code != want {
 		t.Fatalf("status = %d, want %d; body %s", rec.Code, want, rec.Body.String())
 	}
+}
+
+// ── Review blocks and seats (DAN-627) ────────────────────────────────
+
+func fakeBlockKey(account int32, kind, key string) string {
+	return fmt.Sprintf("%d|%s|%s", account, kind, key)
+}
+
+func (f *fakeStore) GetReviewBlock(_ context.Context, arg db.GetReviewBlockParams) (db.AccountReviewBlock, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.blocks[fakeBlockKey(arg.AccountID, arg.Kind, arg.MatchKey)]
+	if !ok {
+		return db.AccountReviewBlock{}, pgx.ErrNoRows
+	}
+	return b, nil
+}
+
+// BlockUnreviewedVideo keeps the WHERE of the SQL: only a camera stored
+// auto_approved, with an account and a source key, is blocked.
+func (f *fakeStore) BlockUnreviewedVideo(_ context.Context, arg db.BlockUnreviewedVideoParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.vids[arg.VideoID]
+	if !ok || !f.autoVids[arg.VideoID] || v.AccountID == nil || f.srcKeys[arg.VideoID] == "" {
+		return nil
+	}
+	f.blocks[fakeBlockKey(*v.AccountID, "camera", f.srcKeys[arg.VideoID])] = db.AccountReviewBlock{
+		AccountID: *v.AccountID, Kind: "camera", MatchKey: f.srcKeys[arg.VideoID], Note: arg.Note, CreatedBy: arg.CreatedBy, CreatedAt: time.Now()}
+	return nil
+}
+
+// seatCamerasLocked is account_seat_cameras: private (own or location),
+// active or paused.
+func (f *fakeStore) seatCamerasLocked(account int32) int32 {
+	var n int32
+	for _, v := range f.vids {
+		v = f.refreshVideoLocked(v)
+		if sameAccount(v.AccountID, &account) && (v.Status == "active" || v.Status == "paused") &&
+			(v.Visibility == "private" || v.SublocationVisibility == "private") {
+			n++
+		}
+	}
+	return n
 }

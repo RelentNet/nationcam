@@ -25,6 +25,9 @@ type Store interface {
 	GetAccountBilling(ctx context.Context, accountID int32) (db.GetAccountBillingRow, error)
 	ListBillingWatched(ctx context.Context) ([]db.ListBillingWatchedRow, error)
 	EnqueueWebhookEvent(ctx context.Context, arg db.EnqueueWebhookEventParams) (int64, error)
+	MarkAccountsOverSeats(ctx context.Context, now time.Time) ([]int32, error)
+	ClearAccountsWithinSeats(ctx context.Context) ([]int32, error)
+	ListAccountsSeatsDue(ctx context.Context, cutoff time.Time) ([]int32, error)
 	StreamStore
 }
 
@@ -41,9 +44,13 @@ type Store interface {
 //   - moves a frozen account whose hold has run out to ended, the only state
 //     under which photos are deleted early, and so the only one that exists
 //     only because this job wrote it;
+//   - stamps every account that has more private cameras in service than it
+//     pays for (over_seats_since, once), clears the stamp of every account
+//     that is back within its seats, and, plans.SeatGraceDays after the
+//     stamp, stops the newest private cameras beyond the seat count;
 //   - stops the private streams of every account whose private service is
-//     off, and starts every stream a freeze stopped that is back in service
-//     (Syncer);
+//     off, and starts every stream billing stopped that is back in service
+//     or covered by its seats again (Syncer);
 //   - tells accounts whose grace or hold is about to end.
 //
 // An account with an "active" override on its row is never moved, whether the
@@ -83,6 +90,9 @@ type Result struct {
 	Failed  int
 	Streams StreamResult
 	Notices int
+	// OverSeats counts accounts first seen over their seats this pass;
+	// WithinSeats, accounts that came back within them.
+	OverSeats, WithinSeats int
 }
 
 func (j *Job) now() time.Time {
@@ -188,16 +198,72 @@ func (j *Job) RunOnce(ctx context.Context) Result {
 		}
 		j.endingSoon(ctx, a, svc, now, &res)
 	}
-	// Every camera a freeze stopped, wherever it is now: started if it is
-	// back in service.
+	j.seats(ctx, now, sync, done, &res)
+	// Every camera billing stopped, wherever it is now: started if it is back
+	// in service and covered by its account's seats.
 	res.Streams.add(sync.stopped(ctx, done))
 
 	if res != (Result{}) {
 		slog.Info("billing pass", "overrides_ended", res.OverridesEnded, "to_past_due", res.ToPastDue, "to_frozen", res.ToFrozen, "to_ended", res.ToEnded,
-			"lost", res.Lost, "failed", res.Failed, "streams_stopped", res.Streams.Stopped,
+			"lost", res.Lost, "failed", res.Failed, "over_seats", res.OverSeats, "within_seats", res.WithinSeats, "streams_stopped", res.Streams.Stopped,
 			"streams_started", res.Streams.Started, "streams_failed", res.Streams.Failed, "streams_gone", res.Streams.Gone, "notices", res.Notices)
 	}
 	return res
+}
+
+// seats is the seat step of a pass: stamp the accounts newly over their
+// seats, clear the ones back within, and settle the cameras of every account
+// whose grace has run out. Which cameras stop is decided per camera by
+// Syncer, under the account's lock, from the account as it is then; nothing
+// is ever deleted and no camera's status changes.
+func (j *Job) seats(ctx context.Context, now time.Time, sync Syncer, done map[int32]bool, res *Result) {
+	record := func(ids []int32, kind, notice string) {
+		for _, id := range ids {
+			id := id
+			detail := map[string]any{}
+			if row, err := j.Store.GetAccountBilling(ctx, id); err == nil {
+				s := SeatsOfBilling(row)
+				detail["camera_seats"], detail["cameras"] = s.Paid, s.Used
+				if kind == KindSeatsOver {
+					detail["stops_at"] = plans.SeatGraceEnd(now).UTC().Format(time.RFC3339)
+				}
+			}
+			body, _ := json.Marshal(detail)
+			if _, err := j.Store.InsertBillingEvent(ctx, db.InsertBillingEventParams{
+				AccountID: &id, Provider: ProviderJob, Kind: kind, Detail: body, Actor: "billing-job"}); err != nil {
+				slog.Warn("billing: could not record a seats change", "account_id", id, "kind", kind, "error", err)
+			}
+			if notice != "" && j.Notifier != nil && j.Notifier.Notify(ctx, id, notice, detail) {
+				res.Notices++
+			}
+		}
+	}
+	over, err := j.Store.MarkAccountsOverSeats(ctx, now)
+	if err != nil {
+		slog.Warn("billing: could not mark accounts over their seats", "error", err)
+		res.Failed++
+	}
+	res.OverSeats += len(over)
+	record(over, KindSeatsOver, NoticeOverSeats)
+	within, err := j.Store.ClearAccountsWithinSeats(ctx)
+	if err != nil {
+		slog.Warn("billing: could not clear accounts back within their seats", "error", err)
+		res.Failed++
+	}
+	res.WithinSeats += len(within)
+	record(within, KindSeatsWithin, "")
+
+	due, err := j.Store.ListAccountsSeatsDue(ctx, now.AddDate(0, 0, -plans.SeatGraceDays))
+	if err != nil {
+		slog.Warn("billing: could not list accounts past their seat grace", "error", err)
+		res.Failed++
+	}
+	for _, id := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		res.Streams.add(sync.account(ctx, id, done))
+	}
 }
 
 // endOverride clears an "active" override that ran out and restarts the

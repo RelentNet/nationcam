@@ -18,8 +18,8 @@ import (
 	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
-// Stripe is the payment provider, spoken to with plain net/http: five calls
-// and one signature check, no SDK. It was written from Stripe's documented
+// Stripe is the payment provider, spoken to with plain net/http: a handful
+// of calls and one signature check, no SDK. It was written from Stripe's documented
 // API and has never talked to Stripe; stripe_test.go holds it to the request
 // shapes and the recorded event shapes in testdata/.
 //
@@ -38,6 +38,9 @@ const (
 	// SignatureTolerance is how old (or how far ahead) an event's signature
 	// may be.
 	SignatureTolerance = 5 * time.Minute
+	// CheckoutLifetime is how long a payment page that is not paid stays
+	// open: the shortest Stripe allows.
+	CheckoutLifetime = 30 * time.Minute
 	// StripeSignatureHeader is the header Stripe signs its events in.
 	StripeSignatureHeader = "Stripe-Signature"
 )
@@ -269,7 +272,13 @@ func (s *Stripe) Checkout(ctx context.Context, req CheckoutRequest) (string, err
 		URL string `json:"url"`
 	}
 	// The same request within the same minute is the same page.
-	window := s.now().UTC().Format("2006-01-02T15:04")
+	minute := s.now().UTC().Truncate(time.Minute)
+	window := minute.Format("2006-01-02T15:04")
+	// A page that is not paid goes away by itself: while one is open the
+	// account cannot start another (start-account-checkout), so it must not
+	// stay open for Stripe's day. Counted from the minute, so the same
+	// request within the minute is still the same request.
+	form.Set("expires_at", strconv.FormatInt(minute.Add(CheckoutLifetime+time.Minute).Unix(), 10))
 	if err := s.do(ctx, http.MethodPost, "/v1/checkout/sessions", form, idempotencyKey("/v1/checkout/sessions", form, window), &out); err != nil {
 		return "", err
 	}
@@ -375,23 +384,44 @@ func (s *Stripe) subscription(in stripeSubscription) *Subscription {
 	return out
 }
 
-// Subscription reads the customer's subscriptions, newest first, and returns
-// the live one if there is one, else the newest, else nil.
-func (s *Stripe) Subscription(ctx context.Context, customerRef string) (*Subscription, error) {
+// SubscriptionByRef reads one subscription by its id; nil when Stripe has
+// none by that id.
+func (s *Stripe) SubscriptionByRef(ctx context.Context, ref string) (*Subscription, error) {
+	if ref == "" {
+		return nil, errors.New("stripe: no subscription to read")
+	}
+	var raw stripeSubscription
+	if err := s.do(ctx, http.MethodGet, "/v1/subscriptions/"+url.PathEscape(ref), nil, "", &raw); err != nil {
+		var se *StripeError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if raw.ID != ref {
+		return nil, nil // not what was asked for
+	}
+	return s.subscription(raw), nil
+}
+
+// Subscriptions reads every subscription of the customer, in any status,
+// newest first (the order Stripe lists them in). Which one an account
+// follows is Follow's to say.
+func (s *Stripe) Subscriptions(ctx context.Context, customerRef string) ([]*Subscription, error) {
 	if customerRef == "" {
-		return nil, errors.New("stripe: no customer to read the subscription of")
+		return nil, errors.New("stripe: no customer to read the subscriptions of")
 	}
 	q := url.Values{}
 	q.Set("customer", customerRef)
 	q.Set("status", "all")
-	q.Set("limit", "20")
+	q.Set("limit", "100")
 	var out struct {
 		Data []stripeSubscription `json:"data"`
 	}
 	if err := s.do(ctx, http.MethodGet, "/v1/subscriptions", q, "", &out); err != nil {
 		return nil, err
 	}
-	var newest *Subscription
+	subs := make([]*Subscription, 0, len(out.Data))
 	for _, raw := range out.Data {
 		sub := s.subscription(raw)
 		if sub.CustomerRef == "" {
@@ -400,14 +430,30 @@ func (s *Stripe) Subscription(ctx context.Context, customerRef string) (*Subscri
 		if sub.CustomerRef != customerRef {
 			continue // not what was asked for; never applied to this account
 		}
-		if sub.Live() {
-			return sub, nil
-		}
-		if newest == nil {
-			newest = sub
-		}
+		subs = append(subs, sub)
 	}
-	return newest, nil
+	return subs, nil
+}
+
+// OpenCheckout says whether the customer has a Checkout Session that is
+// still open: started, not paid, not expired.
+func (s *Stripe) OpenCheckout(ctx context.Context, customerRef string) (bool, error) {
+	if customerRef == "" {
+		return false, errors.New("stripe: no customer to read the checkouts of")
+	}
+	q := url.Values{}
+	q.Set("customer", customerRef)
+	q.Set("status", "open")
+	q.Set("limit", "1")
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := s.do(ctx, http.MethodGet, "/v1/checkout/sessions", q, "", &out); err != nil {
+		return false, err
+	}
+	return len(out.Data) > 0, nil
 }
 
 // VerifyPrices reads each plan's price from Stripe and checks it is that
@@ -524,8 +570,10 @@ func VerifyStripeSignature(payload []byte, header, secret string, now time.Time)
 
 // ParseStripeEvent is ParseEvent for a given signing secret: the signature
 // first, and only then is the payload read. What is taken from the payload is
-// which event this is and which customer (and, where we said so at checkout,
-// which account) it is about; never the state of anything.
+// which event this is and which customer it is about; never the state of
+// anything. The account id we wrote on the checkout is read too, but only so
+// the Reconciler can refuse an event whose account is not the customer's: it
+// never decides whose an event is.
 func ParseStripeEvent(payload []byte, signature, secret string, now time.Time) (Event, error) {
 	if err := VerifyStripeSignature(payload, signature, secret, now); err != nil {
 		return Event{}, err

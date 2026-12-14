@@ -774,6 +774,68 @@ export function ConfirmUnreviewedDialog({
   )
 }
 
+/**
+ * Rejecting a camera or location that went live with no review (DAN-627).
+ * The API stops its stream (for a location: the streams of its unreviewed
+ * cameras, which are rejected with it) and remembers the rejection on the
+ * account, so the same camera address or location name added again waits in
+ * the review queue instead of going live. Nothing is deleted.
+ */
+export function RejectUnreviewedDialog({
+  name,
+  kind,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  name: string
+  kind: 'camera' | 'location'
+  busy: boolean
+  onConfirm: (note: string) => void
+  onCancel: () => void
+}) {
+  const [note, setNote] = useState('')
+  return (
+    <ModalShell title={`Reject this ${kind}?`} onClose={onCancel}>
+      <p className="mb-4 text-sm text-subtext1">
+        <span className="font-semibold text-text">{name}</span> went live with
+        no review.{' '}
+        {kind === 'location'
+          ? 'Rejecting it rejects the cameras in it that were never reviewed and stops their streams. Cameras that were reviewed are left alone.'
+          : 'Rejecting it stops its stream.'}{' '}
+        If the account adds the same{' '}
+        {kind === 'location' ? 'location name' : 'camera address'} again, it
+        waits for a review instead of going live. Nothing is deleted.
+      </p>
+      <div className="space-y-4">
+        <FormField
+          label="Note to the owner (optional)"
+          value={note}
+          onChange={setNote}
+          placeholder="Why this was rejected"
+        />
+        <div className="flex gap-3">
+          <Button
+            variant="secondary"
+            onClick={onCancel}
+            disabled={busy}
+            className="flex-1"
+          >
+            Cancel
+          </Button>
+          <Button
+            onClick={() => onConfirm(note)}
+            disabled={busy}
+            className="flex-1"
+          >
+            {busy ? 'Rejecting...' : 'Reject'}
+          </Button>
+        </div>
+      </div>
+    </ModalShell>
+  )
+}
+
 /** The tag on an admin row that went live with no review (DAN-627). */
 export function UnreviewedTag() {
   return (

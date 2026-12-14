@@ -38,6 +38,7 @@ func (f *fakeStore) GetAccountPlan(_ context.Context, id int32) (db.GetAccountPl
 		row = db.GetAccountPlanRow{BillingStatus: "exempt"}
 	}
 	row.Personal = acct.PersonalOwnerID.Valid
+	row.SeatCameras = f.seatCamerasLocked(id)
 	return row, nil
 }
 

@@ -8,8 +8,10 @@ import { billingWarnings } from '@/lib/billing'
  * The billing warning a member sees on their dashboard, on Overwatch and on
  * a camera's page (DAN-627): one line for each of their accounts that is
  * past due ("Payment is overdue. Private cameras stop on Mar 3."), frozen
- * ("This account is frozen. Photos are kept until Jun 1.") or ended, with a
- * link to that account's billing page. An account nobody bills, and one
+ * ("This account is frozen. Photos are kept until Jun 1.") or ended, and one
+ * for each account its admin has put over its seats ("You are paying for 2
+ * cameras and have 3. Remove cameras or add seats."), with a link to that
+ * account's billing page. An account nobody bills, and one
  * that is paid up, renders nothing at all.
  *
  * The dates are in the viewer's own time zone, so the lines are rendered
@@ -35,11 +37,11 @@ export default function BillingBanner({
   return (
     <div className={`space-y-2 ${className}`} data-testid="billing-banner">
       {warnings.map((w) => {
-        const overdue = w.kind === 'past_due'
+        const overdue = w.kind === 'past_due' || w.kind === 'over_seats'
         const Icon = overdue ? AlertTriangle : Snowflake
         return (
           <div
-            key={w.account_id}
+            key={`${w.account_id}-${w.kind}`}
             role="alert"
             data-billing-kind={w.kind}
             className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-r-md border-l-2 px-3 py-2.5 text-sm font-medium text-text ${

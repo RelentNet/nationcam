@@ -14,6 +14,10 @@ SELECT a.account_id, a.name, (a.personal_owner_id IS NOT NULL)::bool AS personal
         WHERE v.account_id = a.account_id AND v.billing_stopped_at IS NOT NULL
         ORDER BY v.billing_stopped_at LIMIT 1) AS streams_stopped_at,
        (SELECT COUNT(*) FROM videos v WHERE v.account_id = a.account_id)::int AS cameras_used,
+       -- The cameras that count against camera_seats (private, in service),
+       -- since when there have been more of them than that, and the
+       -- account's "review everything" switch.
+       account_seat_cameras(a.account_id)::int AS seat_cameras, a.over_seats_since, a.always_review,
        (SELECT COUNT(*) FROM sublocations sl WHERE sl.account_id = a.account_id)::int AS locations_used
 FROM accounts a
 WHERE a.account_id = $1;
@@ -169,7 +173,9 @@ SELECT video_id FROM videos WHERE billing_stopped_at IS NOT NULL ORDER BY video_
 SELECT v.video_id, v.account_id, v.status, v.stream_id, v.billing_stopped_at,
        (v.visibility = 'private' OR COALESCE(sub.visibility, 'public') = 'private')::bool AS private,
        a.plan, COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
-       a.service_override, a.service_override_until
+       a.service_override, a.service_override_until,
+       -- Seats: what plans.SeatsOf reads.
+       a.camera_seats, a.over_seats_since, COALESCE(a.personal_owner_id IS NOT NULL, FALSE)::bool AS personal
 FROM videos v
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
 LEFT JOIN accounts a ON a.account_id = v.account_id
@@ -232,3 +238,48 @@ SELECT EXISTS (SELECT 1 FROM billing_events
 SELECT COUNT(*)::int FROM billing_events
 WHERE account_id = sqlc.arg(account_id)::int AND kind = sqlc.arg(kind)::text
   AND created_at > sqlc.arg(since)::timestamptz;
+
+-- ── Seats (DAN-627) ──────────────────────────────────────────
+-- An account billed for a number of cameras, in service, with more private
+-- cameras in service than that is over its seats (plans.Seats says the same
+-- from the same columns). The job stamps the first time it sees an account
+-- over and clears the stamp when it is back within; the stamp is only the
+-- start of the grace, never what decides whether an account is over.
+
+-- name: MarkAccountsOverSeats :many
+UPDATE accounts a SET over_seats_since = sqlc.arg(now)::timestamptz
+WHERE a.over_seats_since IS NULL
+  AND a.personal_owner_id IS NULL AND a.camera_seats IS NOT NULL
+  AND a.billing_status IN ('active', 'past_due')
+  AND account_seat_cameras(a.account_id) > a.camera_seats
+RETURNING a.account_id;
+
+-- name: ClearAccountsWithinSeats :many
+UPDATE accounts a SET over_seats_since = NULL
+WHERE a.over_seats_since IS NOT NULL
+  AND NOT (a.personal_owner_id IS NULL AND a.camera_seats IS NOT NULL
+           AND a.billing_status IN ('active', 'past_due')
+           AND account_seat_cameras(a.account_id) > a.camera_seats)
+RETURNING a.account_id;
+
+-- The accounts whose grace for being over their seats has run out: the ones
+-- whose newest private cameras the job stops.
+-- name: ListAccountsSeatsDue :many
+SELECT account_id FROM accounts
+WHERE over_seats_since IS NOT NULL AND over_seats_since <= sqlc.arg(cutoff)::timestamptz
+ORDER BY account_id;
+
+-- The cameras of an account that count against its seats (the same rule as
+-- account_seat_cameras), oldest first: plans.OverSeats says which of them are
+-- beyond the seat count.
+-- name: ListAccountSeatCameras :many
+SELECT v.video_id, v.created_at
+FROM videos v
+LEFT JOIN sublocations sl ON sl.sublocation_id = v.sublocation_id
+WHERE v.account_id = sqlc.arg(account_id)::int AND v.status IN ('active', 'paused')
+  AND (v.visibility = 'private' OR COALESCE(sl.visibility, 'public') = 'private')
+ORDER BY v.created_at, v.video_id;
+
+-- name: SetAccountAlwaysReview :execrows
+UPDATE accounts SET always_review = sqlc.arg(always_review), updated_at = now()
+WHERE account_id = sqlc.arg(account_id);

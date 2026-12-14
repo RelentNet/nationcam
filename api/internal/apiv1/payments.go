@@ -97,19 +97,18 @@ func providerFailed(ctx context.Context, what string, err error) error {
 	return fail(ctx, http.StatusBadGateway, msgProviderDown)
 }
 
-// subscriptionBlocks says whether a subscription stands in the way of buying
-// another: one that is being paid, is owed for, or is paused. One whose first
-// payment never went through does not.
+// subscriptionBlocks says whether a subscription stands in the way of
+// starting another payment: any that is not over for good. One being paid,
+// owed for or paused is managed on the provider's page; one whose first
+// payment is still going through may yet be paid.
 func subscriptionBlocks(s *billing.Subscription) bool {
-	if s == nil {
-		return false
-	}
-	switch s.Status {
-	case billing.SubActive, billing.SubTrialing, billing.SubPastDue, billing.SubUnpaid, billing.SubPaused:
-		return true
-	}
-	return false
+	return s != nil && !s.Terminal()
 }
+
+const (
+	msgHasSubscription = "this account already has a subscription; change it under \"Manage payment, invoices and plan\""
+	msgCheckoutOpen    = "a payment page is already open for this account; finish paying there, or try again in half an hour"
+)
 
 // checkoutRefusal says why an account cannot start a card payment, or "".
 // It reads the stored columns only; the operation also asks the provider.
@@ -121,8 +120,12 @@ func checkoutRefusal(r db.GetAccountBillingRow) string {
 		return "this account is billed by invoice; contact NationCam to change its plan"
 	case r.BillingStatus == plans.StatusExempt && r.Plan.Valid:
 		return "this account's plan was arranged with NationCam; contact NationCam to change it"
+	case r.BillingStatus == plans.StatusExempt || r.BillingStatus == "":
+		// A card subscription never moves an exempt account (billing.Apply),
+		// so one must not be sold to it.
+		return "this account is not set up to pay by card; contact NationCam to put it on a plan"
 	case r.StripeSubscriptionID.Valid:
-		return "this account already has a subscription; change it under \"Manage payment, invoices and plan\""
+		return msgHasSubscription
 	}
 	return ""
 }
@@ -256,7 +259,8 @@ func registerPayments(api huma.API, d Deps) {
 	huma.Register(api, billingOp("start-account-checkout", http.MethodPost, "/accounts/{account_id}/billing/checkout", "Start paying for an account by card",
 		"Returns the address of a payment page at the payment provider for a monthly subscription to `plan`, for `cameras` cameras. Send the person's browser there; the card is typed on the provider's page and never reaches this API. "+
 			"Afterwards the provider returns them to the account's billing page on the website. The account is in service as soon as the provider reports the payment: sync-account-billing asks for that at once, and get-account-billing shows it.\n\n"+
-			"Only a signed-in admin of the account. 409: a personal account, an account billed by invoice or on a plan arranged with NationCam, or one that already has a subscription (change that with open-account-billing-portal). "+
+			"Only a signed-in admin of the account, and one payment at a time: 409 while a payment page started for the account is still open (it closes when paid, or by itself after 30 minutes), or while the account has any subscription that is not over (change that with open-account-billing-portal). "+
+			"Also 409: a personal account, an account billed by invoice, and an account that is not billed here (`exempt`: its plan is arranged with NationCam). "+
 			"429: more than 10 payment pages started for the account in 24 hours. 503: card payment is not set up on this server (see get-billing-config). 502: the payment provider did not answer."),
 		func(ctx context.Context, in *checkoutInput) (*redirectOutput, error) {
 			if err := admin(ctx, in.AccountID); err != nil {
@@ -272,6 +276,12 @@ func registerPayments(api huma.API, d Deps) {
 			if in.Body.Cameras < 1 || in.Body.Cameras > maxCheckoutCameras {
 				return nil, invalid(ctx, "body.cameras", "must be between 1 and "+strconv.Itoa(maxCheckoutCameras))
 			}
+			provider := d.Payments.Provider
+			// The account's customer at the provider, made here, once, and
+			// written on the account, committed, before anything else is
+			// asked of the provider and before anyone is sent to pay. This is
+			// the only thing that ever ties a customer to an account: the
+			// provider's events find the account by it and by nothing else.
 			row, err := read(ctx, in.AccountID)
 			if err != nil {
 				return nil, err
@@ -279,57 +289,89 @@ func registerPayments(api huma.API, d Deps) {
 			if why := checkoutRefusal(row); why != "" {
 				return nil, fail(ctx, http.StatusConflict, why)
 			}
-			now := d.now()
-			started, err := store.CountBillingEventsSince(ctx, db.CountBillingEventsSinceParams{
-				AccountID: in.AccountID, Kind: billing.KindCheckoutStarted, Since: now.Add(-24 * time.Hour)})
-			if err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "checkout count failed", err)
-			}
-			if started >= checkoutsPerDay {
-				return nil, fail(ctx, http.StatusTooManyRequests, "too many payment pages were started for this account today; try again tomorrow, or contact NationCam")
-			}
-
-			provider := d.Payments.Provider
-			customer := row.StripeCustomerID.String
-			if customer == "" {
-				// The account's customer at the provider, made once and kept:
-				// it is how the provider's events find the account.
-				if customer, err = provider.Customer(ctx, in.AccountID, row.Name); err != nil {
+			if !row.StripeCustomerID.Valid {
+				customer, err := provider.Customer(ctx, in.AccountID, row.Name)
+				if err != nil {
 					return nil, providerFailed(ctx, "customer", err)
 				}
+				// Whoever wrote it first wins; the lock below reads which.
 				if _, err := store.SetAccountStripeCustomer(ctx, db.SetAccountStripeCustomerParams{AccountID: in.AccountID, Customer: customer}); err != nil {
 					return nil, fail(ctx, http.StatusInternalServerError, "customer write failed", err)
 				}
-				// Whoever wrote it first wins.
-				if row, err = read(ctx, in.AccountID); err != nil {
-					return nil, err
-				}
-				customer = row.StripeCustomerID.String
-			} else {
-				// What the provider says, not only what is stored: a
-				// subscription we have not heard about yet still counts.
-				sub, err := provider.Subscription(ctx, customer)
-				if err != nil {
-					return nil, providerFailed(ctx, "subscription", err)
-				}
-				if subscriptionBlocks(sub) {
-					return nil, fail(ctx, http.StatusConflict, "this account already has a subscription; change it under \"Manage payment, invoices and plan\"")
-				}
 			}
+			var url string
+			// One at a time for an account: the lock is held while the
+			// provider is asked and the page is made, so two calls cannot both
+			// find nothing in the way and both start a payment.
+			err = d.Tx(ctx, func(q Store) error {
+				if _, err := q.LockAccount(ctx, in.AccountID); isNotFound(err) {
+					return fail(ctx, http.StatusNotFound, "account not found")
+				} else if err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account lock failed", err)
+				}
+				row, err := q.GetAccountBilling(ctx, in.AccountID)
+				if isNotFound(err) {
+					return fail(ctx, http.StatusNotFound, "account not found")
+				}
+				if err != nil {
+					return fail(ctx, http.StatusInternalServerError, "account billing lookup failed", err)
+				}
+				if why := checkoutRefusal(row); why != "" {
+					return fail(ctx, http.StatusConflict, why)
+				}
+				now := d.now()
+				started, err := q.CountBillingEventsSince(ctx, db.CountBillingEventsSinceParams{
+					AccountID: in.AccountID, Kind: billing.KindCheckoutStarted, Since: now.Add(-24 * time.Hour)})
+				if err != nil {
+					return fail(ctx, http.StatusInternalServerError, "checkout count failed", err)
+				}
+				if started >= checkoutsPerDay {
+					return fail(ctx, http.StatusTooManyRequests, "too many payment pages were started for this account today; try again tomorrow, or contact NationCam")
+				}
 
-			url, err := provider.Checkout(ctx, billing.CheckoutRequest{
-				AccountID: in.AccountID, CustomerRef: customer, Plan: plan.ID, Cameras: in.Body.Cameras,
-				SuccessURL: d.billingPage(in.AccountID, "checkout=done"),
-				CancelURL:  d.billingPage(in.AccountID, "checkout=cancelled"),
+				customer := row.StripeCustomerID.String
+				if customer == "" {
+					return fail(ctx, http.StatusInternalServerError, "the account has no customer", errors.New("customer missing after it was written"))
+				}
+				// What the provider says, not only what is stored, and on the
+				// first call as on any other: a payment page that is still
+				// open, or a subscription we have not heard about yet, stands
+				// in the way of another.
+				open, err := provider.OpenCheckout(ctx, customer)
+				if err != nil {
+					return providerFailed(ctx, "open checkout", err)
+				}
+				if open {
+					return fail(ctx, http.StatusConflict, msgCheckoutOpen)
+				}
+				subs, err := provider.Subscriptions(ctx, customer)
+				if err != nil {
+					return providerFailed(ctx, "subscriptions", err)
+				}
+				for _, sub := range subs {
+					if subscriptionBlocks(sub) {
+						return fail(ctx, http.StatusConflict, msgHasSubscription)
+					}
+				}
+
+				url, err = provider.Checkout(ctx, billing.CheckoutRequest{
+					AccountID: in.AccountID, CustomerRef: customer, Plan: plan.ID, Cameras: in.Body.Cameras,
+					SuccessURL: d.billingPage(in.AccountID, "checkout=done"),
+					CancelURL:  d.billingPage(in.AccountID, "checkout=cancelled"),
+				})
+				if err != nil {
+					return providerFailed(ctx, "checkout", err)
+				}
+				detail, _ := json.Marshal(map[string]any{"customer": customer, "plan": plan.ID,
+					"quantity": in.Body.Cameras, "monthly_cents": plan.MonthlyCents * in.Body.Cameras})
+				if _, err := q.InsertBillingEvent(ctx, db.InsertBillingEventParams{AccountID: &in.AccountID,
+					Provider: billing.ProviderStripe, Kind: billing.KindCheckoutStarted, Detail: detail, Actor: caller(ctx).UserID}); err != nil {
+					return fail(ctx, http.StatusInternalServerError, "billing event insert failed", err)
+				}
+				return nil
 			})
 			if err != nil {
-				return nil, providerFailed(ctx, "checkout", err)
-			}
-			detail, _ := json.Marshal(map[string]any{"customer": customer, "plan": plan.ID,
-				"quantity": in.Body.Cameras, "monthly_cents": plan.MonthlyCents * in.Body.Cameras})
-			if _, err := store.InsertBillingEvent(ctx, db.InsertBillingEventParams{AccountID: &in.AccountID,
-				Provider: billing.ProviderStripe, Kind: billing.KindCheckoutStarted, Detail: detail, Actor: caller(ctx).UserID}); err != nil {
-				return nil, fail(ctx, http.StatusInternalServerError, "billing event insert failed", err)
+				return nil, err
 			}
 			out := &redirectOutput{}
 			out.Body.URL = url

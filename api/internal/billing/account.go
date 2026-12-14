@@ -8,8 +8,11 @@
 package billing
 
 import (
+	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -34,7 +37,12 @@ const (
 	// restarting the grace or the hold. detail has the new date.
 	KindOverrideEnded = "override.ended"
 	KindUpdated       = "billing.updated"
-	KindNotice        = "notice." // + the notice's kind
+	// KindSeatsOver: the job first saw the account with more private cameras
+	// in service than it pays for; detail has both numbers and when the
+	// newest ones stop. KindSeatsWithin: it is back within its seats.
+	KindSeatsOver   = "seats.over"
+	KindSeatsWithin = "seats.within"
+	KindNotice      = "notice." // + the notice's kind
 )
 
 // Columns are the account columns plans.Resolve reads, as the queries return
@@ -90,7 +98,47 @@ const (
 // stored: plans.Creating on the row GetAccountPlan returns. base is the fixed
 // camera limit of an account that has no number of cameras paid for.
 func CreationOf(r PlanRow, base plans.Limits, now time.Time) plans.Creation {
-	return plans.Creating(OfPlan(r).Account(), r.Personal, r.CameraSeats, base, now)
+	c := plans.Creating(OfPlan(r).Account(), r.Personal, r.CameraSeats, base, now).
+		WithSeats(r.BillingStatus, r.Personal, r.CameraSeats, int(r.SeatCameras))
+	c.AlwaysReview = r.AlwaysReview
+	return c
+}
+
+// SeatsOfBilling is where an account stands against the cameras it pays for,
+// from its billing row.
+func SeatsOfBilling(r db.GetAccountBillingRow) plans.Seats {
+	return plans.SeatsOf(r.BillingStatus, r.Personal, r.CameraSeats, int(r.SeatCameras))
+}
+
+// BlockStore is where the review blocks are read. *db.Queries satisfies it.
+type BlockStore interface {
+	GetReviewBlock(ctx context.Context, arg db.GetReviewBlockParams) (db.AccountReviewBlock, error)
+}
+
+// Block kinds (account_review_blocks.kind).
+const (
+	BlockCamera   = "camera"
+	BlockLocation = "location"
+)
+
+// Reviewed is the last word on how something an account adds is stored: a
+// row that would go live without a review is held for one when staff turned
+// the same thing down on this account before (a camera by its source
+// address, a location by its name). Both create paths, /v1 and /me, call it
+// with the row plans.Creation gave them. key is plans.SourceKey or
+// plans.LocationKey; an empty key matches nothing.
+func Reviewed(ctx context.Context, q BlockStore, accountID int32, kind, key string, row plans.Row) (plans.Row, error) {
+	if !row.AutoApproved || key == "" {
+		return row, nil
+	}
+	b, err := q.GetReviewBlock(ctx, db.GetReviewBlockParams{AccountID: accountID, Kind: kind, MatchKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, nil
+	}
+	if err != nil {
+		return row, err
+	}
+	return row.Held(plans.BlockReason(kind, b.Note, b.CreatedAt)), nil
 }
 
 // OfPlan is the row GetAccountPlan returns as Resolve's input.

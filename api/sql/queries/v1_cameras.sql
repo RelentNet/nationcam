@@ -32,7 +32,7 @@ SELECT v.video_id, v.title, v.slug, v.src, v.type, v.status, v.account_id,
        v.capture_interval_minutes, a.plan AS account_plan,
        COALESCE(a.billing_status, 'exempt')::text AS billing_status, a.grace_ends_at,
        a.service_override, a.service_override_until,
-       v.auto_approved
+       v.auto_approved, v.source_key, v.review_reason
 FROM videos v
 JOIN states s ON s.state_id = v.state_id
 LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id

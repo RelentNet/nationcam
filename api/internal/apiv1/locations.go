@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
+	"github.com/brandon-relentnet/nationcam/api/internal/plans"
 )
 
 const (
@@ -398,12 +400,18 @@ func registerLocations(api huma.API, d Deps) {
 		if err != nil {
 			return nil, err
 		}
+		// A location NationCam turned down on this account before is held
+		// for a review instead of going live.
+		if row, err = billing.Reviewed(ctx, store, in.AccountID, billing.BlockLocation, plans.LocationKey(name), row); err != nil {
+			return nil, fail(ctx, http.StatusInternalServerError, "review block lookup failed", err)
+		}
 		arg := db.CreateOwnerSublocationParams{
 			Name: name, Description: strings.TrimSpace(in.Body.Description), StateID: in.Body.StateID,
 			Address:  strings.TrimSpace(in.Body.Address),
 			HostName: hostName, HostUrl: hostURL, HostSince: hostSince,
 			OwnerID: actor(caller(ctx)), AccountID: &in.AccountID,
 			Status: row.Status, Visibility: row.Visibility, AutoApproved: row.AutoApproved,
+			ReviewReason: row.ReviewReason,
 		}
 		if c := in.Body.Coordinates; c != nil {
 			arg.Lat, arg.Lng = pgFloat(&c.Lat), pgFloat(&c.Lng)

@@ -456,6 +456,12 @@ describe('states and locations', () => {
   it('maps the project end date of a location, null when not set', () => {
     expect(staffToSublocation(staffLocation).project_end_date).toBeNull()
     expect(toOwnerSublocation(staffLocation).project_end_date).toBeNull()
+    // Why a location is held for review reaches staff (DAN-627).
+    expect(toOwnerSublocation(staffLocation).review_reason).toBe('')
+    expect(
+      toOwnerSublocation({ ...staffLocation, review_reason: 'Held.' })
+        .review_reason,
+    ).toBe('Held.')
     const dated = { ...staffLocation, project_end_date: '2027-03-31' }
     expect(staffToSublocation(dated).project_end_date).toBe('2027-03-31')
     expect(toOwnerSublocation(dated).project_end_date).toBe('2027-03-31')
@@ -512,7 +518,12 @@ describe('accounts', () => {
       video_count: 3,
       limits: { max_cameras: 10, per_day: 5, from_plan: false },
       // No billing in the answer (an older API): not billed.
-      billing: { state: 'exempt', grace_ends_at: null, hold_ends_at: null },
+      billing: {
+        state: 'exempt',
+        grace_ends_at: null,
+        hold_ends_at: null,
+        over_seats: null,
+      },
     })
     const member = {
       user_id: 'u',
@@ -889,14 +900,29 @@ describe('billing', () => {
         ...account,
         billing: { state: 'past_due', grace_ends_at: T },
       }).billing,
-    ).toEqual({ state: 'past_due', grace_ends_at: T, hold_ends_at: null })
+    ).toEqual({
+      state: 'past_due',
+      grace_ends_at: T,
+      hold_ends_at: null,
+      over_seats: null,
+    })
     expect(
       toMyAccount({ ...account, billing: { state: 'frozen', hold_ends_at: T } })
         .billing,
-    ).toEqual({ state: 'frozen', grace_ends_at: null, hold_ends_at: T })
+    ).toEqual({
+      state: 'frozen',
+      grace_ends_at: null,
+      hold_ends_at: T,
+      over_seats: null,
+    })
     expect(
       toMyAccount({ ...account, billing: { state: 'exempt' } }).billing,
-    ).toEqual({ state: 'exempt', grace_ends_at: null, hold_ends_at: null })
+    ).toEqual({
+      state: 'exempt',
+      grace_ends_at: null,
+      hold_ends_at: null,
+      over_seats: null,
+    })
   })
 
   it('reads a missing summary as exempt and an unheard-of state as unknown', () => {
@@ -995,6 +1021,7 @@ describe('billing', () => {
       can_checkout: false,
       can_manage: false,
       cancel_at_period_end: false,
+      over_seats: null,
     })
   })
 
@@ -1024,7 +1051,75 @@ describe('billing', () => {
       can_checkout: false,
       can_manage: false,
       cancel_at_period_end: false,
+      over_seats: null,
     })
+  })
+
+  it('maps an account over its seats, with the dates of its grace', () => {
+    const over = {
+      seats: 2,
+      cameras: 3,
+      message:
+        'You are paying for 2 cameras and have 3. Remove cameras or add seats.',
+    }
+    // On the account list (the banner): no dates there.
+    expect(
+      toBillingSummary({ state: 'active', over_seats: over }).over_seats,
+    ).toEqual({ ...over, since: null, stops_at: null })
+    // On the billing page: when it was first seen over, and when cameras stop.
+    expect(
+      toAccountBilling({
+        ...full,
+        over_seats: { ...over, since: T, stops_at: '2027-03-17T18:00:00Z' },
+      }).over_seats,
+    ).toEqual({ ...over, since: T, stops_at: '2027-03-17T18:00:00Z' })
+    // Within its seats, or an API older than seat enforcement: nothing.
+    expect(toAccountBilling(full).over_seats).toBeNull()
+    expect(toBillingSummary(undefined).over_seats).toBeNull()
+  })
+
+  it('maps the seat columns and the review switch of a staff account', () => {
+    expect(
+      toAdminAccount({
+        ...staffAccount,
+        billing_state: 'active',
+        camera_seats: 2,
+        over_seats: true,
+        seat_cameras: 3,
+        over_seats_since: T,
+        always_review: true,
+      }),
+    ).toMatchObject({
+      camera_seats: 2,
+      over_seats: true,
+      seat_cameras: 3,
+      over_seats_since: T,
+      always_review: true,
+    })
+    // An older API sends none of them.
+    expect(toAdminAccount(staffAccount)).toMatchObject({
+      over_seats: false,
+      seat_cameras: 0,
+      over_seats_since: null,
+      always_review: false,
+    })
+    expect(toStaffBilling({ ...full, account_id: 5 }).always_review).toBe(false)
+    expect(
+      toStaffBilling({ ...full, account_id: 5, always_review: true })
+        .always_review,
+    ).toBe(true)
+  })
+
+  it('carries why a row is held for review, to staff only', () => {
+    const why = 'A camera at this address was turned down on Mar 3, 2027.'
+    expect(
+      toOwnerVideo({ ...staffCamera, review_reason: why }).review_reason,
+    ).toBe(why)
+    expect(toOwnerVideo(staffCamera).review_reason).toBe('')
+    // A member's row never has one, even if the answer carried the field.
+    expect(
+      toOwnerVideo({ ...memberCamera, review_reason: why }).review_reason,
+    ).toBe('')
   })
 
   it('maps the payment flags and the plan price', () => {
@@ -1287,7 +1382,12 @@ describe('self-serve and frozen shapes', () => {
     // An unpaid shell: billed, no plan.
     expect(
       toMyAccount({ ...base, billing: { state: 'unpaid' } }).billing,
-    ).toEqual({ state: 'unpaid', grace_ends_at: null, hold_ends_at: null })
+    ).toEqual({
+      state: 'unpaid',
+      grace_ends_at: null,
+      hold_ends_at: null,
+      over_seats: null,
+    })
   })
 
   it('sends visibility on a new location only when it was chosen', () => {

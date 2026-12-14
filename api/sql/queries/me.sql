@@ -57,8 +57,9 @@ GROUP BY sub.sublocation_id, s.name, s.slug;
 -- (DAN-627): pending + public, or, for a private location of a paying
 -- account, approved + private + auto_approved. No caller chooses them freely.
 -- name: CreateOwnerSublocation :one
-INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved))
+INSERT INTO sublocations (name, description, state_id, address, lat, lng, host_name, host_url, host_since, owner_id, account_id, status, visibility, auto_approved, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved),
+        sqlc.arg(review_reason))
 RETURNING sublocation_id;
 
 -- UpdateOwnerSublocation leaves status alone: an owner edit never re-enters
@@ -112,8 +113,9 @@ WHERE v.video_id = $1;
 -- its location is ON DELETE SET NULL, and a camera with none stands on its
 -- own setting.
 -- name: CreateOwnerVideo :one
-INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved))
+INSERT INTO videos (title, src, type, state_id, sublocation_id, about, owner_id, account_id, stream_id, created_by, status, visibility, auto_approved, source_key, review_reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, sqlc.arg(status), sqlc.arg(visibility), sqlc.arg(auto_approved),
+        sqlc.arg(source_key), sqlc.arg(review_reason))
 RETURNING video_id;
 
 -- name: UpdateOwnerVideo :exec

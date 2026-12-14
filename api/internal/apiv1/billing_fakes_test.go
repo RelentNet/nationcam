@@ -67,6 +67,7 @@ func (f *fakeStore) GetAccountBilling(_ context.Context, id int32) (db.GetAccoun
 		}
 	}
 	b.LocationsUsed = int32(len(locs))
+	b.SeatCameras = int32(len(f.seatCamsLocked(id)))
 	return b, nil
 }
 
@@ -176,6 +177,7 @@ func (f *fakeStore) GetCameraStream(_ context.Context, id int32) (db.GetCameraSt
 		b := f.billingLocked(*c.AccountID)
 		row.Plan, row.BillingStatus, row.GraceEndsAt = f.plans[*c.AccountID].Plan, b.BillingStatus, b.GraceEndsAt
 		row.ServiceOverride, row.ServiceOverrideUntil = b.ServiceOverride, b.ServiceOverrideUntil
+		row.CameraSeats, row.OverSeatsSince, row.Personal = b.CameraSeats, b.OverSeatsSince, f.personal[*c.AccountID]
 	}
 	return row, nil
 }

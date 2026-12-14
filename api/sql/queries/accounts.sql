@@ -40,6 +40,13 @@ SELECT COUNT(*) FILTER (WHERE billing_status = 'unpaid'
 FROM accounts
 WHERE created_by = sqlc.arg(created_by)::text AND personal_owner_id IS NULL;
 
+-- LockUser makes one person's account-making one at a time: a transaction
+-- that holds it is the only one counting and inserting for that person, so
+-- parallel calls cannot all pass the limit. Released when the transaction
+-- ends.
+-- name: LockUser :exec
+SELECT pg_advisory_xact_lock(hashtextextended('nc:user:' || sqlc.arg(user_id)::text, 0));
+
 -- name: CountPendingInvites :one
 SELECT COUNT(*)::int FROM account_invites
 WHERE account_id = $1 AND accepted_at IS NULL AND expires_at > now();
@@ -184,7 +191,10 @@ SELECT plan, photo_retention, project_end_date,
        billing_status, grace_ends_at, hold_ends_at, service_override, service_override_until,
        -- What plans.Creating reads on top (DAN-627): cameras paid for, and
        -- whether this is a person's own account.
-       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal
+       camera_seats, (personal_owner_id IS NOT NULL)::bool AS personal,
+       -- How many of its cameras count against those seats (private, in
+       -- service), and whether everything it adds is reviewed.
+       account_seat_cameras(account_id)::int AS seat_cameras, always_review
 FROM accounts WHERE account_id = $1;
 
 -- SetAccountPlan writes all three; the caller reads them first and passes

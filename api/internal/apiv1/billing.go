@@ -154,6 +154,7 @@ type AccountBillingSummary struct {
 	State       string     `json:"state" enum:"exempt,unpaid,active,past_due,frozen,ended,unknown" doc:"Where the account stands. exempt: not billed here; its plan alone decides. unpaid: no payment yet. active: paid. past_due: a payment is overdue and everything still works until grace_ends_at. frozen: private cameras cannot be watched and are not photographed; every photo is kept. ended: as frozen, and photos are now kept by the standard rule only. unknown: a state this server does not know, served as exempt"`
 	GraceEndsAt *time.Time `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop; absent otherwise"`
 	HoldEndsAt  *time.Time `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept; absent otherwise"`
+	OverSeats   *OverSeats `json:"over_seats,omitempty" doc:"Set while the account has more private cameras in service than it pays for; absent otherwise, and for anyone but the account's admins. The dates are in the account's billing"`
 }
 
 // BillingOverride is staff's word over an account's status.
@@ -185,6 +186,17 @@ type AccountBilling struct {
 	HoldEndsAt        *time.Time       `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept; absent otherwise. Every member sees it. Account admins and staff are also shown the date kept on an account that has ended"`
 	CancelAtPeriodEnd *bool            `json:"cancel_at_period_end,omitempty" doc:"Whether the subscription ends when the paid period does. Account admins and staff only"`
 	Override          *BillingOverride `json:"override,omitempty" doc:"Set while NationCam staff are holding the account active or frozen; absent otherwise. Account admins and staff only"`
+	OverSeats         *OverSeats       `json:"over_seats,omitempty" doc:"Set while the account has more private cameras in service than it pays for; absent otherwise. While it is set no camera can be added and no private camera resumed. Account admins and staff only"`
+}
+
+// OverSeats says an account has more private cameras in service than it pays
+// for, and what happens about it.
+type OverSeats struct {
+	Seats   int        `json:"seats" doc:"Cameras paid for"`
+	Cameras int        `json:"cameras" doc:"Private cameras in service: active or paused, and private themselves or at a private location. Public cameras do not count"`
+	Message string     `json:"message" doc:"The same in a sentence, for showing to a person" example:"You are paying for 2 cameras and have 3. Remove cameras or add seats."`
+	Since   *time.Time `json:"since,omitempty" doc:"When the account was first seen over its seats; absent until the hourly job has recorded it"`
+	StopsAt *time.Time `json:"stops_at,omitempty" doc:"When the newest private cameras beyond the seats are stopped: 14 days after since. They are started again as soon as the seats cover them; no camera or photo is deleted. Absent until since is set"`
 }
 
 // StaffBilling is an account's billing as NationCam staff see it.
@@ -194,6 +206,7 @@ type StaffBilling struct {
 	StripeCustomerID     string     `json:"stripe_customer_id,omitempty" doc:"The payment provider's customer; absent without one"`
 	StripeSubscriptionID string     `json:"stripe_subscription_id,omitempty" doc:"The payment provider's subscription; absent without one"`
 	StreamsStoppedAt     *time.Time `json:"streams_stopped_at,omitempty" doc:"Set while a freeze is holding the account's private camera streams stopped; they are started again when the account is back in service"`
+	AlwaysReview         bool       `json:"always_review" doc:"true when everything the account adds is stored pending for a review, whatever it pays for"`
 }
 
 // BillingEvent is one row of an account's billing ledger.
@@ -287,6 +300,14 @@ func (d Deps) accountBilling(r db.GetAccountBillingRow, full bool) AccountBillin
 	if r.ServiceOverride.Valid {
 		out.Override = &BillingOverride{Mode: r.ServiceOverride.String, Until: timePtr(r.ServiceOverrideUntil)}
 	}
+	if s := billing.SeatsOfBilling(r); s.Over() {
+		out.OverSeats = &OverSeats{Seats: s.Paid, Cameras: s.Used, Message: s.Message()}
+		if r.OverSeatsSince.Valid {
+			since, stops := r.OverSeatsSince.Time.UTC(), plans.SeatGraceEnd(r.OverSeatsSince.Time).UTC()
+			out.OverSeats.Since, out.OverSeats.StopsAt = &since, &stops
+		}
+		out.Message += " " + s.Message()
+	}
 	out.CanCheckout = d.selfServe() && checkoutRefusal(r) == ""
 	out.CanManage = d.Payments.Configured() && r.StripeCustomerID.Valid
 	return out
@@ -295,7 +316,7 @@ func (d Deps) accountBilling(r db.GetAccountBillingRow, full bool) AccountBillin
 func (d Deps) staffBilling(r db.GetAccountBillingRow) StaffBilling {
 	out := StaffBilling{AccountBilling: d.accountBilling(r, true), AccountID: r.AccountID,
 		StripeCustomerID: r.StripeCustomerID.String, StripeSubscriptionID: r.StripeSubscriptionID.String,
-		StreamsStoppedAt: timePtr(r.StreamsStoppedAt)}
+		StreamsStoppedAt: timePtr(r.StreamsStoppedAt), AlwaysReview: r.AlwaysReview}
 	if out.Override != nil {
 		out.Override.Note = r.ServiceOverrideNote
 	}
@@ -318,7 +339,7 @@ type updateBillingInput struct {
 	Body      struct {
 		Source      optional[string]    `json:"source,omitempty" enum:"invoice" doc:"invoice: NationCam bills the account and the hourly job follows paid_through. null: no one moves the status (only for exempt and unpaid)"`
 		Status      *string             `json:"status,omitempty" enum:"exempt,unpaid,active,past_due,frozen,ended" doc:"The status to put the account in. active restores service at once. ended cannot be set: an account ends only when its hold runs out (with confirm_end_hold on a frozen account, ended asks for that sooner: the account stays frozen and its hold is moved to 24 hours from now, or to hold_ends_at). unpaid is only for an account with no plan, camera or location"`
-		CameraSeats optional[int32]     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for; null clears it. Recorded only: it is not yet a limit"`
+		CameraSeats optional[int32]     `json:"camera_seats,omitempty" minimum:"1" maximum:"500" doc:"Cameras paid for; null clears it. It is the account's camera limit, and the number of private cameras it may have in service: with fewer seats than that the account is over its seats (see over_seats)"`
 		PaidThrough optional[time.Time] `json:"paid_through,omitempty" doc:"The end of the period paid for; null: open-ended, the account never lapses. Moving it into the future on an account that is past due, frozen or ended records the payment and makes it active"`
 		GraceEndsAt optional[time.Time] `json:"grace_ends_at,omitempty" doc:"When a past_due account's private cameras stop, in the future. Left out when moving to past_due: 14 days from now"`
 		HoldEndsAt  optional[time.Time] `json:"hold_ends_at,omitempty" doc:"Until when a frozen account's photos are all kept, in the future. Left out when moving to frozen: 90 days from now. A later date is always accepted. An earlier one than the account has needs confirm_end_hold, and a new freeze cannot start with less than 90 days"`
@@ -326,6 +347,7 @@ type updateBillingInput struct {
 		// only staff edit that brings the deletion of photos nearer.
 		ConfirmEndHold bool                  `json:"confirm_end_hold,omitempty" doc:"Send true to end a frozen account's hold sooner than it has: with an earlier hold_ends_at, or with status ended for 24 hours from now. The date can never be less than 24 hours away, so there is always a day to undo it, and the account is ended by the hourly job when the date comes, never by this call"`
 		Override       *billingOverrideInput `json:"override,omitempty" doc:"Hold the account active or frozen whatever its status says"`
+		AlwaysReview   *bool                 `json:"always_review,omitempty" doc:"true: everything the account adds from now on is stored pending for a review, even private cameras and locations it pays for, which otherwise go live at once. false: back to the usual rule. What it already has is not changed"`
 	}
 }
 
@@ -402,6 +424,9 @@ func rfc(t pgtype.Timestamptz) any {
 type billingChange struct {
 	next   db.SetAccountBillingParams
 	events []db.InsertBillingEventParams
+	// alwaysReview is the account's "review everything" switch when the edit
+	// changes it; nil otherwise.
+	alwaysReview *bool
 }
 
 // planBillingEdit turns a staff edit into the columns to write, or the 409 /
@@ -411,7 +436,7 @@ type billingChange struct {
 func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updateBillingInput, who string, now time.Time) (billingChange, error) {
 	b := in.Body
 	var none billingChange
-	if !b.Source.Sent && b.Status == nil && !b.CameraSeats.Sent && !b.PaidThrough.Sent && !b.GraceEndsAt.Sent && !b.HoldEndsAt.Sent && b.Override == nil {
+	if !b.Source.Sent && b.Status == nil && !b.CameraSeats.Sent && !b.PaidThrough.Sent && !b.GraceEndsAt.Sent && !b.HoldEndsAt.Sent && b.Override == nil && b.AlwaysReview == nil {
 		return none, invalid(ctx, "body", "give at least one field to change")
 	}
 	if cur.BillingSource.String == "stripe" && (b.Source.Sent || b.Status != nil) {
@@ -649,6 +674,10 @@ func planBillingEdit(ctx context.Context, cur db.GetAccountBillingRow, in *updat
 	if shortened {
 		fields["confirm_end_hold"] = true
 	}
+	if b.AlwaysReview != nil && *b.AlwaysReview != cur.AlwaysReview {
+		fields["always_review"] = *b.AlwaysReview
+		change.alwaysReview = b.AlwaysReview
+	}
 	if status != cur.BillingStatus {
 		if err := add(billing.KindStateChanged, pgText(cur.BillingStatus), pgText(status), fields); err != nil {
 			return none, err
@@ -726,6 +755,8 @@ func registerBilling(api huma.API, d Deps) {
 			"- **Bill an account by invoice**: `source: \"invoice\"`, `status: \"active\"` and, for a fixed term, `paid_through`. The hourly job then moves it to `past_due` when the period ends (14 days of grace), to `frozen` after that (every photo kept for 90 days) and to `ended` after that.\n"+
 			"- **Record a payment**: move `paid_through` forward (or send null for open-ended), or send `status: \"active\"`. An account that was past due, frozen or ended is back in service at once and its private camera streams are started again.\n"+
 			"- **Hold an account active or frozen** whatever its status: `override: {mode, until?, note?}`; `mode: null` clears it. While an account is held active the hourly job does not move it, and the time does not count against its grace or its hold: when an `active` override ends (cleared here, or run out), a past-due account gets its 14 days again and a frozen one its 90, from that moment.\n"+
+			"- **Have everything an account adds reviewed**: `always_review: true`. Private cameras and locations of a paying account otherwise go live with no review; with this they are stored `pending` like anything else, with `review_reason` saying why.\n"+
+			"- **Seats**: `camera_seats` is how many cameras the account pays for. An account with more private cameras in service than that is over its seats (`over_seats`): it can add or resume nothing, and 14 days after it was first seen over, the newest private cameras beyond the seats are stopped until seats are added or cameras removed. Nothing is deleted.\n"+
 			"- **End a hold sooner**: only on an account that is already frozen, with `confirm_end_hold: true` and either an earlier `hold_ends_at` (never less than 24 hours from now) or `status: \"ended\"` (24 hours from now). The account stays frozen until the date; the hourly job ends it then. Moving `hold_ends_at` later undoes it.\n\n"+
 			"Nothing here deletes at once: `ended` cannot be set directly, a date given must be in the future, a new freeze always holds at least 90 days, and `unpaid` is refused for an account that has a plan, a camera or a location.\n\n"+
 			"409: `source` or `status` on an account billed by card (use `override`). 422, naming the field: a status of active, past_due, frozen or ended without a source; `grace_ends_at` on an account that is not past_due, or cleared on one that is; `hold_ends_at` likewise for frozen; an active account with `paid_through` in the past; an override `until` that is not in the future or has no mode; `grace_ends_at` or `hold_ends_at` not in the future; `status: ended` without `confirm_end_hold` on a frozen account; a `hold_ends_at` earlier than the account has without `confirm_end_hold`, or less than 24 hours away with it; `confirm_end_hold` on an account that is not frozen; `status: unpaid` on an account with a plan, a camera or a location."),
@@ -748,6 +779,11 @@ func registerBilling(api huma.API, d Deps) {
 				}
 				if _, err := q.SetAccountBilling(ctx, change.next); err != nil {
 					return fail(ctx, http.StatusInternalServerError, "account billing update failed", err)
+				}
+				if change.alwaysReview != nil {
+					if _, err := q.SetAccountAlwaysReview(ctx, db.SetAccountAlwaysReviewParams{AccountID: in.AccountID, AlwaysReview: *change.alwaysReview}); err != nil {
+						return fail(ctx, http.StatusInternalServerError, "account review switch update failed", err)
+					}
 				}
 				for _, e := range change.events {
 					if _, err := q.InsertBillingEvent(ctx, e); err != nil {

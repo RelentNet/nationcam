@@ -21,6 +21,9 @@ const (
 	NoticeHoldEnding    = "hold_ending"
 	NoticeReactivated   = "reactivated"
 	NoticeWelcome       = "welcome"
+	// NoticeOverSeats: the account has more private cameras in service than
+	// it pays for; the newest ones stop when the grace runs out.
+	NoticeOverSeats = "over_seats"
 )
 
 // OnceKey is a key of a notice's data. A notice that carries it is sent at
