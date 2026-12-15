@@ -1,12 +1,12 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { ArrowLeft, Newspaper } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import type { Post } from '@/lib/types'
 import { fetchPostBySlug } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import EditorialText from '@/components/EditorialText'
 import { buttonClasses } from '@/components/Button'
-import { pageShell } from '@/components/PageHead'
+import { caps, kicker, pageShell, sharp } from '@/components/PageHead'
 
 /** The three pages a note's scope link can lead to, with their params kept in
  *  step — same discriminated-union shape as PosterTile's LinkTarget. Kept in
@@ -103,7 +103,7 @@ function LoadingSpinner() {
         }}
       >
         <div
-          className="h-8 w-8 rounded-full border-2 border-accent border-t-transparent"
+          className="h-8 w-8 border-2 border-accent border-t-transparent"
           style={{ animation: 'spin 800ms linear infinite' }}
         />
         <p className="mt-4 font-mono text-sm text-subtext0">Loading...</p>
@@ -115,9 +115,12 @@ function LoadingSpinner() {
 function NoteNotFound() {
   return (
     <div className={`${pageShell} text-center`}>
-      <h1 className="text-h2">Note not found</h1>
+      <h1 className={`text-h2 ${caps}`}>Note not found</h1>
       <p>The field note you are looking for does not exist.</p>
-      <Link to="/notes" className={buttonClasses({ variant: 'primary' })}>
+      <Link
+        to="/notes"
+        className={buttonClasses({ variant: 'primary', className: sharp })}
+      >
         Back to Field Notes
       </Link>
     </div>
@@ -130,8 +133,8 @@ function NotePage() {
 
   return (
     <article className={pageShell}>
-      <header className="mx-auto max-w-[760px]">
-        <p className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <header className="mx-auto max-w-[760px] border-b border-border pb-8">
+        <p className="mb-6 flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 border-y border-border py-2 text-sm">
           <Link
             to="/notes"
             className="inline-flex items-center gap-1.5 font-medium text-subtext1 transition-colors hover:text-accent-ink"
@@ -140,15 +143,14 @@ function NotePage() {
             Field notes
           </Link>
           {post.published_at && (
-            <time
-              dateTime={post.published_at}
-              className="font-mono text-subtext1"
-            >
+            <time dateTime={post.published_at} className={`ml-auto ${kicker}`}>
               {formatDate(post.published_at)}
             </time>
           )}
         </p>
-        <h1 className="mb-4 text-[clamp(32px,4vw,48px)] leading-[1.08]">
+        <h1
+          className={`mb-4 text-[clamp(32px,4vw,52px)] leading-[1.02] ${caps}`}
+        >
           {post.title}
         </h1>
         {post.excerpt && (
@@ -159,7 +161,7 @@ function NotePage() {
       </header>
 
       {post.cover_url && (
-        <div className="mx-auto mt-8 aspect-video max-w-[1080px] overflow-hidden rounded-xl border border-border bg-crust">
+        <div className="mx-auto mt-8 aspect-video max-w-[1080px] overflow-hidden border border-border bg-crust">
           <img
             src={post.cover_url}
             alt=""
@@ -172,10 +174,7 @@ function NotePage() {
         {post.body_md.trim() ? (
           <EditorialText text={post.body_md} />
         ) : (
-          <p className="mb-0 text-subtext0">
-            <Newspaper size={14} className="mr-1.5 inline-block align-[-2px]" />
-            This note has no body yet.
-          </p>
+          <p className="mb-0 text-subtext1">This note has no body yet.</p>
         )}
       </div>
 
