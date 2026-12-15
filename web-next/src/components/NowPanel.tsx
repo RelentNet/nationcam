@@ -1,5 +1,5 @@
 import { Link, useParams } from '@tanstack/react-router'
-import { AlertTriangle, ArrowRight, Zap } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Sunrise, Sunset, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type {
   Alert,
@@ -59,29 +59,10 @@ export function sinceLabel(date: string): string {
   })
 }
 
-function domain(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '')
-  } catch {
-    return url
-  }
-}
-
 /** What the panel needs of a place. A public page hands it the whole
  *  `Sublocation`; a member's page (DAN-588) has only a name and an id. */
 export type NowPanelPlace = Pick<Sublocation, 'name' | 'slug'> &
-  Partial<
-    Pick<
-      Sublocation,
-      | 'lat'
-      | 'lng'
-      | 'host_name'
-      | 'host_url'
-      | 'host_since'
-      | 'sponsor_url'
-      | 'sponsor_link'
-    >
-  >
+  Partial<Pick<Sublocation, 'lat' | 'lng'>>
 
 /**
  * How the panel refreshes itself on a member's page (DAN-588): the alerts
@@ -94,31 +75,32 @@ export interface NowPanelMember {
   refetchLightning: () => Promise<LightningResult>
 }
 
-/** Who to credit in the hosted-by row: host fields first, sponsor as fallback. */
-function hostRow(sub: NowPanelPlace) {
-  if (sub.host_name) {
-    return { name: sub.host_name, url: sub.host_url, logo: '' }
-  }
-  if (sub.sponsor_url && sub.sponsor_link) {
-    return {
-      name: domain(sub.sponsor_link),
-      url: sub.sponsor_link,
-      logo: sub.sponsor_url,
-    }
-  }
-  return null
-}
-
-/** One ruled cell of a stats grid — wrap the cells in a `StatGrid`. */
-function Stat({ value, label }: { value: string; label: string }) {
+/**
+ * One ruled cell of a stats grid — wrap the cells in a `StatGrid`. A row by
+ * default (label left, value right), so eight readings take four short lines;
+ * `stacked` puts the value over its label for a narrow three-column grid.
+ */
+function Stat({
+  value,
+  label,
+  stacked = false,
+}: {
+  value: string
+  label: string
+  stacked?: boolean
+}) {
   return (
-    <div className="rule-cell min-w-0 px-4 py-3">
-      <b className="block font-mono text-lg leading-tight font-medium whitespace-nowrap tabular-nums">
+    <div
+      className={`rule-cell flex min-w-0 px-4 py-2 ${
+        stacked
+          ? 'flex-col-reverse gap-0.5'
+          : 'items-baseline justify-between gap-2'
+      }`}
+    >
+      <span className="text-xs leading-snug text-subtext1">{label}</span>
+      <b className="num text-sm leading-snug font-medium whitespace-nowrap text-text">
         {value}
       </b>
-      <span className="mt-1 block font-mono text-[11px] leading-snug tracking-[0.02em] text-label uppercase">
-        {label}
-      </span>
     </div>
   )
 }
@@ -139,23 +121,22 @@ const r = Math.round
 /* ──── Outdoor-activity stats (DAN-32) ──── */
 
 /**
- * Color-coding tone for a status tile, expressed as the three semantic
- * tokens the Observatory theme already defines (teal/accent/live) rather
- * than raw Tailwind palette colors, so the tiles stay correct in both
- * themes without any new CSS. Written as full literal class strings (not
+ * Color-coding tone for a status tile: neutral grey when calm, the accent for
+ * caution and live red for an alert, all theme tokens, so the tiles stay
+ * correct in both themes and nothing on the page is a third colour. Written as full literal class strings (not
  * built from a template) so Tailwind's scanner can see them.
  */
 type Tone = 'calm' | 'caution' | 'alert'
 
 const toneClasses: Record<Tone, string> = {
-  calm: 'bg-surface1 shadow-[inset_2px_0_0_var(--color-slate)]',
+  calm: 'bg-surface1 shadow-[inset_2px_0_0_var(--color-overlay2)]',
   caution: 'bg-accent-glow shadow-[inset_2px_0_0_var(--color-accent)]',
   alert: 'bg-live-glow shadow-[inset_2px_0_0_var(--color-live)]',
 }
 
 /** Caption colour on a toned surface: muted when calm, full ink otherwise. */
 const toneLabelClasses: Record<Tone, string> = {
-  calm: 'text-label',
+  calm: 'text-subtext1',
   caution: 'text-text',
   alert: 'text-text',
 }
@@ -170,12 +151,10 @@ function StatusTile({
   tone: Tone
 }) {
   return (
-    <div className={`min-w-0 rounded-md px-3 py-2.5 ${toneClasses[tone]}`}>
-      <b className="block font-mono text-sm leading-tight font-medium tabular-nums">
-        {value}
-      </b>
+    <div className={`min-w-0 rounded-sm px-3 py-2 ${toneClasses[tone]}`}>
+      <b className="num block text-sm leading-tight font-medium">{value}</b>
       <span
-        className={`mt-1 block font-mono text-[11px] leading-snug tracking-[0.02em] break-words uppercase ${toneLabelClasses[tone]}`}
+        className={`mt-0.5 block text-xs leading-snug break-words ${toneLabelClasses[tone]}`}
       >
         {label}
       </span>
@@ -335,33 +314,35 @@ function AlertCard({ alert, mounted }: { alert: Alert; mounted: boolean }) {
   const hasDetails = Boolean(alert.description || alert.instruction)
   return (
     <div
-      className={`rounded-md px-3.5 py-3 text-text ${alertToneClasses[alertTone(alert.event)]}`}
+      className={`rounded-sm px-3.5 py-3 text-text ${alertToneClasses[alertTone(alert.event)]}`}
       role="status"
     >
       <div className="flex items-center gap-2">
         <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
-        <span className="font-mono text-[11px] tracking-[0.08em] text-text uppercase">
+        <span className="text-sm leading-tight font-semibold text-text">
           {alert.event}
         </span>
         {alert.ends && (
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-text tabular-nums">
+          <span className="num ml-auto shrink-0 text-xs text-text">
             until {alertUntilText(alert.ends, mounted)}
           </span>
         )}
       </div>
-      <p className="mt-1 mb-0 text-[13px] font-medium">{alert.headline}</p>
+      <p className="mt-1 mb-0 text-sm leading-snug text-text">
+        {alert.headline}
+      </p>
       {hasDetails && (
         <>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="mt-1.5 font-mono text-[11px] font-medium text-accent-ink underline decoration-dotted underline-offset-2 hover:decoration-solid"
+            className="mt-1.5 text-xs font-semibold text-accent-ink underline-offset-4 hover:underline"
           >
             {open ? 'Hide details' : 'Details'}
           </button>
           {open && (
-            <div className="mt-1.5 flex flex-col gap-1.5 text-[12px] opacity-90">
+            <div className="mt-1.5 flex flex-col gap-1.5 text-xs [&_p]:text-xs [&_p]:leading-normal [&_p]:text-text">
               {alert.description && (
                 <p className="mb-0 whitespace-pre-line">{alert.description}</p>
               )}
@@ -447,13 +428,13 @@ export function AlertsBanner({
 
   if (standalone) {
     return (
-      <div className="mb-8 overflow-hidden rounded-xl border border-border bg-surface0 p-3">
+      <div className="mb-4 overflow-hidden rounded-xl border border-border bg-surface0 p-3">
         {list}
       </div>
     )
   }
 
-  return <div className="border-b border-border px-5 py-4">{list}</div>
+  return <div className="border-b border-border px-4 py-3">{list}</div>
 }
 
 /* ──── Lightning (DAN-34) ──── */
@@ -582,7 +563,7 @@ export function LightningCard({
   if (result === null) return null
 
   const footnote = (
-    <p className="mt-2 mb-0 font-mono text-[11px] leading-normal text-label">
+    <p className="mt-2 mb-0 text-xs leading-normal text-subtext1">
       Satellite-detected (NOAA GOES). Informational only — not a certified
       safety system.
     </p>
@@ -591,14 +572,16 @@ export function LightningCard({
   if (result === 'unavailable') {
     return (
       <div>
-        <div className="rounded-md bg-surface1 px-3.5 py-3 text-label shadow-[inset_2px_0_0_var(--color-overlay1)]">
+        <div className="rounded-sm bg-surface1 px-3.5 py-3 text-subtext1 shadow-[inset_2px_0_0_var(--color-overlay1)]">
           <div className="flex items-center gap-2">
             <Zap size={14} aria-hidden="true" />
-            <span className="font-mono text-[11px] tracking-[0.08em] uppercase">
+            <span className="text-xs leading-none font-semibold">
               Lightning
             </span>
           </div>
-          <p className="mt-1.5 mb-0 text-[13px]">Lightning data unavailable</p>
+          <p className="mt-1.5 mb-0 text-sm leading-snug text-subtext1">
+            Lightning data unavailable
+          </p>
         </div>
         {footnote}
       </div>
@@ -624,7 +607,7 @@ export function LightningCard({
   return (
     <div>
       <div
-        className={`rounded-md px-3.5 py-3 ${toneClasses[tone]}`}
+        className={`rounded-sm px-3.5 py-3 ${toneClasses[tone]}`}
         role="status"
         aria-live="polite"
       >
@@ -635,25 +618,25 @@ export function LightningCard({
             className={toneLabelClasses[tone]}
           />
           <span
-            className={`font-mono text-[11px] tracking-[0.08em] uppercase ${toneLabelClasses[tone]}`}
+            className={`text-xs leading-none font-semibold ${toneLabelClasses[tone]}`}
           >
             Lightning
           </span>
           {alerting && now !== null && data.all_clear_at && (
             <span
-              className="ml-auto font-mono text-[13px] font-semibold text-text tabular-nums"
+              className="num ml-auto text-sm leading-none font-semibold text-text"
               aria-label="Time until all clear"
             >
               {countdown(data.all_clear_at, now)}
             </span>
           )}
         </div>
-        <p className="mt-1.5 mb-0 text-[13px] font-medium text-text">
+        <p className="mt-1.5 mb-0 text-sm leading-snug font-medium text-text">
           {headline}
         </p>
         {detail && (
           <p
-            className={`mt-1 mb-0 font-mono text-[11px] tabular-nums ${toneLabelClasses[tone]}`}
+            className={`num mt-1 mb-0 text-xs leading-snug ${toneLabelClasses[tone]}`}
           >
             {data.strikes_10mi_30min} within 10 mi · {data.strikes_30mi_30min}{' '}
             within 30 mi, last 30 min
@@ -666,8 +649,13 @@ export function LightningCard({
 }
 
 /**
- * "Right now at {place}": current conditions from Open-Meteo, the local clock,
- * and who hosts the camera. Rendered only when the loader got weather back.
+ * "Right now": current conditions from Open-Meteo beside the player, tight
+ * enough for a 340px rail. Top to bottom, most urgent first: the local clock,
+ * active NWS alerts, the temperature and sky, the readings, satellite
+ * lightning, the outdoor estimates, then the water when the place has any.
+ * Rendered only when the loader got weather back. The wind map and the
+ * hosted-by row that used to sit here are on the conditions page and in the
+ * player's action bar.
  */
 export default function NowPanel({
   weather: w,
@@ -685,10 +673,6 @@ export default function NowPanel({
   /** The route loader's alerts fetch; empty/omitted renders no banner. */
   alerts?: Array<Alert>
 }) {
-  // A member's page shows the site's conditions only: no public "hosted by"
-  // row, no link to the public conditions page, and no third-party map, which
-  // would hand a private site's coordinates to another company.
-  const host = member ? null : hostRow(sublocation)
   // NowPanel is only ever rendered inside a /locations/$slug/$sublocationSlug
   // route, but it isn't handed the state slug as a prop — reading it off the
   // matched route avoids threading it through every caller.
@@ -698,63 +682,19 @@ export default function NowPanel({
   return (
     <aside
       aria-label={`Current conditions at ${sublocation.name}`}
-      className="min-w-0 self-start overflow-hidden rounded-xl border border-border bg-surface0"
+      className="w-full min-w-0 self-start overflow-hidden rounded-xl border border-border bg-surface0"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border px-5 py-4">
-        <span className="font-display text-lg leading-tight font-bold tracking-tight text-text">
-          Right now at {sublocation.name}
+      <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+        {/* A member's page names the site; a public page already has, in its
+            title. */}
+        <span className="min-w-0 font-display text-body leading-tight font-semibold tracking-tight text-text">
+          {member ? `Right now at ${sublocation.name}` : 'Right now'}
         </span>
         <LocalClock
           timeZone={w.timezone}
           initial={w.fetched_at}
-          className="shrink-0 font-mono text-xs text-label"
+          className="num shrink-0 text-sm text-subtext1"
         />
-      </div>
-
-      <div className="border-b border-border">
-        <div className="px-5 pt-5 pb-4">
-          <div className="font-display text-6xl leading-none font-extrabold tracking-tight text-accent-fg tabular-nums">
-            {r(w.temp_f)}
-            <sup className="ml-0.5 align-top text-xl font-semibold">°F</sup>
-          </div>
-          <div className="mt-2 text-[15px] text-label">
-            {w.condition}
-            <span className="block text-[13px]">
-              Feels like {r(w.feels_f)}° · Humidity {r(w.humidity)}%
-            </span>
-          </div>
-        </div>
-        <div className="border-t border-border">
-          <StatGrid className="grid-cols-2">
-            <Stat value={`${r(w.wind_mph)} mph`} label={`Wind ${w.wind_dir}`} />
-            <Stat value={`${r(w.gust_mph)} mph`} label="Gusts" />
-            <Stat value={`${r(w.high_f)}°`} label="High" />
-            <Stat value={`${r(w.rain_pct)}%`} label="Rain" />
-            {w.dew_point_f != null && (
-              <Stat value={`${r(w.dew_point_f)}°`} label="Dew point" />
-            )}
-            {w.pressure_inhg != null && (
-              <Stat
-                value={`${w.pressure_inhg.toFixed(2)}${w.pressure_trend ? ` ${pressureTrendArrow[w.pressure_trend]}` : ''}`}
-                label="Pressure"
-              />
-            )}
-            {w.visibility_mi != null && (
-              <Stat
-                value={`${w.visibility_mi.toFixed(1)} mi`}
-                label="Visibility"
-              />
-            )}
-            {w.cloud_cover_pct != null && (
-              <Stat value={`${r(w.cloud_cover_pct)}%`} label="Cloud cover" />
-            )}
-          </StatGrid>
-        </div>
-        <div className="flex items-center border-t border-border px-5 py-3 font-mono text-xs text-label">
-          <span>↑ {w.sunrise}</span>
-          <span className="mx-3 h-px flex-1 bg-border" />
-          <span>↓ {w.sunset}</span>
-        </div>
       </div>
 
       <AlertsBanner
@@ -763,8 +703,58 @@ export default function NowPanel({
         refetch={member?.refetchAlerts}
       />
 
+      <div className="flex items-end gap-4 px-4 pt-4 pb-3">
+        <div className="num text-5xl leading-none font-medium text-text">
+          {r(w.temp_f)}
+          <sup className="ml-0.5 align-top text-lg font-medium text-subtext1">
+            °F
+          </sup>
+        </div>
+        <div className="min-w-0 pb-0.5 text-sm leading-snug">
+          <span className="block font-medium text-text">{w.condition}</span>
+          <span className="num block text-subtext1">
+            Feels like {r(w.feels_f)}° · Humidity {r(w.humidity)}%
+          </span>
+        </div>
+      </div>
+      <div className="border-t border-border">
+        <StatGrid className="grid-cols-2">
+          <Stat value={`${r(w.wind_mph)} mph`} label={`Wind ${w.wind_dir}`} />
+          <Stat value={`${r(w.gust_mph)} mph`} label="Gusts" />
+          <Stat value={`${r(w.high_f)}°`} label="High" />
+          <Stat value={`${r(w.rain_pct)}%`} label="Rain" />
+          {w.dew_point_f != null && (
+            <Stat value={`${r(w.dew_point_f)}°`} label="Dew point" />
+          )}
+          {w.pressure_inhg != null && (
+            <Stat
+              value={`${w.pressure_inhg.toFixed(2)}${w.pressure_trend ? ` ${pressureTrendArrow[w.pressure_trend]}` : ''}`}
+              label="Pressure"
+            />
+          )}
+          {w.visibility_mi != null && (
+            <Stat
+              value={`${w.visibility_mi.toFixed(1)} mi`}
+              label="Visibility"
+            />
+          )}
+          {w.cloud_cover_pct != null && (
+            <Stat value={`${r(w.cloud_cover_pct)}%`} label="Cloud cover" />
+          )}
+        </StatGrid>
+      </div>
+      <div className="num flex items-center gap-3 border-y border-border px-4 py-2.5 text-xs text-subtext1">
+        <span className="inline-flex items-center gap-1.5">
+          <Sunrise size={14} aria-label="Sunrise" /> {w.sunrise}
+        </span>
+        <span className="h-px flex-1 bg-border" />
+        <span className="inline-flex items-center gap-1.5">
+          <Sunset size={14} aria-label="Sunset" /> {w.sunset}
+        </span>
+      </div>
+
       {lightning !== null && (
-        <div className="border-b border-border px-5 py-4">
+        <div className="border-b border-border px-4 py-3">
           <LightningCard
             slug={sublocation.slug}
             initial={lightning}
@@ -774,127 +764,80 @@ export default function NowPanel({
       )}
 
       {tiles.length > 0 && (
-        <div className="border-b border-border px-5 py-4">
-          <p className="mono-label mb-2.5 leading-none">Outdoor conditions</p>
+        <div className="border-b border-border px-4 py-3">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <p className="mb-0 text-sm leading-tight font-semibold text-text">
+              Outdoors
+            </p>
+            <div className="flex items-center gap-3 text-xs leading-none text-subtext1">
+              <span className="inline-flex items-center">
+                <i className="mr-1.5 inline-block h-2 w-2 bg-overlay2" />
+                Calm
+              </span>
+              <span className="inline-flex items-center">
+                <i className="mr-1.5 inline-block h-2 w-2 bg-accent" />
+                Caution
+              </span>
+              <span className="inline-flex items-center">
+                <i className="mr-1.5 inline-block h-2 w-2 bg-live" />
+                Alert
+              </span>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
             {tiles.map(({ id, ...tile }) => (
               <StatusTile key={id} {...tile} />
             ))}
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono text-[11px] leading-normal text-label">
-            <span className="inline-flex items-center">
-              <i className="mr-1.5 inline-block h-2 w-2 bg-slate" />
-              Calm
-            </span>
-            <span className="inline-flex items-center">
-              <i className="mr-1.5 inline-block h-2 w-2 bg-accent" />
-              Caution
-            </span>
-            <span className="inline-flex items-center">
-              <i className="mr-1.5 inline-block h-2 w-2 bg-live" />
-              Alert
-            </span>
-          </div>
-          <p className="mt-1.5 mb-0 font-mono text-[11px] leading-normal text-label">
+          <p className="mt-2 mb-0 text-xs leading-normal text-subtext1">
             Estimates from forecast models, not on-site sensors
           </p>
         </div>
       )}
 
-      {!member && hasCoords && stateSlug && (
-        <div className="border-b border-border px-5 py-3">
-          <Link
-            to="/locations/$slug/$sublocationSlug/conditions"
-            params={{ slug: stateSlug, sublocationSlug: sublocation.slug }}
-            className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline"
-          >
-            Full conditions <ArrowRight size={12} />
-          </Link>
-        </div>
-      )}
-
       {w.marine && (
         <div className="border-b border-border">
-          <p className="mono-label px-5 pt-4 pb-2.5 leading-none">
+          <p className="mb-0 px-4 pt-3 pb-2 text-sm leading-tight font-semibold text-text">
             On the water
           </p>
           <div className="border-t border-border">
             <StatGrid className="grid-cols-3">
-              <Stat value={`${w.marine.wave_ft.toFixed(1)} ft`} label="Waves" />
-              <Stat value={`${r(w.marine.period_s)} s`} label="Period" />
-              <Stat value={`${r(w.marine.water_f)}°F`} label="Water" />
+              <Stat
+                stacked
+                value={`${w.marine.wave_ft.toFixed(1)} ft`}
+                label="Waves"
+              />
+              <Stat
+                stacked
+                value={`${r(w.marine.period_s)} s`}
+                label="Period"
+              />
+              <Stat stacked value={`${r(w.marine.water_f)}°F`} label="Water" />
             </StatGrid>
           </div>
         </div>
       )}
 
-      {/* Windy's embed takes coordinates, not an address — a regional map,
-          so the stored lat/lng is plenty precise. Lazy so it never delays
-          the live player. */}
-      {!member && sublocation.lat != null && sublocation.lng != null && (
-        <iframe
-          title={`Weather map around ${sublocation.name}`}
-          src={`https://embed.windy.com/embed.html?type=map&location=coordinates&lat=${sublocation.lat}&lon=${sublocation.lng}&zoom=9&overlay=wind&marker=true&metricWind=mph&metricTemp=%C2%B0F&metricRain=in`}
-          loading="lazy"
-          className="block h-60 w-full border-0 border-b border-border"
-        />
-      )}
-
-      {host && (
-        <div className="flex items-center gap-3 px-5 py-3.5">
-          {host.logo && (
-            <img
-              src={host.logo}
-              alt=""
-              className="h-11 w-11 shrink-0 rounded-lg bg-white object-contain"
-            />
-          )}
-          <div className="min-w-0">
-            <p className="mono-label mb-1 leading-none">Hosted by</p>
-            <p className="mb-0 font-semibold text-text">{host.name}</p>
-            {sublocation.host_since && (
-              <p className="mb-0 text-[13px] text-subtext1">
-                On NationCam since {sinceLabel(sublocation.host_since)}
-              </p>
-            )}
-          </div>
-          {host.url && (
-            <a
-              href={host.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ml-auto shrink-0 text-sm font-medium text-accent-ink hover:underline"
-            >
-              {domain(host.url)} ↗
-            </a>
-          )}
-        </div>
-      )}
-
-      {member ? (
-        <p className="mb-0 px-5 pt-3 pb-4 font-mono text-[11px] text-label">
-          <a
-            href="https://open-meteo.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-accent-ink"
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 text-xs text-subtext1">
+        {!member && hasCoords && stateSlug && (
+          <Link
+            to="/locations/$slug/$sublocationSlug/conditions"
+            params={{ slug: stateSlug, sublocationSlug: sublocation.slug }}
+            className="inline-flex items-center gap-1 text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
           >
-            Weather data by Open-Meteo.com
-          </a>
-        </p>
-      ) : (
-        <p className="mb-0 px-5 pb-4 font-mono text-[11px] text-label">
-          Weather via{' '}
-          <a
-            href="https://open-meteo.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-accent-ink"
-          >
-            Open-Meteo
-          </a>
-        </p>
-      )}
+            Forecast, tides and wind map
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )}
+        <a
+          href="https://open-meteo.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hover:text-accent-ink"
+        >
+          {member ? 'Weather data by Open-Meteo.com' : 'Weather via Open-Meteo'}
+        </a>
+      </div>
     </aside>
   )
 }

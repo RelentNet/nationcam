@@ -1,13 +1,21 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { ChevronRight, Download } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Frame } from '@/lib/types'
 import { buttonClasses } from '@/components/Button'
-import SectionHead from '@/components/ui/SectionHead'
+import { Select } from '@/components/ui/Field'
 import { fetchCamera, fetchFrames, loadFrameDays, loadFrames } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo } from '@/lib/seo'
-import Dropdown from '@/components/Dropdown'
+import { archiveStill } from '@/lib/stills'
+import LocationsHeroSection from '@/components/LocationsHeroSection'
+import SnapshotStrip from '@/components/SnapshotStrip'
+import {
+  LiveDot,
+  LocationCrumbs,
+  ViewingNotFound,
+} from '@/components/viewing/Chrome'
+import { plural } from '@/components/viewing/directory'
 
 /** "2026-09-26" → "Sat, Sep 26" (UTC so the calendar date never shifts). */
 function dayLabel(date: string): string {
@@ -129,6 +137,10 @@ function ArchiveRoute() {
       .then((res) => {
         if (!cancelled) setFrames(res.frames)
       })
+      // Never leave another day's stills under this day's name.
+      .catch(() => {
+        if (!cancelled) setFrames([])
+      })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
@@ -137,121 +149,167 @@ function ArchiveRoute() {
     }
   }, [selectedDay])
 
-  const crumbLink = 'transition-colors hover:text-accent-ink'
+  const cameraParams = { slug, sublocationSlug, cameraSlug }
+  // `days` is newest first: the older day is the next one in the list.
+  const dayIndex = selectedDay ? days.indexOf(selectedDay) : -1
+  const older = dayIndex >= 0 ? days[dayIndex + 1] : undefined
+  const newer = dayIndex > 0 ? days[dayIndex - 1] : undefined
+  const stepClass = buttonClasses({ variant: 'secondary', size: 'md' })
 
   return (
-    <div className="page-container page-enter">
-      <nav
-        aria-label="Breadcrumb"
-        className="mb-6 flex flex-wrap items-center gap-1.5 font-mono text-xs text-label"
-      >
-        <Link
-          to="/locations"
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          Locations
-        </Link>
-        <ChevronRight size={12} />
-        <Link
-          to="/locations/$slug"
-          params={{ slug }}
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          {camera.state_name}
-        </Link>
-        <ChevronRight size={12} />
-        <Link
-          to="/locations/$slug/$sublocationSlug"
-          params={{ slug, sublocationSlug }}
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          {camera.sublocation_name}
-        </Link>
-        <ChevronRight size={12} />
-        <Link
-          to="/locations/$slug/$sublocationSlug/$cameraSlug"
-          params={{ slug, sublocationSlug, cameraSlug }}
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          {camera.title}
-        </Link>
-        <ChevronRight size={12} />
-        <span className="text-text">Archive</span>
-      </nav>
-
-      <SectionHead
-        as="h1"
-        title={`${camera.title} Archive`}
-        body={`Stills captured every 15 minutes at ${camera.sublocation_name}, ${camera.state_name}.`}
+    <div className="wide pb-(--section-y)">
+      <LocationsHeroSection
+        title={`${camera.title} archive`}
+        breadcrumb={
+          <LocationCrumbs
+            state={{ slug, name: camera.state_name }}
+            sublocation={{
+              slug: sublocationSlug,
+              name: camera.sublocation_name,
+            }}
+            camera={{ slug: cameraSlug, title: camera.title }}
+            last="Archive"
+          />
+        }
+        stats={
+          <>
+            <span>
+              Stills from {camera.sublocation_name}, {camera.state_name}
+            </span>
+            {days.length > 0 && (
+              <span className="num">{plural(days.length, 'day')} archived</span>
+            )}
+          </>
+        }
+        actions={
+          <Link
+            to="/locations/$slug/$sublocationSlug/$cameraSlug"
+            params={cameraParams}
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          >
+            <LiveDot />
+            Watch live
+          </Link>
+        }
       />
 
-      {days.length === 0 ? (
-        <p className="text-subtext0">
-          No archived stills yet — check back once the camera has been running a
-          while.
-        </p>
-      ) : (
-        <>
-          <div className="mb-6 max-w-xs">
-            <Dropdown
-              label="Day"
-              options={days.map((d) => ({ value: d, label: dayLabel(d) }))}
-              selectedValue={selectedDay ?? days[0]}
-              onSelect={(val) => setSelectedDay(String(val))}
-            />
-          </div>
-
-          {loading ? (
-            <p className="text-subtext0">Loading…</p>
-          ) : frames.length === 0 ? (
-            <p className="text-subtext0">
-              No stills were captured on {selectedDay && dayLabel(selectedDay)}.
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
-              {frames.map((frame) => (
-                <div
-                  key={frame.url}
-                  className="overflow-hidden rounded-xl border border-border bg-surface0"
+      <div className="measure">
+        {days.length === 0 || !selectedDay ? (
+          <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+            No archived stills yet. Check back once the camera has been running
+            a while.
+          </p>
+        ) : (
+          <>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={stepClass}
+                disabled={!older}
+                onClick={() => older && setSelectedDay(older)}
+                aria-label="Older day"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+                <span className="max-sm:sr-only">Older</span>
+              </button>
+              {/* The control is full width by its own classes: size the box. */}
+              <div className="w-44">
+                <Select
+                  aria-label="Day"
+                  value={selectedDay}
+                  onChange={(e) => setSelectedDay(e.target.value)}
                 >
-                  <a
-                    href={frame.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block"
-                  >
-                    <img
-                      src={frame.url}
-                      alt={`${camera.title} still at ${timeLabel(frame.time)}`}
-                      width={320}
-                      height={180}
-                      loading="lazy"
-                      className="aspect-video w-full object-cover"
-                    />
-                  </a>
-                  <div className="flex items-center justify-between px-3 py-2">
-                    <span className="font-mono text-xs tabular-nums text-text">
-                      {timeLabel(frame.time)}
-                    </span>
-                    <a
-                      href={frame.url}
-                      download
-                      className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline"
-                    >
-                      <Download size={12} />
-                      Download
-                    </a>
-                  </div>
-                </div>
-              ))}
+                  {days.map((d) => (
+                    <option key={d} value={d}>
+                      {dayLabel(d)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <button
+                type="button"
+                className={stepClass}
+                disabled={!newer}
+                onClick={() => newer && setSelectedDay(newer)}
+                aria-label="Newer day"
+              >
+                <span className="max-sm:sr-only">Newer</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+              <span className="num ml-auto text-sm text-subtext1" role="status">
+                {loading ? 'Loading…' : plural(frames.length, 'still')}
+              </span>
             </div>
-          )}
-        </>
-      )}
+
+            {frames.length === 0 ? (
+              <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+                {loading
+                  ? 'Loading…'
+                  : `No stills could be shown for ${dayLabel(selectedDay)}.`}
+              </p>
+            ) : (
+              <div
+                className={`grid items-start gap-x-4 gap-y-6 transition-opacity lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] ${
+                  loading ? 'opacity-60' : ''
+                }`}
+              >
+                {/* Scrub and play the day on the left… */}
+                <div className="min-w-0 lg:sticky lg:top-20">
+                  <SnapshotStrip
+                    key={frames[0].url}
+                    sublocationName={camera.title}
+                    stateSlug={slug}
+                    sublocationSlug={sublocationSlug}
+                    cameraSlug={cameraSlug}
+                    dayLabel={dayLabel(selectedDay)}
+                    frames={frames}
+                  />
+                </div>
+
+                {/* …open or download any one still on the right. */}
+                <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
+                  {frames.map((frame) => (
+                    <li
+                      key={frame.url}
+                      className="m-0 overflow-hidden rounded-md border border-border bg-surface0"
+                    >
+                      <a
+                        href={frame.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block bg-crust"
+                      >
+                        <img
+                          src={archiveStill(frame.url, 320)}
+                          alt={`${camera.title} still at ${timeLabel(frame.time)}`}
+                          width={320}
+                          height={180}
+                          loading="lazy"
+                          className="aspect-video w-full object-cover"
+                        />
+                      </a>
+                      <div className="flex items-center justify-between gap-2 py-0.5 pr-1 pl-2.5">
+                        <span className="num text-sm text-text">
+                          {timeLabel(frame.time)}
+                        </span>
+                        <a
+                          href={frame.url}
+                          download
+                          aria-label={`Download the ${timeLabel(frame.time)} still`}
+                          title="Download"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-subtext1 transition-colors hover:bg-surface1 hover:text-accent-ink"
+                        >
+                          <Download size={16} aria-hidden="true" />
+                        </a>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -259,9 +317,10 @@ function ArchiveRoute() {
 function ArchiveNotFound() {
   const { slug, sublocationSlug } = Route.useParams()
   return (
-    <div className="page-container page-enter text-center">
-      <h2>Camera not found</h2>
-      <p>The camera you are looking for does not exist.</p>
+    <ViewingNotFound
+      title="Camera not found"
+      text="The camera you are looking for does not exist."
+    >
       <Link
         to="/locations/$slug/$sublocationSlug"
         params={{ slug, sublocationSlug }}
@@ -269,6 +328,6 @@ function ArchiveNotFound() {
       >
         Back to location
       </Link>
-    </div>
+    </ViewingNotFound>
   )
 }

@@ -1,6 +1,7 @@
 import { Check, Copy } from 'lucide-react'
-import { useState } from 'react'
 import { SITE_URL } from '@/lib/seo'
+import { buttonClasses } from '@/components/Button'
+import { useCopy } from '@/components/viewing/Chrome'
 
 interface EmbedSnippetProps {
   stateSlug: string
@@ -47,7 +48,7 @@ export default function EmbedSnippet({
   title,
   className = '',
 }: EmbedSnippetProps) {
-  const [copied, setCopied] = useState(false)
+  const [copied, copy] = useCopy()
   const code = embedSnippetCode({
     stateSlug,
     sublocationSlug,
@@ -55,36 +56,33 @@ export default function EmbedSnippet({
     title,
   })
 
-  const copy = () => {
-    navigator.clipboard.writeText(code).catch(() => {})
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
   return (
-    <div className={`rounded-xl border border-border bg-base p-4 ${className}`}>
-      <p className="mb-3 text-xs text-subtext1">
-        Paste this into your site to show this camera — a live still (or
-        player), current conditions, and a link back to NationCam.
-      </p>
-      <div className="flex items-start gap-2">
-        <code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap text-text">
-          {code}
-        </code>
+    <div className={`rounded-md border border-border bg-base p-4 ${className}`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="mb-0 max-w-[65ch] text-sm leading-snug text-subtext1">
+          Paste this into your site to show this camera: a live still (or
+          player), current conditions, and a link back to NationCam.
+        </p>
         <button
           type="button"
-          onClick={copy}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-input text-subtext1 transition-colors duration-150 hover:border-accent hover:text-accent-ink"
-          title={copied ? 'Copied!' : 'Copy embed code'}
-          aria-label="Copy embed code"
+          onClick={() => copy(code)}
+          className={buttonClasses({
+            variant: 'secondary',
+            size: 'sm',
+            className: 'w-28 shrink-0',
+          })}
         >
           {copied ? (
-            <Check size={14} className="text-teal" />
+            <Check size={14} aria-hidden="true" />
           ) : (
-            <Copy size={14} />
+            <Copy size={14} aria-hidden="true" />
           )}
+          {copied ? 'Copied' : 'Copy code'}
         </button>
       </div>
+      <code className="block font-mono text-xs break-all whitespace-pre-wrap text-text">
+        {code}
+      </code>
     </div>
   )
 }

@@ -2,37 +2,35 @@ import { useEffect, useState } from 'react'
 import type { Branding } from '@/lib/types'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 
-const DEFAULT_HERO = '/videos/nc_default_hero.webm'
-const DEFAULT_LOGO = '/logos/nc_default_logo.webp'
-
 interface LocationsHeroSectionProps {
   title: string
-  branding: Branding
-  alt?: string
-  /** Breadcrumb trail (Locations › State › …), rendered above the title. */
+  /** A state's or location's own branding; pages with none leave it out. */
+  branding?: Branding
+  /** Breadcrumb trail (`LocationCrumbs`), on the line above the title. */
   breadcrumb?: React.ReactNode
-  /** One-line tagline under the title — the entity's `description`. */
-  tagline?: string
-  /** Stat line under the tagline (live count, local time, …). */
+  /** Stat line under the title (live count, views, local time, …). */
   stats?: React.ReactNode
+  /** One line under the stats: the entity's `description`. */
+  tagline?: string
+  /** Controls at the right of the title row (previous / next camera, …). */
+  actions?: React.ReactNode
   /** Tourism link used when `branding.tourism_url` is empty (a sublocation
    *  inherits its state's). */
   fallbackTourism?: { name: string; url: string }
 }
 
-// videoType maps a hero video URL to a <source> type. Unknown extensions (e.g. a
-// signed CDN URL with no extension) return undefined so the browser sniffs.
 /**
  * First-frame still for a bundled `/videos/*.webm` hero (`*.poster.webp`
  * beside it, ~20–45 KB). It paints at once while the video loads after the
- * page, and is what LCP measures instead of a multi-megabyte first frame
- * (DAN-239). A hero pasted as an external URL has no still.
+ * page (DAN-239). A hero pasted as an external URL has no still.
  */
 function heroPoster(url: string): string | undefined {
   const m = url.match(/^\/videos\/([\w.-]+)\.webm$/)
   return m ? `/videos/${m[1]}.poster.webp` : undefined
 }
 
+// videoType maps a hero video URL to a <source> type. Unknown extensions (e.g. a
+// signed CDN URL with no extension) return undefined so the browser sniffs.
 function videoType(url: string): string | undefined {
   if (url.endsWith('.webm')) return 'video/webm'
   if (url.endsWith('.mp4')) return 'video/mp4'
@@ -41,29 +39,29 @@ function videoType(url: string): string | undefined {
 }
 
 /**
- * Compact location hero: ~300px tall, content bottom-aligned to the page
- * column, sponsor logo at the right when set.
+ * The viewing pages' masthead: a compact broadcast header, not a hero. One
+ * line of breadcrumb, the title with its stat line, and the page's controls,
+ * about 130px tall, so the player or the grid under it starts above the fold.
+ *
+ * Branding is optional and stays small: the logo beside the title, a wordmark
+ * in place of the text title, the tourism link beside the breadcrumb and the
+ * sponsor's logo at the right. A hero image or video uploaded for the place is
+ * a faint backdrop behind the bar, washed with the page colour so the text
+ * keeps its contrast in both themes. A place with no hero of its own gets a
+ * plain bar (there is no default hero video any more).
  */
 export default function LocationsHeroSection({
   title,
   branding,
-  alt,
   breadcrumb,
-  tagline,
   stats,
+  tagline,
+  actions,
   fallbackTourism,
 }: LocationsHeroSectionProps) {
-  const {
-    hero_url,
-    hero_kind,
-    logo_url,
-    sponsor_url,
-    sponsor_link,
-    title_url,
-  } = branding
-
-  const heroIsImage = hero_kind === 'image' && hero_url !== ''
-  const tourism = branding.tourism_url
+  const hero = branding?.hero_url ?? ''
+  const heroIsImage = branding?.hero_kind === 'image'
+  const tourism = branding?.tourism_url
     ? { name: branding.tourism_name, url: branding.tourism_url }
     : fallbackTourism
   // Label falls back to the bare host ("explorelouisiana.com") when no name
@@ -71,140 +69,129 @@ export default function LocationsHeroSection({
   const tourismLabel =
     tourism?.name ||
     (tourism?.url ?? '').replace(/^https?:\/\/(www\.)?/, '').split('/')[0]
-  const videoSrc = hero_url || DEFAULT_HERO
-  const logoSrc = logo_url || DEFAULT_LOGO
+  const sponsorLink = branding?.sponsor_link ?? ''
+  const external = sponsorLink.startsWith('http')
 
+  // Decorative and multi-megabyte, so a hero video's <source> is only added
+  // once the page has loaded (DAN-239).
   const [heroVideoReady, setHeroVideoReady] = useState(false)
   useEffect(() => {
-    afterLoadIdle(() => setHeroVideoReady(true))
-  }, [])
+    if (hero && !heroIsImage) afterLoadIdle(() => setHeroVideoReady(true))
+  }, [hero, heroIsImage])
 
   return (
-    <section className="relative overflow-hidden">
-      {/* Background hero — an uploaded image, or a looping video (default or URL) */}
-      {heroIsImage ? (
-        <img
-          src={hero_url}
-          alt={alt ?? `${title} hero`}
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      ) : (
-        <video
-          autoPlay
-          loop
-          muted
-          playsInline
-          poster={heroPoster(videoSrc)}
-          className="absolute inset-0 h-full w-full object-cover"
+    <header className="relative isolate">
+      {hero && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 overflow-hidden"
         >
-          {/* Decorative and multi-megabyte, so its <source> is only added
-              once the page has loaded (DAN-239) — it used to share a phone's
-              bandwidth with the camera still and the scripts. */}
-          {heroVideoReady && (
-            <source src={videoSrc} type={videoType(videoSrc)} />
+          {heroIsImage ? (
+            <img src={hero} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <video
+              autoPlay
+              loop
+              muted
+              playsInline
+              poster={heroPoster(hero)}
+              className="h-full w-full object-cover"
+            >
+              {heroVideoReady && <source src={hero} type={videoType(hero)} />}
+            </video>
           )}
-        </video>
-      )}
-
-      {/* Cinematic gradient overlays */}
-      <div className="absolute inset-0 bg-gradient-to-b from-crust/60 via-crust/50 to-crust/90" />
-      <div className="absolute inset-0 bg-gradient-to-r from-crust/40 to-transparent" />
-
-      {/* Official tourism site — a pill in the hero's otherwise-empty top
-          corner, full width on phones so it clears the breadcrumb. */}
-      {tourism?.url && (
-        <div className="measure absolute inset-x-0 top-3 z-20 flex justify-end">
-          <a
-            href={tourism.url}
-            target="_blank"
-            rel="noopener"
-            className="flex w-full items-center justify-between gap-3 rounded-full border border-white/10 bg-crust/60 px-3 py-1.5 font-mono text-xs text-text/70 backdrop-blur-md transition-colors hover:border-white/20 sm:w-auto sm:justify-start"
-          >
-            <span className="text-[10px] tracking-widest uppercase">
-              Official tourism
-            </span>
-            <span className="truncate font-medium text-accent">
-              {tourismLabel} ↗
-            </span>
-          </a>
+          <div className="absolute inset-0 bg-linear-to-r from-base from-30% via-base/85 to-base/60" />
+          <div className="absolute inset-x-0 bottom-0 h-6 bg-linear-to-t from-base to-transparent" />
         </div>
       )}
 
-      {/* Content — bottom-aligned to the page column. Stacked on phones (the
-          logo, text and sponsor would otherwise share one 375px row); a row
-          from tablet up. */}
-      <div className="measure relative z-10 flex min-h-[300px] flex-col items-start justify-end gap-4 pt-16 pb-8 sm:flex-row sm:flex-wrap sm:items-end sm:gap-x-5">
-        <img
-          src={logoSrc}
-          alt={alt ?? `${title} Logo`}
-          className="h-16 w-16 rounded-full object-cover shadow-xl ring-2 ring-white/10 sm:h-20 sm:w-20"
-          style={{ animation: 'scale-in 500ms var(--spring-smooth) forwards' }}
-        />
-        <div
-          className="w-full min-w-0 sm:w-auto sm:flex-1"
-          style={{
-            animation: 'fade-in-up 600ms var(--spring-smooth) 100ms forwards',
-            opacity: 0,
-          }}
-        >
-          {breadcrumb && (
-            <nav
-              aria-label="Breadcrumb"
-              className="mb-2 flex flex-wrap items-center gap-1 font-mono text-xs text-text/70"
-            >
-              {breadcrumb}
-            </nav>
-          )}
-          {/* A wordmark stands in for the text title; the h1 (with alt) stays
-              so the page keeps its heading for crawlers and readers. */}
-          <h1 className="mb-0">
-            {title_url ? (
-              <img
-                src={title_url}
-                alt={title}
-                className="max-h-16 w-auto max-w-full sm:max-h-20"
-              />
-            ) : (
-              title
+      <div className="measure pt-5 pb-4">
+        {(breadcrumb || tourism?.url) && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm text-subtext1">
+            {breadcrumb && (
+              <nav
+                aria-label="Breadcrumb"
+                className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
+              >
+                {breadcrumb}
+              </nav>
             )}
-          </h1>
-          {tagline && (
-            <p className="mt-1 mb-0 text-lede text-text/85">{tagline}</p>
-          )}
-          {stats && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-text/70">
-              {stats}
+            {tourism?.url && (
+              <a
+                href={tourism.url}
+                target="_blank"
+                rel="noopener"
+                className="group ml-auto inline-flex min-w-0 items-center gap-1.5"
+              >
+                <span className="max-sm:sr-only">Official tourism:</span>
+                <span className="truncate font-medium text-accent-ink underline-offset-4 group-hover:underline">
+                  {tourismLabel} ↗
+                </span>
+              </a>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {branding?.logo_url && (
+              <img
+                src={branding.logo_url}
+                alt=""
+                width={48}
+                height={48}
+                className="h-12 w-12 shrink-0 rounded-md object-cover"
+              />
+            )}
+            <div className="min-w-0">
+              {/* A wordmark stands in for the text title; the h1 (with alt)
+                  stays so the page keeps its heading for crawlers and readers. */}
+              <h1 className="mb-0 text-2xl leading-tight sm:text-display-xl">
+                {branding?.title_url ? (
+                  <img
+                    src={branding.title_url}
+                    alt={title}
+                    className="max-h-10 w-auto max-w-full"
+                  />
+                ) : (
+                  title
+                )}
+              </h1>
+              {stats && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-subtext1">
+                  {stats}
+                </div>
+              )}
+              {tagline && (
+                <p className="mt-1 mb-0 max-w-[65ch] text-sm leading-snug text-subtext1">
+                  {tagline}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {(actions || branding?.sponsor_url) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {branding?.sponsor_url && (
+                <a
+                  href={sponsorLink || undefined}
+                  target={external ? '_blank' : undefined}
+                  rel={external ? 'noopener noreferrer' : undefined}
+                  className="flex items-center gap-2 text-sm text-subtext1"
+                >
+                  <span>Sponsored by</span>
+                  <img
+                    src={branding.sponsor_url}
+                    alt={`${title} sponsor`}
+                    className="h-10 rounded-sm"
+                  />
+                </a>
+              )}
+              {actions}
             </div>
           )}
         </div>
-
-        {sponsor_url && (
-          <a
-            href={sponsor_link || undefined}
-            target={sponsor_link.startsWith('http') ? '_blank' : undefined}
-            rel={
-              sponsor_link.startsWith('http')
-                ? 'noopener noreferrer'
-                : undefined
-            }
-            className="flex items-center gap-2 font-mono text-xs text-text/70 sm:ml-auto sm:self-end"
-            style={{
-              animation: 'fade-in-up 600ms var(--spring-smooth) 250ms forwards',
-              opacity: 0,
-            }}
-          >
-            <span>Sponsored by</span>
-            <img
-              src={sponsor_url}
-              alt={`${title} sponsor`}
-              className="h-11 rounded-lg transition-transform duration-350 ease-[var(--spring-snappy)] hover:scale-105"
-            />
-          </a>
-        )}
       </div>
-
-      {/* Bottom gradient fade into page */}
-      <div className="absolute right-0 bottom-0 left-0 h-24 bg-gradient-to-t from-base to-transparent" />
-    </section>
+    </header>
   )
 }
