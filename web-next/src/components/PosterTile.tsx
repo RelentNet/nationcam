@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Pause, Video } from 'lucide-react'
+import { Pause } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
 import { routePlateFor } from '@/lib/usMap'
@@ -29,6 +29,42 @@ export function usePosterTick(): number {
   }, [])
   return tick
 }
+
+/**
+ * What a camera with no still shows instead of an empty black box: a test
+ * slate with a hairline grid, a centre reticule and a cue, in the theme's own
+ * colours so it reads in light and dark. The caller puts its own readout
+ * ("Live · no still") where its tile has room.
+ */
+export function SignalSlate({
+  cue,
+  className = '',
+}: {
+  cue?: string
+  className?: string
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`absolute inset-0 flex flex-col items-center justify-center gap-2 bg-crust bg-[linear-gradient(var(--color-border)_1px,transparent_1px),linear-gradient(90deg,var(--color-border)_1px,transparent_1px)] bg-size-[24px_24px] bg-center text-subtext1 ${className}`}
+    >
+      <span className="relative grid size-9 place-items-center rounded-full border border-current">
+        <span className="absolute inset-x-[-6px] top-1/2 h-px bg-current" />
+        <span className="absolute inset-y-[-6px] left-1/2 w-px bg-current" />
+        <span className="size-1.5 rounded-full bg-live" />
+      </span>
+      {cue && (
+        <span className="font-mono text-[11px] tracking-[0.12em] uppercase">
+          {cue}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** A monospace readout chip for a tile, such as "Live · no still". */
+export const READOUT =
+  'rounded-[2px] bg-black/75 px-1.5 py-1 font-mono text-[11px] leading-none font-semibold tracking-[0.1em] whitespace-nowrap text-white uppercase'
 
 /** A status chip in the tile's top right corner. */
 const CHIP =
@@ -115,6 +151,7 @@ export default function PosterTile({
   // the failed address that is remembered, so the next refresh tries again.
   const [failedSrc, setFailedSrc] = useState<string>()
   const failed = failedSrc === src
+  const slate = !src || failed
   const frame = `group relative block aspect-video overflow-hidden rounded-[2px] bg-crust text-white no-underline outline-2 -outline-offset-2 transition-[transform,outline-color] duration-200 ${
     selected ? 'outline-accent' : 'outline-transparent'
   }`
@@ -137,9 +174,11 @@ export default function PosterTile({
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 ease-(--spring-ease-out) group-hover:scale-[1.03]"
         />
       ) : (
-        <span className="absolute inset-0 flex items-center justify-center text-overlay2">
-          <Video size={28} aria-hidden="true" />
-        </span>
+        // Lifted above centre: the title scrim covers the bottom.
+        <SignalSlate
+          cue={link ? 'Click to open live feed' : undefined}
+          className="pb-[18%]"
+        />
       )}
       {/* The scrim the title sits on. Heavier than the Live Wall's: on a
           180px phone tile the title and meta reach 45% up, and white text
@@ -148,7 +187,7 @@ export default function PosterTile({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
       />
-      {(rank !== undefined || showPlate) && (
+      {(rank !== undefined || showPlate || slate) && (
         <span className="absolute top-2 left-2 flex items-center gap-1.5">
           {rank !== undefined && (
             <span className="num rounded-[2px] bg-black/75 px-1.5 py-1 font-mono text-xs leading-none font-semibold">
@@ -163,6 +202,11 @@ export default function PosterTile({
               route={showPlate.route}
               className="max-sm:hidden"
             />
+          )}
+          {slate && (
+            <span className={READOUT}>
+              {live && !paused ? 'Live · no still' : 'No still'}
+            </span>
           )}
         </span>
       )}

@@ -57,6 +57,19 @@ export function flagshipTier(cam: WallCamera): 0 | 1 | 2 {
 }
 
 /**
+ * Feeds whose stills often come back black or refused: Nevada DOT's
+ * (`*.its.nv.gov`, also reached through nvroads.com). They fill the wall only
+ * after every other camera with a still, so a healthy network never shows a
+ * dead tile.
+ */
+const FLAKY_SOURCE =
+  /^https?:\/\/([^/]*\.)?(its\.nv\.gov|nvroads\.com)(:\d+)?\//i
+
+export function isFlakySource(video: Pick<Video, 'src'>): boolean {
+  return FLAKY_SOURCE.test(video.src)
+}
+
+/**
  * The wall's cameras, main screen first.
  *
  * `lead` (the page's featured camera) takes the main screen when it is live
@@ -67,7 +80,8 @@ export function flagshipTier(cam: WallCamera): 0 | 1 | 2 {
  *
  * When that leaves the wall empty (no lead, and no live camera has a still),
  * the first live camera with a page takes the main screen, which plays the
- * stream and needs no still. The wall never reads "no live camera" while the
+ * stream and needs no still. A flaky source (`isFlakySource`) takes a tile
+ * only when every other camera with a still is already on the wall. The wall never reads "no live camera" while the
  * network count beside it says there are some.
  */
 export function pickWallCameras(
@@ -93,10 +107,11 @@ export function pickWallCameras(
     .filter((c): c is WallCamera => c !== null)
     // Array.prototype.sort is stable: `ranked` order holds within a tier.
     .sort((a, b) => flagshipTier(a) - flagshipTier(b))
+    .sort((a, b) => +isFlakySource(a.video) - +isFlakySource(b.video))
 
   const statesOnWall = new Set(wall.map((c) => c.stateSlug))
   for (const cam of candidates) {
-    if (statesOnWall.has(cam.stateSlug)) continue
+    if (statesOnWall.has(cam.stateSlug) || isFlakySource(cam.video)) continue
     const before = wall.length
     add(cam)
     if (wall.length > before) statesOnWall.add(cam.stateSlug)

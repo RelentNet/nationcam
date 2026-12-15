@@ -85,6 +85,85 @@ export const US_REGIONS: Array<{ label: string; viewBox: MapBox }> = [
   { label: 'Hawaii', viewBox: [187, 508, 175.5, 109.8] },
 ]
 
+const inBox = (p: Point, [x, y, w, h]: MapBox) =>
+  p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+
+/**
+ * Cameras per region of `US_REGIONS`, in the same order: All USA holds every
+ * camera on the map, and each state's cameras count once, in the region that
+ * frames that state (`regionForState`), so the regions add up to the whole.
+ */
+export function regionCounts(cameras: Array<MapCameraItem>): Array<number> {
+  const placed = cameras.filter((c) => projectAlbersUsa(c.lat, c.lng))
+  const counts = US_REGIONS.map((_, i) => (i ? 0 : placed.length))
+  const home = new Map<string, number>()
+  for (const c of placed) {
+    if (!home.has(c.stateSlug)) {
+      const box = regionForState(c.stateSlug, placed)
+      home.set(
+        c.stateSlug,
+        US_REGIONS.findIndex((r) => r.viewBox === box),
+      )
+    }
+    const i = home.get(c.stateSlug)!
+    if (i > 0) counts[i]++
+  }
+  return counts
+}
+
+/**
+ * The region that frames a state: the one named after it, else the tightest
+ * one holding every camera the state has on the map, else the one holding
+ * most of them, else All USA.
+ */
+export function regionForState(
+  stateSlug: string | null,
+  cameras: Array<MapCameraItem>,
+): MapBox {
+  const usa = US_REGIONS[0].viewBox
+  const own = cameras.filter((c) => c.stateSlug === stateSlug)
+  const points = own.flatMap((c) => projectAlbersUsa(c.lat, c.lng) ?? [])
+  if (!points.length) return usa
+  const named = US_REGIONS.find((r) => r.label === own[0].stateName)
+  if (named) return named.viewBox
+  const scored = US_REGIONS.slice(1).map(({ viewBox }) => ({
+    viewBox,
+    held: points.filter((p) => inBox(p, viewBox)).length,
+  }))
+  // Equal boxes tie-break on whose centre is nearer the state's cameras.
+  const cx = points.reduce((t, p) => t + p.x, 0) / points.length
+  const cy = points.reduce((t, p) => t + p.y, 0) / points.length
+  const off = ([x, y, w, h]: MapBox) =>
+    Math.hypot(x + w / 2 - cx, y + h / 2 - cy)
+  const all = scored
+    .filter((r) => r.held === points.length)
+    .sort(
+      (a, b) => a.viewBox[2] - b.viewBox[2] || off(a.viewBox) - off(b.viewBox),
+    )
+  if (all.length) return all[0].viewBox
+  const most = scored.sort((a, b) => b.held - a.held)[0]
+  return most.held ? most.viewBox : usa
+}
+
+/** "Venice Marina", "Iowa", "CA / NV" or "5 states" for a group of cameras. */
+export function locationLabel(cameras: Array<MapCameraItem>): string {
+  const first = cameras[0]
+  if (cameras.every((c) => c.locationSlug === first.locationSlug))
+    return first.locationName.split(' - ').at(-1) || first.locationName
+  const names = [...new Set(cameras.map((c) => c.stateName))]
+  if (names.length === 1) return names[0]
+  return names.length > 3
+    ? names.length + ' states'
+    : names
+        .map((name) => US_STATES.find((s) => s.name === name)?.abbr ?? name)
+        .join(' / ')
+}
+
+/** A pin's tag: a cluster always names its place, a lone camera its title. */
+export function pinLabel(cameras: Array<MapCameraItem>): string {
+  return cameras.length > 1 ? locationLabel(cameras) : cameras[0].title
+}
+
 export interface CameraCluster extends Point {
   cameras: Array<MapCameraItem>
   // The true position for the leader line on a displaced pin.

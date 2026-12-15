@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, RotateCcw } from 'lucide-react'
+import type { CSSProperties } from 'react'
 import type { CameraCluster, MapBox, MapCameraItem } from '@/lib/usMap'
 import { US_STATES } from '@/lib/usMapData'
-import { US_REGIONS, clusterMapCameras, projectAlbersUsa } from '@/lib/usMap'
+import {
+  US_REGIONS,
+  clusterMapCameras,
+  locationLabel,
+  pinLabel,
+  projectAlbersUsa,
+  regionCounts,
+  regionForState,
+} from '@/lib/usMap'
+import { formatCoords } from '@/lib/homeWall'
 
 export type { MapCameraItem } from '@/lib/usMap'
 
@@ -14,7 +24,17 @@ export interface UsCameraMapProps {
   onSelectState?: (stateSlug: string | null) => void
   onReset?: () => void
   compact?: boolean
+  /** Frame the region of `selectedStateSlug` whenever it changes from
+   *  outside the map (a state filter beside it); All USA for null. */
+  frameSelectedState?: boolean
 }
+
+// The states read brighter where cameras are live and the rest sink into the
+// carbon, by re-pointing the two tokens styles.css mixes the fills from.
+const contrast = {
+  '--color-subtext1': 'var(--color-text)',
+  '--color-surface1': 'var(--color-surface0)',
+} as CSSProperties
 
 const usa = US_REGIONS[0].viewBox
 const ratio = usa[3] / usa[2]
@@ -91,19 +111,6 @@ function isLive(camera: MapCameraItem) {
   return /^(live|active|online)$/i.test(camera.status)
 }
 
-function locationLabel(cameras: Array<MapCameraItem>) {
-  const first = cameras[0]
-  if (cameras.every((c) => c.locationSlug === first.locationSlug))
-    return first.locationName.split(' - ').at(-1) || first.locationName
-  const names = [...new Set(cameras.map((c) => c.stateName))]
-  if (names.length === 1) return names[0]
-  return names.length > 3
-    ? names.length + ' states'
-    : names
-        .map((name) => US_STATES.find((s) => s.name === name)?.abbr ?? name)
-        .join(' / ')
-}
-
 // Reserve space for pins first, then add labels only where they fit.
 function layout(
   groups: Array<CameraCluster>,
@@ -132,7 +139,7 @@ function layout(
         active,
         x: Math.max(18, Math.min(width - 18, x)),
         y: Math.max(18, Math.min(height - 18, y)),
-        label: active?.title ?? locationLabel(group.cameras),
+        label: pinLabel(group.cameras),
         side: '',
       },
     ]
@@ -203,6 +210,7 @@ export function UsCameraMap({
   onSelectState,
   onReset,
   compact = false,
+  frameSelectedState = false,
 }: UsCameraMapProps) {
   const canvas = useRef<HTMLDivElement>(null)
   // The atlas can render on the server. Pins need the real container
@@ -240,6 +248,39 @@ export function UsCameraMap({
       ? `calc(${tooltip.y - tipGap}px - 100%)`
       : `${tooltip.y + tipGap}px`)
   const focusAfterZoom = useRef<number | null>(null)
+  const counts = useMemo(() => regionCounts(cameras), [cameras])
+  const regions = useRef<HTMLElement>(null)
+  // A state change the map made itself (a region button, Reset) keeps its
+  // own framing; any other one frames the state's region.
+  const ownChange = useRef(false)
+  const chosenCamera = cameras.find((c) => c.id === selected)
+  const readout = chosenCamera
+    ? formatCoords(chosenCamera.lat, chosenCamera.lng)
+    : selectedStateSlug
+      ? `${cameras.filter((c) => c.stateSlug === selectedStateSlug).length} live · ${US_STATES.find((s) => s.slug === selectedStateSlug)?.abbr ?? ''}`
+      : `${cameras.length} live · ${states.length} ${states.length === 1 ? 'state' : 'states'}`
+
+  useEffect(() => {
+    if (!frameSelectedState) return
+    if (ownChange.current) {
+      ownChange.current = false
+      return
+    }
+    setTarget(regionForState(selectedStateSlug ?? null, cameras))
+    // Only a new state reframes: a search narrowing the pins does not.
+  }, [frameSelectedState, selectedStateSlug])
+  useEffect(() => {
+    // Keep the pressed region in view on the compact ribbon, scrolling the
+    // ribbon alone (never the page).
+    const nav = regions.current
+    const pressed = nav?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!compact || !nav || !pressed) return
+    const scroll =
+      pressed.offsetLeft -
+      nav.offsetLeft -
+      (nav.clientWidth - pressed.offsetWidth) / 2
+    nav.scrollTo({ left: scroll, behavior: 'smooth' })
+  }, [compact, target])
 
   useEffect(() => {
     const node = canvas.current!
@@ -286,19 +327,35 @@ export function UsCameraMap({
       aria-label="US camera map"
       className={`camera-map ${compact ? 'camera-map-compact' : ''}`}
     >
-      <nav className="map-regions" aria-label="Jump to region">
-        {US_REGIONS.map((region) => (
+      <nav
+        ref={regions}
+        className={`map-regions ${compact ? 'flex! overflow-x-auto overscroll-x-contain [scrollbar-width:none]' : ''}`}
+        aria-label="Jump to region"
+      >
+        {US_REGIONS.map((region, i) => (
           <button
             key={region.label}
-            className="min-h-11!"
+            className={`flex items-center justify-between gap-2 px-3 whitespace-nowrap ${
+              compact
+                ? 'min-h-[38px]! shrink-0 grow text-[14px]! last:border-r-0'
+                : 'min-h-11!'
+            }`}
             type="button"
             aria-pressed={target === region.viewBox}
             onClick={() => {
               setTarget(region.viewBox)
-              if (selectedStateSlug) onSelectState?.(null)
+              if (selectedStateSlug) {
+                ownChange.current = true
+                onSelectState?.(null)
+              }
             }}
           >
             {region.label}
+            <span
+              className={`num font-mono text-xs font-semibold tracking-normal ${counts[i] ? '' : 'opacity-50'}`}
+            >
+              {counts[i]}
+            </span>
           </button>
         ))}
       </nav>
@@ -308,6 +365,7 @@ export function UsCameraMap({
             className="absolute inset-0 size-full"
             viewBox={view.join(' ')}
             aria-hidden="true"
+            style={contrast}
           >
             {US_STATES.map((state) => {
               const available = states.includes(state)
@@ -383,6 +441,13 @@ export function UsCameraMap({
                 }}
                 onClick={(e) => choose(group, e.detail === 0)}
               >
+                {chosen && (
+                  // The one live beacon: a slow radar ring on the chosen pin.
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute size-[26px] animate-ping rounded-[2px] border border-accent opacity-70 [animation-duration:2.4s] motion-reduce:hidden"
+                  />
+                )}
                 <span className="map-signal">{count > 1 ? count : null}</span>
                 {side && (
                   <span key={side + label} className="map-tag" data-side={side}>
@@ -433,6 +498,14 @@ export function UsCameraMap({
               ))}
             </select>
           )}
+          {readout && (
+            <p
+              aria-live="polite"
+              className="num mb-0 flex items-center border-l border-border px-3 font-mono text-xs tracking-[0.06em] whitespace-nowrap text-subtext1 uppercase max-sm:hidden"
+            >
+              {readout}
+            </p>
+          )}
           <button
             type="button"
             aria-label="Zoom in"
@@ -455,6 +528,7 @@ export function UsCameraMap({
               setTarget(usa)
               setLocalId(null)
               onReset?.()
+              if (selectedStateSlug) ownChange.current = true
               onSelectState?.(null)
             }}
           >

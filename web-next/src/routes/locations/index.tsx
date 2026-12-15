@@ -2,12 +2,16 @@ import { useMemo, useState } from 'react'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import type { MapCameraItem } from '@/lib/usMap'
+import type { Video } from '@/lib/types'
 import { fetchStates, fetchSublocationsByState, fetchVideos } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo, streamPoster } from '@/lib/seo'
 import { mapCamera, networkStat } from '@/lib/homeWall'
+import { routePlateFor } from '@/lib/usMap'
+import { cameraStill } from '@/lib/stills'
 import { UsCameraMap } from '@/components/map/UsCameraMap'
-import PosterTile, { usePosterTick } from '@/components/PosterTile'
+import { OnAirBadge, RouteSign } from '@/components/map/RouteSign'
+import PosterTile, { SignalSlate, usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
 import { SearchInput } from '@/components/CameraToolbar'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
@@ -91,6 +95,108 @@ function LocationsSkeleton() {
   )
 }
 
+/**
+ * Beside the map on a desktop: the most watched live camera of what the
+ * filters show, as a still with its place and a way in. It takes the height
+ * the map leaves under the filters, so that column ends where the map does.
+ */
+function Spotlight({
+  camera,
+  still,
+  sublocationSlug,
+  stateSlug,
+  stateName,
+  live,
+  states,
+  tick,
+}: {
+  camera: Video
+  /** Whether the camera has a still; without one the slate shows. */
+  still: boolean
+  sublocationSlug: string
+  stateSlug: string
+  /** The state the filter picked, or null for every state. */
+  stateName: string | null
+  live: number
+  states: number
+  tick: number
+}) {
+  const src = cameraStill(stateSlug, sublocationSlug, camera.slug, 640, tick)
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const plate = routePlateFor(stateSlug, sublocationSlug, camera.title)
+  const toCamera = {
+    to: '/locations/$slug/$sublocationSlug/$cameraSlug' as const,
+    params: { slug: stateSlug, sublocationSlug, cameraSlug: camera.slug },
+  }
+  return (
+    <aside
+      aria-label={stateName ? `${stateName} brief` : 'Live network spotlight'}
+      className="flex min-h-0 flex-1 flex-col border border-border bg-surface0 max-lg:hidden"
+    >
+      <p className="mb-0 flex h-9 shrink-0 items-center justify-between border-b border-border px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+        {stateName ? 'State brief' : 'Live network spotlight'}
+        <span>Most watched</span>
+      </p>
+      <Link
+        {...toCamera}
+        className="group relative block min-h-0 flex-1 overflow-hidden bg-crust no-underline"
+      >
+        {!still || failedSrc === src ? (
+          <SignalSlate cue="Click to open live feed" className="pb-10" />
+        ) : (
+          <img
+            ref={(img) => {
+              if (img?.complete && img.naturalWidth === 0) setFailedSrc(src)
+            }}
+            onError={() => setFailedSrc(src)}
+            src={src}
+            alt={`${camera.title} live view`}
+            className="absolute inset-0 size-full object-cover transition-transform duration-200 ease-(--spring-ease-out) group-hover:scale-[1.03]"
+          />
+        )}
+        <span className="absolute top-3 left-3 flex items-center gap-1.5">
+          <OnAirBadge className="border-[rgba(243,242,236,0.18)]! bg-[rgba(9,10,12,0.82)]! text-[#f3f2ec]!" />
+          {plate.route && (
+            <RouteSign stateAbbr={plate.stateAbbr} route={plate.route} />
+          )}
+        </span>
+        <span className="absolute inset-x-0 bottom-0 block bg-linear-to-t from-black/90 via-black/60 to-transparent px-4 pt-8 pb-3">
+          <span className="block truncate font-display text-[20px] leading-tight font-bold tracking-[0.03em] text-white uppercase">
+            {camera.title}
+          </span>
+          <span className="block truncate font-mono text-[11px] tracking-[0.04em] text-white/80 uppercase">
+            {camera.sublocation_name}, {camera.state_name}
+          </span>
+        </span>
+      </Link>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-3">
+        <p className="num mb-0 flex min-w-0 items-center gap-2 font-mono text-xs tracking-[0.06em] whitespace-nowrap text-subtext1 uppercase">
+          <LiveDot />
+          {stateName
+            ? `${live} live in ${stateName}`
+            : `${live} live across ${plural(states, 'state')}`}
+        </p>
+        {stateName ? (
+          <Link
+            to="/locations/$slug"
+            params={{ slug: stateSlug }}
+            className={buttonClasses({ variant: 'primary', size: 'sm' })}
+          >
+            Open state page &rarr;
+          </Link>
+        ) : (
+          <Link
+            {...toCamera}
+            className={buttonClasses({ variant: 'primary', size: 'sm' })}
+          >
+            Watch live &rarr;
+          </Link>
+        )}
+      </div>
+    </aside>
+  )
+}
+
 function LocationsPage() {
   const { states, videos, sublocationSlugs, sublocationPoints } =
     Route.useLoaderData()
@@ -110,10 +216,27 @@ function LocationsPage() {
     }))
     .filter((g) => g.videos.length > 0)
   const network = networkStat(videos)
-  const selectedSlug =
-    selected === 'all'
-      ? null
-      : (states.find((s) => s.state_id === selected)?.slug ?? null)
+  const selectedState =
+    selected === 'all' ? undefined : states.find((s) => s.state_id === selected)
+  const selectedSlug = selectedState?.slug ?? null
+  // The spotlight: the most watched live camera with a page among what the
+  // filters show, one with a still first (a state of still-less feeds gets
+  // the signal slate rather than an empty column).
+  const hasStill = (v: Video) => !!streamPoster(v.src, true, v.poster_url)
+  const spot = shown
+    .filter(
+      (v) =>
+        v.status === 'active' &&
+        v.sublocation_id &&
+        sublocationSlugs[v.sublocation_id],
+    )
+    .sort(
+      (a, b) =>
+        +hasStill(b) - +hasStill(a) ||
+        (b.view_count ?? 0) - (a.view_count ?? 0),
+    )
+    .at(0)
+  const spotState = spot && states.find((s) => s.state_id === spot.state_id)
 
   // The map shows what the search finds, in every state, so picking a state
   // on it is always possible; the state filter is shown as the selection.
@@ -178,25 +301,50 @@ function LocationsPage() {
           <section aria-label="Cameras by state">
             {/* The map beside its filters: both fit in one desktop screen, and
                 a phone gets the filters first, then the map. */}
-            <div className="mb-8 grid gap-6 lg:grid-cols-[minmax(0,640px)_minmax(0,1fr)] lg:items-start">
-              <div className="flex min-w-0 flex-col gap-3 lg:order-2">
-                <SearchInput
-                  value={query}
-                  onChange={search}
-                  placeholder="Search cameras, places or states"
-                  className="w-full"
-                />
-                <FilterPills
-                  label="Filter by state"
-                  options={activeStates.map((s) => ({
-                    value: s.state_id,
-                    name: s.name,
-                    count: counts.get(s.state_id) ?? 0,
-                  }))}
-                  total={videos.length}
-                  selected={selected}
-                  onSelect={pick}
-                />
+            <div className="mb-8 grid gap-6 lg:grid-cols-[minmax(0,640px)_minmax(0,1fr)]">
+              {/* Beside the map the column is laid over the map's height, so
+                  it never makes the row taller and the spotlight fills the
+                  rest of it exactly. */}
+              <div className="relative min-w-0 lg:order-2">
+                <div
+                  className={`flex min-w-0 flex-col gap-3 ${pins.length > 0 ? 'lg:absolute lg:inset-0' : ''}`}
+                >
+                  <SearchInput
+                    value={query}
+                    onChange={search}
+                    placeholder="Search cameras, places or states"
+                    className="w-full"
+                  />
+                  <FilterPills
+                    label="Filter by state"
+                    options={activeStates.map((s) => ({
+                      value: s.state_id,
+                      name: s.name,
+                      count: counts.get(s.state_id) ?? 0,
+                    }))}
+                    total={videos.length}
+                    selected={selected}
+                    onSelect={pick}
+                  />
+                  {spot?.sublocation_id && spotState && pins.length > 0 && (
+                    <Spotlight
+                      camera={spot}
+                      still={hasStill(spot)}
+                      sublocationSlug={sublocationSlugs[spot.sublocation_id]}
+                      stateSlug={spotState.slug}
+                      stateName={selectedState?.name ?? null}
+                      live={shown.filter((v) => v.status === 'active').length}
+                      states={
+                        new Set(
+                          shown
+                            .filter((v) => v.status === 'active')
+                            .map((v) => v.state_id),
+                        ).size
+                      }
+                      tick={tick}
+                    />
+                  )}
+                </div>
               </div>
               {pins.length > 0 && (
                 <div
@@ -212,6 +360,7 @@ function LocationsPage() {
                   </p>
                   <UsCameraMap
                     compact
+                    frameSelectedState
                     cameras={pins}
                     selectedStateSlug={selectedSlug}
                     onSelectState={(slug) =>
