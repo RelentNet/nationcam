@@ -218,9 +218,9 @@ func run() error {
 	// ── Staff analytics (Postgres + optional self-hosted Umami) ────
 	umamiClient := analytics.NewUmamiClient(cfg.UmamiAPIURL, cfg.UmamiWebsiteID, cfg.UmamiUsername, cfg.UmamiPassword)
 	slog.Info("analytics", "umami_configured", umamiClient != nil)
-	analyticsSvc := &analytics.Service{
-		Pool:    pool,
-		Traffic: umamiClient,
+	analyticsSvc := &analytics.Service{Pool: pool}
+	if umamiClient != nil {
+		analyticsSvc.Traffic = umamiClient
 	}
 
 	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin), weatherRecorderHealth(recorder), weatherBackfill(recorder), analyticsSvc)

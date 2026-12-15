@@ -15,10 +15,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/singleflight"
 )
 
-// AllowedDays are the date windows accepted by the staff analytics report.
+// NormalizeDays clamps any day window to the supported 7, 30, or 90 UTC days.
 func NormalizeDays(days int) int {
 	switch days {
 	case 7, 30, 90:
@@ -126,6 +128,8 @@ type TrafficSource interface {
 	Fetch(ctx context.Context, days int) (*TrafficReport, error)
 }
 
+const trafficBudget = 10 * time.Second
+
 // Service builds the combined staff analytics report.
 type Service struct {
 	Pool    *pgxpool.Pool
@@ -140,9 +144,10 @@ func (s *Service) now() time.Time {
 	return time.Now().UTC()
 }
 
-// Report queries Postgres for exact ad, camera, and lead metrics and merges
-// live web traffic from Umami when configured. Umami outages degrade gracefully
-// so the staff console still sees exact ad billing and business numbers.
+// Report queries Postgres inside a single read-only repeatable-read snapshot
+// for exact ad, camera, and lead metrics and merges live web traffic from
+// Umami when configured. Umami outages degrade gracefully so the staff console
+// still sees exact ad billing and business numbers.
 func (s *Service) Report(ctx context.Context, days int) (*Report, error) {
 	days = NormalizeDays(days)
 	now := s.now()
@@ -167,23 +172,32 @@ func (s *Service) Report(ctx context.Context, days int) (*Report, error) {
 		traffic    *TrafficReport
 		trafficErr error
 	)
-	if s.Traffic != nil {
+	hasTraffic := s.Traffic != nil
+	if uc, ok := s.Traffic.(*UmamiClient); ok && uc == nil {
+		hasTraffic = false
+	}
+
+	tctx, cancelTraffic := context.WithTimeout(ctx, trafficBudget)
+	defer cancelTraffic()
+
+	if hasTraffic {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			traffic, trafficErr = s.Traffic.Fetch(ctx, days)
+			traffic, trafficErr = s.Traffic.Fetch(tctx, days)
 		}()
 	}
 
 	if s.Pool != nil {
-		if err := s.fillPostgres(ctx, since, rep); err != nil {
+		if err := s.fillPostgres(ctx, since, now, rep); err != nil {
+			cancelTraffic()
 			wg.Wait()
 			return nil, err
 		}
 	}
 
 	wg.Wait()
-	if s.Traffic != nil {
+	if hasTraffic {
 		if trafficErr != nil {
 			slog.Warn("analytics: umami fetch failed", "days", days, "error", trafficErr)
 			rep.TrafficStatus = "error"
@@ -195,16 +209,25 @@ func (s *Service) Report(ctx context.Context, days int) (*Report, error) {
 	return rep, nil
 }
 
-func (s *Service) fillPostgres(ctx context.Context, since time.Time, rep *Report) error {
-	// 1. Daily ad impressions & clicks.
-	rows, err := s.Pool.Query(ctx, `
+func (s *Service) fillPostgres(ctx context.Context, since, until time.Time, rep *Report) error {
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return fmt.Errorf("analytics tx begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// 1. Daily ad impressions & clicks inside [since, until).
+	rows, err := tx.Query(ctx, `
 		SELECT to_char(date_trunc('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
 		       COUNT(*) FILTER (WHERE kind = 'impression')::bigint AS impressions,
 		       COUNT(*) FILTER (WHERE kind = 'click')::bigint AS clicks
 		FROM ad_impressions
-		WHERE created_at >= $1
+		WHERE created_at >= $1 AND created_at < $2
 		GROUP BY 1
-		ORDER BY 1`, since)
+		ORDER BY 1`, since, until)
 	if err != nil {
 		return fmt.Errorf("ad daily query: %w", err)
 	}
@@ -223,8 +246,8 @@ func (s *Service) fillPostgres(ctx context.Context, since time.Time, rep *Report
 		return fmt.Errorf("ad daily rows: %w", err)
 	}
 
-	// 2. Per-campaign ad breakdown for the selected window.
-	crows, err := s.Pool.Query(ctx, `
+	// 2. Per-campaign ad breakdown inside the exact same [since, until) window.
+	crows, err := tx.Query(ctx, `
 		SELECT a.ad_id, a.name, a.type, a.enabled,
 		       CASE
 		         WHEN a.is_override THEN 'Global override'
@@ -239,9 +262,9 @@ func (s *Service) fillPostgres(ctx context.Context, since time.Time, rep *Report
 		LEFT JOIN states st ON st.state_id = a.state_id
 		LEFT JOIN sublocations sub ON sub.sublocation_id = a.sublocation_id
 		LEFT JOIN videos v ON v.video_id = a.video_id
-		LEFT JOIN ad_impressions i ON i.ad_id = a.ad_id AND i.created_at >= $1
+		LEFT JOIN ad_impressions i ON i.ad_id = a.ad_id AND i.created_at >= $1 AND i.created_at < $2
 		GROUP BY a.ad_id, a.name, a.type, a.enabled, a.is_override, v.title, sub.name, st.name
-		ORDER BY impressions DESC, clicks DESC, a.ad_id DESC`, since)
+		ORDER BY impressions DESC, clicks DESC, a.ad_id DESC`, since, until)
 	if err != nil {
 		return fmt.Errorf("ad campaigns query: %w", err)
 	}
@@ -259,7 +282,7 @@ func (s *Service) fillPostgres(ctx context.Context, since time.Time, rep *Report
 	}
 
 	// 3. Top 10 active cameras by lifetime views.
-	vrows, err := s.Pool.Query(ctx, `
+	vrows, err := tx.Query(ctx, `
 		SELECT v.video_id, v.title, COALESCE(sub.name, ''), COALESCE(st.name, ''), v.view_count
 		FROM videos v
 		LEFT JOIN sublocations sub ON sub.sublocation_id = v.sublocation_id
@@ -284,27 +307,27 @@ func (s *Service) fillPostgres(ctx context.Context, since time.Time, rep *Report
 	}
 
 	// 4. Network & business totals.
-	if err := s.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*)::bigint, COALESCE(SUM(view_count), 0)::bigint
 		FROM videos
 		WHERE status = 'active'`).Scan(&rep.Business.ActiveCameras, &rep.Business.TotalViews); err != nil {
 		return fmt.Errorf("camera totals query: %w", err)
 	}
-	if err := s.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*)::bigint FROM accounts WHERE personal_owner_id IS NULL`).Scan(&rep.Business.CompanyAccounts); err != nil {
 		return fmt.Errorf("company accounts query: %w", err)
 	}
-	if err := s.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT COUNT(*)::bigint FROM submissions WHERE NOT handled`).Scan(&rep.Business.UnhandledLeads); err != nil {
 		return fmt.Errorf("unhandled leads query: %w", err)
 	}
 
-	lrows, err := s.Pool.Query(ctx, `
+	lrows, err := tx.Query(ctx, `
 		SELECT kind, COUNT(*)::bigint
 		FROM submissions
-		WHERE created_at >= $1
+		WHERE created_at >= $1 AND created_at < $2
 		GROUP BY kind
-		ORDER BY 2 DESC, 1`, since)
+		ORDER BY 2 DESC, 1`, since, until)
 	if err != nil {
 		return fmt.Errorf("leads by kind query: %w", err)
 	}
@@ -333,8 +356,8 @@ type cachedTraffic struct {
 }
 
 // UmamiClient reads traffic metrics for one website from a self-hosted Umami
-// instance using a dedicated least-privilege viewer account. Tokens and report
-// snapshots are cached in memory to keep admin loads instant.
+// instance using a dedicated least-privilege viewer account. Tokens, logins,
+// and report snapshots are coalesced via singleflight and cached in memory.
 type UmamiClient struct {
 	BaseURL   string
 	WebsiteID string
@@ -344,12 +367,26 @@ type UmamiClient struct {
 	Now       func() time.Time
 	CacheTTL  time.Duration
 
-	mu    sync.Mutex
-	token string
-	cache map[int]cachedTraffic
+	mu      sync.Mutex
+	token   string
+	cache   map[int]cachedTraffic
+	fetchSF singleflight.Group
+	loginSF singleflight.Group
 }
 
-// NewUmamiClient returns nil unless all four settings are present.
+func defaultUmamiHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: umamiTimeout,
+		// Never follow redirects: prevents replaying login credentials or
+		// bearer tokens to another origin on 307/308 responses.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// NewUmamiClient returns nil unless all four settings are present and baseURL
+// is a valid http(s) URL with a host.
 func NewUmamiClient(baseURL, websiteID, username, password string) *UmamiClient {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	websiteID = strings.TrimSpace(websiteID)
@@ -358,12 +395,16 @@ func NewUmamiClient(baseURL, websiteID, username, password string) *UmamiClient 
 	if baseURL == "" || websiteID == "" || username == "" || password == "" {
 		return nil
 	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil
+	}
 	return &UmamiClient{
 		BaseURL:   baseURL,
 		WebsiteID: websiteID,
 		Username:  username,
 		Password:  password,
-		HTTP:      &http.Client{Timeout: umamiTimeout},
+		HTTP:      defaultUmamiHTTPClient(),
 		CacheTTL:  umamiCacheTTL,
 		cache:     make(map[int]cachedTraffic),
 	}
@@ -380,7 +421,7 @@ func (u *UmamiClient) httpClient() *http.Client {
 	if u.HTTP != nil {
 		return u.HTTP
 	}
-	return &http.Client{Timeout: umamiTimeout}
+	return defaultUmamiHTTPClient()
 }
 
 func (u *UmamiClient) cacheTTL() time.Duration {
@@ -392,17 +433,41 @@ func (u *UmamiClient) cacheTTL() time.Duration {
 
 // Fetch returns traffic statistics for the last `days` UTC days.
 func (u *UmamiClient) Fetch(ctx context.Context, days int) (*TrafficReport, error) {
+	if u == nil {
+		return nil, errors.New("umami client is nil")
+	}
 	days = NormalizeDays(days)
 	now := u.now()
 
-	u.mu.Lock()
-	if entry, ok := u.cache[days]; ok && now.Before(entry.expires) {
-		u.mu.Unlock()
-		return entry.report, nil
+	if rep := u.cached(days, now); rep != nil {
+		return rep, nil
 	}
-	u.mu.Unlock()
 
-	if _, err := u.ensureToken(ctx, false); err != nil {
+	key := strconv.Itoa(days)
+	val, err, _ := u.fetchSF.Do(key, func() (any, error) {
+		freshNow := u.now()
+		if rep := u.cached(days, freshNow); rep != nil {
+			return rep, nil
+		}
+		return u.fetchUncached(ctx, days, freshNow)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return val.(*TrafficReport), nil
+}
+
+func (u *UmamiClient) cached(days int, now time.Time) *TrafficReport {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if entry, ok := u.cache[days]; ok && now.Before(entry.expires) {
+		return entry.report
+	}
+	return nil
+}
+
+func (u *UmamiClient) fetchUncached(ctx context.Context, days int, now time.Time) (*TrafficReport, error) {
+	if _, err := u.ensureToken(ctx, ""); err != nil {
 		return nil, err
 	}
 
@@ -450,29 +515,38 @@ func (u *UmamiClient) Fetch(ctx context.Context, days int) (*TrafficReport, erro
 		errs      [8]error
 		wg        sync.WaitGroup
 	)
+	names := [8]string{"active", "stats", "pageviews", "path", "referrer", "country", "device", "event"}
 
-	fetchOne := func(idx int, path string, dst any) {
+	fetchOne := func(idx int, label, path string, dst any) {
 		defer wg.Done()
-		errs[idx] = u.getJSON(ctx, path, dst)
+		errs[idx] = u.getJSON(ctx, label, path, dst)
 	}
 
 	wg.Add(8)
-	go fetchOne(0, base+"/active", &active)
-	go fetchOne(1, base+"/stats?"+rangeQS, &stats)
-	go fetchOne(2, base+"/pageviews?"+rangeQS+"&unit=day&timezone=UTC", &pv)
-	go fetchOne(3, base+"/metrics?"+rangeQS+"&type=path&limit=10", &pages)
-	go fetchOne(4, base+"/metrics?"+rangeQS+"&type=referrer&limit=10", &referrers)
-	go fetchOne(5, base+"/metrics?"+rangeQS+"&type=country&limit=8", &countries)
-	go fetchOne(6, base+"/metrics?"+rangeQS+"&type=device&limit=6", &devices)
-	go fetchOne(7, base+"/metrics?"+rangeQS+"&type=event&limit=10", &events)
+	go fetchOne(0, names[0], base+"/active", &active)
+	go fetchOne(1, names[1], base+"/stats?"+rangeQS, &stats)
+	go fetchOne(2, names[2], base+"/pageviews?"+rangeQS+"&unit=day&timezone=UTC", &pv)
+	go fetchOne(3, names[3], base+"/metrics?"+rangeQS+"&type=path&limit=10", &pages)
+	go fetchOne(4, names[4], base+"/metrics?"+rangeQS+"&type=referrer&limit=10", &referrers)
+	go fetchOne(5, names[5], base+"/metrics?"+rangeQS+"&type=country&limit=8", &countries)
+	go fetchOne(6, names[6], base+"/metrics?"+rangeQS+"&type=device&limit=6", &devices)
+	go fetchOne(7, names[7], base+"/metrics?"+rangeQS+"&type=event&limit=10", &events)
 	wg.Wait()
 
-	// Stats and pageviews are core; if both fail, surface the error.
+	// Both stats and pageviews are core: fail the traffic snapshot if either fails.
 	if errs[1] != nil {
 		return nil, errs[1]
 	}
 	if errs[2] != nil {
 		return nil, errs[2]
+	}
+
+	partial := false
+	for i, err := range errs {
+		if err != nil {
+			partial = true
+			slog.Warn("analytics: umami metric unavailable", "metric", names[i], "error", err)
+		}
 	}
 
 	sessByDay := make(map[string]int, len(pv.Sessions))
@@ -518,12 +592,15 @@ func (u *UmamiClient) Fetch(ctx context.Context, days int) (*TrafficReport, erro
 		TopEvents:      toRows(events),
 	}
 
-	u.mu.Lock()
-	if u.cache == nil {
-		u.cache = make(map[int]cachedTraffic)
+	// Only cache complete snapshots so transient metric errors recover immediately.
+	if !partial {
+		u.mu.Lock()
+		if u.cache == nil {
+			u.cache = make(map[int]cachedTraffic)
+		}
+		u.cache[days] = cachedTraffic{report: rep, expires: now.Add(u.cacheTTL())}
+		u.mu.Unlock()
 	}
-	u.cache[days] = cachedTraffic{report: rep, expires: now.Add(u.cacheTTL())}
-	u.mu.Unlock()
 	return rep, nil
 }
 
@@ -536,23 +613,23 @@ func shortDate(raw string) string {
 
 var errUnauthorized = errors.New("umami unauthorized")
 
-func (u *UmamiClient) getJSON(ctx context.Context, path string, dst any) error {
-	tok, err := u.ensureToken(ctx, false)
+func (u *UmamiClient) getJSON(ctx context.Context, metric, path string, dst any) error {
+	tok, err := u.ensureToken(ctx, "")
 	if err != nil {
 		return err
 	}
-	err = u.doGet(ctx, path, tok, dst)
+	err = u.doGet(ctx, metric, path, tok, dst)
 	if errors.Is(err, errUnauthorized) {
-		tok, err = u.ensureToken(ctx, true)
+		tok, err = u.ensureToken(ctx, tok)
 		if err != nil {
 			return err
 		}
-		return u.doGet(ctx, path, tok, dst)
+		return u.doGet(ctx, metric, path, tok, dst)
 	}
 	return err
 }
 
-func (u *UmamiClient) doGet(ctx context.Context, path, tok string, dst any) error {
+func (u *UmamiClient) doGet(ctx context.Context, metric, path, tok string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.BaseURL+path, nil)
 	if err != nil {
 		return err
@@ -569,53 +646,71 @@ func (u *UmamiClient) doGet(ctx context.Context, path, tok string, dst any) erro
 		return errUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("umami %s: status %s: %s", path, strconv.Itoa(resp.StatusCode), strings.TrimSpace(string(body)))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("umami %s: status %d", metric, resp.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
 }
 
-func (u *UmamiClient) ensureToken(ctx context.Context, forceRefresh bool) (string, error) {
+// ensureToken returns the cached JWT unless empty or equal to staleToken,
+// coalescing concurrent refreshes through singleflight so parallel 401s trigger
+// at most one login request.
+func (u *UmamiClient) ensureToken(ctx context.Context, staleToken string) (string, error) {
 	u.mu.Lock()
-	if !forceRefresh && u.token != "" {
+	if u.token != "" && u.token != staleToken {
 		tok := u.token
 		u.mu.Unlock()
 		return tok, nil
 	}
 	u.mu.Unlock()
 
-	payload, err := json.Marshal(map[string]string{
-		"username": u.Username,
-		"password": u.Password,
+	val, err, _ := u.loginSF.Do("login", func() (any, error) {
+		u.mu.Lock()
+		if u.token != "" && u.token != staleToken {
+			tok := u.token
+			u.mu.Unlock()
+			return tok, nil
+		}
+		u.mu.Unlock()
+
+		payload, err := json.Marshal(map[string]string{
+			"username": u.Username,
+			"password": u.Password,
+		})
+		if err != nil {
+			return "", err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.BaseURL+"/api/auth/login", bytes.NewReader(payload))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := u.httpClient().Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			return "", fmt.Errorf("umami login: status %d", resp.StatusCode)
+		}
+		var out struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+			return "", err
+		}
+		if out.Token == "" {
+			return "", errors.New("umami login returned empty token")
+		}
+
+		u.mu.Lock()
+		u.token = out.Token
+		u.mu.Unlock()
+		return out.Token, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.BaseURL+"/api/auth/login", bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := u.httpClient().Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("umami login failed: status %d", resp.StatusCode)
-	}
-	var out struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
-		return "", err
-	}
-	if out.Token == "" {
-		return "", errors.New("umami login returned empty token")
-	}
-
-	u.mu.Lock()
-	u.token = out.Token
-	u.mu.Unlock()
-	return out.Token, nil
+	return val.(string), nil
 }

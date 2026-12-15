@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, BarChart3, Check, Copy, RefreshCw } from 'lucide-react'
 import type {
   AdCampaignRow,
@@ -40,21 +40,26 @@ export default function AnalyticsPanel({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<number | null>(null)
+  const reqIdRef = useRef(0)
 
   const load = useCallback(
     async (windowDays: 7 | 30 | 90) => {
+      const reqId = ++reqIdRef.current
       setLoading(true)
       setError(null)
       try {
         const token = await getToken()
         const data = await fetchStaffAnalytics(token, windowDays)
+        if (reqId !== reqIdRef.current) return
         setReport(data)
       } catch (err) {
+        if (reqId !== reqIdRef.current) return
+        setReport(null)
         setError(
           err instanceof Error ? err.message : 'Failed to load analytics',
         )
       } finally {
-        setLoading(false)
+        if (reqId === reqIdRef.current) setLoading(false)
       }
     },
     [getToken],
@@ -64,9 +69,17 @@ export default function AnalyticsPanel({
     void load(days)
   }, [days, load])
 
+  // Only show report numbers that belong to the active window so a slow 30d
+  // load can never render under a 7d heading.
+  const activeReport = report && report.days === days ? report : null
+
   const copySponsor = async (campaign: AdCampaignRow) => {
-    if (!report) return
-    const text = formatSponsorReport(campaign, report.days, report.generated_at)
+    if (!activeReport) return
+    const text = formatSponsorReport(
+      campaign,
+      activeReport.days,
+      activeReport.generated_at,
+    )
     try {
       await navigator.clipboard.writeText(text)
       setCopiedId(campaign.ad_id)
@@ -78,7 +91,7 @@ export default function AnalyticsPanel({
     }
   }
 
-  const traffic = report?.traffic ?? null
+  const traffic = activeReport?.traffic ?? null
   const visitorsDelta = traffic
     ? percentDelta(traffic.visitors, traffic.prev_visitors)
     : null
@@ -92,7 +105,10 @@ export default function AnalyticsPanel({
         )
       : 0
   const periodLeads =
-    report?.business.leads_by_kind.reduce((acc, row) => acc + row.count, 0) ?? 0
+    activeReport?.business.leads_by_kind.reduce(
+      (acc, row) => acc + row.count,
+      0,
+    ) ?? 0
 
   return (
     <div className="space-y-8">
@@ -159,7 +175,7 @@ export default function AnalyticsPanel({
         </Panel>
       )}
 
-      {report?.traffic_status === 'error' && (
+      {activeReport?.traffic_status === 'error' && (
         <Panel>
           <p className="mb-0 text-sm text-subtext1">
             Umami traffic is temporarily unreachable. Exact ad billing, camera
@@ -178,11 +194,11 @@ export default function AnalyticsPanel({
               ? visitorsDelta !== null
                 ? `${visitorsDelta >= 0 ? '+' : ''}${visitorsDelta}% vs prior ${days}d`
                 : `${traffic.visits.toLocaleString('en-US')} visits`
-              : report?.traffic_status === 'unconfigured'
+              : activeReport?.traffic_status === 'unconfigured'
                 ? 'Umami not configured'
                 : 'Unavailable'
           }
-          loading={loading && !report}
+          loading={loading && !activeReport}
         />
         <KpiCard
           label={`Pageviews (${days}d)`}
@@ -196,29 +212,31 @@ export default function AnalyticsPanel({
                 }`
               : 'Waiting on traffic feed'
           }
-          loading={loading && !report}
+          loading={loading && !activeReport}
         />
         <KpiCard
           label={`Ad plays (${days}d)`}
           value={
-            report ? report.ads.total_impressions.toLocaleString('en-US') : '—'
+            activeReport
+              ? activeReport.ads.total_impressions.toLocaleString('en-US')
+              : '—'
           }
           note={
-            report
-              ? `${report.ads.total_clicks.toLocaleString('en-US')} clicks · ${formatCtr(report.ads.total_impressions, report.ads.total_clicks)} CTR`
+            activeReport
+              ? `${activeReport.ads.total_clicks.toLocaleString('en-US')} clicks · ${formatCtr(activeReport.ads.total_impressions, activeReport.ads.total_clicks)} CTR`
               : ''
           }
-          loading={loading && !report}
+          loading={loading && !activeReport}
         />
         <KpiCard
           label={`Leads (${days}d)`}
-          value={report ? periodLeads.toLocaleString('en-US') : '—'}
+          value={activeReport ? periodLeads.toLocaleString('en-US') : '—'}
           note={
-            report
-              ? `${report.business.unhandled_leads} open in inbox · ${report.business.company_accounts} company accounts`
+            activeReport
+              ? `${activeReport.business.unhandled_leads} open in inbox · ${activeReport.business.company_accounts} company accounts`
               : ''
           }
-          loading={loading && !report}
+          loading={loading && !activeReport}
         />
       </div>
 
@@ -237,6 +255,8 @@ export default function AnalyticsPanel({
             <BarChart3 size={16} className="text-subtext0" aria-hidden="true" />
           </div>
           <DailyBarChart
+            days={days}
+            generatedAt={activeReport?.generated_at ?? ''}
             points={(traffic?.daily ?? []).map((d) => ({
               date: d.date,
               primary: d.pageviews,
@@ -245,7 +265,7 @@ export default function AnalyticsPanel({
             primaryLabel="pageviews"
             secondaryLabel="sessions"
             emptyText={
-              report?.traffic_status === 'unconfigured'
+              activeReport?.traffic_status === 'unconfigured'
                 ? 'Configure UMAMI_* env vars to display live web traffic.'
                 : 'No traffic recorded yet in this window.'
             }
@@ -265,7 +285,9 @@ export default function AnalyticsPanel({
             <BarChart3 size={16} className="text-subtext0" aria-hidden="true" />
           </div>
           <DailyBarChart
-            points={(report?.ads.daily ?? []).map((d) => ({
+            days={days}
+            generatedAt={activeReport?.generated_at ?? ''}
+            points={(activeReport?.ads.daily ?? []).map((d) => ({
               date: d.date,
               primary: d.impressions,
               secondary: d.clicks,
@@ -290,7 +312,7 @@ export default function AnalyticsPanel({
             </p>
           </div>
         </div>
-        {!report || report.ads.campaigns.length === 0 ? (
+        {!activeReport || activeReport.ads.campaigns.length === 0 ? (
           <p className="mb-0 text-sm text-subtext1">No ad campaigns yet.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -307,7 +329,7 @@ export default function AnalyticsPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {report.ads.campaigns.map((c) => {
+                {activeReport.ads.campaigns.map((c) => {
                   const isCopied = copiedId === c.ad_id
                   return (
                     <tr key={c.ad_id}>
@@ -338,8 +360,9 @@ export default function AnalyticsPanel({
                       <td className="py-2.5 text-right">
                         <button
                           type="button"
+                          disabled={loading}
                           onClick={() => void copySponsor(c)}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface1 px-2.5 py-1 text-xs font-medium text-text transition-colors hover:border-accent hover:text-accent-ink"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface1 px-2.5 py-1 text-xs font-medium text-text transition-colors hover:border-accent hover:text-accent-ink disabled:opacity-50"
                         >
                           {isCopied ? (
                             <>
@@ -382,14 +405,14 @@ export default function AnalyticsPanel({
             Top cameras
           </h3>
           <p className="mb-4 text-xs text-subtext1">
-            Lifetime views across {report?.business.active_cameras ?? 0} active
-            cameras
+            Lifetime views across {activeReport?.business.active_cameras ?? 0}{' '}
+            active cameras
           </p>
-          {!report || report.top_cameras.length === 0 ? (
+          {!activeReport || activeReport.top_cameras.length === 0 ? (
             <p className="mb-0 text-sm text-subtext1">No camera views yet.</p>
           ) : (
             <ol className="m-0 list-none space-y-2 p-0 text-sm">
-              {report.top_cameras.map((cam) => (
+              {activeReport.top_cameras.map((cam) => (
                 <li
                   key={cam.video_id}
                   className="flex items-baseline justify-between gap-3 border-b border-border pb-2 last:border-b-0 last:pb-0"
@@ -423,7 +446,7 @@ export default function AnalyticsPanel({
         <MetricListCard
           title={`Leads by form (last ${days}d)`}
           subtitle="Public inquiries saved in Postgres"
-          rows={(report?.business.leads_by_kind ?? []).map((r) => ({
+          rows={(activeReport?.business.leads_by_kind ?? []).map((r) => ({
             label: KIND_LABELS[r.kind] ?? r.kind,
             count: r.count,
           }))}
@@ -467,54 +490,90 @@ function KpiCard({
   )
 }
 
+function buildDailySeries(
+  days: number,
+  generatedAt: string,
+  points: Array<{ date: string; primary: number; secondary: number }>,
+) {
+  const byDate = new Map(points.map((p) => [p.date, p]))
+  const anchorMs = Date.parse(generatedAt)
+  const end = Number.isFinite(anchorMs) ? new Date(anchorMs) : new Date()
+  const out: Array<{ date: string; primary: number; secondary: number }> = []
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(
+      Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - i),
+    )
+    const key = d.toISOString().slice(0, 10)
+    out.push(byDate.get(key) ?? { date: key, primary: 0, secondary: 0 })
+  }
+  return out
+}
+
 function DailyBarChart({
+  days,
+  generatedAt,
   points,
   primaryLabel,
   secondaryLabel,
   emptyText,
 }: {
+  days: number
+  generatedAt: string
   points: Array<{ date: string; primary: number; secondary: number }>
   primaryLabel: string
   secondaryLabel: string
   emptyText: string
 }) {
-  if (points.length === 0) {
+  const hasAny = points.some((p) => p.primary > 0 || p.secondary > 0)
+  if (!hasAny) {
     return (
       <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-border text-sm text-subtext1">
         {emptyText}
       </div>
     )
   }
-  const maxVal = Math.max(1, ...points.map((p) => p.primary))
-  const first = points[0]?.date ?? ''
-  const last = points[points.length - 1]?.date ?? ''
+
+  const series = buildDailySeries(days, generatedAt, points)
+  const peak = Math.max(0, ...series.map((p) => p.primary))
+  const scale = peak > 0 ? peak : 1
+  const first = series[0]?.date ?? ''
+  const last = series[series.length - 1]?.date ?? ''
+  const slot = 10
+  const barWidth = series.length > 45 ? 7.5 : 8
+  const width = series.length * slot
 
   return (
     <div>
-      <div
-        className="flex h-40 items-end gap-1 rounded-lg bg-base/60 p-3"
-        role="img"
-        aria-label={`Daily ${primaryLabel} chart from ${first} to ${last}`}
-      >
-        {points.map((p) => {
-          const pct = Math.max(4, Math.round((p.primary / maxVal) * 100))
-          return (
-            <div
-              key={p.date}
-              title={`${p.date}: ${p.primary.toLocaleString('en-US')} ${primaryLabel}, ${p.secondary.toLocaleString('en-US')} ${secondaryLabel}`}
-              className="group flex h-full min-w-0 flex-1 items-end"
-            >
-              <div
-                style={{ height: `${pct}%` }}
-                className="w-full rounded-t-xs bg-accent/80 transition-colors group-hover:bg-accent"
-              />
-            </div>
-          )
-        })}
+      <div className="rounded-lg bg-base/60 p-3">
+        <svg
+          viewBox={`0 0 ${width} 100`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`Daily ${primaryLabel} chart from ${first} to ${last}`}
+          className="block h-36 w-full"
+        >
+          {series.map((p, i) => {
+            const h = p.primary > 0 ? Math.max(3, (p.primary / scale) * 96) : 0
+            return (
+              <g key={p.date}>
+                <rect
+                  x={i * slot + (slot - barWidth) / 2}
+                  y={100 - h}
+                  width={barWidth}
+                  height={h}
+                  rx={1.5}
+                  className="fill-accent/85 transition-opacity hover:fill-accent"
+                >
+                  <title>{`${p.date}: ${p.primary.toLocaleString('en-US')} ${primaryLabel}, ${p.secondary.toLocaleString('en-US')} ${secondaryLabel}`}</title>
+                </rect>
+              </g>
+            )
+          })}
+        </svg>
       </div>
       <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-subtext0">
         <span>{first}</span>
-        <span>Peak: {maxVal.toLocaleString('en-US')}</span>
+        <span>Peak: {peak.toLocaleString('en-US')}</span>
         <span>{last}</span>
       </div>
     </div>

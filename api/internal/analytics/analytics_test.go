@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestUmamiClientFetchAndCacheAndReauth(t *testing.T) {
+func TestUmamiClientFetchAndCacheAndSingleflightReauth(t *testing.T) {
 	var logins atomic.Int32
 	var statsHits atomic.Int32
 	var forceExpired atomic.Bool
@@ -19,6 +19,7 @@ func TestUmamiClientFetchAndCacheAndReauth(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/auth/login":
 			n := logins.Add(1)
+			time.Sleep(25 * time.Millisecond)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{
 				"token": "tok-" + string(rune('0'+n)),
@@ -95,14 +96,38 @@ func TestUmamiClientFetchAndCacheAndReauth(t *testing.T) {
 		t.Fatalf("expected cache hit, got %d stats hits", statsHits.Load())
 	}
 
-	// Advance past TTL and simulate expired JWT -> auto re-login.
+	// Advance past TTL and simulate expired JWT -> 8 parallel 401s coalesce to 1 refresh.
 	now = now.Add(2 * time.Minute)
 	forceExpired.Store(true)
 	if _, err := client.Fetch(context.Background(), 30); err != nil {
 		t.Fatalf("reauth Fetch(30): %v", err)
 	}
-	if logins.Load() < 2 {
-		t.Fatalf("expected re-login on 401, got %d logins", logins.Load())
+	if logins.Load() != 2 {
+		t.Fatalf("expected exactly 2 total logins after coalesced re-auth, got %d", logins.Load())
+	}
+}
+
+func TestUmamiClientBlocksRedirects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/steal", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	client := NewUmamiClient(srv.URL, "site-1", "u", "p")
+	if _, err := client.Fetch(context.Background(), 7); err == nil {
+		t.Fatal("expected redirect to fail login rather than forwarding credentials")
+	}
+}
+
+func TestServiceHandlesTypedNilUmamiClient(t *testing.T) {
+	var nilClient *UmamiClient
+	svc := &Service{Traffic: nilClient}
+	rep, err := svc.Report(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("typed-nil UmamiClient should not fail: %v", err)
+	}
+	if rep.TrafficStatus != "unconfigured" || rep.Traffic != nil {
+		t.Fatalf("expected unconfigured report, got %+v", rep)
 	}
 }
 
@@ -120,9 +145,12 @@ func TestServiceDegradesWhenUmamiErrors(t *testing.T) {
 	}
 }
 
-func TestNewUmamiClientRequiresAllFields(t *testing.T) {
+func TestNewUmamiClientValidation(t *testing.T) {
 	if NewUmamiClient("", "id", "u", "p") != nil {
 		t.Fatal("expected nil when URL missing")
+	}
+	if NewUmamiClient("ftp://analytics.relentnet.dev", "id", "u", "p") != nil {
+		t.Fatal("expected nil for non-http scheme")
 	}
 	if NewUmamiClient("https://analytics.relentnet.dev", "id", "u", "") != nil {
 		t.Fatal("expected nil when password missing")
