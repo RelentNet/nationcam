@@ -22,7 +22,6 @@ import type {
   Video,
   Weather,
 } from '@/lib/types'
-import type { WallCamera } from '@/lib/homeWall'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { hasPoster, isSponsorable } from '@/lib/homeWall'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
@@ -127,8 +126,7 @@ export default function SublocationPage({
   // A camera's own page has its camera even if the list of the place's
   // cameras came back empty.
   const hasAnyCamera = Boolean(featured || videos.length > 0)
-  // The rule reads only the two slugs, so it needs no camera to ask.
-  const sponsorable = isSponsorable({ stateSlug, sublocation } as WallCamera)
+  const sponsorable = isSponsorable({ stateSlug, sublocation })
   const others = siblings.filter(
     (s) => s.sublocation_id !== sublocation.sublocation_id,
   )

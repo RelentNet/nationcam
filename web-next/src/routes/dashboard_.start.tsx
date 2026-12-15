@@ -749,10 +749,7 @@ function TalkToUs({ parked }: { parked: StartPlan | null }) {
         <Link to="/contact" className={buttonClasses({ variant: 'primary' })}>
           Talk to us
         </Link>
-        <Link
-          to="/construction"
-          className={buttonClasses({ variant: 'secondary' })}
-        >
+        <Link to="/pricing" className={buttonClasses({ variant: 'secondary' })}>
           See the plans
         </Link>
       </div>
