@@ -1,13 +1,20 @@
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Loader2, LogIn } from 'lucide-react'
+import { Loader2, Receipt } from 'lucide-react'
 import type { AccountBilling, MyAccount } from '@/lib/types'
 import type { CheckoutReturn, ReturnPhase } from '@/lib/checkout'
 import { useAuth } from '@/hooks/useAuth'
-import Button, { buttonClasses } from '@/components/Button'
-import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
+import { buttonClasses } from '@/components/Button'
 import BillingPanel from '@/components/owner/BillingPanel'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceHeader,
+  WorkspaceLoading,
+  WorkspaceNotice,
+  WorkspacePage,
+  crumbLink,
+} from '@/components/owner/Workspace'
 import {
   fetchAccountBilling,
   fetchMyAccounts,
@@ -78,34 +85,15 @@ function BillingRoute() {
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
-  if (!authSettled.current) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
-    )
-  }
+  if (!authSettled.current) return <AuthPending />
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated)
     return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <Panel accentTop padding="lg">
-            <div className="mb-6 flex flex-col items-center gap-3 text-center">
-              <LogIn size={24} className="text-accent" />
-              <h2 className="mb-0 font-display text-h3">Sign in to continue</h2>
-              <p className="mb-0 text-sm text-subtext1">
-                An account's billing is shown to its members.
-              </p>
-            </div>
-            <Button size="lg" block onClick={login}>
-              Sign In
-            </Button>
-          </Panel>
-        </div>
-      </div>
+      <SignInCard
+        text="An account's billing is shown to its members."
+        onLogin={login}
+      />
     )
-  }
 
   return <BillingPage id={Number(accountId)} returned={returned} />
 }
@@ -207,50 +195,45 @@ function BillingPage({
     window.location.assign(await openBillingPortal(id, token))
   }
 
-  const back = (
-    <Link
-      to="/dashboard"
-      className="mb-6 inline-flex items-center gap-1.5 font-mono text-xs text-label transition-colors hover:text-accent-ink"
-    >
-      <ArrowLeft size={13} />
-      My NationCam
-    </Link>
-  )
+  const crumbs = (title: string) => [
+    <Link key="d" to="/dashboard" className={crumbLink}>
+      Dashboard
+    </Link>,
+    title,
+  ]
 
   if (state === 'loading') {
     return (
-      <div className="page-container">
-        {back}
-        <div className="flex min-h-[40vh] items-center justify-center">
-          <Loader2 size={22} className="animate-spin text-subtext0" />
-        </div>
-      </div>
+      <WorkspacePage crumbs={crumbs('Billing')} narrow>
+        <WorkspaceLoading />
+      </WorkspacePage>
     )
   }
 
   if (state !== 'ready' || !billing) {
     return (
-      <div className="page-container">
-        {back}
-        <Panel className="mx-auto max-w-md text-center">
-          <h2 className="mb-1 font-display text-h3">
-            {state === 'error'
+      <WorkspacePage crumbs={crumbs('Billing')} narrow>
+        <WorkspaceNotice
+          icon={<Receipt size={18} />}
+          title={
+            state === 'error'
               ? 'Could not load this account'
-              : 'Account not found'}
-          </h2>
-          <p className="mb-4 text-sm text-subtext1">
-            {state === 'error'
-              ? error
-              : "It doesn't exist, or you are not a member of it."}
-          </p>
-          <Link
-            to="/dashboard"
-            className={buttonClasses({ variant: 'primary' })}
-          >
-            Back to my dashboard
-          </Link>
-        </Panel>
-      </div>
+              : 'Account not found'
+          }
+          action={
+            <Link
+              to="/dashboard"
+              className={buttonClasses({ variant: 'primary' })}
+            >
+              Back to my dashboard
+            </Link>
+          }
+        >
+          {state === 'error'
+            ? error
+            : "It doesn't exist, or you are not a member of it."}
+        </WorkspaceNotice>
+      </WorkspacePage>
     )
   }
 
@@ -261,12 +244,9 @@ function BillingPage({
     : `Account #${id}`
 
   return (
-    <div className="page-container page-enter space-y-6">
-      <div>
-        {back}
-        <SectionHead as="h1" eyebrow="Billing" title={name} className="mb-0" />
-      </div>
-      <div className="max-w-2xl space-y-4">
+    <WorkspacePage crumbs={crumbs(`${name} billing`)} narrow>
+      <WorkspaceHeader eyebrow="Billing" title={name} />
+      <div className="space-y-4">
         {returned === 'cancelled' && (
           <p
             className="mb-0 rounded-r-md border-l-2 border-border bg-surface0 px-3 py-2 text-sm text-text"
@@ -309,6 +289,6 @@ function BillingPage({
           </Link>
         )}
       </div>
-    </div>
+    </WorkspacePage>
   )
 }

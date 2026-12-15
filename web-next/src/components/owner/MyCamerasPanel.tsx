@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   Eye,
@@ -29,6 +29,7 @@ import {
   useAutoHide,
 } from '@/components/dashboardUi'
 import {
+  OwnerCameraThumb,
   ReviewNote,
   StatusPill,
   VisibilityPill,
@@ -58,7 +59,10 @@ export default function MyCamerasPanel({
   loading,
   loadError,
   onChanged,
+  openCreate = 0,
 }: {
+  /** Bumped by the dashboard's "Add camera" shortcut: opens the add form. */
+  openCreate?: number
   /** This account's cameras only (the dashboard fetches and filters). */
   videos: Array<OwnerVideo>
   /** This account's locations, for the add form's picker. */
@@ -75,7 +79,10 @@ export default function MyCamerasPanel({
 
   const refresh = onChanged
 
-  const [showCreate, setShowCreate] = useState(false)
+  const [showCreate, setShowCreate] = useState(openCreate > 0 && canEdit)
+  useEffect(() => {
+    if (openCreate > 0 && canEdit) setShowCreate(true)
+  }, [openCreate, canEdit])
   const [title, setTitle] = useState('')
   const [rtspUrl, setRtspUrl] = useState('')
   const [sublocationId, setSublocationId] = useState<number | ''>('')
@@ -280,6 +287,7 @@ export default function MyCamerasPanel({
               video={v}
               index={i}
               canEdit={canEdit}
+              getToken={getToken}
               busy={busyId === v.video_id}
               onToggle={() => handleToggle(v)}
               onEdit={() => setEditing(v)}
@@ -320,6 +328,7 @@ function CameraRow({
   video,
   index,
   canEdit,
+  getToken,
   busy,
   onToggle,
   onEdit,
@@ -328,6 +337,7 @@ function CameraRow({
   video: OwnerVideo
   index: number
   canEdit: boolean
+  getToken: () => Promise<string | null>
   busy: boolean
   onToggle: () => void
   onEdit: () => void
@@ -353,11 +363,11 @@ function CameraRow({
 
   return (
     <div style={staggerStyle(index)}>
-      <div className="flex items-start gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5">
-        <Film size={18} className="text-accent" />
+      <div className="flex items-start gap-3 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:gap-4 sm:px-5">
+        <OwnerCameraThumb video={video} getToken={getToken} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="mb-0 truncate font-display text-sm font-semibold text-text sm:text-body">
+            <p className="mb-0 min-w-0 truncate font-display text-sm font-semibold text-text sm:text-body">
               {video.title}
             </p>
             <StatusPill status={video.status} />
@@ -409,7 +419,7 @@ function CameraRow({
           </div>
         </div>
         {canEdit && (
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 flex-col items-center gap-1 sm:flex-row">
             {canToggle && (
               <ActionBtn
                 icon={video.status === 'active' ? PauseCircle : PlayCircle}

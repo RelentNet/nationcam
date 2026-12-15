@@ -1,13 +1,14 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowLeft,
+  CloudSun,
   Download,
+  LayoutGrid,
   Loader2,
-  LogIn,
   Pause,
   RefreshCw,
   Snowflake,
+  VideoOff,
   X,
 } from 'lucide-react'
 import type {
@@ -22,15 +23,23 @@ import { isPrivateCamera } from '@/lib/types'
 import { photoEvery } from '@/lib/capture'
 import { useAuth } from '@/hooks/useAuth'
 import { usePrivateImage } from '@/hooks/usePrivateImage'
-import Button, { buttonClasses } from '@/components/Button'
+import { buttonClasses } from '@/components/Button'
 import Dropdown from '@/components/Dropdown'
-import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
 import SiteConditions from '@/components/site/SiteConditions'
 import SnapshotStrip from '@/components/SnapshotStrip'
 import StreamPlayer from '@/components/StreamPlayer'
 import { StatusPill, VisibilityPill } from '@/components/owner/ownerUi'
 import BillingBanner from '@/components/owner/BillingBanner'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceHeader,
+  WorkspaceLoading,
+  WorkspaceNotice,
+  WorkspacePage,
+  WorkspaceSection,
+  crumbLink,
+} from '@/components/owner/Workspace'
 import {
   fetchMyAccounts,
   fetchMyVideo,
@@ -106,34 +115,15 @@ function PrivateCameraRoute() {
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
-  if (!authSettled.current) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
-    )
-  }
+  if (!authSettled.current) return <AuthPending />
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated)
     return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <Panel accentTop padding="lg">
-            <div className="mb-6 flex flex-col items-center gap-3 text-center">
-              <LogIn size={24} className="text-accent" />
-              <h2 className="mb-0 font-display text-h3">Sign in to watch</h2>
-              <p className="mb-0 text-sm text-subtext1">
-                This camera is only available to its team.
-              </p>
-            </div>
-            <Button size="lg" block onClick={login}>
-              Sign In
-            </Button>
-          </Panel>
-        </div>
-      </div>
+      <SignInCard
+        text="This camera is only available to its team."
+        onLogin={login}
+      />
     )
-  }
 
   return <PrivateCameraPage id={Number(videoId)} />
 }
@@ -186,95 +176,125 @@ function PrivateCameraPage({ id }: { id: number }) {
     }
   }, [id])
 
-  const back = (
-    <Link
-      to="/dashboard"
-      className="mb-6 inline-flex items-center gap-1.5 font-mono text-xs text-label transition-colors hover:text-accent-ink"
-    >
-      <ArrowLeft size={13} />
-      My NationCam
-    </Link>
-  )
+  const crumbs = (title: string, site?: { id: number; name: string }) => [
+    <Link key="d" to="/dashboard" className={crumbLink}>
+      Dashboard
+    </Link>,
+    site ? (
+      <Link
+        key="s"
+        to="/dashboard/sites/$locationId"
+        params={{ locationId: String(site.id) }}
+        className={crumbLink}
+      >
+        {site.name}
+      </Link>
+    ) : (
+      <Link key="o" to="/dashboard/overwatch" className={crumbLink}>
+        Overwatch
+      </Link>
+    ),
+    title,
+  ]
 
   if (state === 'loading') {
     return (
-      <div className="page-container">
-        {back}
-        <div className="flex min-h-[40vh] items-center justify-center">
-          <Loader2 size={22} className="animate-spin text-subtext0" />
-        </div>
-      </div>
+      <WorkspacePage crumbs={crumbs('Camera')}>
+        <WorkspaceLoading />
+      </WorkspacePage>
     )
   }
 
   if (state !== 'ready' || !camera) {
     return (
-      <div className="page-container">
-        {back}
-        <Panel className="mx-auto max-w-md text-center">
-          <h2 className="mb-1 font-display text-h3">
-            {state === 'error'
+      <WorkspacePage crumbs={crumbs('Camera')}>
+        <WorkspaceNotice
+          icon={<VideoOff size={18} />}
+          title={
+            state === 'error'
               ? 'Could not load this camera'
-              : 'Camera not found'}
-          </h2>
-          <p className="mb-4 text-sm text-subtext1">
-            {state === 'error'
-              ? error
-              : "It doesn't exist, or your account doesn't have access to it."}
-          </p>
-          <Link
-            to="/dashboard"
-            className={buttonClasses({ variant: 'primary' })}
-          >
-            Back to my cameras
-          </Link>
-        </Panel>
-      </div>
+              : 'Camera not found'
+          }
+          action={
+            <Link
+              to="/dashboard"
+              className={buttonClasses({ variant: 'primary' })}
+            >
+              Back to my cameras
+            </Link>
+          }
+        >
+          {state === 'error'
+            ? error
+            : "It doesn't exist, or your account doesn't have access to it."}
+        </WorkspaceNotice>
+      </WorkspacePage>
     )
   }
 
-  return (
-    <div className="page-container page-enter space-y-8">
-      <div>
-        {back}
-        <SectionHead
-          as="h1"
-          eyebrow="Private camera"
-          title={camera.title}
-          body={
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="mono-label mb-0">
-                {camera.state_name}
-                {camera.sublocation_name ? ` · ${camera.sublocation_name}` : ''}
-                {' · '}
-                {photoEvery(camera.capture_interval_minutes)}
-              </p>
-              <StatusPill status={camera.status} />
-              <VisibilityPill isPrivate={isPrivateCamera(camera)} />
-              {camera.sublocation_id != null && (
-                <Link
-                  to="/dashboard/sites/$locationId"
-                  params={{ locationId: String(camera.sublocation_id) }}
-                  className="font-mono text-xs text-label underline-offset-2 transition-colors hover:text-accent-ink hover:underline"
-                  data-testid="site-page-link"
-                >
-                  Site weather and history
-                </Link>
-              )}
-            </div>
-          }
-          className="mb-0"
-        />
-      </div>
+  const site =
+    camera.sublocation_id != null
+      ? {
+          id: camera.sublocation_id,
+          name: camera.sublocation_name || 'Site',
+        }
+      : undefined
 
-      <BillingBanner accounts={accounts} only={camera.account_id ?? -1} />
+  return (
+    <WorkspacePage crumbs={crumbs(camera.title, site)}>
+      <WorkspaceHeader
+        eyebrow={isPrivateCamera(camera) ? 'Private camera' : 'Camera'}
+        title={camera.title}
+        badges={
+          <>
+            <StatusPill status={camera.status} />
+            <VisibilityPill isPrivate={isPrivateCamera(camera)} />
+          </>
+        }
+        meta={
+          <span className="font-mono text-xs">
+            {camera.state_name}
+            {camera.sublocation_name ? ` · ${camera.sublocation_name}` : ''}
+            {' · '}
+            {photoEvery(camera.capture_interval_minutes)}
+          </span>
+        }
+        actions={
+          <>
+            {site && (
+              <Link
+                to="/dashboard/sites/$locationId"
+                params={{ locationId: String(site.id) }}
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+                data-testid="site-page-link"
+              >
+                <CloudSun size={14} />
+                Site weather and history
+              </Link>
+            )}
+            <Link
+              to="/dashboard/overwatch"
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+            >
+              <LayoutGrid size={14} />
+              Overwatch
+            </Link>
+          </>
+        }
+      />
+
+      <BillingBanner
+        accounts={accounts}
+        only={camera.account_id ?? -1}
+        className="mb-6"
+      />
 
       {/* A frozen camera (DAN-627) is refused its stream, stills and frames
           by the API, so none is asked for. NationCam staff still see it. */}
       {camera.service === 'frozen' && !isAdmin ? (
         <FrozenSection />
       ) : (
-        <>
+        <div className="space-y-10">
           <LiveSection camera={camera} getToken={getToken} />
           {/* Keyed by location: a camera at another location gets a fresh
               panel, so nothing shown or polled belongs to the previous one. */}
@@ -284,12 +304,17 @@ function PrivateCameraPage({ id }: { id: number }) {
               locationId={camera.sublocation_id}
               name={camera.sublocation_name}
               getToken={getToken}
+              title="Conditions here"
             />
           )}
-          <Archive videoId={camera.video_id} title={camera.title} />
-        </>
+          <Archive
+            videoId={camera.video_id}
+            title={camera.title}
+            every={photoEvery(camera.capture_interval_minutes)}
+          />
+        </div>
       )}
-    </div>
+    </WorkspacePage>
   )
 }
 
@@ -298,7 +323,7 @@ function PrivateCameraPage({ id }: { id: number }) {
 function FrozenSection() {
   return (
     <section data-testid="camera-frozen">
-      <div className="stream-player aspect-video max-w-4xl shadow-xl">
+      <div className="stream-player aspect-video max-w-5xl">
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-crust/50 px-6 text-center">
           <Snowflake size={28} className="text-overlay1" />
           <p className="mb-0 font-sans font-semibold text-text">
@@ -340,8 +365,8 @@ function LiveSection({
   )
 
   return (
-    <section className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <div>
+    <section className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
+      <div className="min-w-0">
         {live ? (
           <StreamPlayer
             src={camera.src}
@@ -354,11 +379,10 @@ function LiveSection({
             videoId={camera.video_id}
             poster={still.url ?? undefined}
             getToken={getToken}
-            className="shadow-xl"
             projection={camera.projection}
           />
         ) : (
-          <div className="stream-player aspect-video shadow-xl">
+          <div className="stream-player aspect-video">
             {still.url && (
               <img
                 src={still.url}
@@ -387,7 +411,7 @@ function LiveSection({
         )}
       </div>
 
-      <Panel className="self-start">
+      <div className="self-start rounded-xl border border-border bg-surface0 p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="mono-label mb-0">Latest still</p>
           {watchable && (
@@ -422,7 +446,7 @@ function LiveSection({
             </div>
           )}
         </div>
-      </Panel>
+      </div>
     </section>
   )
 }
@@ -431,7 +455,16 @@ function LiveSection({
    Archive — day picker and the still viewer
    ════════════════════════════════════════════════ */
 
-function Archive({ videoId, title }: { videoId: number; title: string }) {
+function Archive({
+  videoId,
+  title,
+  every,
+}: {
+  videoId: number
+  title: string
+  /** "Photo every N min", from the camera's capture interval. */
+  every: string
+}) {
   const { getToken } = useAuth()
   const [days, setDays] = useState<Array<string> | null>(null)
   const [day, setDay] = useState<string | null>(null)
@@ -474,14 +507,24 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
   }, [videoId, day])
 
   return (
-    <section>
-      <SectionHead
-        eyebrow="Archive"
-        title="Snapshot archive"
-        body="Stills captured every 15 minutes. Scrub or play through a day; only your team can see them."
-        className="mb-6"
-      />
-
+    <WorkspaceSection
+      id="camera-archive"
+      title="Snapshot archive"
+      note={`${every}. Scrub or play through a day; only your team can see them.`}
+      actions={
+        days &&
+        days.length > 0 && (
+          <div className="w-56">
+            <Dropdown
+              label="Day"
+              options={days.map((d) => ({ value: d, label: dayLabel(d) }))}
+              selectedValue={day ?? days[0]}
+              onSelect={(val) => setDay(String(val))}
+            />
+          </div>
+        )
+      }
+    >
       {days === null ? (
         <p className="text-subtext0">Loading…</p>
       ) : days.length === 0 ? (
@@ -491,15 +534,6 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
         </p>
       ) : (
         <>
-          <div className="mb-6 max-w-xs">
-            <Dropdown
-              label="Day"
-              options={days.map((d) => ({ value: d, label: dayLabel(d) }))}
-              selectedValue={day ?? days[0]}
-              onSelect={(val) => setDay(String(val))}
-            />
-          </div>
-
           {!loaded ? (
             <p className="text-subtext0">Loading…</p>
           ) : loaded.frames.length === 0 ? (
@@ -530,7 +564,7 @@ function Archive({ videoId, title }: { videoId: number; title: string }) {
           onClose={() => setOpen(null)}
         />
       )}
-    </section>
+    </WorkspaceSection>
   )
 }
 

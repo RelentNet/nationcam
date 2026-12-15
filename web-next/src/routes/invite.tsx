@@ -1,9 +1,14 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2, LogIn } from 'lucide-react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  LogIn,
+  ShieldCheck,
+} from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import Button, { buttonClasses } from '@/components/Button'
-import Panel from '@/components/ui/Panel'
 import { InviteError, acceptInvite } from '@/lib/api'
 import {
   clearInviteToken,
@@ -184,7 +189,7 @@ function InvitePage() {
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-[60vh] items-center justify-center px-4">
+    <div className="flex min-h-[60vh] items-center justify-center px-4 py-12">
       {children}
     </div>
   )
@@ -203,22 +208,35 @@ function Card({
 }) {
   return (
     <div
-      className="w-full max-w-sm"
+      className="w-full max-w-md"
       style={{
         opacity: 0,
         animation: 'scale-fade-in 400ms var(--spring-poppy) forwards',
       }}
     >
-      <Panel accentTop padding="lg">
-        <div
-          className={`flex flex-col items-center gap-3 text-center ${children ? 'mb-6' : ''}`}
-        >
-          {icon}
-          <h2 className="mb-0 font-display text-h3">{title}</h2>
-          <p className="mb-0 text-sm text-subtext1">{body}</p>
+      <div className="overflow-hidden rounded-xl border border-border bg-surface0">
+        <div className="flex items-center gap-2 border-b border-border px-6 py-3">
+          <ShieldCheck size={14} className="text-accent" aria-hidden="true" />
+          <span className="mono-label">NationCam team invite</span>
         </div>
-        {children}
-      </Panel>
+        <div className="p-6 sm:p-8">
+          <div
+            className={`flex flex-col items-center gap-3 text-center ${children ? 'mb-6' : ''}`}
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-surface1">
+              {icon}
+            </span>
+            <h1 className="mb-0 font-display text-h3 font-semibold text-text">
+              {title}
+            </h1>
+            <p className="mb-0 text-sm text-subtext1">{body}</p>
+          </div>
+          {children}
+        </div>
+      </div>
+      <p className="mt-4 mb-0 text-center font-mono text-xs text-subtext0">
+        Invite links work once and expire 7 days after they are sent.
+      </p>
     </div>
   )
 }

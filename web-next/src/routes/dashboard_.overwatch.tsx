@@ -4,8 +4,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Loader2,
-  LogIn,
+  ChevronsUpDown,
   Maximize,
   Minimize,
   Plus,
@@ -19,13 +18,16 @@ import type {
 } from '@/lib/types'
 import type { WallLayout } from '@/lib/wall'
 import { useAuth } from '@/hooks/useAuth'
-import Button, { buttonClasses } from '@/components/Button'
-import Dropdown from '@/components/Dropdown'
-import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
+import { buttonClasses } from '@/components/Button'
 import SiteBadge from '@/components/wall/SiteBadge'
 import WallTile from '@/components/wall/WallTile'
 import BillingBanner from '@/components/owner/BillingBanner'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceLoading,
+  WorkspaceNotice,
+} from '@/components/owner/Workspace'
 import {
   fetchAccountSiteConditions,
   fetchMyAccounts,
@@ -74,34 +76,15 @@ function OverwatchRoute() {
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
-  if (!authSettled.current) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
-    )
-  }
+  if (!authSettled.current) return <AuthPending />
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated)
     return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <Panel accentTop padding="lg">
-            <div className="mb-6 flex flex-col items-center gap-3 text-center">
-              <LogIn size={24} className="text-accent" />
-              <h2 className="mb-0 font-display text-h3">Sign in to continue</h2>
-              <p className="mb-0 text-sm text-subtext1">
-                Overwatch shows the cameras your account can view.
-              </p>
-            </div>
-            <Button size="lg" block onClick={login}>
-              Sign In
-            </Button>
-          </Panel>
-        </div>
-      </div>
+      <SignInCard
+        text="Overwatch shows the cameras your account can view."
+        onLogin={login}
+      />
     )
-  }
 
   return <Overwatch />
 }
@@ -110,13 +93,16 @@ function OverwatchRoute() {
    Page
    ════════════════════════════════════════════════ */
 
-/** The wall is wider than the dashboard's reading column. */
-const WIDE = 'mx-auto mt-[72px] mb-16 w-full max-w-[1760px] px-4 sm:px-6'
+/** The wall runs edge to edge under the navbar: main is padded 56px for a
+ *  64px navbar, pt-2 makes up the difference. */
+const WALL = 'flex min-h-[calc(100dvh-3.5rem)] w-full flex-col pt-2'
+/** The page below the control bar. */
+const BODY = 'w-full flex-1 px-3 py-4 sm:px-4 lg:px-6'
 
 /** Static classes per layout so Tailwind sees them (columns step down on
  *  narrow screens). */
 const GRID_CLASSES: Record<WallLayout, string> = {
-  1: 'grid-cols-1',
+  1: 'grid-cols-1 mx-auto w-full max-w-[1600px]',
   4: 'grid-cols-1 sm:grid-cols-2',
   9: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3',
   16: 'grid-cols-2 lg:grid-cols-4',
@@ -371,114 +357,138 @@ function Overwatch() {
     }
   }, [fullscreen])
 
-  const back = (
-    <Link
-      to="/dashboard"
-      className="mb-6 inline-flex items-center gap-1.5 font-mono text-xs text-label transition-colors hover:text-accent-ink"
-    >
-      <ArrowLeft size={13} />
-      My NationCam
-    </Link>
-  )
+  const liveCount = cameras.filter(
+    (c) => states.get(c.video_id) === 'live',
+  ).length
 
-  if (loading) {
+  if (loading || error) {
     return (
-      <div className="page-container">
-        {back}
-        <div className="flex min-h-[40vh] items-center justify-center">
-          <Loader2 size={22} className="animate-spin text-subtext0" />
+      <div className={WALL}>
+        <ControlBar>
+          <BackLink />
+          <Title />
+        </ControlBar>
+        <div className={BODY}>
+          {loading ? (
+            <WorkspaceLoading label="Loading your cameras" />
+          ) : (
+            <WorkspaceNotice
+              icon={<VideoOff size={18} />}
+              title="Could not load your cameras"
+            >
+              {error}
+            </WorkspaceNotice>
+          )}
         </div>
       </div>
     )
   }
 
-  if (error) {
-    return (
-      <div className="page-container">
-        {back}
-        <Panel className="mx-auto max-w-md text-center">
-          <h2 className="mb-1 font-display text-h3">
-            Could not load your cameras
-          </h2>
-          <p className="mb-0 text-sm text-subtext1">{error}</p>
-        </Panel>
-      </div>
-    )
-  }
+  const segment = (on: boolean) =>
+    `num h-7 min-w-8 rounded px-2 font-mono text-xs font-medium transition-colors duration-150 ${
+      on ? 'bg-surface1 text-text' : 'text-subtext1 hover:text-text'
+    }`
 
-  const toolbar = (
-    <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+  const controls = (
+    <>
       {sortedAccounts.length > 1 && activeAccount && (
-        <div className="w-56">
-          <Dropdown
-            label="Account"
-            options={sortedAccounts.map((a) => ({
-              value: a.account_id,
-              label: a.name,
-            }))}
-            selectedValue={activeAccount.account_id}
-            onSelect={(v) => chooseAccount(Number(v))}
+        <label className="relative block w-full min-w-0 sm:w-56">
+          <span className="sr-only">Account</span>
+          <select
+            value={activeAccount.account_id}
+            onChange={(e) => chooseAccount(Number(e.target.value))}
+            className="h-8 w-full cursor-pointer appearance-none truncate rounded-md border border-border-input bg-surface0 pr-8 pl-3 text-sm font-semibold text-text transition-colors duration-150 hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            {sortedAccounts.map((a) => (
+              <option key={a.account_id} value={a.account_id}>
+                {a.personal ? 'Personal' : a.name}
+              </option>
+            ))}
+          </select>
+          <ChevronsUpDown
+            size={14}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-subtext1"
           />
+        </label>
+      )}
+
+      <div
+        className="flex items-center gap-0.5 rounded-md border border-border p-0.5"
+        role="group"
+        aria-label="Tiles per screen"
+      >
+        {WALL_LAYOUTS.map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => chooseLayout(n)}
+            aria-pressed={layout === n}
+            className={segment(layout === n)}
+          >
+            {n}
+          </button>
+        ))}
+      </div>
+
+      {pages > 1 && (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPage(Math.max(0, safePage - 1))}
+            disabled={safePage === 0}
+            aria-label="Previous page"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-subtext1 transition-colors duration-150 hover:border-accent hover:text-text disabled:opacity-40"
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <span className="num min-w-14 text-center font-mono text-xs text-subtext1">
+            {safePage + 1} / {pages}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage(Math.min(pages - 1, safePage + 1))}
+            disabled={safePage >= pages - 1}
+            aria-label="Next page"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-subtext1 transition-colors duration-150 hover:border-accent hover:text-text disabled:opacity-40"
+          >
+            <ChevronRight size={15} />
+          </button>
         </div>
       )}
 
-      <div>
-        <p className="mono-label mb-1.5">Layout</p>
-        <div className="flex gap-1" role="group" aria-label="Tiles per screen">
-          {WALL_LAYOUTS.map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => chooseLayout(n)}
-              aria-pressed={layout === n}
-              className={`h-8 min-w-9 rounded-md border px-2 font-mono text-xs font-medium transition-colors ${
-                layout === n
-                  ? 'border-accent bg-accent/10 text-accent-ink'
-                  : 'border-border text-subtext1 hover:border-accent hover:text-text'
-              }`}
-            >
-              {n}
-            </button>
-          ))}
-        </div>
-      </div>
+      <button
+        type="button"
+        onClick={fullscreen ? exitWall : enterWall}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        {fullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
+        {fullscreen ? 'Exit wall' : 'Wall mode'}
+      </button>
+    </>
+  )
 
-      <div className="ml-auto flex items-center gap-3">
-        {pages > 1 && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPage(Math.max(0, safePage - 1))}
-              disabled={safePage === 0}
-              aria-label="Previous page"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-subtext1 hover:border-accent hover:text-text disabled:opacity-40"
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="min-w-20 text-center font-mono text-xs text-subtext1 tabular-nums">
-              Page {safePage + 1} of {pages}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPage(Math.min(pages - 1, safePage + 1))}
-              disabled={safePage >= pages - 1}
-              aria-label="Next page"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-subtext1 hover:border-accent hover:text-text disabled:opacity-40"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={fullscreen ? exitWall : enterWall}
-          className={buttonClasses({ variant: 'secondary', size: 'sm' })}
-        >
-          {fullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
-          {fullscreen ? 'Exit wall' : 'Wall mode'}
-        </button>
-      </div>
-    </div>
+  const counts = (
+    <span
+      className="num inline-flex shrink-0 items-center gap-2 font-mono text-xs text-subtext1"
+      data-testid="wall-counts"
+    >
+      <span className="inline-flex items-center gap-1.5 rounded bg-live/10 px-1.5 py-0.5 font-semibold text-text">
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 rounded-full bg-live"
+          style={
+            liveCount > 0
+              ? { animation: 'pulse-live 2s ease-in-out infinite' }
+              : undefined
+          }
+        />
+        {liveCount} online
+      </span>
+      <span>
+        {cameras.length} {cameras.length === 1 ? 'camera' : 'cameras'}
+      </span>
+    </span>
   )
 
   const tile = (cam: OwnerVideo) => (
@@ -498,29 +508,37 @@ function Overwatch() {
   /* ── Empty: nothing to put on a wall ── */
   if (cameras.length === 0) {
     return (
-      <div className={WIDE}>
-        {back}
-        <SectionHead as="h1" eyebrow="Overwatch" title="All your cameras" />
-        <BillingBanner accounts={accounts} className="mb-6" />
-        {toolbar}
-        <Panel className="mx-auto mt-8 max-w-md text-center">
-          <VideoOff size={24} className="mx-auto mb-3 text-subtext0" />
-          <h2 className="mb-1 font-display text-h3">No cameras yet</h2>
-          <p className="mb-4 text-sm text-subtext1">
+      <div className={WALL}>
+        <ControlBar>
+          <BackLink />
+          <Title />
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            {controls}
+          </div>
+        </ControlBar>
+        <div className={BODY}>
+          <BillingBanner accounts={accounts} className="mb-6" />
+          <WorkspaceNotice
+            icon={<VideoOff size={18} />}
+            title="No cameras on this wall yet"
+            action={
+              <Link
+                to="/dashboard"
+                search={{ view: 'cameras' }}
+                className={buttonClasses({ variant: 'primary' })}
+              >
+                <Plus size={14} />
+                Add a camera
+              </Link>
+            }
+          >
             {activeAccount
-              ? `${activeAccount.name} has no cameras you can view.`
+              ? `${activeAccount.personal ? 'Your personal account' : activeAccount.name} has no cameras you can view.`
               : 'You do not have access to any cameras yet.'}{' '}
             Add one from your dashboard, or ask an account admin to share theirs
             with you.
-          </p>
-          <Link
-            to="/dashboard"
-            className={buttonClasses({ variant: 'primary' })}
-          >
-            <Plus size={14} />
-            Go to my dashboard
-          </Link>
-        </Panel>
+          </WorkspaceNotice>
+        </div>
       </div>
     )
   }
@@ -534,11 +552,17 @@ function Overwatch() {
       <div
         ref={wallRef}
         data-testid="wall-fullscreen"
-        className="fixed inset-0 z-[60] flex flex-col gap-3 bg-base p-3"
+        className="fixed inset-0 z-[60] flex flex-col gap-2 bg-black p-2"
       >
-        {toolbar}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
+          <Title />
+          {counts}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {controls}
+          </div>
+        </div>
         <div
-          className="grid min-h-0 flex-1 gap-2"
+          className="grid min-h-0 flex-1 gap-1.5"
           style={{
             gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
@@ -551,76 +575,107 @@ function Overwatch() {
   }
 
   return (
-    <div ref={wallRef} className={`${WIDE} page-enter space-y-6`}>
-      <div>
-        {back}
-        <SectionHead
-          as="h1"
-          eyebrow="Overwatch"
-          title="All your cameras"
-          body={
-            <p className="mono-label mb-0">
-              {cameras.length} {cameras.length === 1 ? 'camera' : 'cameras'}
-              {activeAccount ? ` · ${activeAccount.name}` : ''}
-            </p>
-          }
-          className="mb-0"
-        />
+    <div ref={wallRef} className={WALL}>
+      <ControlBar>
+        <BackLink />
+        <Title />
+        {counts}
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto lg:ml-auto">
+          {controls}
+        </div>
+      </ControlBar>
+
+      <div className={`${BODY} page-enter space-y-6`}>
+        <BillingBanner accounts={accounts} />
+
+        {groups.map((g) => {
+          const badge = badges.get(g.key) ?? null
+          return (
+            <section
+              key={`${g.key}-${g.cameras[0].video_id}`}
+              className="space-y-2.5"
+            >
+              <h2 className="mb-0 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border pb-2 text-sm font-semibold text-text">
+                {g.key > 0 ? (
+                  <Link
+                    to="/dashboard/sites/$locationId"
+                    params={{ locationId: String(g.key) }}
+                    className="inline-flex min-w-0 items-center gap-1 text-text no-underline transition-colors duration-150 hover:text-accent-ink"
+                    title="Site weather and history"
+                    data-testid="site-heading-link"
+                  >
+                    <span className="truncate">{g.heading}</span>
+                    <ChevronRight
+                      size={14}
+                      aria-hidden="true"
+                      className="shrink-0 text-subtext0"
+                    />
+                  </Link>
+                ) : (
+                  <span className="truncate">{g.heading}</span>
+                )}
+                <span className="num font-mono text-xs font-normal text-subtext0">
+                  {g.cameras.length}
+                </span>
+                {badge && <SiteBadge badge={badge} />}
+              </h2>
+              <div className={`grid gap-2 sm:gap-3 ${GRID_CLASSES[layout]}`}>
+                {g.cameras.map(tile)}
+              </div>
+            </section>
+          )
+        })}
+
+        {showsLightning && (
+          <p className="mb-0 font-mono text-[11px] leading-normal text-label">
+            Lightning: Satellite-detected (NOAA GOES). Informational only — not
+            a certified safety system.
+          </p>
+        )}
+        {showsOpenMeteo && (
+          <p className="mb-0 font-mono text-[11px] leading-normal text-label">
+            <a
+              href="https://open-meteo.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-accent-ink"
+            >
+              Weather data by Open-Meteo.com
+            </a>
+          </p>
+        )}
       </div>
-
-      <BillingBanner accounts={accounts} />
-
-      {toolbar}
-
-      {groups.map((g) => {
-        const badge = badges.get(g.key) ?? null
-        return (
-          <section
-            key={`${g.key}-${g.cameras[0].video_id}`}
-            className="space-y-3"
-          >
-            <h2 className="mono-label mb-0 border-b border-border pb-2">
-              {g.key > 0 ? (
-                <Link
-                  to="/dashboard/sites/$locationId"
-                  params={{ locationId: String(g.key) }}
-                  className="transition-colors hover:text-accent-ink hover:underline"
-                  title="Site weather and history"
-                  data-testid="site-heading-link"
-                >
-                  {g.heading}
-                </Link>
-              ) : (
-                g.heading
-              )}
-              <span className="ml-2 text-subtext0">{g.cameras.length}</span>
-              {badge && <SiteBadge badge={badge} />}
-            </h2>
-            <div className={`grid gap-3 ${GRID_CLASSES[layout]}`}>
-              {g.cameras.map(tile)}
-            </div>
-          </section>
-        )
-      })}
-
-      {showsLightning && (
-        <p className="mb-0 font-mono text-[11px] leading-normal text-label">
-          Lightning: Satellite-detected (NOAA GOES). Informational only — not a
-          certified safety system.
-        </p>
-      )}
-      {showsOpenMeteo && (
-        <p className="mb-0 font-mono text-[11px] leading-normal text-label">
-          <a
-            href="https://open-meteo.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-accent-ink"
-          >
-            Weather data by Open-Meteo.com
-          </a>
-        </p>
-      )}
     </div>
+  )
+}
+
+/* ──── Control bar ──── */
+
+function ControlBar({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="sticky top-(--nav-h) z-30 flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-base px-3 py-2.5 sm:px-4 lg:px-6">
+      {children}
+    </div>
+  )
+}
+
+function BackLink() {
+  return (
+    <Link
+      to="/dashboard"
+      aria-label="Back to dashboard"
+      title="Back to dashboard"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-subtext1 transition-colors duration-150 hover:border-accent hover:text-text"
+    >
+      <ArrowLeft size={15} />
+    </Link>
+  )
+}
+
+function Title() {
+  return (
+    <h1 className="mb-0 shrink-0 font-display text-lg leading-none font-semibold text-text">
+      Overwatch
+    </h1>
   )
 }

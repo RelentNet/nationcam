@@ -6,7 +6,55 @@ import { canPlay, isPrivateCamera } from '@/lib/types'
 import { fetchPrivateImage, privateVideoPath } from '@/lib/api'
 import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
-import { StateBadge } from '@/components/owner/ownerUi'
+
+/** The tile's status pill. A tile is a video surface, so it keeps the same
+ *  dark look in both themes, and its pills are drawn for that background:
+ *  LIVE (red, pulsing) only while the player runs; a reachable stream shown
+ *  as a still is Online. Unknown (no poll yet, or a source the status
+ *  endpoint cannot see) draws nothing. */
+const TILE_STATE: Record<
+  string,
+  { label: string; className: string; dot?: string } | undefined
+> = {
+  playing: { label: 'Live', className: 'bg-live text-white', dot: 'bg-white' },
+  live: {
+    label: 'Online',
+    className: 'bg-black/65 text-white',
+    dot: 'bg-emerald-400',
+  },
+  offline: {
+    label: 'Offline',
+    className: 'bg-black/65 text-red-300',
+    dot: 'bg-red-400',
+  },
+  paused: { label: 'Paused', className: 'bg-black/65 text-white/80' },
+  pending: { label: 'In review', className: 'bg-black/65 text-amber-200' },
+  frozen: { label: 'Frozen', className: 'bg-black/65 text-sky-200' },
+}
+
+function TileState({ state }: { state: string }) {
+  const c = TILE_STATE[state]
+  if (!c) return null
+  return (
+    <span
+      data-state={state}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.04em] uppercase backdrop-blur-sm ${c.className}`}
+    >
+      {c.dot && (
+        <span
+          aria-hidden="true"
+          className={`h-1.5 w-1.5 rounded-full ${c.dot}`}
+          style={
+            state === 'playing'
+              ? { animation: 'pulse-live 2s ease-in-out infinite' }
+              : undefined
+          }
+        />
+      )}
+      {c.label}
+    </span>
+  )
+}
 
 /** How long the pointer rests on a tile before its live player starts, so
  *  sweeping across the wall does not spin players up behind the cursor. */
@@ -186,7 +234,7 @@ export default function WallTile({
       data-video-id={camera.video_id}
       onMouseEnter={onEnter}
       onMouseLeave={cancelHover}
-      className={`group relative overflow-hidden rounded-xl border border-border bg-crust ${
+      className={`group relative overflow-hidden rounded-md bg-neutral-950 ring-1 ring-white/5 transition-shadow duration-150 hover:ring-accent/70 ${
         fill ? 'h-full min-h-0' : 'aspect-video'
       }`}
     >
@@ -208,7 +256,7 @@ export default function WallTile({
       {frozen && (
         <div
           data-testid="wall-tile-frozen"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-subtext0"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-white/60"
         >
           <Snowflake size={18} />
           <span className="font-mono text-xs">
@@ -217,7 +265,7 @@ export default function WallTile({
         </div>
       )}
       {!frozen && !stillUrl && !isLive && (
-        <div className="absolute inset-0 flex items-center justify-center text-subtext0">
+        <div className="absolute inset-0 flex items-center justify-center text-white/55">
           {stillFailed || !showsStill ? (
             <span className="flex flex-col items-center gap-1.5 px-3 text-center font-mono text-xs">
               <ImageOff size={18} />
@@ -228,7 +276,7 @@ export default function WallTile({
                   : 'No still yet'}
             </span>
           ) : (
-            <div className="h-full w-full animate-pulse bg-surface0" />
+            <div className="h-full w-full animate-pulse bg-white/[0.04]" />
           )}
         </div>
       )}
@@ -255,27 +303,47 @@ export default function WallTile({
         params={{ videoId: String(camera.video_id) }}
         onClick={onLinkClick}
         aria-label={`Open ${camera.title}`}
-        className="absolute inset-0 z-10 rounded-xl focus-visible:outline-2 focus-visible:outline-accent"
+        className="absolute inset-0 z-10 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       />
 
+      {/* Hover affordance: a still that can go live says so */}
+      {playable && !isLive && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white ring-1 ring-white/25 backdrop-blur-sm">
+            <Play size={18} className="translate-x-px" />
+          </span>
+        </span>
+      )}
+
       {/* Caption: title, location, state */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 bg-gradient-to-b from-crust/85 to-transparent p-2.5 pb-6">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent p-2.5 pb-7">
         <div className="min-w-0">
-          <p className="mb-0 flex items-center gap-1.5 truncate font-sans text-sm font-semibold text-text">
+          <p className="mb-0 flex items-center gap-1.5 truncate font-sans text-sm font-semibold text-white">
             {isPrivate && (
               <Lock
                 size={12}
-                className="shrink-0 text-accent"
+                className="shrink-0 text-orange-300"
                 aria-label="Private"
               />
             )}
             <span className="truncate">{camera.title}</span>
           </p>
-          <p className="mb-0 truncate font-mono text-[11px] text-subtext1">
+          <p className="mb-0 truncate font-mono text-[11px] text-white/70">
             {location}
           </p>
         </div>
-        <StateBadge state={frozen ? 'frozen' : (state ?? 'unknown')} />
+        <TileState
+          state={
+            frozen
+              ? 'frozen'
+              : isLive && state !== 'offline'
+                ? 'playing'
+                : (state ?? 'unknown')
+          }
+        />
       </div>
 
       {/* Live toggle sits above the link so it is its own click target */}
@@ -288,7 +356,9 @@ export default function WallTile({
           aria-label={
             isLive ? `Stop live ${camera.title}` : `Play live ${camera.title}`
           }
-          className="absolute right-2 bottom-2 z-20 flex h-8 w-8 items-center justify-center rounded-md bg-crust/80 text-text opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-accent hover:text-crust"
+          className={`absolute right-2 bottom-2 z-20 flex h-8 w-8 items-center justify-center rounded-md bg-black/65 text-white ring-1 ring-white/15 backdrop-blur-sm transition-[opacity,background-color] duration-150 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-accent hover:text-on-accent focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${
+            isLive ? 'opacity-100' : 'opacity-0'
+          }`}
         >
           {isLive ? <Square size={14} /> : <Play size={14} />}
         </button>

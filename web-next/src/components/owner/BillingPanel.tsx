@@ -108,7 +108,7 @@ export default function BillingPanel({
         )}
 
         {facts.length > 0 && (
-          <dl className="mb-0 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 border-t border-border pt-4 text-sm">
+          <dl className="num mb-0 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 border-t border-border pt-4 text-sm">
             {facts.map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="text-subtext0">{k}</dt>
@@ -117,6 +117,38 @@ export default function BillingPanel({
             ))}
           </dl>
         )}
+        {billing.full &&
+          billing.camera_seats !== null &&
+          billing.camera_seats > 0 &&
+          billing.cameras_used !== null && (
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3 text-xs">
+                <span className="text-subtext0">Paid cameras in use</span>
+                <span className="num font-semibold text-text">
+                  {billing.cameras_used} / {billing.camera_seats}
+                </span>
+              </div>
+              <span
+                className="block h-1.5 w-full overflow-hidden rounded-full bg-surface1"
+                role="meter"
+                aria-label="Paid cameras in use"
+                aria-valuemin={0}
+                aria-valuemax={billing.camera_seats}
+                aria-valuenow={billing.cameras_used}
+              >
+                <span
+                  className={`block h-full rounded-full ${
+                    billing.cameras_used > billing.camera_seats
+                      ? 'bg-live'
+                      : 'bg-accent'
+                  }`}
+                  style={{
+                    width: `${Math.max(2, Math.min(100, (billing.cameras_used / billing.camera_seats) * 100))}%`,
+                  }}
+                />
+              </span>
+            </div>
+          )}
         {billing.over_seats ? (
           <p
             className="mb-0 text-sm font-medium text-text"

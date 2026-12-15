@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Alert, LightningResult, Weather } from '@/lib/types'
 import NowPanel, { AlertsBanner, LightningCard } from '@/components/NowPanel'
 import Panel from '@/components/ui/Panel'
+import { WorkspaceSection } from '@/components/owner/Workspace'
 import {
   fetchSiteAlerts,
   fetchSiteLightning,
@@ -29,10 +30,14 @@ export default function SiteConditions({
   locationId,
   name,
   getToken,
+  title,
 }: {
   locationId: number
   name: string
   getToken: () => Promise<string | null>
+  /** Draws the panel as a titled workspace section; the heading goes with
+   *  it, so an empty panel leaves no empty section behind. */
+  title?: string
 }) {
   // Read at call time so a new function identity never re-runs the effect.
   const getTokenRef = useRef(getToken)
@@ -81,9 +86,17 @@ export default function SiteConditions({
   }, [locationId])
 
   const key = `loc:${locationId}`
+  const titled = (node: React.ReactNode) =>
+    title ? (
+      <WorkspaceSection id={`site-now-${locationId}`} title={title}>
+        {node}
+      </WorkspaceSection>
+    ) : (
+      node
+    )
   if (weather) {
-    return (
-      <section className="max-w-xl" data-testid="site-conditions">
+    return titled(
+      <section className="max-w-2xl" data-testid="site-conditions">
         <NowPanel
           weather={weather}
           sublocation={{ name: name || 'this site', slug: key }}
@@ -91,13 +104,13 @@ export default function SiteConditions({
           alerts={alerts}
           member={member}
         />
-      </section>
+      </section>,
     )
   }
   // No weather (its source is down): lightning and alerts still stand alone.
   if (lightning === null && alerts.length === 0) return null
-  return (
-    <section className="max-w-xl" data-testid="site-conditions">
+  return titled(
+    <section className="max-w-2xl space-y-3" data-testid="site-conditions">
       <AlertsBanner
         slug={key}
         initial={alerts}
@@ -113,6 +126,6 @@ export default function SiteConditions({
           />
         </Panel>
       )}
-    </section>
+    </section>,
   )
 }
