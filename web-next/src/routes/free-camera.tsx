@@ -204,6 +204,10 @@ function FreeCameraPage() {
                     height={360}
                     decoding="async"
                     onError={() => setStill(false)}
+                    // An error before hydration had no listener: catch it.
+                    ref={(el) => {
+                      if (el?.complete && el.naturalWidth === 0) setStill(false)
+                    }}
                     className="absolute inset-0 h-full w-full object-cover"
                   />
                 )}
@@ -213,8 +217,14 @@ function FreeCameraPage() {
                 />
                 {/* Top only: the still's watermark owns the bottom-right. */}
                 <span className="absolute top-3 left-3 flex items-center gap-2 border border-[rgba(243,242,236,0.18)] bg-[rgba(9,10,12,0.82)] px-2.5 py-1.5 font-mono text-[11px] leading-none font-semibold tracking-[0.14em] text-[#f3f2ec] uppercase">
-                  <span className="wall-live-dot" aria-hidden="true" />
-                  On air
+                  {still ? (
+                    <>
+                      <span className="wall-live-dot" aria-hidden="true" />
+                      On air
+                    </>
+                  ) : (
+                    'Sample preview'
+                  )}
                 </span>
               </span>
               <span className="flex items-center justify-between gap-4 border-t border-border-strong bg-surface0 px-4 py-3 transition-colors group-hover:bg-surface1">

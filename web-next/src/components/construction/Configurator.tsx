@@ -42,7 +42,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 
 /** The square selection mark of a ledger cell: hollow, or filled orange. */
 const mark =
-  'h-3.5 w-3.5 shrink-0 shadow-[inset_0_0_0_1.5px_var(--color-border-input)] peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface1),0_0_0_1.5px_var(--color-accent)] forced-colors:hidden'
+  'h-3.5 w-3.5 shrink-0 shadow-[inset_0_0_0_1.5px_var(--color-subtext0)] peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface1),0_0_0_1.5px_var(--color-accent)] forced-colors:hidden'
 
 /** A ledger cell that is one choice: hairline grid, orange bar when picked. */
 const cellBase =

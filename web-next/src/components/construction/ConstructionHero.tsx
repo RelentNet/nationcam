@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowDown, ArrowRight } from 'lucide-react'
 import { formatUSD, lowestPrices } from '@/lib/constructionPricing'
@@ -32,6 +33,12 @@ const PROOF_CAMERAS = [
  */
 export default function ConstructionHero() {
   const low = lowestPrices()
+  // Stills that failed to load: their tile drops the live dot, so an empty
+  // tile never claims to be live.
+  const [failedIds, setFailedIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  )
+  const live = PROOF_CAMERAS.length - failedIds.size
   return (
     <section
       aria-labelledby="construction-heading"
@@ -83,8 +90,8 @@ export default function ConstructionHero() {
           <dl className="mt-auto grid grid-cols-3 divide-x divide-border border-t border-border">
             {[
               ['Plans from', `${formatUSD(low.plan)}`, '/ cam / mo'],
-              ['Rent Axis kit', `+${formatUSD(low.rent)}`, '/ cam / mo'],
-              ['Buy Axis kit', formatUSD(low.buy), 'once'],
+              ['Rent Axis kit', `from +${formatUSD(low.rent)}`, '/ cam / mo'],
+              ['Buy Axis kit', `from ${formatUSD(low.buy)}`, 'once'],
             ].map(([label, value, unit]) => (
               <div key={label} className="min-w-0 py-4 pl-4 first:pl-0">
                 <dt className={kicker}>{label}</dt>
@@ -106,9 +113,11 @@ export default function ConstructionHero() {
             {/* A real broadcast status header, not a browser window. */}
             <div className="flex h-9 items-center justify-between gap-3 border-b border-border-strong bg-[#0b0d10] px-3 font-mono text-[11px] leading-none tracking-[0.12em] text-[#c9cfd6] uppercase">
               <span className="flex min-w-0 items-center gap-2.5">
-                <span className="wall-live-dot" aria-hidden="true" />
+                {live > 0 && (
+                  <span className="wall-live-dot" aria-hidden="true" />
+                )}
                 <span className="truncate">
-                  Overwatch · {PROOF_CAMERAS.length} sources · live
+                  Overwatch · {PROOF_CAMERAS.length} sources · {live} live
                 </span>
               </span>
               <span className="shrink-0 text-[#8b929e] max-sm:hidden">
@@ -131,9 +140,20 @@ export default function ConstructionHero() {
                     height={360}
                     loading="eager"
                     decoding="async"
-                    onError={(e) => {
-                      e.currentTarget.hidden = true
+                    hidden={failedIds.has(cam.id)}
+                    // A still that failed before hydration fired its error
+                    // with no listener attached: catch it on mount.
+                    ref={(el) => {
+                      if (
+                        el?.complete &&
+                        el.naturalWidth === 0 &&
+                        !failedIds.has(cam.id)
+                      )
+                        setFailedIds((prev) => new Set(prev).add(cam.id))
                     }}
+                    onError={() =>
+                      setFailedIds((prev) => new Set(prev).add(cam.id))
+                    }
                     className="absolute inset-0 h-full w-full object-cover"
                   />
                   <span
@@ -143,13 +163,17 @@ export default function ConstructionHero() {
                   {/* Callsign top-left; the still's own watermark keeps the
                       bottom-right corner, so nothing is drawn there. */}
                   <span className="absolute top-2 left-2 flex items-center gap-1.5 bg-[rgba(9,10,12,0.82)] px-1.5 py-1 font-mono text-[10px] leading-none tracking-[0.1em] text-[#f3f2ec] uppercase">
-                    <span className="wall-live-dot" aria-hidden="true" />
+                    {!failedIds.has(cam.id) && (
+                      <span className="wall-live-dot" aria-hidden="true" />
+                    )}
                     <span className="font-semibold text-[#ff7a30]">
                       CH {String(i + 1).padStart(2, '0')}
                     </span>
                     {i === 0 && <span className="max-sm:hidden">· PGM</span>}
                   </span>
-                  <span className="absolute bottom-2 left-2 max-w-[62%] text-[#f4f5f7]">
+                  {/* Solid backing: white text stays legible over snow or
+                      sky, whatever the still shows. */}
+                  <span className="absolute bottom-2 left-2 max-w-[62%] bg-black/80 px-1.5 py-1 text-[#f4f5f7]">
                     <span className="block truncate text-[13px] leading-tight font-semibold uppercase">
                       {cam.name}
                     </span>
