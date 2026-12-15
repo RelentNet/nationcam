@@ -27,6 +27,9 @@ ARG VITE_LOGTO_ENDPOINT=""
 ARG VITE_LOGTO_APP_ID=""
 ARG VITE_LOGTO_API_RESOURCE=""
 ARG VITE_SENTRY_DSN=""
+# Admin Ops tab links (src/lib/adminOps.ts); empty = the built-in defaults.
+ARG VITE_COMMAND_URL=""
+ARG VITE_ERRORS_URL=""
 
 RUN echo "Building with VITE_AUTH_AUTHORITY=$VITE_AUTH_AUTHORITY VITE_LOGTO_ENDPOINT=$VITE_LOGTO_ENDPOINT" && \
     npm run build

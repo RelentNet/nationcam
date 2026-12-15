@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   ServerOff,
   Shield,
+  ShieldCheck,
   Users,
 } from 'lucide-react'
 import type { AdminRole, AdminUser, AdminUserStats } from '@/lib/types'
@@ -16,15 +18,24 @@ import {
   fetchAdminUsers,
 } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
+import { resolveAuthConfig } from '@/lib/authConfig'
+import { resolveOpsLinks } from '@/lib/adminOps'
+import { buttonClasses } from '@/components/Button'
 
 const PAGE_SIZE = 20
+
+// Null on the Logto fallback; else the provider's (Authentik's) admin console.
+const IDENTITY_ADMIN = resolveOpsLinks(
+  resolveAuthConfig(import.meta.env),
+  import.meta.env,
+).identityAdmin
 
 /* ════════════════════════════════════════════════
    Users Panel (DAN-41) — admin-only. Reads
    GET /staff/users, /staff/users/stats and /staff/roles
-   (the Logto management connection, DAN-37) and renders
-   "Not configured" when those endpoints 404 — the M2M
-   app credentials are optional server-side config.
+   (the Logto management connection, DAN-37). When those
+   answer 503: on Authentik, a link to its admin console;
+   on the Logto fallback, the M2M setup hint.
    ════════════════════════════════════════════════ */
 
 type LoadState = 'loading' | 'not-configured' | 'error' | 'ready'
@@ -93,7 +104,28 @@ export default function UsersPanel() {
         </div>
       )}
 
-      {state === 'not-configured' && (
+      {state === 'not-configured' && IDENTITY_ADMIN && (
+        <Panel className="flex flex-col items-center gap-3 py-16 text-center">
+          <ShieldCheck size={22} className="text-subtext0" />
+          <p className="mb-0 font-medium text-text">
+            Users and staff groups are managed in Authentik
+          </p>
+          <p className="mb-0 max-w-sm text-sm text-subtext1">
+            Add people, reset sign-ins and change who is NationCam staff in
+            Authentik's admin console.
+          </p>
+          <a
+            href={IDENTITY_ADMIN}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClasses({ className: 'mt-2' })}
+          >
+            Open Authentik admin <ArrowUpRight size={15} />
+          </a>
+        </Panel>
+      )}
+
+      {state === 'not-configured' && !IDENTITY_ADMIN && (
         <Panel className="flex flex-col items-center gap-3 py-16 text-center">
           <ServerOff size={22} className="text-subtext0" />
           <p className="mb-0 max-w-sm text-sm text-subtext1">

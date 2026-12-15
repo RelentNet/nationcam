@@ -1,5 +1,19 @@
 # Engineering decisions
 
+## 2026-12-14 · One staff door: the /admin Ops tab
+
+Staff were juggling seven `*.nationcam.com` addresses. People use two:
+`nationcam.com` (site and customer dashboards) and `nationcam.com/admin`
+(staff). The admin console's new Ops tab links every staff tool from there:
+Overwatch, the developer docs, Authentik's admin console, camera fleet
+command and GlitchTip. `id.nationcam.com` (sign-in) and
+`streamer.nationcam.com` (camera ingest) stay as plumbing nobody types.
+Logto's `auth.` and `admin.auth.` retire with the move to Authentik, and
+`api.` is a duplicate of the same-origin `/api` proxy. The Authentik link is
+the origin of the build's `VITE_AUTH_AUTHORITY` plus `/if/admin/`, so it
+follows the provider rather than a hard-coded host; a Logto-fallback build
+shows no identity card and keeps the old M2M hint on the Users tab.
+
 ## 2026-12-14 · REL-1239 · Public poster fallback
 
 Cache public visibility for the same 10 seconds as HLS segments. Keep the
