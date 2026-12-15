@@ -1,5 +1,14 @@
 # Engineering decisions
 
+## 2026-12-15 · Recover failed external stills from HLS (REL-1244)
+
+Nevada 511 blocks the API's still requests while its streams remain accessible.
+Only when a configured external still fails, try the newest complete HLS segment.
+Go fetches every URL through the public-address client with redirects disabled.
+Four concurrent attempts share a limit of one variant hop, 10 seconds and 8 MiB
+of media per attempt. ffmpeg reads only piped media and returns one frame for
+the usual dewarp and watermark. Restreamer and still eligibility stay unchanged.
+
 ## 2026-12-14 · One staff door: the /admin Ops tab
 
 Staff were juggling seven `*.nationcam.com` addresses. People use two:

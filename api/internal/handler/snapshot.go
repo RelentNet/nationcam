@@ -155,15 +155,16 @@ func HasStill(src, stillSrc string) bool {
 	return memfsHLS.MatchString(src) || stillSrc != ""
 }
 
-// externalStillClient fetches a camera's still source. The address is
-// written by staff but points at someone else's server, so it goes out on
+// externalStillClient fetches a camera's still source and any HLS fallback.
+// Addresses written by staff can point at someone else's server, so use
 // the client that only connects to the public internet and follows no
 // redirects. A variable so tests can point it at a local server.
 var externalStillClient = webhooks.SafeClient()
 
 // StillFor returns the watermarked latest still of a camera: the streaming
-// server's (SnapshotForSource) for a camera on it, else the JPEG at the
-// camera's still source (videos.still_src), else archive.ErrSkip. Every
+// server's (SnapshotForSource) for a camera on it, else the camera's still
+// source (videos.still_src), else archive.ErrSkip. Only a failed external
+// still can fall back to a frame of the camera's HLS stream. Every
 // still of a camera goes through here: snapshot.jpg, the poster, the
 // private still and the archive. client is used for the streaming server
 // only.
@@ -171,7 +172,19 @@ func StillFor(ctx context.Context, client *http.Client, src, stillSrc string, pr
 	if memfsHLS.MatchString(src) || stillSrc == "" {
 		return SnapshotForSource(ctx, client, src, projection)
 	}
-	return brandedSnapshot(ctx, externalStillClient, stillSrc, projection)
+	b, err := brandedSnapshot(ctx, externalStillClient, stillSrc, projection)
+	if err == nil || ctx.Err() != nil {
+		return b, err
+	}
+	playlist := externalHLSPlaylist(src)
+	if playlist == nil {
+		return nil, err
+	}
+	b, fallbackErr := hlsFrameSnapshot(ctx, externalStillClient, playlist, projection)
+	if fallbackErr != nil {
+		return nil, fmt.Errorf("still: %w, HLS fallback: %w", err, fallbackErr)
+	}
+	return b, nil
 }
 
 // NewSnapshotClient is the HTTP client the snapshot fetchers use: a hard
@@ -195,10 +208,14 @@ func brandedSnapshot(ctx context.Context, client *http.Client, url string, proje
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("upstream returned %d", resp.StatusCode)
 	}
+	return brandStill(resp.Body, projection)
+}
+
+func brandStill(r io.Reader, projection []byte) ([]byte, error) {
 	// The streaming server always sends JPEG; a publisher's still source can
 	// be a PNG (Wisconsin's are). image/png is registered by this file's
 	// import, so Decode takes either.
-	src, _, err := image.Decode(io.LimitReader(resp.Body, 20<<20))
+	src, _, err := image.Decode(io.LimitReader(r, 20<<20))
 	if err != nil {
 		return nil, err
 	}

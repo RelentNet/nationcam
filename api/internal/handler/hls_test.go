@@ -320,8 +320,10 @@ func TestHLSPosterCache(t *testing.T) {
 		t.Fatal("fresh hit changed the image")
 	}
 	redis.forget(fresh)
+	// The failed still and the failed HLS playlist cost one call each.
+	// Backoff must suppress both on the next request.
 	for range 2 {
-		if get(200, 2, "1", fallback) != first {
+		if get(200, 3, "1", fallback) != first {
 			t.Fatal("fetch failure and backoff must return the last good frame")
 		}
 	}
@@ -333,20 +335,20 @@ func TestHLSPosterCache(t *testing.T) {
 	// hlsSrcTTL even when the retry marker and last good frame remain.
 	delete(store.srcs, 19)
 	now = now.Add(hlsSrcTTL - time.Nanosecond)
-	get(200, 2, "1", fallback)
+	get(200, 3, "1", fallback)
 	now = now.Add(time.Nanosecond)
-	get(404, 2, "", "")
+	get(404, 3, "", "")
 	store.srcs[19] = src.Src
 	redis.forget(retry)
 	frame = gradientJPEG(t, 640, 360)
-	next := get(200, 3, "", normal)
+	next := get(200, 4, "", normal)
 	if next == first || cacheGet(t.Context(), c, stale) != next || cacheGet(t.Context(), c, fresh) != next {
 		t.Fatal("recovery must replace both frames")
 	}
 	delete(store.srcs, 19)
-	get(200, 3, "", normal)
+	get(200, 4, "", normal)
 	now = now.Add(hlsSrcTTL)
-	get(404, 3, "", "")
+	get(404, 4, "", "")
 
 	// A private still is never a fallback for a public poster.
 	store.srcs[19] = src.Src
@@ -354,7 +356,7 @@ func TestHLSPosterCache(t *testing.T) {
 	redis.forget(fresh)
 	redis.forget(stale)
 	for range 2 {
-		if body := get(502, 4, "", ""); strings.TrimSpace(body) != `{"error":"snapshot unavailable"}` {
+		if body := get(502, 6, "", ""); strings.TrimSpace(body) != `{"error":"snapshot unavailable"}` {
 			t.Fatalf("cold failure: %q", body)
 		}
 	}
@@ -373,7 +375,7 @@ func TestHLSPosterCache(t *testing.T) {
 		store.srcs[19], store.stillSrcs[19] = edited.Src, edited.StillSrc
 		store.projections[19] = edited.Projection
 		now = now.Add(hlsSrcTTL)
-		get(502, 5+i, "", "")
+		get(502, 8+2*i, "", "")
 	}
 }
 
