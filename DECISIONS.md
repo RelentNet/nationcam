@@ -1,5 +1,19 @@
 # Engineering decisions
 
+## 2026-12-14 · REL-1239 · Public poster fallback
+
+Check public visibility before serving a cached poster. Keep the normal
+60-second JPEG and a separate last good copy for up to 24 hours. After a
+failed refresh, wait 30 seconds before retrying and serve that copy with
+`X-Poster-Stale: 1` and a 30-second browser cache lifetime. Only a successful
+fetch renews the copy. Without a frame, return 502 so GlitchTip still reports
+the outage. Private snapshots and archived frames stay separate.
+
+Nevada 511 returns 403 to the production container's IPv4 address even with
+different user agents. The host's IPv6 request succeeds. A cold cache still
+needs a successful fetch. Restoring these five cameras requires IPv6 egress
+or a proxy for the API, or extracting stills from NDOT's HLS streams.
+
 ## 2026-12-14 · REL-1232 · GlitchTip error reports
 
 The API records a stack at the first 5xx header or at panic recovery. Chi

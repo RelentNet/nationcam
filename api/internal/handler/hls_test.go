@@ -251,6 +251,103 @@ func TestHLSInvisibleOrUnsupportedVideo(t *testing.T) {
 	}
 }
 
+func TestHLSPosterCache(t *testing.T) {
+	const (
+		path    = "/hls/19/poster.jpg"
+		fresh   = "videos:snapshot:id:19"
+		stale   = "videos:poster:stale:id:19"
+		retry   = "videos:poster:retry:id:19"
+		private = "videos:private-snapshot:19"
+	)
+	c, redis := newReadableCache(t)
+	redis.plant(private, "private frame")
+	store := fakeHLSStore{
+		srcs:      map[int32]string{19: "https://dot.example/live.m3u8"},
+		stillSrcs: map[int32]string{19: "https://dot.example/camera"},
+	}
+	frame := gradientJPEG(t, 320, 180)
+	calls := 0
+	old := externalStillClient
+	t.Cleanup(func() { externalStillClient = old })
+	externalStillClient = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		calls++
+		rec := httptest.NewRecorder()
+		if frame == nil {
+			rec.WriteHeader(http.StatusForbidden)
+		} else {
+			_, _ = rec.Write(frame)
+		}
+		return rec.Result(), nil
+	})}
+	_, _, poster := newHLSHandlers(store, c, NewSnapshotClient())
+	r := chi.NewRouter()
+	r.Get("/hls/{video_id}/poster.jpg", poster)
+	get := func(status, wantCalls int, staleHeader, cacheControl string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != status || calls != wantCalls {
+			t.Fatalf("status %d, upstream calls %d; want %d, %d", rec.Code, calls, status, wantCalls)
+		}
+		if rec.Header().Get("X-Poster-Stale") != staleHeader || rec.Header().Get("Cache-Control") != cacheControl {
+			t.Fatalf("unexpected poster headers: %v", rec.Header())
+		}
+		if status == http.StatusOK {
+			if rec.Header().Get("Content-Type") != "image/jpeg" {
+				t.Fatalf("unexpected content type: %v", rec.Header())
+			}
+			decodeSize(t, rec.Body.Bytes())
+		}
+		return rec.Body.String()
+	}
+
+	const normal, fallback = "public, max-age=60", "public, max-age=30"
+	first := get(200, 1, "", normal)
+	if first == string(frame) || cacheGet(t.Context(), c, fresh) != first || cacheGet(t.Context(), c, stale) != first {
+		t.Fatal("both keys must hold the processed JPEG")
+	}
+	frame = nil
+	if get(200, 1, "", normal) != first {
+		t.Fatal("fresh hit changed the image")
+	}
+	redis.forget(fresh)
+	for range 2 {
+		if get(200, 2, "1", fallback) != first {
+			t.Fatal("fetch failure and backoff must return the last good frame")
+		}
+	}
+	if cacheGet(t.Context(), c, fresh) != "" {
+		t.Fatal("stale frame promoted to fresh")
+	}
+
+	// A warm cache must not bypass a visibility change, even during backoff.
+	delete(store.srcs, 19)
+	get(404, 2, "", "")
+	store.srcs[19] = "https://dot.example/live.m3u8"
+	redis.forget(retry)
+	frame = gradientJPEG(t, 640, 360)
+	next := get(200, 3, "", normal)
+	if next == first || cacheGet(t.Context(), c, stale) != next || cacheGet(t.Context(), c, fresh) != next {
+		t.Fatal("recovery must replace both frames")
+	}
+	delete(store.srcs, 19)
+	get(404, 3, "", "")
+
+	// A private still is never a fallback for a public poster.
+	store.srcs[19] = "https://dot.example/live.m3u8"
+	frame = nil
+	redis.forget(fresh)
+	redis.forget(stale)
+	for range 2 {
+		if body := get(502, 4, "", ""); strings.TrimSpace(body) != `{"error":"snapshot unavailable"}` {
+			t.Fatalf("cold failure: %q", body)
+		}
+	}
+	if cacheGet(t.Context(), c, private) != "private frame" {
+		t.Fatal("public poster overwrote the private snapshot")
+	}
+}
+
 func TestHLSPublicSrc(t *testing.T) {
 	if got := hlsPublicSrc(7, "https://streamer.nationcam.com/memfs/abc.m3u8"); got != "/api/hls/7/index.m3u8" {
 		t.Errorf("restreamer src = %q", got)

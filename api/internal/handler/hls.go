@@ -45,6 +45,8 @@ const (
 	hlsTimeout          = 15 * time.Second
 	hlsPathPrefix       = "/api/hls"
 	posterTTL           = 60 * time.Second
+	posterStaleTTL      = 24 * time.Hour
+	posterRetryTTL      = 30 * time.Second
 	// hlsSrcTTL caches id -> upstream src in memory so a segment request (one
 	// every few seconds per viewer) does not cost a Postgres round trip. A
 	// camera rejected or paused stops being served within this window.
@@ -240,8 +242,7 @@ func (a *hlsHostAllowlist) refererAllowed(r *http.Request) bool {
 	return seen
 }
 
-// HLS serves the proxy routes. c may be nil only in tests that never hit the
-// poster.
+// HLS serves the proxy routes. A nil cache disables poster caching in tests.
 func HLS(pool *pgxpool.Pool, c *cache.Cache) (manifest, segment, poster http.HandlerFunc) {
 	return newHLSHandlers(pgHLSStore{pool}, c, newHLSClient())
 }
@@ -462,30 +463,51 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 			return
 		}
 		ctx := r.Context()
+		// Check visibility before either cache hit, even if a camera edit
+		// failed to invalidate Redis. Never read the private snapshot keys.
+		src, err := store.PublicVideoSource(ctx, int32(id))
+		if err != nil || !HasStill(src.Src, src.StillSrc) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
+			return
+		}
 		key := fmt.Sprintf("videos:snapshot:id:%d", id)
-		img := ""
-		if c != nil {
-			img, _ = c.Get(ctx, key)
+		if img := cacheGet(ctx, c, key); img != "" {
+			writeStill(w, img)
+			return
+		}
+
+		// Keep these outside videos:snapshot:{state}:{location}:{slug}.
+		// Only a successful refresh may extend the last good frame's life.
+		staleKey := fmt.Sprintf("videos:poster:stale:id:%d", id)
+		retryKey := fmt.Sprintf("videos:poster:retry:id:%d", id)
+		var fetchErr error
+		if cacheGet(ctx, c, retryKey) == "" {
+			var b []byte
+			b, fetchErr = StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
+			if fetchErr == nil {
+				img := string(b)
+				if c != nil {
+					_ = c.Set(ctx, key, img, posterTTL)
+					_ = c.Set(ctx, staleKey, img, posterStaleTTL)
+				}
+				writeStill(w, img)
+				return
+			}
+			if c != nil && ctx.Err() == nil {
+				_ = c.Set(ctx, retryKey, "1", posterRetryTTL)
+			}
+		}
+		img := cacheGet(ctx, c, staleKey)
+		if fetchErr != nil {
+			slog.Warn("poster fetch failed", "video_id", id, "error", fetchErr, "stale", img != "")
 		}
 		if img == "" {
-			src, err := store.PublicVideoSource(ctx, int32(id))
-			if err != nil || !HasStill(src.Src, src.StillSrc) {
-				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
-				return
-			}
-			b, err := StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
-			if err != nil {
-				slog.Warn("poster fetch failed", "video_id", id, "error", err)
-				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
-				return
-			}
-			img = string(b)
-			if c != nil {
-				_ = c.Set(ctx, key, img, posterTTL)
-			}
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
+			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Cache-Control", "public, max-age=30")
+		w.Header().Set("X-Poster-Stale", "1")
 		_, _ = io.WriteString(w, img)
 	}
 	return manifest, segment, poster
