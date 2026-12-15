@@ -3,12 +3,10 @@ import { ArrowRight, Maximize2, Video as VideoIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { LightningResult, State, Weather } from '@/lib/types'
 import type { WallCamera } from '@/lib/homeWall'
-import { promote, wallOffer } from '@/lib/homeWall'
+import { hasPoster, promote, wallOffer } from '@/lib/homeWall'
 import { getPlan } from '@/lib/constructionPricing'
-import { streamPoster } from '@/lib/seo'
 import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
-import PrerollGate from '@/components/PrerollGate'
 import { usePosterTick } from '@/components/PosterTile'
 import { buttonClasses } from '@/components/Button'
 
@@ -37,11 +35,8 @@ const cameraLink = (cam: WallCamera) => ({
   },
 })
 
-const hasStill = (cam: WallCamera) =>
-  streamPoster(cam.video.src, true, cam.video.poster_url) !== undefined
-
 const still = (cam: WallCamera, tick?: number) =>
-  hasStill(cam)
+  hasPoster(cam.video)
     ? cameraStill(
         cam.stateSlug,
         cam.sublocation.slug,
@@ -96,22 +91,19 @@ export default function LiveWall({
         <div className="wall-mosaic">
           <div className="wall-stage">
             {main ? (
-              <PrerollGate
+              // Straight to the live camera: the home page runs no pre-roll.
+              // Sponsors play on the camera's own page (CameraPlayer).
+              <StreamPlayer
                 key={main.video.video_id}
-                videoId={main.video.video_id}
+                src={main.video.src}
+                type={main.video.type}
+                autoplay
+                muted
+                live
+                projection={main.video.projection}
                 poster={still(main)}
-              >
-                <StreamPlayer
-                  src={main.video.src}
-                  type={main.video.type}
-                  autoplay
-                  muted
-                  live
-                  projection={main.video.projection}
-                  poster={still(main)}
-                  audioChannels
-                />
-              </PrerollGate>
+                audioChannels
+              />
             ) : (
               // No public camera to show: an empty frame, never a hand-built
               // stream address (every stream is signed through the API).
@@ -199,20 +191,21 @@ export default function LiveWall({
 
       <aside className="wall-rail" aria-label="NationCam">
         <div className="wall-card wall-stat">
-          <h1 className="mb-0 font-sans text-lg leading-snug font-medium tracking-normal text-subtext1">
-            <span className="num block text-[clamp(64px,5.5vw,112px)] leading-none font-medium text-text">
+          <h1 className="mb-0 flex items-end gap-3 font-sans text-lg leading-tight font-medium tracking-normal text-subtext1">
+            <span className="num text-[clamp(64px,5vw,96px)] leading-[0.8] font-medium text-text">
               {stat.cameras}
             </span>
-            <span className="mt-2 block">
-              live {plural(stat.cameras, 'camera', 'cameras')} in {stat.states}{' '}
-              {plural(stat.states, 'state', 'states')}
+            <span>
+              live {plural(stat.cameras, 'camera', 'cameras')}
+              <br />
+              in {stat.states} {plural(stat.states, 'state', 'states')}
             </span>
           </h1>
-          <p className="mt-3 mb-0 text-sm text-subtext1">
-            Free to watch. Pick any camera to put it on the main screen.
+          <p className="mt-4 mb-0 text-sm text-subtext1">
+            Free to watch. Pick a tile to switch cameras.
           </p>
-          {/* As many states as the card has room for; the full list is
-              further down the page. */}
+          {/* Two columns, as many rows as the card has room for (at least
+              four); the full list is further down the page. */}
           <ul className="wall-states">
             {states.map((s) => (
               <li key={s.state_id}>
@@ -249,13 +242,18 @@ export default function LiveWall({
           </span>
         </Link>
 
-        <Link to="/construction" className="wall-card primary">
-          <strong className="block min-h-[2lh] font-display text-lg leading-tight font-semibold">
+        <Link to="/construction" className="wall-card primary group">
+          <strong className="block font-display text-lg leading-tight font-semibold">
             Private jobsite wall, from ${getPlan('essential').monthly}/mo
           </strong>
-          <span className="mt-1 block min-h-[3lh] text-sm leading-snug">
+          <span className="mt-1 block text-sm leading-snug text-subtext1">
             Your own cameras on a wall like this one, for your team only, with
             time-lapse and site weather.
+          </span>
+          {/* The card is the link; this is its button face. */}
+          <span className="mt-4 flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-on-accent transition-colors group-hover:bg-accent-hover">
+            Get private cameras
+            <ArrowRight size={16} aria-hidden="true" />
           </span>
         </Link>
       </aside>

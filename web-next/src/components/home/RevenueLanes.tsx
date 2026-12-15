@@ -67,7 +67,7 @@ export default function RevenueLanes() {
             <div>
               <h3 className="mb-0 text-[22px] leading-tight">{plan.name}</h3>
               {recommended && (
-                <span className="mt-2 inline-block rounded-sm bg-gold px-2 text-sm leading-6 font-bold text-[#121417]">
+                <span className="mt-2 inline-block rounded-sm border border-accent/35 bg-accent/15 px-2 text-sm leading-6 font-semibold text-accent-hover">
                   Recommended
                 </span>
               )}

@@ -12,7 +12,6 @@ import {
   getResolution,
   getStyle,
 } from '@/lib/constructionPricing'
-import Eyebrow from '@/components/ui/Eyebrow'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
 import Panel from '@/components/ui/Panel'
 import Button from '@/components/Button'
@@ -163,14 +162,6 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
     }
   }
 
-  const monthly = estimateMonthly(config)
-  const upfront = estimateUpfront(config)
-  const sent: Array<[string, string]> = [
-    ...describeConfig(config).map((l): [string, string] => [l.label, l.value]),
-    ['Estimated monthly', `from ${formatUSD(monthly)}`],
-    ['Estimated upfront', upfront > 0 ? `from ${formatUSD(upfront)}` : 'None'],
-  ]
-
   if (submitted) {
     return (
       <Panel
@@ -179,7 +170,9 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
         className="flex flex-col items-center py-12 text-center"
       >
         <CheckCircle size={48} className="mb-4 text-accent-fg" />
-        <h3 className="mb-2">Thank you!</h3>
+        <h2 id="quote-heading" className="mb-2">
+          Thank you!
+        </h2>
         <p className="mb-0 max-w-sm text-subtext1">
           We have received your quote request with your configuration. Our team
           will review it and get back to you soon.
@@ -188,91 +181,82 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
     )
   }
 
+  const cameras = clampCameras(config.cameras)
   return (
-    <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
-      <div className="min-w-0">
-        <Eyebrow>Sent with your request</Eyebrow>
-        <dl className="m-0 border-t border-border">
-          {sent.map(([k, v]) => (
-            <div
-              key={k}
-              className="flex justify-between gap-3 border-b border-border py-2.5 text-sm"
-            >
-              <dt className="font-mono text-[11px] leading-[1.6] tracking-[0.02em] text-label uppercase">
-                {k}
-              </dt>
-              <dd className="m-0 text-right [overflow-wrap:anywhere] text-text tabular-nums">
-                {v}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-4 mb-0 text-body text-subtext1">
-          Estimate only. Installation is quoted for your site; final pricing is
-          confirmed on the quote call.
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} noValidate className="min-w-0">
-        <Panel accentTop padding="lg">
-          <div className="grid gap-5">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field label="Name" htmlFor="q-name" required>
-                <Input
-                  id="q-name"
-                  value={form.name}
-                  maxLength={100}
-                  autoComplete="name"
-                  onChange={(e) => update('name', e.target.value)}
-                />
-              </Field>
-              <Field label="Company" htmlFor="q-company" required>
-                <Input
-                  id="q-company"
-                  value={form.company}
-                  maxLength={120}
-                  autoComplete="organization"
-                  onChange={(e) => update('company', e.target.value)}
-                />
-              </Field>
-              <Field label="Email" htmlFor="q-email" required>
-                <Input
-                  id="q-email"
-                  type="email"
-                  value={form.email}
-                  maxLength={200}
-                  autoComplete="email"
-                  onChange={(e) => update('email', e.target.value)}
-                />
-              </Field>
-              <Field label="Phone" htmlFor="q-phone">
-                <Input
-                  id="q-phone"
-                  type="tel"
-                  value={form.phone}
-                  maxLength={40}
-                  autoComplete="tel"
-                  onChange={(e) => update('phone', e.target.value)}
-                />
-              </Field>
-              <Field label="Site city" htmlFor="q-city" required>
-                <Input
-                  id="q-city"
-                  value={form.city}
-                  maxLength={100}
-                  onChange={(e) => update('city', e.target.value)}
-                />
-              </Field>
-              <Field label="Site state" htmlFor="q-state" required>
-                <Input
-                  id="q-state"
-                  value={form.state}
-                  maxLength={60}
-                  onChange={(e) => update('state', e.target.value)}
-                />
-              </Field>
-            </div>
-
+    <form onSubmit={handleSubmit} noValidate className="min-w-0">
+      <Panel accentTop padding="lg">
+        <div className="grid gap-5">
+          {/* The full setup is on the card above; one line says it rides
+              along, so the form does not list it a second time. */}
+          <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-2">
+            <h2 id="quote-heading" className="mb-0">
+              Send your quote request
+            </h2>
+            <p className="mb-0 max-w-[60ch] text-sm text-subtext1">
+              Sent with your details:{' '}
+              <span className="text-text">
+                {getPlan(config.plan).name} plan, {cameras}{' '}
+                {cameras === 1 ? 'camera' : 'cameras'}, estimated from{' '}
+                {formatUSD(estimateMonthly(config))} a month
+              </span>
+              , with every choice you made above.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Name" htmlFor="q-name" required>
+              <Input
+                id="q-name"
+                value={form.name}
+                maxLength={100}
+                autoComplete="name"
+                onChange={(e) => update('name', e.target.value)}
+              />
+            </Field>
+            <Field label="Company" htmlFor="q-company" required>
+              <Input
+                id="q-company"
+                value={form.company}
+                maxLength={120}
+                autoComplete="organization"
+                onChange={(e) => update('company', e.target.value)}
+              />
+            </Field>
+            <Field label="Email" htmlFor="q-email" required>
+              <Input
+                id="q-email"
+                type="email"
+                value={form.email}
+                maxLength={200}
+                autoComplete="email"
+                onChange={(e) => update('email', e.target.value)}
+              />
+            </Field>
+            <Field label="Phone" htmlFor="q-phone">
+              <Input
+                id="q-phone"
+                type="tel"
+                value={form.phone}
+                maxLength={40}
+                autoComplete="tel"
+                onChange={(e) => update('phone', e.target.value)}
+              />
+            </Field>
+            <Field label="Site city" htmlFor="q-city" required>
+              <Input
+                id="q-city"
+                value={form.city}
+                maxLength={100}
+                onChange={(e) => update('city', e.target.value)}
+              />
+            </Field>
+            <Field label="Site state" htmlFor="q-state" required>
+              <Input
+                id="q-state"
+                value={form.state}
+                maxLength={60}
+                onChange={(e) => update('state', e.target.value)}
+              />
+            </Field>
             <Field label="When do you want to start" htmlFor="q-start" required>
               <Select
                 id="q-start"
@@ -287,41 +271,45 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
                 ))}
               </Select>
             </Field>
-
-            <Field label="Notes" htmlFor="q-notes">
+            <Field
+              label="Notes"
+              htmlFor="q-notes"
+              className="sm:col-span-2 lg:col-span-2"
+            >
               <Textarea
                 id="q-notes"
-                rows={4}
+                rows={2}
                 maxLength={NOTES_MAX_CHARS}
                 value={form.notes}
                 onChange={(e) => update('notes', e.target.value)}
               />
             </Field>
+          </div>
 
-            {error && (
-              <p
-                role="alert"
-                className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
-              >
-                {error}
-              </p>
-            )}
+          {error && (
+            <p
+              role="alert"
+              className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
+            >
+              {error}
+            </p>
+          )}
 
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <Button
               type="submit"
               size="marketing"
-              block
               disabled={submitting}
+              className="max-sm:w-full"
               text={submitting ? 'Sending...' : 'Send my quote request'}
             />
-
-            <p className="mb-0 text-center text-xs text-subtext1">
-              Your configuration and estimate are sent with your details. Your
+            <p className="mb-0 min-w-0 flex-1 basis-64 text-xs text-subtext1">
+              Estimate only; final pricing is confirmed on the quote call. Your
               information is kept private and never shared with third parties.
             </p>
           </div>
-        </Panel>
-      </form>
-    </div>
+        </div>
+      </Panel>
+    </form>
   )
 }

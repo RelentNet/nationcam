@@ -33,12 +33,33 @@ export function wallCamera(
 }
 
 /**
+ * How good a camera looks on the wall, lowest first:
+ *
+ * - 0: a partner camera on our own streaming server (HD, and ours to show).
+ * - 1: a view people come for (a skyline, a landmark, a mountain pass, the
+ *   water), told from the names of the camera and its location.
+ * - 2: everything else, which is mostly a state DOT's view of a road.
+ *
+ * ponytail: a keyword list, so a scenic camera with a plain name ranks as a
+ * road. When that starts to matter, give cameras a staff-set rank in the API
+ * and sort on that instead.
+ */
+const SCENIC =
+  /\b(strip|bellagio|sphere|las vegas|bay bridge|golden gate|skyline|downtown|summit|pass|tahoe|mountain|ski|marina|harbor|beach|waikiki|lake|pier)\b/i
+
+export function flagshipTier(cam: WallCamera): 0 | 1 | 2 {
+  if (/^\/api\/hls\/\d+\/index\.m3u8$/.test(cam.video.src)) return 0
+  return SCENIC.test(`${cam.video.title} ${cam.sublocation.name}`) ? 1 : 2
+}
+
+/**
  * The wall's cameras, main screen first.
  *
  * `lead` (the page's featured camera) takes the main screen when it is live
- * and has a page. The tiles are live cameras with a page and a still, taken in
- * the order of `ranked` (most watched first): one from each state not on the
- * wall yet, then the best of the rest when there are fewer states than tiles.
+ * and has a page. The tiles are live cameras with a page and a still, best
+ * looking first (`flagshipTier`) and most watched first within a tier (the
+ * order of `ranked`): one from each state not on the wall yet, then the best
+ * of the rest when there are fewer states than tiles.
  *
  * When that leaves the wall empty (no lead, and no live camera has a still),
  * the first live camera with a page takes the main screen, which plays the
@@ -63,13 +84,11 @@ export function pickWallCameras(
   if (lead?.status === 'active') add(wallCamera(lead, states, sublocations))
 
   const candidates = ranked
-    .filter(
-      (v) =>
-        v.status === 'active' &&
-        streamPoster(v.src, true, v.poster_url) !== undefined,
-    )
+    .filter((v) => v.status === 'active' && hasPoster(v))
     .map((v) => wallCamera(v, states, sublocations))
     .filter((c): c is WallCamera => c !== null)
+    // Array.prototype.sort is stable: `ranked` order holds within a tier.
+    .sort((a, b) => flagshipTier(a) - flagshipTier(b))
 
   const statesOnWall = new Set(wall.map((c) => c.stateSlug))
   for (const cam of candidates) {
@@ -87,6 +106,31 @@ export function pickWallCameras(
     }
   }
   return wall
+}
+
+/** Whether a live camera has a still to show in a tile. */
+export function hasPoster(video: Video): boolean {
+  return streamPoster(video.src, true, video.poster_url) !== undefined
+}
+
+/**
+ * The "Most watched" row: the first `size` cameras of `ranked` that have a
+ * still, each with its true place in the ranking (so a tile's number agrees
+ * with /cameras/popular even when a camera above it was left out). A camera
+ * with no still is an empty black tile, so one is only used to fill the row
+ * when fewer than `size` cameras have a still.
+ */
+export function pickMostWatched(
+  ranked: Array<Video>,
+  size: number,
+): Array<{ video: Video; rank: number }> {
+  const all = ranked.map((video, i) => ({ video, rank: i + 1 }))
+  const withStill = all.filter((r) => hasPoster(r.video))
+  if (withStill.length >= size) return withStill.slice(0, size)
+  const fill = all.filter((r) => !hasPoster(r.video))
+  return [...withStill, ...fill.slice(0, size - withStill.length)].sort(
+    (a, b) => a.rank - b.rank,
+  )
 }
 
 /**
