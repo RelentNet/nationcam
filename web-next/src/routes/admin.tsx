@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import {
+  Activity,
   Building2,
   CalendarDays,
   ClipboardCheck,
@@ -52,6 +53,7 @@ import AudioPanel from '@/components/admin/AudioPanel'
 import ReviewQueuePanel from '@/components/admin/ReviewQueuePanel'
 import UsersPanel from '@/components/admin/UsersPanel'
 import AccountsPanel from '@/components/admin/AccountsPanel'
+import OpsPanel from '@/components/admin/OpsPanel'
 import SubmissionsInbox from '@/components/SubmissionsInbox'
 
 /* ────────────────────────────────────────────────
@@ -71,8 +73,17 @@ type Tab =
   | 'review'
   | 'users'
   | 'accounts'
+  | 'ops'
 
-const TABS: Array<{ id: Tab; label: string; icon: typeof Film }> = [
+// Ops is the hub: first, and a full row below the lg width so the other
+// twelve tabs fill the 3- and 4-column grids evenly.
+const TABS: Array<{
+  id: Tab
+  label: string
+  icon: typeof Film
+  wide?: boolean
+}> = [
+  { id: 'ops', label: 'Ops', icon: Activity, wide: true },
   { id: 'cameras', label: 'Cameras', icon: Film },
   { id: 'states', label: 'States', icon: MapPin },
   { id: 'sublocations', label: 'Locations', icon: Landmark },
@@ -389,7 +400,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
       />
 
       {/* ── Tab Bar ── */}
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-6">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-7">
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id
           const count = dataLoading ? null : (tabCounts[tab.id] ?? null)
@@ -399,7 +410,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
               type="button"
               onClick={() => setActiveTab(tab.id)}
               aria-pressed={isActive}
-              className={`group relative flex flex-col items-center gap-0.5 overflow-hidden rounded-xl border px-2 py-3 transition-colors duration-150 sm:gap-1 sm:px-4 sm:py-4 ${
+              className={`group relative flex flex-col items-center gap-0.5 overflow-hidden rounded-xl border px-2 py-3 transition-colors duration-150 sm:gap-1 sm:px-4 sm:py-4 ${tab.wide ? 'col-span-3 sm:col-span-4 lg:col-span-1' : ''} ${
                 isActive
                   ? 'border-accent bg-accent/8 text-accent-ink shadow-[inset_0_2px_0_var(--color-accent)]'
                   : 'border-border bg-surface0 text-subtext1 hover:border-border-input hover:text-text'
@@ -511,6 +522,15 @@ function AdminConsole({ userName }: { userName: string | null }) {
         {activeTab === 'users' && <UsersPanel />}
         {activeTab === 'accounts' && (
           <AccountsPanel videos={allVideos} sublocations={allSublocations} />
+        )}
+        {activeTab === 'ops' && (
+          <OpsPanel
+            videos={allVideos}
+            streams={allStreams}
+            ads={allAds}
+            loading={dataLoading}
+            onShowStreams={() => setActiveTab('streams')}
+          />
         )}
       </div>
     </div>

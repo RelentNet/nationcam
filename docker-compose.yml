@@ -145,6 +145,9 @@ services:
       context: ./web-next
       args:
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        # Admin Ops tab links; empty = command.nationcam.com / errors.relentnet.dev
+        VITE_COMMAND_URL: ${VITE_COMMAND_URL:-}
+        VITE_ERRORS_URL: ${VITE_ERRORS_URL:-}
         # Sign-in provider, baked into the client bundle (see AGENTS.md
         # "Sign-in provider settings"). Leave AUTH_AUTHORITY empty to sign in
         # through Logto from the three LOGTO_* values below. The admin claim
