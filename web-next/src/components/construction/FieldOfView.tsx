@@ -31,7 +31,8 @@ export default function FieldOfView({ kind }: { kind: StyleId }) {
         d={kind === 'panoramic' ? 'M60 68 L10 68 A50 50 0 0 1 110 68 Z' : wedge}
         className="fill-accent/20 stroke-accent"
         strokeWidth="1.5"
-        strokeLinejoin="round"
+        strokeLinejoin="miter"
+        vectorEffect="non-scaling-stroke"
       />
       {kind === 'ptz' && (
         <path
@@ -39,7 +40,8 @@ export default function FieldOfView({ kind }: { kind: StyleId }) {
           fill="none"
           stroke="currentColor"
           strokeWidth="1.5"
-          strokeLinecap="round"
+          strokeLinecap="square"
+          vectorEffect="non-scaling-stroke"
           markerStart="url(#fov-sweep-head)"
           markerEnd="url(#fov-sweep-head)"
         />
@@ -52,10 +54,10 @@ export default function FieldOfView({ kind }: { kind: StyleId }) {
             y="24"
             width="22"
             height="15"
-            rx="1.5"
             fill="none"
             stroke="currentColor"
             strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
           />
           <circle
             cx="60"
@@ -64,10 +66,12 @@ export default function FieldOfView({ kind }: { kind: StyleId }) {
             fill="none"
             stroke="currentColor"
             strokeWidth="1.5"
+            vectorEffect="non-scaling-stroke"
           />
         </>
       )}
-      <circle cx="60" cy="68" r="4" fill="currentColor" />
+      {/* The camera: a square, like the beacon on the site blueprint. */}
+      <rect x="56" y="64" width="8" height="8" fill="currentColor" />
     </svg>
   )
 }

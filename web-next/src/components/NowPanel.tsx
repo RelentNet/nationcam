@@ -1,5 +1,5 @@
 import { Link, useParams } from '@tanstack/react-router'
-import { AlertTriangle, ArrowRight, Sunrise, Sunset, Zap } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type {
   Alert,
@@ -11,6 +11,7 @@ import type {
   Weather,
 } from '@/lib/types'
 import { fetchAlerts, fetchLightning } from '@/lib/api'
+import { daylightProgress, windDirectionDegrees } from '@/lib/solar'
 import { startPoll } from '@/lib/poll'
 
 function clockText(date: Date, timeZone: string): string {
@@ -31,6 +32,17 @@ function clockText(date: Date, timeZone: string): string {
  * server-rendered text is `initial` (the weather's fetched_at) formatted in the
  * same zone, so hydration matches and the clock corrects itself on mount.
  */
+function useLocalClock(initial: string, timeZone: string) {
+  const [text, setText] = useState(() => clockText(new Date(initial), timeZone))
+  useEffect(() => {
+    const tick = () => setText(clockText(new Date(), timeZone))
+    tick()
+    const timer = setInterval(tick, 30_000)
+    return () => clearInterval(timer)
+  }, [timeZone])
+  return text
+}
+
 export function LocalClock({
   timeZone,
   initial,
@@ -40,13 +52,7 @@ export function LocalClock({
   initial: string
   className?: string
 }) {
-  const [text, setText] = useState(() => clockText(new Date(initial), timeZone))
-  useEffect(() => {
-    const tick = () => setText(clockText(new Date(), timeZone))
-    tick()
-    const timer = setInterval(tick, 30_000)
-    return () => clearInterval(timer)
-  }, [timeZone])
+  const text = useLocalClock(initial, timeZone)
   return <span className={`tabular-nums ${className}`}>{text}</span>
 }
 
@@ -91,14 +97,14 @@ function Stat({
 }) {
   return (
     <div
-      className={`rule-cell flex min-w-0 px-4 py-2 ${
+      className={`rule-cell flex min-w-0 flex-wrap px-4 py-2 ${
         stacked
           ? 'flex-col-reverse gap-0.5'
-          : 'items-baseline justify-between gap-2'
+          : 'items-baseline justify-between gap-x-2 gap-y-0.5'
       }`}
     >
       <span className="text-xs leading-snug text-subtext1">{label}</span>
-      <b className="num text-sm leading-snug font-medium whitespace-nowrap text-text">
+      <b className="font-mono text-sm leading-snug font-medium whitespace-nowrap text-text">
         {value}
       </b>
     </div>
@@ -117,6 +123,156 @@ function StatGrid({
 }
 
 const r = Math.round
+
+function WindDial({ weather: w }: { weather: Weather }) {
+  const bearing =
+    windDirectionDegrees(String(w.wind_dir_deg)) ??
+    windDirectionDegrees(w.wind_dir)
+  return (
+    <div className="flex items-center gap-4 border-t border-border px-4 py-2">
+      <svg
+        width="56"
+        height="56"
+        viewBox="0 0 56 56"
+        aria-hidden="true"
+        className="shrink-0 text-subtext1"
+      >
+        <g fill="none" stroke="currentColor">
+          <circle cx="28" cy="28" r="19" opacity=".45" />
+          <circle cx="28" cy="28" r="12" opacity=".2" />
+          {Array.from({ length: 32 }, (_, i) => (
+            <path
+              key={i}
+              transform={`rotate(${i * 11.25} 28 28)`}
+              d={
+                i % 8 === 0 ? 'M28 9v5' : i % 4 === 0 ? 'M28 9v3' : 'M28 9v1.5'
+              }
+              opacity={i % 4 ? 0.5 : 1}
+            />
+          ))}
+        </g>
+        <g
+          fill="currentColor"
+          className="font-mono font-bold"
+          fontSize="9"
+          textAnchor="middle"
+        >
+          <text x="28" y="7">
+            N
+          </text>
+          <text x="52" y="31">
+            E
+          </text>
+          <text x="28" y="56">
+            S
+          </text>
+          <text x="4" y="31">
+            W
+          </text>
+        </g>
+        {bearing != null && (
+          <g transform={`rotate(${bearing} 28 28)`}>
+            <path d="M28 42L23 28H33Z" fill="currentColor" opacity=".6" />
+            <path d="M28 12L34 30L28 27L22 30Z" fill="var(--color-accent)" />
+            <circle
+              cx="28"
+              cy="28"
+              r="2"
+              className="fill-surface0 stroke-text"
+            />
+          </g>
+        )}
+      </svg>
+      <div className="min-w-0 flex-1">
+        <div className="text-xs text-subtext1">Wind {w.wind_dir}</div>
+        <b className="font-mono text-body font-semibold text-text tabular-nums">
+          {r(w.wind_mph)} mph
+        </b>
+      </div>
+      <div className="min-w-0 flex-1 border-l border-border pl-3">
+        <div className="text-xs text-subtext1">Gusts</div>
+        <b className="font-mono text-body font-semibold text-text tabular-nums">
+          {r(w.gust_mph)} mph
+        </b>
+      </div>
+    </div>
+  )
+}
+
+function SolarArc({
+  rise,
+  set,
+  clock,
+}: {
+  rise: string
+  set: string
+  clock: string
+}) {
+  // The header clock includes the zone abbreviation. All three times
+  // must be compared on the camera's local clock, never the viewer's.
+  const progress = daylightProgress(
+    rise,
+    set,
+    clock.replace(/(AM|PM).*$/, '$1'),
+  )
+  const angle = (progress?.pct ?? 0) * Math.PI
+  const x = 48 - 40 * Math.cos(angle),
+    y = 48 - 40 * Math.sin(angle)
+  return (
+    <div className="flex items-end justify-between gap-2 border-y border-border px-4 py-3 font-mono text-xs text-subtext1 tabular-nums">
+      <div>
+        SUNRISE
+        <span className="mt-1 block font-semibold whitespace-nowrap text-text">
+          {rise}
+        </span>
+      </div>
+      <svg
+        viewBox="0 0 96 56"
+        width="96"
+        height="56"
+        className="min-w-0"
+        aria-hidden="true"
+      >
+        <path d="M0 48H96M48 45v6" className="stroke-subtext0" />
+        <path
+          d="M8 48A40 40 0 0 1 88 48"
+          fill="none"
+          className="stroke-subtext0"
+          strokeDasharray="2 3"
+        />
+        {progress && (
+          <>
+            <path
+              d="M8 48A40 40 0 0 1 88 48"
+              fill="none"
+              stroke="var(--color-accent)"
+              strokeWidth="2"
+              pathLength="1"
+              strokeDasharray={`${progress.pct} 1`}
+            />
+            <circle
+              cx={x}
+              cy={y}
+              r="5"
+              className={
+                progress.isDay
+                  ? 'fill-accent stroke-surface0'
+                  : 'fill-surface0 stroke-subtext1'
+              }
+              strokeWidth="2"
+            />
+          </>
+        )}
+      </svg>
+      <div className="text-right">
+        SUNSET
+        <span className="mt-1 block font-semibold whitespace-nowrap text-text">
+          {set}
+        </span>
+      </div>
+    </div>
+  )
+}
 
 /* ──── Outdoor-activity stats (DAN-32) ──── */
 
@@ -141,6 +297,12 @@ const toneLabelClasses: Record<Tone, string> = {
   alert: 'text-text',
 }
 
+const gauge = {
+  calm: { segments: 2, color: 'bg-overlay2' },
+  caution: { segments: 4, color: 'bg-accent' },
+  alert: { segments: 6, color: 'bg-live' },
+}
+
 function StatusTile({
   value,
   label,
@@ -151,13 +313,31 @@ function StatusTile({
   tone: Tone
 }) {
   return (
-    <div className={`min-w-0 rounded-[2px] px-3 py-2 ${toneClasses[tone]}`}>
-      <b className="num block text-sm leading-tight font-medium">{value}</b>
+    <div
+      className={`flex min-w-0 flex-col rounded-[2px] px-3 py-2 ${toneClasses[tone]}`}
+    >
+      <b className="block text-sm leading-tight font-semibold tabular-nums">
+        {value}
+      </b>
       <span
-        className={`mt-0.5 block text-xs leading-snug break-words ${toneLabelClasses[tone]}`}
+        className={`mt-0.5 mb-2 block text-xs leading-snug break-words ${toneLabelClasses[tone]}`}
       >
         {label}
       </span>
+      <span className="sr-only">{tone}</span>
+      <div
+        aria-hidden="true"
+        className="mt-auto grid h-[2px] grid-cols-6 gap-0.5"
+      >
+        {Array.from({ length: 6 }, (_, i) => (
+          <i
+            key={i}
+            className={
+              i < gauge[tone].segments ? gauge[tone].color : 'bg-border-strong'
+            }
+          />
+        ))}
+      </div>
     </div>
   )
 }
@@ -678,6 +858,7 @@ export default function NowPanel({
   // matched route avoids threading it through every caller.
   const { slug: stateSlug } = useParams({ strict: false })
   const hasCoords = sublocation.lat != null && sublocation.lng != null
+  const clock = useLocalClock(w.fetched_at, w.timezone)
   const tiles = statusTiles(w)
   return (
     <aside
@@ -687,14 +868,12 @@ export default function NowPanel({
       <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
         {/* A member's page names the site; a public page already has, in its
             title. */}
-        <span className="min-w-0 font-display text-body leading-tight font-semibold tracking-tight text-text">
+        <span className="min-w-0 text-body leading-tight font-semibold tracking-tight text-text">
           {member ? `Right now at ${sublocation.name}` : 'Right now'}
         </span>
-        <LocalClock
-          timeZone={w.timezone}
-          initial={w.fetched_at}
-          className="num shrink-0 text-sm text-subtext1"
-        />
+        <span className="shrink-0 font-mono text-xs text-subtext1 tabular-nums">
+          {clock}
+        </span>
       </div>
 
       <AlertsBanner
@@ -704,7 +883,7 @@ export default function NowPanel({
       />
 
       <div className="flex items-end gap-4 px-4 pt-4 pb-3">
-        <div className="num text-5xl leading-none font-medium text-text">
+        <div className="text-5xl leading-none font-semibold tracking-tight tabular-nums text-text">
           {r(w.temp_f)}
           <sup className="ml-0.5 align-top text-lg font-medium text-subtext1">
             °F
@@ -712,15 +891,14 @@ export default function NowPanel({
         </div>
         <div className="min-w-0 pb-0.5 text-sm leading-snug">
           <span className="block font-medium text-text">{w.condition}</span>
-          <span className="num block text-subtext1">
+          <span className="block text-subtext1 tabular-nums">
             Feels like {r(w.feels_f)}° · Humidity {r(w.humidity)}%
           </span>
         </div>
       </div>
+      <WindDial weather={w} />
       <div className="border-t border-border">
         <StatGrid className="grid-cols-2">
-          <Stat value={`${r(w.wind_mph)} mph`} label={`Wind ${w.wind_dir}`} />
-          <Stat value={`${r(w.gust_mph)} mph`} label="Gusts" />
           <Stat value={`${r(w.high_f)}°`} label="High" />
           <Stat value={`${r(w.rain_pct)}%`} label="Rain" />
           {w.dew_point_f != null && (
@@ -743,15 +921,7 @@ export default function NowPanel({
           )}
         </StatGrid>
       </div>
-      <div className="num flex items-center gap-3 border-y border-border px-4 py-2.5 text-xs text-subtext1">
-        <span className="inline-flex items-center gap-1.5">
-          <Sunrise size={14} aria-label="Sunrise" /> {w.sunrise}
-        </span>
-        <span className="h-px flex-1 bg-border" />
-        <span className="inline-flex items-center gap-1.5">
-          <Sunset size={14} aria-label="Sunset" /> {w.sunset}
-        </span>
-      </div>
+      <SolarArc rise={w.sunrise} set={w.sunset} clock={clock} />
 
       {lightning !== null && (
         <div className="border-b border-border px-4 py-3">
@@ -823,7 +993,7 @@ export default function NowPanel({
           <Link
             to="/locations/$slug/$sublocationSlug/conditions"
             params={{ slug: stateSlug, sublocationSlug: sublocation.slug }}
-            className="inline-flex items-center gap-1 text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+            className="inline-flex min-h-6 items-center gap-1 text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
           >
             Forecast, tides and wind map
             <ArrowRight size={14} aria-hidden="true" />
@@ -833,7 +1003,7 @@ export default function NowPanel({
           href="https://open-meteo.com/"
           target="_blank"
           rel="noopener noreferrer"
-          className="hover:text-accent-ink"
+          className="inline-flex min-h-6 items-center hover:text-accent-ink"
         >
           {member ? 'Weather data by Open-Meteo.com' : 'Weather via Open-Meteo'}
         </a>
