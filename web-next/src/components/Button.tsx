@@ -19,11 +19,11 @@ interface ButtonProps {
 }
 
 const base =
-  'inline-flex items-center justify-center gap-2 border font-sans font-semibold leading-none whitespace-nowrap no-underline cursor-pointer transition-[scale,color,background-color,border-color,box-shadow] duration-[350ms,150ms,150ms,150ms,150ms] ease-(--spring-snappy) hover:scale-[1.02] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100'
+  'inline-flex items-center justify-center gap-2 border font-display font-bold tracking-[0.06em] uppercase leading-none whitespace-nowrap no-underline cursor-pointer transition-[scale,color,background-color,border-color,box-shadow] duration-[350ms,150ms,150ms,150ms,150ms] ease-(--spring-snappy) hover:scale-[1.02] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100'
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    'border-accent bg-accent text-on-accent shadow-md hover:border-accent-hover hover:bg-accent-hover hover:text-on-accent hover:shadow-[0_0_0_1px_var(--color-accent-glow),0_0_24px_-4px_var(--color-accent-glow),0_10px_15px_-3px_rgba(0,0,0,0.1)]',
+    'border-accent bg-accent text-on-accent hover:border-accent-hover hover:bg-accent-hover hover:text-on-accent',
   secondary:
     'border-border-input bg-surface0 text-text hover:border-accent hover:text-accent-ink',
   ghost:
@@ -32,10 +32,10 @@ const variants: Record<ButtonVariant, string> = {
 }
 
 const sizes: Record<ButtonSize, string> = {
-  sm: 'h-8 rounded-md px-3 text-[13px]',
-  md: 'h-10 rounded-lg px-4 text-sm',
-  lg: 'h-12 rounded-lg px-6 text-[15px]',
-  marketing: 'h-12 rounded-lg px-6 text-[15px]',
+  sm: 'h-8 rounded-[2px] px-3 text-sm',
+  md: 'h-10 rounded-[2px] px-4 text-sm',
+  lg: 'h-12 rounded-[2px] px-6 text-body',
+  marketing: 'h-12 rounded-[2px] px-6 text-body',
 }
 
 /**

@@ -323,7 +323,7 @@ function LocationsList({
     <section className={CARD} aria-labelledby="locations-in-state">
       <h2
         id="locations-in-state"
-        className="mb-0 border-b border-border px-4 py-3 font-display text-body leading-tight font-semibold tracking-tight"
+        className="mb-0 border-b border-border px-4 py-3 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase"
       >
         Locations in {name}
       </h2>

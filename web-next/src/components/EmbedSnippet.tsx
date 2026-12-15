@@ -63,7 +63,9 @@ export default function EmbedSnippet({
   })
 
   return (
-    <div className={`rounded-md border border-border bg-base p-4 ${className}`}>
+    <div
+      className={`rounded-[2px] border border-border bg-base p-4 ${className}`}
+    >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="mb-0 max-w-[65ch] text-sm leading-snug text-subtext1">
           Paste this into your site to show this camera: a live still (or

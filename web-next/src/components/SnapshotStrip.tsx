@@ -413,7 +413,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
         ref={containerRef}
         tabIndex={0}
         onKeyDown={handleKeyDown}
-        className="overflow-hidden rounded-xl border border-border bg-surface0"
+        className="overflow-hidden rounded-[2px] border border-border bg-surface0"
       >
         <div className="relative aspect-video bg-crust">
           {!member ? (
@@ -446,7 +446,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   <button
                     type="button"
                     onClick={() => retryMember(selectedPath)}
-                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text transition-colors hover:bg-surface1"
+                    className="rounded-[2px] border border-border px-3 py-1.5 text-sm font-medium text-text transition-colors hover:bg-surface1"
                   >
                     Try again
                   </button>
@@ -471,7 +471,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   aria-label={`Open the ${timeLabel(selected.time)} still full size`}
                   className="group absolute inset-0 cursor-zoom-in focus:outline-none"
                 >
-                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white transition-colors group-hover:bg-black/80 group-focus-visible:ring-2 group-focus-visible:ring-accent">
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-[2px] bg-black/70 px-2 py-1 text-xs font-medium text-white transition-colors group-hover:bg-black/80 group-focus-visible:ring-2 group-focus-visible:ring-accent">
                     <Maximize2 size={12} /> Full size
                   </span>
                 </button>
@@ -522,7 +522,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                       ? `Play ${dayLabel} as a timelapse`
                       : 'Play last 24 hours as a timelapse'
                 }
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors hover:bg-accent-hover"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] bg-accent text-on-accent transition-colors hover:bg-accent-hover"
               >
                 {playing ? (
                   <Pause size={16} fill="currentColor" />
@@ -556,7 +556,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                 onClick={() => setLoop((l) => !l)}
                 aria-pressed={loop}
                 aria-label={loop ? 'Disable loop' : 'Enable loop'}
-                className={`inline-flex h-8 items-center gap-1 rounded-md px-2 transition-colors ${
+                className={`inline-flex h-8 items-center gap-1 rounded-[2px] px-2 transition-colors ${
                   loop ? 'bg-surface2 text-text' : 'hover:text-text'
                 }`}
               >
@@ -574,7 +574,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                     onClick={() => setSpeed(s)}
                     aria-pressed={speed === s}
                     aria-label={`${s}× speed`}
-                    className={`h-8 min-w-8 rounded-md px-2 transition-colors ${
+                    className={`h-8 min-w-8 rounded-[2px] px-2 transition-colors ${
                       speed === s ? 'bg-surface2 text-text' : 'hover:text-text'
                     }`}
                   >
@@ -608,7 +608,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                 onClick={() => selectThumb(i)}
                 aria-current={i === index ? 'true' : undefined}
                 aria-label={`View still from ${timeLabel(frame.time)}${frame.yesterday ? ' yesterday' : ''}`}
-                className={`relative shrink-0 overflow-hidden rounded-sm border transition-colors ${
+                className={`relative shrink-0 overflow-hidden rounded-[2px] border transition-colors ${
                   i === index
                     ? 'border-accent'
                     : 'border-transparent hover:border-overlay0'
@@ -637,7 +637,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   </span>
                 )}
                 {(i === sunriseIndex || i === sunsetIndex) && (
-                  <span className="absolute right-1 bottom-1 rounded-full bg-black/60 p-0.5">
+                  <span className="absolute right-1 bottom-1 rounded-[2px] bg-black/60 p-0.5">
                     {i === sunriseIndex ? (
                       <Sunrise size={10} className="text-white" />
                     ) : (

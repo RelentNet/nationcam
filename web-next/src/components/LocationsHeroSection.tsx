@@ -85,7 +85,7 @@ export default function LocationsHeroSection({
   }, [hero, heroIsImage])
 
   return (
-    <header className="relative isolate">
+    <header className="relative isolate border-b border-border">
       {hero && (
         <div
           aria-hidden="true"
@@ -112,7 +112,7 @@ export default function LocationsHeroSection({
 
       <div className="measure pt-5 pb-4">
         {(breadcrumb || tourism?.url) && (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm text-subtext1">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
             {breadcrumb && (
               <nav
                 aria-label="Breadcrumb"
@@ -145,13 +145,13 @@ export default function LocationsHeroSection({
                 alt=""
                 width={48}
                 height={48}
-                className="h-12 w-12 shrink-0 rounded-md object-cover"
+                className="h-12 w-12 shrink-0 rounded-[2px] object-cover"
               />
             )}
             <div className="min-w-0">
               {/* A wordmark stands in for the text title; the h1 (with alt)
                   stays so the page keeps its heading for crawlers and readers. */}
-              <h1 className="mb-0 text-2xl leading-tight sm:text-display-xl">
+              <h1 className="mb-0 font-display text-[32px] leading-[0.95] font-extrabold tracking-[0.01em] uppercase sm:text-[44px]">
                 {branding?.title_url ? (
                   <img
                     src={branding.title_url}
@@ -163,7 +163,7 @@ export default function LocationsHeroSection({
                 )}
               </h1>
               {stats && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-subtext1">
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
                   {stats}
                 </div>
               )}
@@ -188,7 +188,7 @@ export default function LocationsHeroSection({
                   <img
                     src={sponsorLogo}
                     alt={`${title} sponsor`}
-                    className="h-10 rounded-sm"
+                    className="h-10 rounded-[2px]"
                   />
                 </a>
               )}

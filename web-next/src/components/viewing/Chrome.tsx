@@ -120,14 +120,18 @@ export function SectionTitle({
   as?: 'h2' | 'h3'
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-border pb-3">
       <Heading
         id={id}
-        className="mb-0 font-display text-xl leading-tight font-semibold tracking-tight text-text"
+        className="mb-0 font-display text-[26px] leading-none font-extrabold tracking-[0.02em] text-text uppercase"
       >
         {title}
       </Heading>
-      {aside && <div className="text-sm text-subtext1">{aside}</div>}
+      {aside && (
+        <div className="font-mono text-xs tracking-[0.08em] text-subtext1 uppercase">
+          {aside}
+        </div>
+      )}
     </div>
   )
 }
@@ -163,14 +167,16 @@ export function FilterPills<T extends string | number>({
         type="button"
         aria-pressed={active}
         onClick={() => onSelect(value)}
-        className={`inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors ${
+        className={`inline-flex h-10 items-center gap-2 rounded-[2px] border px-3 font-display text-[15px] font-bold tracking-[0.06em] uppercase transition-colors ${
           active
-            ? 'border-accent bg-accent text-on-accent'
-            : 'border-border-strong bg-surface0 text-text hover:border-accent hover:text-accent-ink'
+            ? 'border-border-strong bg-surface2 text-text shadow-[inset_0_-3px_0_var(--color-accent)]'
+            : 'border-border bg-surface0 text-subtext1 hover:border-border-strong hover:bg-surface1 hover:text-text'
         }`}
       >
         {name}
-        <span className={`num text-xs ${active ? '' : 'text-subtext1'}`}>
+        <span
+          className={`num font-mono text-xs font-medium ${active ? 'text-accent-ink' : 'text-subtext0'}`}
+        >
           {count}
         </span>
       </button>
