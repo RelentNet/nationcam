@@ -60,23 +60,20 @@ const tabOff = 'text-subtext1 hover:bg-surface1 hover:text-accent-ink'
 /** Host / Sponsor switch, plus a way out to the business pricing page. Both
  *  tabs keep the camera the visitor came from, so switching back and forth
  *  never loses it. */
-function ContactTabs({
-  sponsor,
-  camera,
-}: {
-  sponsor: boolean
-  camera?: string
-}) {
+function ContactTabs({ sponsor }: { sponsor: boolean }) {
   return (
     <nav
       aria-label="What you are contacting us about"
       className="mb-10 grid w-full grid-cols-3 gap-1 rounded-lg border border-border bg-surface0 p-1 sm:inline-grid sm:w-auto"
     >
-      {/* `exact` compares the whole search, so only the tab for the current
-          mode is active (and gets aria-current from the router). */}
+      {/* Each tab's search is the current one with only `topic` changed, so
+          `camera`, `utm_*` and anything else survive a switch, and with
+          `exact` the active tab's link equals the address while the other
+          differs in `topic`: exactly one tab is active and gets the router's
+          aria-current, whatever else is in the address. */}
       <Link
         to="/contact"
-        search={{ camera }}
+        search={(prev) => ({ ...prev, topic: undefined })}
         activeOptions={{ exact: true }}
         className={`${tabBase} ${sponsor ? tabOff : tabOn}`}
       >
@@ -85,7 +82,7 @@ function ContactTabs({
       </Link>
       <Link
         to="/contact"
-        search={{ topic: 'sponsor', camera }}
+        search={(prev) => ({ ...prev, topic: 'sponsor' as const })}
         activeOptions={{ exact: true }}
         className={`${tabBase} ${sponsor ? tabOn : tabOff}`}
       >
@@ -104,18 +101,16 @@ function ContactTabs({
 /** The shared split: the pitch on the left, the form card on the right. */
 function ContactLayout({
   sponsor,
-  camera,
   aside,
   form,
 }: {
   sponsor: boolean
-  camera?: string
   aside: ReactNode
   form: ReactNode
 }) {
   return (
     <div className={pageShell}>
-      <ContactTabs sponsor={sponsor} camera={camera} />
+      <ContactTabs sponsor={sponsor} />
       <div className="grid grid-cols-1 items-start gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <div className="min-w-0">{aside}</div>
         <div className="min-w-0">{form}</div>
@@ -130,7 +125,6 @@ function ContactPage() {
   return (
     <ContactLayout
       sponsor={false}
-      camera={camera}
       form={<ContactForm />}
       aside={
         <>
@@ -203,7 +197,6 @@ function SponsorPage({ camera }: { camera?: string }) {
   return (
     <ContactLayout
       sponsor
-      camera={camera}
       form={<SponsorForm camera={camera} />}
       aside={
         <>

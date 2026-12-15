@@ -40,10 +40,13 @@ function PricingPage() {
     plan ? { ...defaultConfig, plan } : defaultConfig,
   )
   // Search-only navigation (a plan link while already here, Back/Forward)
-  // keeps this component mounted: follow the address's plan.
+  // keeps this component mounted: follow the address's plan, and the default
+  // plan when the address names none.
   useEffect(() => {
-    if (plan)
-      setConfig((prev) => (prev.plan === plan ? prev : { ...prev, plan }))
+    const nextPlan = plan ?? defaultConfig.plan
+    setConfig((prev) =>
+      prev.plan === nextPlan ? prev : { ...prev, plan: nextPlan },
+    )
   }, [plan])
   const set = (patch: Partial<QuoteConfig>) =>
     setConfig((prev) => ({ ...prev, ...patch }))
