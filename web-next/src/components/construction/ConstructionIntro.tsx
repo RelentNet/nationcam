@@ -282,7 +282,14 @@ export function ComparePlans() {
           },
           {
             key: 'video',
-            cells: ['Recorded video', '7 days', '30 days', '90 days'],
+            cells: [
+              'Recorded video (coming soon)',
+              ...plans.map((p) => (
+                <span key={p.id} className="text-label">
+                  {p.recordedVideoDays} days
+                </span>
+              )),
+            ],
           },
           {
             key: 'photos',
@@ -337,6 +344,10 @@ const faqs = [
   {
     q: 'Who can see the stream?',
     a: 'Only your team. If you want the exposure, your camera can also get a public page on NationCam.',
+  },
+  {
+    q: 'Is video recorded?',
+    a: 'Not yet. Recorded video is coming soon: 7, 30 or 90 days by plan. Today every plan keeps a time-lapse photo archive you can browse by day, every 15 minutes on Essential and every minute on Pro and Premium, with the site weather recorded beside it.',
   },
   {
     q: 'Is the estimate the final price?',

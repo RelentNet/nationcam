@@ -19,7 +19,6 @@ export interface QuoteConfig {
   /** Id of a resolution that belongs to `style`. */
   resolution: string
   internet: InternetId
-  foreverVideo: boolean
   weatherStation: boolean
   cameras: number
 }
@@ -33,7 +32,13 @@ export interface Plan {
   /** Per camera, per month. */
   monthly: number
   lead: string | null
+  /** What the plan includes today. Only live features belong here. */
   features: Array<string>
+  /**
+   * Days of recorded video this plan will keep. Not built yet (P8): shown as
+   * "Coming soon", never as an included feature, never priced in the estimate.
+   */
+  recordedVideoDays: number
 }
 
 export const plans: Array<Plan> = [
@@ -47,20 +52,17 @@ export const plans: Array<Plan> = [
       'Unlimited team users',
       'Site conditions: weather, satellite-detected lightning, NWS alerts',
       'Time-lapse photo every 15 minutes',
-      '7 days of recorded video',
       'Photos kept 1 year after the project',
     ],
+    recordedVideoDays: 7,
   },
   {
     id: 'pro',
     name: 'Pro',
     monthly: 229,
     lead: 'Everything in Essential, plus:',
-    features: [
-      'Time-lapse photo every minute',
-      '30 days of recorded video',
-      'Photos kept 3 years',
-    ],
+    features: ['Time-lapse photo every minute', 'Photos kept 3 years'],
+    recordedVideoDays: 30,
   },
   {
     id: 'premium',
@@ -68,11 +70,11 @@ export const plans: Array<Plan> = [
     monthly: 349,
     lead: 'Everything in Pro, plus:',
     features: [
-      '90 days of recorded video',
       'Photos kept permanently',
       'On-site weather station service included',
       'Edited time-lapse film at project end',
     ],
+    recordedVideoDays: 90,
   },
 ]
 
@@ -173,7 +175,7 @@ export const styles: Array<CameraStyle> = [
  */
 export function photoCameraNote(c: QuoteConfig): string | null {
   return c.acquisition !== 'own' && c.style === 'ultra'
-    ? 'This camera sends a photo every minute; live view and recorded video need a video camera as well.'
+    ? 'This camera sends a photo every minute; live view needs a video camera as well.'
     : null
 }
 
@@ -200,8 +202,6 @@ export const internetOptions: Array<InternetOption> = [
   },
 ]
 
-/** Per camera, per month. */
-export const FOREVER_VIDEO_MONTHLY = 99
 /** Per site, per month (included with Premium). */
 export const WEATHER_STATION_MONTHLY = 15
 /** Station hardware, one-time, on every plan. */
@@ -213,7 +213,6 @@ export const defaultConfig: QuoteConfig = {
   style: 'fixed',
   resolution: 'fixed-4mp',
   internet: 'nationcam',
-  foreverVideo: false,
   weatherStation: false,
   cameras: 1,
 }
@@ -278,7 +277,6 @@ export function estimateMonthly(c: QuoteConfig): number {
     cameras * getPlan(c.plan).monthly +
     camera +
     getInternet(c.internet).monthly +
-    (c.foreverVideo ? cameras * FOREVER_VIDEO_MONTHLY : 0) +
     (c.weatherStation ? weatherStationMonthly(c.plan) : 0)
   )
 }
@@ -349,11 +347,6 @@ export function describeConfig(c: QuoteConfig): Array<SummaryLine> {
   })
 
   const addOns: Array<string> = []
-  if (c.foreverVideo) {
-    addOns.push(
-      `Forever video (+${formatUSD(FOREVER_VIDEO_MONTHLY)} per camera / month)`,
-    )
-  }
   if (c.weatherStation) {
     addOns.push(
       c.plan === 'premium'
