@@ -1,11 +1,11 @@
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
-import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Post } from '@/lib/types'
 import { POSTS_REACHABLE, fetchPosts } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
-import PageHead, { pageShell } from '@/components/PageHead'
+import PageHead, { caps, kicker, pageShell, sharp } from '@/components/PageHead'
 import { buttonClasses } from '@/components/Button'
 
 const NOTES_PER_PAGE = 12
@@ -116,9 +116,9 @@ function NotesHeader() {
 function NoteCard({ post: p }: { post: Post }) {
   const scope = postScopeLink(p)
   return (
-    <article className="group flex flex-col overflow-hidden rounded-xl border border-border bg-surface0 transition-colors duration-150 hover:border-accent">
+    <article className="group flex flex-col border-r border-b border-border bg-surface0 transition-colors duration-150 hover:bg-surface1 hover:shadow-[inset_0_3px_0_var(--color-accent)]">
       <Link to="/notes/$slug" params={{ slug: p.slug }} className="block">
-        <div className="aspect-video overflow-hidden bg-crust">
+        <div className="aspect-video overflow-hidden border-b border-border bg-crust">
           {p.cover_url ? (
             <img
               src={p.cover_url}
@@ -127,17 +127,17 @@ function NoteCard({ post: p }: { post: Post }) {
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-overlay1">
-              <Newspaper size={28} />
+            <div
+              className={`flex h-full w-full items-center justify-center ${kicker}`}
+            >
+              Field note
             </div>
           )}
         </div>
       </Link>
       <div className="flex flex-1 flex-col p-5">
         {p.published_at && (
-          <p className="mb-3 font-mono text-sm leading-none text-subtext1">
-            {formatDate(p.published_at)}
-          </p>
+          <p className={`mb-3 ${kicker}`}>{formatDate(p.published_at)}</p>
         )}
         <Link to="/notes/$slug" params={{ slug: p.slug }}>
           <h3 className="mb-2 text-lg leading-snug transition-colors group-hover:text-accent-ink">
@@ -164,10 +164,12 @@ function NoteCard({ post: p }: { post: Post }) {
 
 function NotesEmpty() {
   return (
-    <div className="mt-10 rounded-xl border border-border bg-surface0 px-6 py-16 text-center">
-      <Newspaper size={32} className="mx-auto mb-4 text-overlay1" />
-      <h2 className="mb-2 text-lg">No field notes yet</h2>
-      <p className="mx-auto mb-0 max-w-[52ch] text-subtext1">
+    <div className="mt-10 border border-border bg-surface0">
+      <p className={`mb-0 border-b border-border px-5 py-3 ${kicker}`}>
+        Field notes · 0 filed
+      </p>
+      <h2 className={`mx-5 mt-12 mb-2 text-xl ${caps}`}>No field notes yet</h2>
+      <p className="mx-5 mb-12 max-w-[52ch] text-subtext1">
         Dispatches from the cameras show up here as they are written.
       </p>
     </div>
@@ -183,12 +185,16 @@ function NotesPagination({
 }) {
   if (page === 1 && !hasMore) return null
   return (
-    <div className="mt-12 flex items-center justify-between">
+    <div className="mt-8 flex items-center justify-between border-t border-border pt-6">
       {page > 1 ? (
         <Link
           to="/notes"
           search={{ page: page - 1 }}
-          className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          className={buttonClasses({
+            variant: 'secondary',
+            size: 'sm',
+            className: sharp,
+          })}
         >
           <ChevronLeft size={15} />
           Newer
@@ -200,7 +206,11 @@ function NotesPagination({
         <Link
           to="/notes"
           search={{ page: page + 1 }}
-          className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          className={buttonClasses({
+            variant: 'secondary',
+            size: 'sm',
+            className: sharp,
+          })}
         >
           Older
           <ChevronRight size={15} />
@@ -214,18 +224,18 @@ function NotesSkeleton() {
   return (
     <div className={pageShell}>
       <NotesHeader />
-      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="mt-10 grid grid-cols-1 border-t border-l border-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {Array.from({ length: 6 }).map((_, i) => (
           <div
             key={i}
-            className="aspect-[4/5] rounded-xl border border-border bg-surface0"
+            className="aspect-[4/5] border-r border-b border-border bg-surface0"
             style={{
               opacity: 0,
               animation: `fade-in 400ms var(--spring-ease-out) ${i * 60}ms forwards`,
             }}
           >
             <div
-              className="h-full w-full rounded-xl bg-gradient-to-r from-surface0 via-mantle to-surface0 bg-[length:200%_100%]"
+              className="h-full w-full bg-gradient-to-r from-surface0 via-mantle to-surface0 bg-[length:200%_100%]"
               style={{ animation: 'shimmer 1.5s ease-in-out infinite' }}
             />
           </div>
@@ -246,7 +256,7 @@ function NotesIndexPage() {
       ) : (
         <>
           <Reveal stagger>
-            <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="mt-10 grid grid-cols-1 border-t border-l border-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {posts.map((p) => (
                 <NoteCard key={p.post_id} post={p} />
               ))}

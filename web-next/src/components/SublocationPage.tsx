@@ -24,6 +24,8 @@ import type {
 } from '@/lib/types'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { hasPoster, isSponsorable } from '@/lib/homeWall'
+import { routePlateFor } from '@/lib/usMap'
+import { OnAirBadge, RouteSign } from '@/components/map/RouteSign'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
 import CameraPlayer from '@/components/CameraPlayer'
 import CameraToolbar from '@/components/CameraToolbar'
@@ -56,7 +58,7 @@ const TOOLBAR_MIN = 12
 export const CTA_CLASS = buttonClasses({ variant: 'primary' })
 
 /** A tight surface: the card every block under the player sits in. */
-export const CARD = 'rounded-xl border border-border bg-surface0'
+export const CARD = 'rounded-[2px] border border-border bg-surface0'
 
 /** The rail's banner: the `mobile` placement, from xl up only. Below xl the
  *  root layout shows that same placement under the page, and from xl up it
@@ -66,7 +68,7 @@ export const RAIL_BANNER = 'hidden xl:flex xl:justify-center'
 
 /** A link or button in the action bar under the player. */
 const ACTION =
-  'inline-flex h-8 items-center gap-1.5 text-sm font-medium text-text underline-offset-4 transition-colors hover:text-accent-ink'
+  'inline-flex h-10 items-center gap-1.5 font-mono text-xs font-semibold tracking-[0.08em] text-text uppercase transition-colors hover:text-accent-ink'
 
 const MORE_LINK =
   'inline-flex items-center gap-1 font-semibold text-accent-ink underline-offset-4 hover:underline'
@@ -190,6 +192,13 @@ export default function SublocationPage({
   }, [camera, stateSlug, sublocation])
 
   const views = camera?.view_count ?? 0
+  // Only a real road gets a plate: the camera's title, or the place's name on
+  // the hub. A venue or a marina view never gets a made-up route.
+  const plate = routePlateFor(
+    stateSlug,
+    sublocation.slug,
+    camera ? camera.title : sublocation.name,
+  )
   const scope = camera
     ? { videoId: camera.video_id }
     : { sublocationId: sublocation.sublocation_id }
@@ -219,12 +228,12 @@ export default function SublocationPage({
         }
         stats={
           <>
+            {plate.route && (
+              <RouteSign stateAbbr={plate.stateAbbr} route={plate.route} />
+            )}
             {camera ? (
               camera.status === 'active' ? (
-                <span className="inline-flex items-center gap-2 font-medium text-text">
-                  <LiveDot />
-                  Live
-                </span>
+                <OnAirBadge />
               ) : (
                 <span>Paused</span>
               )
@@ -461,7 +470,9 @@ export function ComingSoon({
         className="mx-auto mb-4 text-overlay2"
         aria-hidden="true"
       />
-      <h2 className="mb-2 text-xl">{title}</h2>
+      <h2 className="mb-2 font-display text-[26px] leading-none font-extrabold tracking-[0.02em] uppercase">
+        {title}
+      </h2>
       {children}
     </div>
   )
@@ -552,9 +563,9 @@ export function FeaturedBlock({
             hasArchive={hasArchive}
           />
         ) : (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-sm border border-border bg-surface0 px-4 py-3">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[2px] border border-border bg-surface0 px-4 py-3">
             <div className="min-w-0">
-              <h2 className="mb-0 truncate font-display text-lg leading-tight font-semibold tracking-tight">
+              <h2 className="mb-0 truncate font-display text-[22px] leading-none font-extrabold tracking-[0.02em] uppercase">
                 {video.title}
               </h2>
               <p className="mt-0.5 mb-0 truncate text-sm leading-snug text-subtext1">
@@ -620,7 +631,7 @@ function CameraActions({
   const [copied, copy] = useCopy()
   const params = { slug: stateSlug, sublocationSlug: sublocation.slug }
   return (
-    <div className="mt-2 rounded-sm border border-border bg-surface0">
+    <div className="mt-2 rounded-[2px] border border-border bg-surface0">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2">
         {hasArchive && (
           <Link
@@ -710,7 +721,9 @@ export function AboutBlock({ title, text }: { title: string; text: string }) {
   if (!text.trim()) return null
   return (
     <section className={`${CARD} p-5 sm:p-6`}>
-      <h2 className="mb-3 text-xl leading-tight">{title}</h2>
+      <h2 className="mb-3 font-display text-[22px] leading-none font-extrabold tracking-[0.02em] uppercase">
+        {title}
+      </h2>
       <div className="max-w-[65ch] [&_h2]:mt-6 [&_h2]:text-lg [&_p:last-child]:mb-0 [&_ul:last-child]:mb-0">
         <EditorialText text={text} />
       </div>
@@ -865,20 +878,24 @@ function PlanVisitCard({ sublocation: s }: { sublocation: Sublocation }) {
     <section className={`${CARD} p-4`} aria-labelledby="plan-a-visit">
       <h2
         id="plan-a-visit"
-        className="mb-3 font-display text-body leading-tight font-semibold tracking-tight"
+        className="mb-3 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase"
       >
         Plan a visit
       </h2>
       <dl className="mb-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {s.address && (
           <>
-            <dt className="text-subtext1">Address</dt>
+            <dt className="font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
+              Address
+            </dt>
             <dd className="mb-0 whitespace-pre-line text-text">{s.address}</dd>
           </>
         )}
         {s.host_name && (
           <>
-            <dt className="text-subtext1">Host</dt>
+            <dt className="font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
+              Host
+            </dt>
             <dd className="mb-0 text-text">
               {s.host_url ? (
                 <a
@@ -897,7 +914,9 @@ function PlanVisitCard({ sublocation: s }: { sublocation: Sublocation }) {
         )}
         {s.host_since && (
           <>
-            <dt className="text-subtext1">Since</dt>
+            <dt className="font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
+              Since
+            </dt>
             <dd className="mb-0 text-text">{sinceLabel(s.host_since)}</dd>
           </>
         )}

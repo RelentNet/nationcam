@@ -33,6 +33,48 @@ const navLinks = [
   { to: '/contact' as const, label: 'Contact', icon: Mail },
 ]
 
+const central = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Chicago',
+  timeZoneName: 'short',
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
+function BroadcastClock() {
+  const [now, setNow] = useState<Date | null>(null)
+  useEffect(() => {
+    const tick = () => setNow(new Date())
+    const desktop = window.matchMedia('(min-width: 80rem)')
+    let timer: number | undefined
+    function update() {
+      window.clearInterval(timer)
+      if (desktop.matches) {
+        tick()
+        timer = window.setInterval(tick, 1000)
+      }
+    }
+    update()
+    desktop.addEventListener('change', update)
+    return () => {
+      desktop.removeEventListener('change', update)
+      window.clearInterval(timer)
+    }
+  }, [])
+  return (
+    <div
+      role="timer"
+      className="mr-2 hidden w-[15ch] flex-col border-l border-border pl-4 font-mono text-xs leading-4 whitespace-nowrap tabular-nums xl:flex"
+    >
+      <span>{now?.toISOString().slice(11, 19) ?? '--:--:--'} UTC</span>
+      <span className="text-subtext1">
+        {now ? central.format(now) : '--:--:-- CST'}
+      </span>
+    </div>
+  )
+}
+
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
@@ -69,12 +111,12 @@ export default function Navbar() {
       {/* Glass lives on its own layer: a backdrop-filter on the <nav> itself
           would become the containing block for the fixed CameraSearch dialog. */}
       <div aria-hidden="true" className="glass-dense absolute inset-0 -z-10" />
-      <div className="measure flex h-(--nav-h) items-center gap-3 sm:gap-6">
+      <div className="measure flex h-(--nav-h) items-center gap-3 xl:gap-6">
         {/* Left: Logo */}
         <Logo />
 
         {/* Desktop nav links: an accent underline marks the current page */}
-        <ul className="ml-2 hidden items-center gap-1 lg:flex">
+        <ul className="hidden items-center lg:flex">
           {navLinks.map(({ to, label }) => {
             const isActive =
               to === '/' ? currentPath === '/' : currentPath.startsWith(to)
@@ -83,10 +125,10 @@ export default function Navbar() {
                 <Link
                   to={to}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`block px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-150 ${
+                  className={`flex h-(--nav-h) items-center border-l border-border px-3 font-display text-[16px] font-semibold tracking-[0.06em] uppercase whitespace-nowrap transition-colors duration-150 ${
                     isActive
-                      ? 'rounded-none font-medium text-accent-ink shadow-[inset_0_-2px_0_var(--color-accent)]'
-                      : 'rounded-md text-subtext1 hover:bg-surface1 hover:text-accent-ink'
+                      ? 'bg-surface1 text-text shadow-[inset_0_-2px_0_var(--color-accent)]'
+                      : 'text-subtext1 hover:bg-surface1 hover:text-accent-ink'
                   }`}
                 >
                   {label}
@@ -97,18 +139,21 @@ export default function Navbar() {
         </ul>
 
         {/* Right: Actions */}
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
+          <BroadcastClock />
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="inline-flex h-9 w-9 items-center justify-center gap-2.5 sm:h-10 sm:w-10 rounded-md border border-border bg-surface0 text-sm text-subtext1 transition-colors duration-150 hover:border-accent hover:text-accent-ink lg:w-auto lg:justify-start lg:pr-2 lg:pl-3"
+            className="inline-flex h-9 w-9 items-center justify-center gap-2.5 sm:h-10 sm:w-10 rounded-[2px] border border-border bg-surface0 text-sm text-subtext1 transition-colors duration-150 hover:border-accent hover:text-accent-ink lg:w-auto lg:justify-start lg:pr-2 lg:pl-3"
           >
             <Search size={16} />
             {/* Icon-only below lg: the name comes from this text, so a visible
                 label is never missing from the accessible name. */}
             <span className="sr-only lg:hidden">Search cameras</span>
-            <span className="hidden lg:inline">Search cameras</span>
-            <kbd className="hidden rounded-sm border border-border px-1.5 py-[3px] font-mono text-[11px] leading-none text-label lg:inline">
+            <span className="hidden lg:inline">
+              Search<span className="sr-only"> cameras</span>
+            </span>
+            <kbd className="hidden rounded-[2px] border border-border px-1.5 py-[3px] font-mono text-[11px] leading-none text-label lg:inline">
               Ctrl K
             </kbd>
           </button>
@@ -116,7 +161,7 @@ export default function Navbar() {
           <button
             type="button"
             onClick={toggleTheme}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border text-text sm:h-10 sm:w-10 transition-colors duration-150 hover:border-accent hover:text-accent-ink"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-border text-text sm:h-10 sm:w-10 transition-colors duration-150 hover:border-accent hover:text-accent-ink"
             aria-label="Toggle theme"
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -131,7 +176,7 @@ export default function Navbar() {
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border text-text sm:h-10 sm:w-10 transition-colors duration-150 hover:border-accent hover:text-accent-ink lg:hidden"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-[2px] border border-border text-text sm:h-10 sm:w-10 transition-colors duration-150 hover:border-accent hover:text-accent-ink lg:hidden"
             aria-label="Toggle menu"
             aria-expanded={menuOpen}
           >
@@ -145,6 +190,7 @@ export default function Navbar() {
           just the top bar; clip-path only hid the paint, leaving a tall layout
           box that painted the scrolled glass background over the page. */}
       <div
+        inert={!menuOpen}
         className={`overflow-hidden border-t transition-[max-height,opacity] duration-500 ease-[var(--spring-smooth)] lg:hidden ${
           menuOpen
             ? 'max-h-[32rem] border-border opacity-100'

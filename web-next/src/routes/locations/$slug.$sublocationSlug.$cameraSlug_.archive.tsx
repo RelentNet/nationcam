@@ -200,7 +200,7 @@ function ArchiveRoute() {
 
       <div className="measure">
         {days.length === 0 || !selectedDay ? (
-          <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+          <p className="mb-0 rounded-[2px] border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
             No archived stills yet. Check back once the camera has been running
             a while.
           </p>
@@ -247,7 +247,7 @@ function ArchiveRoute() {
             </div>
 
             {frames.length === 0 ? (
-              <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+              <p className="mb-0 rounded-[2px] border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
                 {loading
                   ? 'Loading…'
                   : `No stills could be shown for ${dayLabel(selectedDay)}.`}
@@ -272,7 +272,7 @@ function ArchiveRoute() {
                   {frames.map((frame) => (
                     <li
                       key={frame.url}
-                      className="m-0 overflow-hidden rounded-md border border-border bg-surface0"
+                      className="m-0 overflow-hidden rounded-[2px] border border-border bg-surface0"
                     >
                       <a
                         href={frame.url}
@@ -298,7 +298,7 @@ function ArchiveRoute() {
                           download
                           aria-label={`Download the ${timeLabel(frame.time)} still`}
                           title="Download"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-subtext1 transition-colors hover:bg-surface1 hover:text-accent-ink"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-[2px] text-subtext1 transition-colors hover:bg-surface1 hover:text-accent-ink"
                         >
                           <Download size={16} aria-hidden="true" />
                         </a>

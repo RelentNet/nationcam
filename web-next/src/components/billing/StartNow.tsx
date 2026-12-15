@@ -4,6 +4,7 @@ import type { StartPlan } from '@/lib/onboarding'
 import { buttonClasses } from '@/components/Button'
 import { fetchSelfServe } from '@/lib/api'
 import { startPlanName } from '@/lib/onboarding'
+import { kicker, sharp } from '@/components/PageHead'
 
 /**
  * "Start now" on a marketing page (DAN-627): a link to
@@ -54,17 +55,18 @@ export default function StartNow({
 
   return (
     <div
-      className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-border bg-surface0 px-4 py-3"
+      className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3 border border-border bg-surface0 px-4 py-3 shadow-[inset_3px_0_0_var(--color-accent)]"
       data-testid="start-now"
     >
       <p className="mb-0 min-w-0 flex-1 text-sm text-subtext1">
+        <span className={`mb-1.5 block ${kicker}`}>Self-serve · card</span>
         Bringing your own camera? Set up your account and pay by card, with no
         quote to wait for.
       </p>
       <Link
         to="/dashboard/start"
         search={{ plan }}
-        className={buttonClasses({ variant: 'primary' })}
+        className={buttonClasses({ variant: 'primary', className: sharp })}
       >
         Start now on {startPlanName(plan)}
       </Link>

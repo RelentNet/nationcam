@@ -13,6 +13,7 @@ import {
 } from '@/lib/constructionPricing'
 import { buttonClasses } from '@/components/Button'
 import StartNow from '@/components/billing/StartNow'
+import { caps, kicker, sharp } from '@/components/PageHead'
 
 function SummaryList({ config }: { config: QuoteConfig }) {
   return (
@@ -22,7 +23,7 @@ function SummaryList({ config }: { config: QuoteConfig }) {
           key={line.label}
           className="min-w-0 border-b border-border py-2.5 last:border-b-0"
         >
-          <dt className="font-mono text-[11px] leading-none tracking-[0.02em] text-label uppercase">
+          <dt className="font-mono text-[11px] leading-none tracking-[0.12em] text-label uppercase">
             {line.label}
           </dt>
           <dd className="m-0 mt-[5px] text-sm leading-[1.45] [overflow-wrap:anywhere] text-text">
@@ -60,43 +61,52 @@ export function EstimateCard({ config }: { config: QuoteConfig }) {
   return (
     <aside
       aria-labelledby="estimate-heading"
-      className="self-start overflow-hidden rounded-md border border-border-strong bg-surface1 shadow-[inset_0_2px_0_var(--color-accent)] lg:sticky lg:top-[calc(var(--nav-h)+16px)]"
+      className="self-start border border-border-strong bg-surface1 shadow-[inset_0_3px_0_var(--color-accent)] lg:sticky lg:top-[calc(var(--nav-h)+16px)]"
     >
+      <div className="flex h-10 items-center justify-between border-b border-border px-5 sm:px-6">
+        <span className={kicker}>Running estimate</span>
+        <span className={kicker}>Monthly billing</span>
+      </div>
       <div className="p-5 sm:p-6">
-        <h3 id="estimate-heading" className="mb-4 text-lg leading-tight">
+        <h3
+          id="estimate-heading"
+          className={`mb-3 text-[22px] leading-none ${caps}`}
+        >
           Your setup
         </h3>
-        <dl className="m-0 grid gap-2 text-sm">
+        <dl className="m-0 grid border-t border-border-strong font-mono text-[13px]">
           {estimateLines(config).map((line) => (
-            <div key={line.label} className="flex justify-between gap-4">
+            <div
+              key={line.label}
+              className="flex justify-between gap-4 border-b border-dashed border-border-strong py-2"
+            >
               <dt className="min-w-0 text-subtext1">{line.label}</dt>
-              <dd className="num m-0 shrink-0 text-text">
+              <dd className="m-0 shrink-0 text-text tabular-nums">
                 {formatCharge(line)}
               </dd>
             </div>
           ))}
         </dl>
-        <div aria-live="polite" className="mt-4 border-t border-border pt-4">
+        <div aria-live="polite" className="mt-5">
+          <p className={`mb-2 ${kicker}`}>Monthly total</p>
           <p
             data-estimate="monthly"
-            className="num mb-0 text-[44px] leading-none font-medium text-text"
+            className="num mb-0 flex items-baseline justify-between gap-3 text-[56px] leading-[0.85] font-bold text-text"
           >
             {formatUSD(monthly)}
-            <span className="ml-2 font-sans text-body font-normal tracking-normal text-subtext1">
-              a month
+            <span className="font-mono text-xs font-medium tracking-[0.12em] text-subtext1 uppercase">
+              / month
             </span>
           </p>
           {/* Always one line tall, so buying a camera moves nothing. */}
           <p
             data-estimate="upfront"
-            className="num mt-2 mb-0 min-h-[1lh] text-body text-text"
+            className="mt-3 mb-0 min-h-[1lh] font-mono text-[13px] text-text tabular-nums"
           >
             {upfront > 0 && (
               <>
                 {formatUSD(upfront)}
-                <span className="ml-2 font-sans text-subtext1">
-                  once, for hardware
-                </span>
+                <span className="ml-2 text-subtext1">once, for hardware</span>
               </>
             )}
           </p>
@@ -107,7 +117,7 @@ export function EstimateCard({ config }: { config: QuoteConfig }) {
             variant: 'primary',
             size: 'lg',
             block: true,
-            className: 'mt-4',
+            className: `mt-5 ${sharp}`,
           })}
         >
           Send quote request
@@ -122,11 +132,14 @@ export function EstimateCard({ config }: { config: QuoteConfig }) {
       </div>
 
       <div className="border-t border-border bg-surface0 px-5 py-4 sm:px-6">
-        <p id="published-prices" className="mb-2 text-sm text-subtext1">
+        <p id="published-prices" className={`mb-3 leading-snug ${kicker}`}>
           What services publish, per camera per month
         </p>
-        <dl aria-labelledby="published-prices" className="m-0 grid text-sm">
-          <div className="flex justify-between gap-4 py-1">
+        <dl
+          aria-labelledby="published-prices"
+          className="m-0 grid border-t border-border text-sm"
+        >
+          <div className="flex justify-between gap-4 py-1.5 shadow-[inset_3px_0_0_var(--color-accent)] pl-3">
             <dt className="font-semibold text-text">NationCam</dt>
             <dd className="num m-0 font-semibold text-accent-fg">
               {formatUSD(Math.min(...planPrices))}–
@@ -136,7 +149,7 @@ export function EstimateCard({ config }: { config: QuoteConfig }) {
           {PUBLISHED.map((v) => (
             <div
               key={v.name}
-              className="flex justify-between gap-4 border-t border-border py-1"
+              className="flex justify-between gap-4 border-t border-border py-1.5 pl-3"
             >
               <dt className="text-subtext1">{v.name}</dt>
               <dd className="num m-0 text-text">{v.price}</dd>
@@ -163,17 +176,17 @@ export function SummaryBar({ config }: { config: QuoteConfig }) {
   const monthly = estimateMonthly(config)
   const upfront = estimateUpfront(config)
   const value =
-    'font-display text-xl leading-[1.1] font-extrabold tracking-tight text-accent-fg tabular-nums'
+    'font-display text-xl leading-[1.1] font-extrabold tracking-tight text-text tabular-nums'
   const from =
     'mr-1 font-sans text-xs font-normal tracking-normal text-subtext1'
   const label =
-    'font-mono text-[10px] leading-tight tracking-[0.02em] text-label uppercase'
+    'font-mono text-[10px] leading-tight tracking-[0.12em] text-label uppercase'
   return (
     <div
       data-summary-bar
       className="sticky bottom-0 z-30 mt-4 pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <div className="overflow-hidden rounded-xl bg-mantle/85 shadow-[0_0_0_1px_var(--color-accent-glow),0_0_24px_-4px_var(--color-accent-glow),0_4px_16px_-4px_rgba(0,0,0,0.3)] backdrop-blur-xl backdrop-saturate-[1.3]">
+      <div className="border border-border-strong bg-mantle/90 shadow-[inset_0_3px_0_var(--color-accent)] backdrop-blur-xl backdrop-saturate-[1.3]">
         {open && (
           <div
             id="quote-summary-details"
@@ -211,7 +224,7 @@ export function SummaryBar({ config }: { config: QuoteConfig }) {
             aria-expanded={open}
             aria-controls="quote-summary-details"
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border-input bg-surface0 px-3 font-sans text-sm font-semibold text-text transition-colors hover:border-accent hover:text-accent-ink"
+            className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-[2px] border border-border-input bg-surface0 px-3 font-mono text-xs font-semibold tracking-[0.08em] text-text uppercase transition-colors hover:border-accent hover:text-accent-ink"
           >
             {open ? 'Hide' : 'Details'}
             <ChevronUp

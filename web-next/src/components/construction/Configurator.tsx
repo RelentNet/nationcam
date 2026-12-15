@@ -22,6 +22,7 @@ import {
   styleFromPrice,
   styles,
 } from '@/lib/constructionPricing'
+import { caps, kicker } from '@/components/PageHead'
 
 export interface ConfigProps {
   config: QuoteConfig
@@ -37,9 +38,23 @@ const cameraTitles: Record<Acquisition, string> = {
   own: 'Bring your own RTSP camera',
 }
 
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** The square selection mark of a ledger cell: hollow, or filled orange. */
+const mark =
+  'h-3.5 w-3.5 shrink-0 shadow-[inset_0_0_0_1.5px_var(--color-subtext0)] peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface1),0_0_0_1.5px_var(--color-accent)] forced-colors:hidden'
+
+/** A ledger cell that is one choice: hairline grid, orange bar when picked. */
+const cellBase =
+  'relative cursor-pointer bg-surface0 transition-colors hover:bg-base has-[:checked]:bg-surface1 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent-fg'
+const cell = `${cellBase} has-[:checked]:shadow-[inset_3px_0_0_var(--color-accent)]`
+
+/** Wrapper that turns its children into a hairline-ruled grid of cells. */
+const ruled = 'grid gap-px border border-border bg-border'
+
 function SoonTag() {
   return (
-    <span className="inline-block rounded-sm border border-border-strong px-1.5 py-0.5 text-xs leading-snug font-semibold text-subtext1">
+    <span className="inline-block bg-text px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-[0.12em] text-(--color-base) uppercase">
       Coming soon
     </span>
   )
@@ -49,9 +64,9 @@ function SoonTag() {
 function CameraStepper({ config, set }: ConfigProps) {
   const cameras = clampCameras(config.cameras)
   const button =
-    'flex h-12 w-12 cursor-pointer items-center justify-center text-text transition-colors hover:bg-surface2 hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-text'
+    'flex h-11 w-11 cursor-pointer items-center justify-center bg-surface1 text-text transition-colors hover:bg-surface2 hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface1 disabled:hover:text-text'
   return (
-    <div className="inline-flex items-center rounded-md border border-border-input bg-base">
+    <div className="inline-flex items-stretch border border-border-input bg-surface0">
       <button
         type="button"
         aria-label="One camera fewer"
@@ -64,9 +79,9 @@ function CameraStepper({ config, set }: ConfigProps) {
       <output
         aria-live="polite"
         aria-label={`${cameras} ${cameras === 1 ? 'camera' : 'cameras'}`}
-        className="num w-14 text-center text-[22px] leading-none font-semibold text-text"
+        className="num flex w-14 items-center justify-center border-x border-border-input text-[24px] leading-none font-bold text-text"
       >
-        {cameras}
+        {pad(cameras)}
       </output>
       <button
         type="button"
@@ -84,8 +99,7 @@ function CameraStepper({ config, set }: ConfigProps) {
 /**
  * One choice: a native radio or checkbox inside its label, so arrow keys,
  * Space and screen readers behave as for any radio group. Picked, it is a
- * raised charcoal cell with an orange edge and a filled mark, never a light
- * slab.
+ * raised cell with an orange left bar and a filled square mark.
  */
 function Pick({
   type = 'radio',
@@ -109,7 +123,9 @@ function Pick({
   children?: ReactNode
 }) {
   return (
-    <label className="relative grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] content-start gap-x-3 rounded-md border border-border bg-base px-4 py-3 transition-colors hover:border-border-strong hover:bg-surface1 has-[:checked]:border-accent has-[:checked]:bg-surface2 has-[:checked]:ring-1 has-[:checked]:ring-accent has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent-fg">
+    <label
+      className={`${cell} grid min-w-0 grid-cols-[auto_minmax(0,1fr)] content-start gap-x-3 px-4 py-3.5`}
+    >
       <input
         type={type}
         name={name}
@@ -118,18 +134,15 @@ function Pick({
         onChange={onChange}
         className="peer sr-only forced-colors:not-sr-only forced-colors:mt-1 forced-colors:h-4 forced-colors:w-4"
       />
-      <span
-        aria-hidden="true"
-        className={`mt-1 h-4 w-4 border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface2)] forced-colors:hidden ${
-          type === 'radio' ? 'rounded-full' : 'rounded-sm'
-        }`}
-      />
+      <span aria-hidden="true" className={`mt-1 ${mark}`} />
       <span className="min-w-0">
         {icon && <span className="mb-2 block w-16 text-subtext1">{icon}</span>}
         <span className="block leading-snug font-semibold text-text">
           {title}
         </span>
-        <span className="num mt-0.5 block text-sm text-subtext1">{cost}</span>
+        <span className="mt-1 block font-mono text-xs leading-snug text-subtext1 tabular-nums">
+          {cost}
+        </span>
         {children && (
           <span className="mt-1.5 block text-sm leading-snug text-subtext1">
             {children}
@@ -140,9 +153,10 @@ function Pick({
   )
 }
 
-/** A labelled group of choices, with an optional control beside its title. */
+/** A numbered ledger section: a rule bar with its title, then its cells. */
 function Group({
   id,
+  num,
   title,
   hint,
   aside,
@@ -150,6 +164,7 @@ function Group({
   children,
 }: {
   id: string
+  num: string
   title: string
   hint?: string
   aside?: ReactNode
@@ -157,13 +172,16 @@ function Group({
   children: ReactNode
 }) {
   return (
-    <div role={role} aria-labelledby={id}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+    <div role={role} aria-labelledby={id} className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <h3 id={id} className="mb-0 text-lg leading-tight">
+          <p className={`mb-2 ${kicker}`}>
+            <span className="text-accent-ink">{num}</span>
+          </p>
+          <h3 id={id} className={`mb-0 text-[19px] leading-none ${caps}`}>
             {title}
           </h3>
-          {hint && <p className="mt-1 mb-0 text-sm text-subtext1">{hint}</p>}
+          {hint && <p className="mt-2 mb-0 text-sm text-subtext1">{hint}</p>}
         </div>
         {aside}
       </div>
@@ -173,11 +191,12 @@ function Group({
 }
 
 /**
- * The pricing page's one configurator: the three plans as one choice,
- * then the camera, how many, its style and resolution, site internet and
- * add-ons, beside a running estimate. It edits the page's single
- * `QuoteConfig`, which "How it works" and the quote form below read, so the
- * number here is the number that gets sent.
+ * The pricing page's one configurator: the three plans as one choice on a
+ * rate card, then the camera, how many, its style and resolution, site
+ * internet and add-ons on a numbered hardware ledger, beside a running
+ * estimate. It edits the page's single `QuoteConfig`, which "How it works"
+ * and the quote form below read, so the number here is the number that gets
+ * sent.
  */
 export default function Configurator({ config, set }: ConfigProps) {
   const low = lowestPrices()
@@ -191,6 +210,10 @@ export default function Configurator({ config, set }: ConfigProps) {
     buy: `from ${formatUSD(low.buy)} each`,
     own: '$0 hardware',
   }
+  // Ledger numbers follow what is on screen: style and resolution drop out
+  // when the visitor brings their own camera.
+  let step = 1
+  const next = () => pad(++step)
 
   return (
     <section
@@ -198,28 +221,47 @@ export default function Configurator({ config, set }: ConfigProps) {
       aria-labelledby="configure-heading"
       className="measure section-y scroll-mt-16"
     >
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-x-12 gap-y-2">
-        <h2 id="configure-heading" className="mb-0">
-          Pick a plan, then your cameras
-        </h2>
+      <div className="mb-6 grid grid-cols-1 gap-x-12 gap-y-3 border-b border-border pb-5 lg:grid-cols-2 lg:items-end">
+        <div>
+          <p className={`mb-3 ${kicker}`}>
+            <span className="text-accent-ink">01</span> · Plan · per camera /
+            month
+          </p>
+          <h2
+            id="configure-heading"
+            className={`mb-0 text-[clamp(28px,3.4vw,40px)] leading-none ${caps}`}
+          >
+            Pick a plan, then your cameras
+          </h2>
+        </div>
         <p className="mb-0 max-w-[52ch] text-subtext1">
-          A plan is the software, priced per camera. The camera is separate:
-          rent it, buy it, or use one you already have.
+          A plan is the software, priced per camera, billed monthly. The camera
+          is a separate line: rent it, buy it, or use one you already have.
         </p>
       </div>
 
       <fieldset className="m-0 min-w-0 border-0 p-0">
         <legend className="sr-only">Plan</legend>
-        <div className="lanes three" style={{ '--lane-rows': 4 } as never}>
-          {plans.map((p) => (
-            <label key={p.id} className="lane pick">
-              <span className="relative flex items-start justify-between gap-3">
-                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-display text-[22px] leading-tight font-semibold tracking-tight text-text">
+        {/* Rate card: columns share their row lines (subgrid), so price,
+            features and the recorded-video line sit level across plans. */}
+        <div className="grid grid-cols-1 gap-px border border-border bg-border md:grid-cols-3">
+          {plans.map((p, i) => (
+            <label
+              key={p.id}
+              className={`${cellBase} grid min-w-0 has-[:checked]:shadow-[inset_0_3px_0_var(--color-accent)] md:row-span-4 md:grid-rows-subgrid`}
+            >
+              <span className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span className="font-mono text-xs text-subtext1">
+                    {pad(i + 1)}
+                  </span>
+                  <span
+                    className={`text-[24px] leading-none text-text ${caps}`}
+                  >
                     {p.name}
                   </span>
                   {p.id === RECOMMENDED && (
-                    <span className="rounded-sm border border-accent/35 bg-accent/15 px-2 text-sm leading-6 font-semibold text-accent-hover">
+                    <span className="bg-accent px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-[0.12em] text-on-accent uppercase">
                       Recommended
                     </span>
                   )}
@@ -230,50 +272,53 @@ export default function Configurator({ config, set }: ConfigProps) {
                   value={p.id}
                   checked={config.plan === p.id}
                   onChange={() => set({ plan: p.id })}
-                  className="peer sr-only forced-colors:not-sr-only forced-colors:mt-1 forced-colors:h-5 forced-colors:w-5"
+                  className="peer sr-only forced-colors:not-sr-only forced-colors:h-5 forced-colors:w-5"
                 />
-                {/* Drawn, not the native control: an unpicked native radio
-                    is a white disc on charcoal. */}
-                <span
-                  aria-hidden="true"
-                  className="mt-1 h-5 w-5 shrink-0 rounded-full border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_4px_var(--color-surface1)] forced-colors:hidden"
-                />
+                {/* Drawn, not the native control: a square mark. */}
+                <span aria-hidden="true" className={mark} />
               </span>
-              <span>
-                <span className="num block text-[44px] leading-none font-medium text-text">
+              <span className="flex items-baseline gap-2 px-5 py-5">
+                <span className="num text-[56px] leading-[0.85] font-bold text-text">
                   {formatUSD(p.monthly)}
                 </span>
-                <span className="mt-1 block text-sm text-subtext1">
-                  per camera, per month
+                <span className="font-mono text-xs leading-tight text-subtext1">
+                  / camera
+                  <br />/ month
                 </span>
               </span>
-              <span className="grid content-start gap-2">
-                <span className="text-subtext1">
+              <span className="grid content-start border-t border-border">
+                <span
+                  className={`border-b border-border px-5 py-2.5 ${kicker}`}
+                >
                   {p.lead ?? 'Every plan starts with:'}
                 </span>
-                {p.features.map((f) => (
+                {p.features.map((f, n) => (
                   <span
                     key={f}
-                    className="grid grid-cols-[12px_1fr] gap-2.5 leading-snug text-text before:mt-[0.65em] before:h-px before:w-3 before:bg-accent before:content-['']"
+                    className="grid grid-cols-[28px_minmax(0,1fr)] border-b border-border px-5 py-2.5 text-[15px] leading-snug text-text last:border-b-0"
                   >
+                    <span className="font-mono text-[11px] leading-[1.9] text-accent-ink">
+                      {pad(n + 1)}
+                    </span>
                     {f}
                   </span>
                 ))}
               </span>
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-subtext1">
+              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border px-5 py-3 font-mono text-xs tracking-[0.04em] text-subtext1 uppercase">
+                <span>Recorded video · {p.recordedVideoDays} days</span>
                 <SoonTag />
-                {p.recordedVideoDays} days of recorded video
               </span>
             </label>
           ))}
         </div>
       </fieldset>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="min-w-0">
-          <div className="grid gap-8 rounded-md border border-border bg-surface0 p-5 sm:p-6">
+          <div className="grid gap-9 border-t border-border pt-6">
             <Group
               id="cfg-camera"
+              num={next()}
               title="Camera"
               role="group"
               aside={
@@ -282,8 +327,8 @@ export default function Configurator({ config, set }: ConfigProps) {
                   aria-labelledby="cfg-count"
                   className="flex items-center gap-3"
                 >
-                  <span id="cfg-count" className="text-sm text-subtext1">
-                    How many (up to {MAX_CAMERAS})
+                  <span id="cfg-count" className={kicker}>
+                    How many (1–{MAX_CAMERAS})
                   </span>
                   <CameraStepper config={config} set={set} />
                 </div>
@@ -292,7 +337,7 @@ export default function Configurator({ config, set }: ConfigProps) {
               <div
                 role="radiogroup"
                 aria-labelledby="cfg-camera"
-                className="grid gap-2 sm:grid-cols-3"
+                className={`${ruled} sm:grid-cols-3`}
               >
                 {acquisitions.map((a) => (
                   <Pick
@@ -313,10 +358,11 @@ export default function Configurator({ config, set }: ConfigProps) {
             {!own && (
               <Group
                 id="cfg-style"
+                num={next()}
                 title="Camera style"
                 hint="What the camera sees. Every kit is an Axis network camera."
               >
-                <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+                <div className={`${ruled} grid-cols-2 xl:grid-cols-4`}>
                   {styles.map((s) => (
                     <Pick
                       key={s.id}
@@ -338,7 +384,7 @@ export default function Configurator({ config, set }: ConfigProps) {
                 {/* Three lines are held so picking a style moves nothing. */}
                 <p
                   aria-live="polite"
-                  className="mt-3 mb-0 min-h-[3lh] text-sm leading-snug text-subtext1 xl:min-h-[2lh]"
+                  className="mt-0 mb-0 min-h-[3lh] border-x border-b border-border bg-base px-4 py-3 text-sm leading-snug text-subtext1 xl:min-h-[2lh]"
                 >
                   {style.sees} <span className="text-text">Best for:</span>{' '}
                   {style.bestFor} {style.goodToKnow}
@@ -349,9 +395,10 @@ export default function Configurator({ config, set }: ConfigProps) {
             {!own && (
               <Group
                 id="cfg-resolution"
+                num={next()}
                 title={`Resolution for ${style.title}`}
               >
-                <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+                <div className={`${ruled} grid-cols-2 xl:grid-cols-4`}>
                   {style.resolutions.map((r) => (
                     <Pick
                       key={r.id}
@@ -368,13 +415,14 @@ export default function Configurator({ config, set }: ConfigProps) {
             )}
 
             {/* Side by side on a wide screen, each with its choices stacked. */}
-            <div className="grid gap-8 xl:grid-cols-2">
+            <div className="grid gap-9 xl:grid-cols-2">
               <Group
                 id="cfg-internet"
+                num={next()}
                 title="Site internet"
                 hint="Charged once per site, whatever the camera count."
               >
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+                <div className={`${ruled} sm:grid-cols-2 xl:grid-cols-1`}>
                   {internetOptions.map((i) => (
                     <Pick
                       key={i.id}
@@ -397,11 +445,12 @@ export default function Configurator({ config, set }: ConfigProps) {
 
               <Group
                 id="cfg-addons"
+                num={next()}
                 title="Add-ons"
                 hint="Optional."
                 role="group"
               >
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+                <div className={`${ruled} sm:grid-cols-2 xl:grid-cols-1`}>
                   <Pick
                     type="checkbox"
                     name="weather-station"
@@ -422,8 +471,8 @@ export default function Configurator({ config, set }: ConfigProps) {
                   </Pick>
                   {/* Not selectable: recorded video is not built yet (P8), so
                     it never reaches the estimate or the quote request. */}
-                  <div className="min-w-0 rounded-md border border-dashed border-border-strong px-4 py-3">
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-snug font-semibold text-subtext1">
+                  <div className="min-w-0 bg-[repeating-linear-gradient(135deg,transparent_0_10px,var(--color-surface1)_10px_11px)] px-4 py-3.5">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1.5 leading-snug font-semibold text-subtext1">
                       Forever video
                       <SoonTag />
                     </span>

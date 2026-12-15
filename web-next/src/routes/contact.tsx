@@ -1,10 +1,9 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { ArrowRight, Check, CheckCircle, Mail } from 'lucide-react'
+import { ArrowRight, CheckCircle, Mail } from 'lucide-react'
 import type { ReactNode } from 'react'
 import Button from '@/components/Button'
-import Panel from '@/components/ui/Panel'
-import { pageShell } from '@/components/PageHead'
+import { caps, kicker, pageShell, sharp } from '@/components/PageHead'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
 import { seo } from '@/lib/seo'
 import { submitContact } from '@/lib/api'
@@ -51,11 +50,14 @@ const perks = [
   },
 ]
 
+/** Mechanical switch keys: square, mono caps, an orange LED and underline
+ *  on the live one. Fixed widths, so switching moves nothing. */
 const tabBase =
-  'inline-flex h-10 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold whitespace-nowrap transition-colors duration-150 sm:px-4'
+  'inline-flex h-12 min-w-0 items-center justify-center gap-2 px-3 font-mono text-xs font-semibold tracking-[0.1em] whitespace-nowrap uppercase transition-colors duration-150 before:h-1.5 before:w-1.5 before:shrink-0 before:content-[""] sm:px-5'
 const tabOn =
-  'bg-surface1 text-text shadow-[inset_0_-2px_0_var(--color-accent)]'
-const tabOff = 'text-subtext1 hover:bg-surface1 hover:text-accent-ink'
+  'bg-surface1 text-text shadow-[inset_0_-3px_0_var(--color-accent)] before:bg-accent'
+const tabOff =
+  'text-subtext1 before:bg-overlay1 hover:bg-base hover:text-accent-ink'
 
 /** Host / Sponsor switch, plus a way out to the business pricing page. Both
  *  tabs keep the camera the visitor came from, so switching back and forth
@@ -64,7 +66,7 @@ function ContactTabs({ sponsor }: { sponsor: boolean }) {
   return (
     <nav
       aria-label="What you are contacting us about"
-      className="mb-10 grid w-full grid-cols-3 gap-1 rounded-lg border border-border bg-surface0 p-1 sm:inline-grid sm:w-auto"
+      className="mb-10 grid w-full grid-cols-3 divide-x divide-border border border-border bg-surface0 sm:inline-grid sm:w-auto sm:grid-cols-[repeat(3,minmax(12rem,auto))]"
     >
       {/* Each tab's search is the current one with only `topic` changed, so
           `camera`, `utm_*` and anything else survive a switch, and with
@@ -89,7 +91,7 @@ function ContactTabs({ sponsor }: { sponsor: boolean }) {
         <span className="sm:hidden">Sponsor</span>
         <span className="max-sm:hidden">Sponsor a feed</span>
       </Link>
-      <Link to="/pricing" className={`${tabBase} ${tabOff}`}>
+      <Link to="/pricing" className={`${tabBase} ${tabOff} before:hidden`}>
         <span className="sm:hidden">Business</span>
         <span className="max-sm:hidden">Private cameras</span>
         <ArrowRight size={16} aria-hidden="true" />
@@ -128,26 +130,29 @@ function ContactPage() {
       form={<ContactForm />}
       aside={
         <>
-          <h1 className="mb-4 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[1.05]">
+          <p className={`mb-4 ${kicker}`}>Camera hosts · intake</p>
+          <h1
+            className={`mb-5 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[0.95] ${caps}`}
+          >
             Put your camera on NationCam.
           </h1>
           <p className="mb-8 max-w-[48ch] text-lg text-pretty text-subtext1">
             Already have a camera with a view worth sharing? Tell us about it
             and our team will get back to you about getting it live.
           </p>
-          <ul className="m-0 list-none border-t border-border p-0">
-            {perks.map((p) => (
+          <ul className="m-0 list-none border-y border-border p-0">
+            {perks.map((p, n) => (
               <li
                 key={p.title}
-                className="flex items-start gap-3 border-b border-border py-4"
+                className="grid grid-cols-[48px_minmax(0,1fr)] border-b border-border last:border-b-0"
               >
-                <Check
-                  size={18}
-                  className="mt-0.5 shrink-0 text-accent-ink"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="mb-0 text-sm font-semibold text-text">
+                <span className="flex items-center justify-center border-r border-border font-mono text-[11px] font-semibold text-accent-ink">
+                  {String(n + 1).padStart(2, '0')}
+                </span>
+                <div className="px-4 py-3.5">
+                  <p
+                    className={`mb-1 text-[15px] leading-tight text-text ${caps}`}
+                  >
                     {p.title}
                   </p>
                   <p className="mb-0 text-sm text-subtext1">{p.body}</p>
@@ -179,6 +184,13 @@ function ContactPage() {
   )
 }
 
+/** A form's ledger surface: hairline box, orange top bar. */
+const sheet =
+  'border border-border bg-surface0 shadow-[inset_0_3px_0_var(--color-accent)]'
+
+/** Square corners on the shared controls. */
+const sq = 'rounded-[2px]!'
+
 const sponsorPrices = [
   {
     name: 'Shared',
@@ -200,39 +212,46 @@ function SponsorPage({ camera }: { camera?: string }) {
       form={<SponsorForm camera={camera} />}
       aside={
         <>
-          <h1 className="mb-4 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[1.05]">
+          <p className={`mb-4 ${kicker}`}>Commercial slot · local sponsors</p>
+          <h1
+            className={`mb-5 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[0.95] ${caps}`}
+          >
             Sponsor a camera.
           </h1>
           <p className="mb-8 max-w-[48ch] text-lg text-pretty text-subtext1">
             Your 10-second video plays before the live feed on a camera local
             people already watch, with a link to your business.
           </p>
-          <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2">
-            {sponsorPrices.map((o) => (
-              <li
-                key={o.name}
-                className="rounded-xl border border-border bg-surface0 p-5"
-              >
-                <p className="mb-1 text-sm font-semibold text-text">{o.name}</p>
-                <p className="mb-2 text-subtext1">
-                  <span className="num text-4xl leading-none font-medium text-text">
-                    {formatUSD(o.monthly)}
-                  </span>{' '}
-                  <span className="text-sm">a month</span>
-                </p>
-                <p className="mb-0 text-sm text-subtext1">{o.body}</p>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-6 mb-0 flex items-start gap-3 text-sm text-subtext1">
-            <Check
-              size={18}
-              className="mt-0.5 shrink-0 text-accent-ink"
-              aria-hidden="true"
-            />
-            Counted, not guessed: we count every play of your video and every
-            click on your link.
-          </p>
+          {/* Rate card: one ruled box, the two slots side by side. */}
+          <div className="border border-border bg-surface0">
+            <div className="flex h-10 items-center justify-between gap-4 border-b border-border px-4">
+              <span className={kicker}>Slot rate card</span>
+              <span className={kicker}>Per camera · monthly</span>
+            </div>
+            <ul className="m-0 grid list-none grid-cols-1 p-0 sm:grid-cols-2 sm:divide-x sm:divide-border max-sm:divide-y max-sm:divide-border">
+              {sponsorPrices.map((o) => (
+                <li key={o.name} className="min-w-0 p-5">
+                  <p className={`mb-3 ${kicker} text-text`}>{o.name}</p>
+                  <p className="mb-3 flex items-baseline gap-2">
+                    <span className="num text-[48px] leading-[0.85] font-bold text-text">
+                      {formatUSD(o.monthly)}
+                    </span>
+                    <span className="font-mono text-xs text-subtext1">
+                      / mo
+                    </span>
+                  </p>
+                  <p className="mb-0 text-sm text-subtext1">{o.body}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="mb-0 flex items-start gap-3 border-t border-border px-4 py-3 text-sm text-subtext1 shadow-[inset_3px_0_0_var(--color-accent)]">
+              <span className={`shrink-0 pt-0.5 ${kicker} text-accent-ink`}>
+                Counted
+              </span>
+              Counted, not guessed: we count every play of your video and every
+              click on your link.
+            </p>
+          </div>
         </>
       }
     />
@@ -283,30 +302,38 @@ function SponsorForm({ camera }: { camera?: string }) {
 
   if (status === 'sent') {
     return (
-      <Panel
-        accentTop
-        padding="lg"
-        className="flex flex-col items-center text-center"
+      <div
+        className={`${sheet} flex flex-col items-center px-6 py-10 text-center`}
       >
         <CheckCircle size={48} className="mb-4 text-accent-fg" />
-        <h2 className="mb-2 text-xl">Thank you</h2>
+        <h2 className={`mb-2 text-[24px] ${caps}`}>Thank you</h2>
         <p className="mb-0 max-w-sm text-subtext1">
           We have your request and will get back to you about the camera and a
           start date.
         </p>
-      </Panel>
+      </div>
     )
   }
 
   return (
-    <Panel accentTop padding="lg">
+    <div className={`${sheet} p-4 sm:p-7`}>
       <form onSubmit={handleSubmit} className="grid gap-5">
+        <div className="border-b border-border pb-3">
+          <span className={kicker}>Sponsorship inquiry</span>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Your name" htmlFor="sp-name" required>
-            <Input id="sp-name" name="name" required maxLength={200} />
+            <Input
+              className={sq}
+              id="sp-name"
+              name="name"
+              required
+              maxLength={200}
+            />
           </Field>
           <Field label="Email" htmlFor="sp-email" required>
             <Input
+              className={sq}
               id="sp-email"
               name="email"
               type="email"
@@ -317,14 +344,26 @@ function SponsorForm({ camera }: { camera?: string }) {
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Business" htmlFor="sp-business" required>
-            <Input id="sp-business" name="business" required maxLength={200} />
+            <Input
+              className={sq}
+              id="sp-business"
+              name="business"
+              required
+              maxLength={200}
+            />
           </Field>
           <Field label="Website" htmlFor="sp-website">
-            <Input id="sp-website" name="website" maxLength={300} />
+            <Input
+              className={sq}
+              id="sp-website"
+              name="website"
+              maxLength={300}
+            />
           </Field>
         </div>
         <Field label="Camera or location" htmlFor="sp-camera" required>
           <Input
+            className={sq}
             id="sp-camera"
             name="camera"
             required
@@ -333,7 +372,13 @@ function SponsorForm({ camera }: { camera?: string }) {
           />
         </Field>
         <Field label="Option" htmlFor="sp-option" required>
-          <Select id="sp-option" name="option" required defaultValue="">
+          <Select
+            className={sq}
+            id="sp-option"
+            name="option"
+            required
+            defaultValue=""
+          >
             <option value="" disabled>
               Select…
             </option>
@@ -345,13 +390,13 @@ function SponsorForm({ camera }: { camera?: string }) {
           </Select>
         </Field>
         <Field label="Anything else" htmlFor="sp-note">
-          <Textarea id="sp-note" name="note" maxLength={2000} />
+          <Textarea className={sq} id="sp-note" name="note" maxLength={2000} />
         </Field>
 
         {error && (
           <p
             role="alert"
-            className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2.5 text-sm font-medium text-text"
+            className="mb-0 border-l-2 border-live bg-live-glow px-3 py-2.5 text-sm font-medium text-text"
           >
             {error}
           </p>
@@ -363,9 +408,10 @@ function SponsorForm({ camera }: { camera?: string }) {
           block
           size="lg"
           disabled={status === 'sending'}
+          className={sharp}
         />
       </form>
-    </Panel>
+    </div>
   )
 }
 
@@ -506,18 +552,16 @@ function ContactForm() {
 
   if (submitted) {
     return (
-      <Panel
-        accentTop
-        padding="lg"
-        className="flex flex-col items-center text-center"
+      <div
+        className={`${sheet} flex flex-col items-center px-6 py-10 text-center`}
       >
         <CheckCircle size={48} className="mb-4 text-accent-fg" />
-        <h3 className="mb-2 text-xl">Thank you!</h3>
+        <h3 className={`mb-2 text-[24px] ${caps}`}>Thank you!</h3>
         <p className="mb-0 max-w-sm text-subtext1">
           We have received your submission. Our team will review it and get back
           to you soon.
         </p>
-      </Panel>
+      </div>
     )
   }
 
@@ -528,6 +572,7 @@ function ContactForm() {
   ) => (
     <Field label={label} htmlFor={id} required={opts.required}>
       <Input
+        className={sq}
         id={id}
         type={opts.type ?? 'text'}
         value={form[id]}
@@ -543,6 +588,7 @@ function ContactForm() {
   ) => (
     <Field label={label} htmlFor={id} required>
       <Select
+        className={sq}
         id={id}
         value={form[id]}
         onChange={(e) => update(id, e.target.value)}
@@ -558,8 +604,11 @@ function ContactForm() {
   )
 
   return (
-    <Panel accentTop padding="lg">
+    <div className={`${sheet} p-4 sm:p-7`}>
       <form onSubmit={handleSubmit} className="grid gap-5">
+        <div className="border-b border-border pb-3">
+          <span className={kicker}>Camera host application</span>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {text('firstName', 'First Name', { required: true })}
           {text('lastName', 'Last Name', { required: true })}
@@ -583,7 +632,7 @@ function ContactForm() {
         {error && (
           <p
             role="alert"
-            className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2.5 text-sm font-medium text-text"
+            className="mb-0 border-l-2 border-live bg-live-glow px-3 py-2.5 text-sm font-medium text-text"
           >
             {error}
           </p>
@@ -595,12 +644,13 @@ function ContactForm() {
           block
           size="lg"
           disabled={submitting}
+          className={sharp}
         />
 
         <p className="mb-0 text-center text-xs text-subtext1">
           Your information is kept private and never shared with third parties.
         </p>
       </form>
-    </Panel>
+    </div>
   )
 }

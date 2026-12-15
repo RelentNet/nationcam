@@ -101,7 +101,7 @@ function PopularCamerasPage() {
 
       <div className="measure">
         {videos.length === 0 ? (
-          <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-16 text-center text-subtext1">
+          <p className="mb-0 rounded-[2px] border border-border bg-surface0 px-6 py-16 text-center text-subtext1">
             No cameras yet. Check back soon.
           </p>
         ) : (
@@ -127,7 +127,7 @@ function PopularCamerasPage() {
             </div>
 
             {shown.length === 0 ? (
-              <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+              <p className="mb-0 rounded-[2px] border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
                 No cameras match that search.{' '}
                 <button
                   type="button"
