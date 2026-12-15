@@ -14,6 +14,7 @@ import { pageData } from '@/lib/v1/pageData'
 import { pickFeatured } from '@/lib/featured'
 import { seo, streamPoster } from '@/lib/seo'
 import SublocationPage from '@/components/SublocationPage'
+import { ViewingNotFound, ViewingPending } from '@/components/viewing/Chrome'
 
 export const Route = createFileRoute('/locations/$slug/$sublocationSlug/')({
   loader: async ({ params }) => {
@@ -72,37 +73,17 @@ export const Route = createFileRoute('/locations/$slug/$sublocationSlug/')({
     return base
   },
   component: SublocationRoute,
-  pendingComponent: LoadingSpinner,
+  pendingComponent: ViewingPending,
   notFoundComponent: SublocationNotFound,
 })
 
-function LoadingSpinner() {
-  return (
-    <div className="page-container">
-      <div
-        className="flex flex-col items-center justify-center py-20"
-        style={{
-          opacity: 0,
-          animation: 'scale-fade-in 500ms var(--spring-poppy) forwards',
-        }}
-      >
-        <div
-          className="h-8 w-8 rounded-full border-2 border-accent border-t-transparent"
-          style={{ animation: 'spin 800ms linear infinite' }}
-        />
-        <p className="mt-4 font-mono text-sm text-subtext0">Loading...</p>
-      </div>
-    </div>
-  )
-}
-
 function SublocationNotFound() {
   const { slug } = Route.useParams()
-
   return (
-    <div className="page-container page-enter text-center">
-      <h2>Location not found</h2>
-      <p>The location you are looking for does not exist.</p>
+    <ViewingNotFound
+      title="Location not found"
+      text="The location you are looking for does not exist."
+    >
       <Link
         to="/locations/$slug"
         params={{ slug }}
@@ -110,7 +91,7 @@ function SublocationNotFound() {
       >
         Back to state
       </Link>
-    </div>
+    </ViewingNotFound>
   )
 }
 

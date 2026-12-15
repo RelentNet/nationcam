@@ -15,7 +15,7 @@ const STATIC_PATHS = [
   '/events',
   '/about',
   '/contact',
-  '/construction',
+  '/pricing',
   '/free-camera',
   '/privacy',
   '/terms',

@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import {
   AlertTriangle,
+  Cctv,
   Check,
   Clock,
   Globe,
@@ -8,8 +10,11 @@ import {
   ShieldCheck,
   Snowflake,
 } from 'lucide-react'
-import type { BillingState } from '@/lib/types'
+import type { BillingState, OwnerVideo } from '@/lib/types'
 import { stateLabel } from '@/lib/billing'
+import { ownerThumbSource } from '@/lib/dashboardNav'
+import { usePrivateImage } from '@/hooks/usePrivateImage'
+import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
    Shared — Owner dashboard primitives (DAN-41).
@@ -200,6 +205,77 @@ export function BillingStatePill({ state }: { state: BillingState }) {
     >
       <Icon size={12} />
       {stateLabel(state)}
+    </span>
+  )
+}
+
+/**
+ * A camera's latest still in a 16:9 box, for a dashboard row: the public
+ * still, or the bearer-only one for a private camera (`ownerThumbSource`).
+ * Settles on the camera icon when there is none or it fails to load; a
+ * failure is remembered against its address only, so a new address is
+ * tried at once.
+ */
+export function OwnerCameraThumb(props: {
+  video: OwnerVideo
+  getToken: () => Promise<string | null>
+  className?: string
+}) {
+  const { user } = useAuth()
+  // Keyed by camera and by who is signed in: a private still fetched for
+  // one person or one camera is never shown for another.
+  return (
+    <CameraThumbInner
+      key={`${props.video.video_id}:${user?.sub ?? ''}`}
+      {...props}
+    />
+  )
+}
+
+function CameraThumbInner({
+  video,
+  getToken,
+  className = 'h-12 w-[84px]',
+}: {
+  video: OwnerVideo
+  getToken: () => Promise<string | null>
+  className?: string
+}) {
+  const source = ownerThumbSource(video)
+  const priv = usePrivateImage(
+    source?.kind === 'private' ? source.path : null,
+    getToken,
+  )
+  // Only the source in force now: a camera that stopped having a still
+  // (paused into review, frozen) must not keep showing the last blob.
+  const url =
+    source?.kind === 'public'
+      ? source.url
+      : source?.kind === 'private'
+        ? priv.url
+        : null
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const show = url !== null && url !== failedUrl
+  const waiting = source?.kind === 'private' && priv.loading
+
+  return (
+    <span
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-crust ring-1 ring-border ring-inset ${className}`}
+    >
+      {show ? (
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailedUrl(url)}
+          className="h-full w-full object-cover"
+        />
+      ) : waiting ? (
+        <span className="h-full w-full animate-pulse bg-surface1" />
+      ) : (
+        <Cctv size={16} className="text-subtext0" aria-hidden="true" />
+      )}
     </span>
   )
 }

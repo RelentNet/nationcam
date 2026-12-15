@@ -162,7 +162,9 @@ export const CLEARED_SPONSOR_LOCATIONS: ReadonlySet<string> = new Set([
  * state DOT's traveller site is a host website too), and a slug that merely
  * starts like a cleared one is another place.
  */
-export function isSponsorable(cam: WallCamera): boolean {
+export function isSponsorable(
+  cam: Pick<WallCamera, 'stateSlug' | 'sublocation'>,
+): boolean {
   const key = `${cam.stateSlug.trim()}/${cam.sublocation.slug.trim()}`
   return CLEARED_SPONSOR_LOCATIONS.has(key.toLowerCase())
 }

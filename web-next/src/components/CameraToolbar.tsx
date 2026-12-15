@@ -31,11 +31,58 @@ const SORT_OPTIONS: Array<{
   label: string
   icon: typeof ArrowDownAZ
 }> = [
-  { value: 'a-z', label: 'A \u2192 Z', icon: ArrowDownAZ },
-  { value: 'z-a', label: 'Z \u2192 A', icon: ArrowUpAZ },
+  { value: 'a-z', label: 'A → Z', icon: ArrowDownAZ },
+  { value: 'z-a', label: 'Z → A', icon: ArrowUpAZ },
   { value: 'newest', label: 'Newest', icon: CalendarArrowDown },
   { value: 'oldest', label: 'Oldest', icon: CalendarArrowUp },
 ]
+
+/** The instant search box: filters as you type, with a clear button. */
+export function SearchInput({
+  value,
+  onChange,
+  placeholder,
+  className = '',
+}: {
+  value: string
+  onChange: (value: string) => void
+  /** Also the field's accessible name. */
+  placeholder: string
+  className?: string
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  return (
+    <div className={`relative ${className}`}>
+      <Search
+        size={16}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-subtext0"
+      />
+      <input
+        ref={inputRef}
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className={`${controlClasses} h-10 pr-10 pl-9 [&::-webkit-search-cancel-button]:hidden`}
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => {
+            onChange('')
+            inputRef.current?.focus()
+          }}
+          className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-sm text-subtext0 transition-colors hover:bg-surface1 hover:text-text"
+          aria-label="Clear search"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
 
 export default function CameraToolbar({
   search,
@@ -45,41 +92,20 @@ export default function CameraToolbar({
   resultCount,
   label = 'cameras',
 }: CameraToolbarProps) {
-  const inputRef = useRef<HTMLInputElement>(null)
-
   return (
-    <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-      {/* Search input */}
-      <div className="relative flex-1">
-        <Search
-          size={15}
-          className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-subtext0"
-        />
-        <input
-          ref={inputRef}
-          type="text"
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={`Search ${label}...`}
-          className={`${controlClasses} h-10 pr-9 pl-10`}
-        />
-        {search && (
-          <button
-            type="button"
-            onClick={() => {
-              onSearchChange('')
-              inputRef.current?.focus()
-            }}
-            className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-0.5 text-subtext0 transition-colors hover:text-text"
-            aria-label="Clear search"
-          >
-            <X size={14} />
-          </button>
-        )}
-      </div>
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <SearchInput
+        value={search}
+        onChange={onSearchChange}
+        placeholder={`Search ${label}`}
+        className="flex-1"
+      />
 
-      {/* Sort buttons */}
-      <div className="flex items-center gap-1 rounded-lg border border-border-input bg-surface0 p-1">
+      <div
+        role="group"
+        aria-label="Sort"
+        className="flex h-10 items-center gap-1 rounded-md border border-border-strong bg-surface0 p-1"
+      >
         {SORT_OPTIONS.map((opt) => {
           const Icon = opt.icon
           const isActive = sort === opt.value
@@ -88,23 +114,24 @@ export default function CameraToolbar({
               key={opt.value}
               type="button"
               onClick={() => onSortChange(opt.value)}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs transition-colors duration-150 ${
+              aria-pressed={isActive}
+              className={`inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-sm px-3 text-sm font-medium whitespace-nowrap transition-colors duration-150 ${
                 isActive
-                  ? 'bg-accent-glow text-accent-ink'
-                  : 'text-label hover:bg-surface1 hover:text-text'
+                  ? 'bg-surface2 text-text'
+                  : 'text-subtext1 hover:bg-surface1 hover:text-text'
               }`}
               aria-label={`Sort ${opt.label}`}
               title={`Sort ${opt.label}`}
             >
-              <Icon size={13} />
+              <Icon size={16} aria-hidden="true" />
               <span className="hidden sm:inline">{opt.label}</span>
             </button>
           )
         })}
       </div>
 
-      {/* Result count */}
-      <span className="shrink-0 font-mono text-xs tabular-nums text-label">
+      {/* Fixed width, so the row never shifts as the count changes. */}
+      <span className="num shrink-0 text-sm text-subtext1 sm:w-24 sm:text-right">
         {resultCount} {resultCount === 1 ? label.replace(/s$/, '') : label}
       </span>
     </div>

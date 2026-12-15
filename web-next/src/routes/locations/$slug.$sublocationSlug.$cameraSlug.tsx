@@ -17,6 +17,7 @@ import {
 import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo, streamPoster } from '@/lib/seo'
 import SublocationPage from '@/components/SublocationPage'
+import { ViewingNotFound, ViewingPending } from '@/components/viewing/Chrome'
 
 function describe(camera: Camera): string {
   return `Watch ${camera.title}, a live streaming camera in ${camera.sublocation_name}, ${camera.state_name}. Free real-time video, streaming 24/7 on NationCam.`
@@ -203,37 +204,17 @@ export const Route = createFileRoute(
     }
   },
   component: CameraPage,
-  pendingComponent: LoadingSpinner,
+  pendingComponent: ViewingPending,
   notFoundComponent: CameraNotFound,
 })
 
-function LoadingSpinner() {
-  return (
-    <div className="page-container">
-      <div
-        className="flex flex-col items-center justify-center py-20"
-        style={{
-          opacity: 0,
-          animation: 'scale-fade-in 500ms var(--spring-poppy) forwards',
-        }}
-      >
-        <div
-          className="h-8 w-8 rounded-full border-2 border-accent border-t-transparent"
-          style={{ animation: 'spin 800ms linear infinite' }}
-        />
-        <p className="mt-4 font-mono text-sm text-subtext0">Loading...</p>
-      </div>
-    </div>
-  )
-}
-
 function CameraNotFound() {
   const { slug, sublocationSlug } = Route.useParams()
-
   return (
-    <div className="page-container page-enter text-center">
-      <h2>Camera not found</h2>
-      <p>The camera you are looking for does not exist.</p>
+    <ViewingNotFound
+      title="Camera not found"
+      text="The camera you are looking for does not exist."
+    >
       <Link
         to="/locations/$slug/$sublocationSlug"
         params={{ slug, sublocationSlug }}
@@ -241,7 +222,7 @@ function CameraNotFound() {
       >
         Back to location
       </Link>
-    </div>
+    </ViewingNotFound>
   )
 }
 

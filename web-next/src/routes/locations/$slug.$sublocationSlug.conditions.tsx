@@ -1,5 +1,6 @@
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
-import { ChevronRight } from 'lucide-react'
+import { Sunrise, Sunset } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { Conditions, HourlyPoint, TidePrediction } from '@/lib/types'
 import {
   fetchAlerts,
@@ -11,10 +12,16 @@ import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo } from '@/lib/seo'
 import { AlertsBanner, LightningCard } from '@/components/NowPanel'
 import { buttonClasses } from '@/components/Button'
-import SectionHead from '@/components/ui/SectionHead'
-import Panel from '@/components/ui/Panel'
 import RuledGrid, { RuledCell } from '@/components/ui/RuledGrid'
-import DataTable from '@/components/ui/DataTable'
+import LocationsHeroSection from '@/components/LocationsHeroSection'
+import { CARD } from '@/components/SublocationPage'
+import {
+  LiveDot,
+  LocationCrumbs,
+  RAIL_GRID,
+  SectionTitle,
+  ViewingNotFound,
+} from '@/components/viewing/Chrome'
 
 export const Route = createFileRoute(
   '/locations/$slug/$sublocationSlug/conditions',
@@ -147,21 +154,15 @@ function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
       role="img"
       aria-label="Tide height over the next 48 hours"
     >
-      <path
-        d={path}
-        fill="none"
-        stroke="var(--color-teal, currentColor)"
-        strokeWidth={2}
-        className="text-teal"
-      />
+      <path d={path} fill="none" stroke="var(--color-accent)" strokeWidth={2} />
       {points.map((p, i) => (
         <g key={i}>
-          <circle cx={p.x} cy={p.y} r={3} className="fill-teal" />
+          <circle cx={p.x} cy={p.y} r={3} className="fill-accent" />
           <text
             x={p.x}
             y={p.type === 'high' ? p.y - 8 : p.y + 16}
             textAnchor="middle"
-            className="fill-subtext0 font-mono text-[9px] uppercase"
+            className="fill-subtext1 text-[11px]"
           >
             {p.type === 'high' ? 'H' : 'L'}
           </text>
@@ -171,24 +172,18 @@ function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
   )
 }
 
-/** One hour of the 12-hour strip. */
-function HourCard({ hour, temp_f, rain_pct, wind_mph, uv_index }: HourlyPoint) {
+/** One hour of the 12-hour strip: a ruled column, not a card of its own. */
+function HourCell({ hour, temp_f, rain_pct, wind_mph, uv_index }: HourlyPoint) {
   return (
-    <div className="flex w-[84px] shrink-0 flex-col items-center gap-1.5 rounded-lg border border-border bg-surface0 px-2 py-3">
-      <span className="font-mono text-[11px] text-label">{hour}</span>
-      <span className="font-display text-xl font-bold text-text tabular-nums">
+    <li className="m-0 flex min-w-[72px] flex-1 flex-col items-center gap-1 border-l border-border px-2 py-3 first:border-l-0">
+      <span className="text-xs text-subtext1">{hour}</span>
+      <span className="num text-xl leading-tight font-medium text-text">
         {r(temp_f)}°
       </span>
-      <span className="font-mono text-[11px] text-label tabular-nums">
-        {r(rain_pct)}% rain
-      </span>
-      <span className="font-mono text-[11px] text-label tabular-nums">
-        {r(wind_mph)} mph
-      </span>
-      <span className="font-mono text-[11px] text-label tabular-nums">
-        UV {r(uv_index)}
-      </span>
-    </div>
+      <span className="num text-xs text-subtext1">{r(rain_pct)}% rain</span>
+      <span className="num text-xs text-subtext1">{r(wind_mph)} mph</span>
+      <span className="num text-xs text-subtext1">UV {r(uv_index)}</span>
+    </li>
   )
 }
 
@@ -202,164 +197,202 @@ function ForecastCard({
   sunset,
 }: Conditions['forecast'][number]) {
   return (
-    <RuledCell>
-      <p className="mono-label mb-3 leading-none">{dayLabel(date)}</p>
+    <RuledCell className="p-5">
+      <h3 className="mb-2 text-sm leading-none font-semibold text-text">
+        {dayLabel(date)}
+      </h3>
       <div className="flex items-baseline gap-2">
-        <span className="font-display text-3xl font-bold text-text tabular-nums">
+        <span className="num text-display-xl leading-none font-medium text-text">
           {r(high_f)}°
         </span>
-        <span className="text-sm text-label">{r(low_f)}° low</span>
+        <span className="num text-sm text-subtext1">{r(low_f)}° low</span>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-xs text-label">
+      <div className="num mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-subtext1">
         <span>Rain {r(precip_chance)}%</span>
         <span>Wind {r(wind_max_mph)} mph</span>
-        <span>↑ {sunrise}</span>
-        <span>↓ {sunset}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <Sunrise size={14} aria-label="Sunrise" /> {sunrise}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Sunset size={14} aria-label="Sunset" /> {sunset}
+        </span>
       </div>
     </RuledCell>
+  )
+}
+
+/** A rail card's heading. */
+function RailHeading({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <h2
+      id={id}
+      className="mb-3 font-display text-body leading-tight font-semibold tracking-tight"
+    >
+      {children}
+    </h2>
   )
 }
 
 function ConditionsRoute() {
   const { slug } = Route.useParams()
   const { sublocation, conditions, lightning, alerts } = Route.useLoaderData()
-  const crumbLink = 'transition-colors hover:text-accent-ink'
+  const hubParams = { slug, sublocationSlug: sublocation.slug }
 
   return (
-    <div className="page-container page-enter">
-      <AlertsBanner slug={sublocation.slug} initial={alerts} standalone />
-
-      <nav
-        aria-label="Breadcrumb"
-        className="mb-6 flex flex-wrap items-center gap-1.5 font-mono text-xs text-label"
-      >
-        <Link
-          to="/locations"
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          Locations
-        </Link>
-        <ChevronRight size={12} />
-        <Link
-          to="/locations/$slug"
-          params={{ slug }}
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          {sublocation.state_name}
-        </Link>
-        <ChevronRight size={12} />
-        <Link
-          to="/locations/$slug/$sublocationSlug"
-          params={{ slug, sublocationSlug: sublocation.slug }}
-          activeOptions={{ exact: true }}
-          className={crumbLink}
-        >
-          {sublocation.name}
-        </Link>
-        <ChevronRight size={12} />
-        <span className="text-text">Conditions</span>
-      </nav>
-
-      <SectionHead
-        as="h1"
-        title={`${sublocation.name} Conditions`}
-        body="Forecast, tides and river stage from public data — is it worth going today?"
+    <div className="wide pb-(--section-y)">
+      <LocationsHeroSection
+        title={`${sublocation.name} conditions`}
+        breadcrumb={
+          <LocationCrumbs
+            state={{ slug, name: sublocation.state_name }}
+            sublocation={sublocation}
+            last="Conditions"
+          />
+        }
+        stats={<span>Forecast, tides and river stage from public data</span>}
+        actions={
+          <Link
+            to="/locations/$slug/$sublocationSlug"
+            params={hubParams}
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+          >
+            <LiveDot />
+            Watch live
+          </Link>
+        }
       />
 
-      <div className="flex flex-col gap-[var(--section-y)]">
-        {lightning !== null && (
-          <section aria-labelledby="cond-lightning">
-            <SectionHead id="cond-lightning" stacked title="Lightning" />
-            <Panel>
-              <LightningCard
-                slug={sublocation.slug}
-                initial={lightning}
-                detail
+      <div className="measure">
+        <AlertsBanner slug={sublocation.slug} initial={alerts} standalone />
+
+        <div className={RAIL_GRID}>
+          <div className="flex min-w-0 flex-col gap-8">
+            {conditions && conditions.hourly.length > 0 && (
+              <section aria-labelledby="cond-hourly">
+                <SectionTitle id="cond-hourly" title="Next 12 hours" />
+                <ul
+                  className={`${CARD} m-0 flex list-none overflow-x-auto p-0`}
+                >
+                  {conditions.hourly.map((hour, i) => (
+                    <HourCell key={i} {...hour} />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {conditions && conditions.forecast.length > 0 && (
+              <section aria-labelledby="cond-forecast">
+                <SectionTitle id="cond-forecast" title="3-day forecast" />
+                <RuledGrid cols={3}>
+                  {conditions.forecast.map((day) => (
+                    <ForecastCard key={day.date} {...day} />
+                  ))}
+                </RuledGrid>
+              </section>
+            )}
+
+            {conditions?.tides && (
+              <section aria-labelledby="cond-tides">
+                <SectionTitle
+                  id="cond-tides"
+                  title="Tides"
+                  aside={conditions.tides.station_name}
+                />
+                <div
+                  className={`${CARD} grid items-center gap-x-6 gap-y-4 p-5 md:grid-cols-[minmax(0,1fr)_260px]`}
+                >
+                  <TideCurve predictions={conditions.tides.predictions} />
+                  <table className="w-full border-collapse text-sm">
+                    <caption className="sr-only">
+                      High and low tides over the next 48 hours
+                    </caption>
+                    <tbody>
+                      {conditions.tides.predictions.map((p, i) => (
+                        <tr
+                          key={i}
+                          className="border-b border-border last:border-b-0"
+                        >
+                          <th
+                            scope="row"
+                            className="num py-1.5 pr-3 text-left font-medium text-text"
+                          >
+                            {tideTimeLabel(p.time)}
+                          </th>
+                          <td className="py-1.5 pr-3 text-subtext1 capitalize">
+                            {p.type}
+                          </td>
+                          <td className="num py-1.5 text-right text-text">
+                            {p.height_ft.toFixed(1)} ft
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {!conditions && (
+              <p
+                className={`${CARD} mb-0 px-6 py-10 text-center text-subtext1`}
+              >
+                Conditions data is unavailable right now. Check back soon.
+              </p>
+            )}
+          </div>
+
+          <aside className="flex min-w-0 flex-col gap-4">
+            {lightning !== null && (
+              <section
+                className={`${CARD} p-4`}
+                aria-labelledby="cond-lightning"
+              >
+                <RailHeading id="cond-lightning">Lightning</RailHeading>
+                <LightningCard
+                  slug={sublocation.slug}
+                  initial={lightning}
+                  detail
+                />
+              </section>
+            )}
+
+            {conditions?.river && (
+              <section className={`${CARD} p-4`} aria-labelledby="cond-river">
+                <RailHeading id="cond-river">River stage</RailHeading>
+                <p className="num mb-1 text-display-xl leading-none font-medium text-text">
+                  {conditions.river.stage_ft.toFixed(2)} ft
+                </p>
+                <p className="mb-0 text-sm leading-snug text-subtext1">
+                  {conditions.river.site_name}
+                </p>
+                <p className="num mt-1 mb-0 text-xs text-subtext1">
+                  Observed {conditions.river.observed_at}
+                </p>
+              </section>
+            )}
+
+            {/* Windy's embed takes coordinates, not an address: a regional
+                map, so the stored lat/lng is plenty precise. Lazy so it never
+                delays the readings. */}
+            <section
+              className={`${CARD} overflow-hidden`}
+              aria-labelledby="cond-wind"
+            >
+              <h2
+                id="cond-wind"
+                className="mb-0 border-b border-border px-4 py-3 font-display text-body leading-tight font-semibold tracking-tight"
+              >
+                Wind map
+              </h2>
+              <iframe
+                title={`Weather map around ${sublocation.name}`}
+                src={`https://embed.windy.com/embed.html?type=map&location=coordinates&lat=${sublocation.lat}&lon=${sublocation.lng}&zoom=9&overlay=wind&marker=true&metricWind=mph&metricTemp=%C2%B0F&metricRain=in`}
+                loading="lazy"
+                className="block h-72 w-full border-0"
               />
-            </Panel>
-          </section>
-        )}
-
-        {conditions && conditions.hourly.length > 0 && (
-          <section aria-labelledby="cond-hourly">
-            <SectionHead id="cond-hourly" stacked title="Next 12 hours" />
-            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
-              {conditions.hourly.map((hour, i) => (
-                <HourCard key={i} {...hour} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {conditions && conditions.forecast.length > 0 && (
-          <section aria-labelledby="cond-forecast">
-            <SectionHead id="cond-forecast" stacked title="3-day forecast" />
-            <RuledGrid cols={3}>
-              {conditions.forecast.map((day) => (
-                <ForecastCard key={day.date} {...day} />
-              ))}
-            </RuledGrid>
-          </section>
-        )}
-
-        {conditions?.tides && (
-          <section aria-labelledby="cond-tides">
-            <SectionHead
-              id="cond-tides"
-              stacked
-              title={`Tides — ${conditions.tides.station_name}`}
-            />
-            <Panel>
-              <TideCurve predictions={conditions.tides.predictions} />
-              <DataTable
-                className="mt-4"
-                minWidth={320}
-                columns={[
-                  { key: 'time', header: 'Time' },
-                  { key: 'type', header: 'Type' },
-                  { key: 'height', header: 'Height' },
-                ]}
-                rows={conditions.tides.predictions.map((p, i) => ({
-                  key: String(i),
-                  cells: [
-                    tideTimeLabel(p.time),
-                    <span key="t" className="capitalize">
-                      {p.type}
-                    </span>,
-                    <span key="h" className="font-mono tabular-nums">
-                      {p.height_ft.toFixed(1)} ft
-                    </span>,
-                  ],
-                }))}
-              />
-            </Panel>
-          </section>
-        )}
-
-        {conditions?.river && (
-          <section aria-labelledby="cond-river">
-            <SectionHead id="cond-river" stacked title="River stage" />
-            <Panel>
-              <p className="mono-label mb-2 leading-none">
-                {conditions.river.site_name}
-              </p>
-              <p className="mb-0 font-display text-3xl font-bold text-accent-fg tabular-nums">
-                {conditions.river.stage_ft.toFixed(2)} ft
-              </p>
-              <p className="mt-1 mb-0 text-xs text-label">
-                Observed {conditions.river.observed_at}
-              </p>
-            </Panel>
-          </section>
-        )}
-
-        {!conditions && (
-          <p className="mb-0 text-subtext0">
-            Conditions data is unavailable right now — check back soon.
-          </p>
-        )}
+            </section>
+          </aside>
+        </div>
       </div>
     </div>
   )
@@ -367,12 +400,13 @@ function ConditionsRoute() {
 
 function ConditionsNotFound() {
   return (
-    <div className="page-container page-enter text-center">
-      <h2>Conditions unavailable</h2>
-      <p>This location does not have a conditions page.</p>
+    <ViewingNotFound
+      title="Conditions unavailable"
+      text="This location does not have a conditions page."
+    >
       <Link to="/locations" className={buttonClasses({ variant: 'primary' })}>
         Back to locations
       </Link>
-    </div>
+    </ViewingNotFound>
   )
 }

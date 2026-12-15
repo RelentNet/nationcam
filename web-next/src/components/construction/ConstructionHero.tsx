@@ -19,7 +19,7 @@ const PROOF_CAMERAS = [
 ]
 
 /**
- * The top of the construction page: what it is and the two things to do
+ * The top of the pricing page: what it is and the two things to do
  * (price a site, or look at a live camera), beside a picture of the product
  * made of real live stills.
  */
@@ -35,10 +35,11 @@ export default function ConstructionHero() {
           id="construction-heading"
           className="mb-5 max-w-[14ch] text-[clamp(36px,4.4vw,60px)] leading-[1.05]"
         >
-          See every job site from one wall.
+          See every site from one wall.
         </h1>
-        <p className="mb-8 max-w-[50ch] text-lg text-pretty text-subtext1">
-          Live view, time-lapse and site weather for your whole team. Use an
+        <p className="mb-8 max-w-[52ch] text-lg text-pretty text-subtext1">
+          Live view, time-lapse and site weather for construction sites,
+          marinas, yards and commercial properties, private to your team. Use an
           RTSP camera you already have, or we ship an Axis kit that arrives set
           up, with no PC to run on site.
         </p>
