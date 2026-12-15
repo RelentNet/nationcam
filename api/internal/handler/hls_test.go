@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
@@ -249,6 +251,166 @@ func TestHLSInvisibleOrUnsupportedVideo(t *testing.T) {
 			t.Errorf("%s: status = %d, want 404", target, rec.Code)
 		}
 	}
+}
+
+func TestHLSPosterCache(t *testing.T) {
+	const (
+		path    = "/hls/19/poster.jpg"
+		fresh   = "videos:snapshot:id:19"
+		private = "videos:private-snapshot:19"
+	)
+	now := time.Now()
+	oldClock := hlsSrcClock
+	hlsSrcClock = func() time.Time { return now }
+	t.Cleanup(func() { hlsSrcClock = oldClock })
+	c, redis := newReadableCache(t)
+	redis.plant(private, "private frame")
+	store := fakeHLSStore{
+		srcs:        map[int32]string{19: "https://dot.example/live.m3u8"},
+		stillSrcs:   map[int32]string{19: "https://dot.example/camera"},
+		projections: make(map[int32]json.RawMessage),
+	}
+	src, _ := store.PublicVideoSource(t.Context(), 19)
+	scope := posterScope(19, src)
+	stale := "videos:poster:stale:id:" + scope
+	retry := "videos:poster:retry:id:" + scope
+	frame := gradientJPEG(t, 320, 180)
+	calls := 0
+	old := externalStillClient
+	t.Cleanup(func() { externalStillClient = old })
+	externalStillClient = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		calls++
+		rec := httptest.NewRecorder()
+		if frame == nil {
+			rec.WriteHeader(http.StatusForbidden)
+		} else {
+			_, _ = rec.Write(frame)
+		}
+		return rec.Result(), nil
+	})}
+	_, _, poster := newHLSHandlers(store, c, NewSnapshotClient())
+	r := chi.NewRouter()
+	r.Get("/hls/{video_id}/poster.jpg", poster)
+	get := func(status, wantCalls int, staleHeader, cacheControl string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != status || calls != wantCalls {
+			t.Fatalf("status %d, upstream calls %d; want %d, %d", rec.Code, calls, status, wantCalls)
+		}
+		if rec.Header().Get("X-Poster-Stale") != staleHeader || rec.Header().Get("Cache-Control") != cacheControl {
+			t.Fatalf("unexpected poster headers: %v", rec.Header())
+		}
+		if status == http.StatusOK {
+			if rec.Header().Get("Content-Type") != "image/jpeg" {
+				t.Fatalf("unexpected content type: %v", rec.Header())
+			}
+			decodeSize(t, rec.Body.Bytes())
+		}
+		return rec.Body.String()
+	}
+
+	const normal, fallback = "public, max-age=60", "public, max-age=30"
+	first := get(200, 1, "", normal)
+	if first == string(frame) || cacheGet(t.Context(), c, fresh) != first || cacheGet(t.Context(), c, stale) != first {
+		t.Fatal("both keys must hold the processed JPEG")
+	}
+	frame = nil
+	if get(200, 1, "", normal) != first {
+		t.Fatal("fresh hit changed the image")
+	}
+	redis.forget(fresh)
+	for range 2 {
+		if get(200, 2, "1", fallback) != first {
+			t.Fatal("fetch failure and backoff must return the last good frame")
+		}
+	}
+	if cacheGet(t.Context(), c, fresh) != "" {
+		t.Fatal("stale frame promoted to fresh")
+	}
+
+	// Hits reuse the public lookup, but revocation must take effect at
+	// hlsSrcTTL even when the retry marker and last good frame remain.
+	delete(store.srcs, 19)
+	now = now.Add(hlsSrcTTL - time.Nanosecond)
+	get(200, 2, "1", fallback)
+	now = now.Add(time.Nanosecond)
+	get(404, 2, "", "")
+	store.srcs[19] = src.Src
+	redis.forget(retry)
+	frame = gradientJPEG(t, 640, 360)
+	next := get(200, 3, "", normal)
+	if next == first || cacheGet(t.Context(), c, stale) != next || cacheGet(t.Context(), c, fresh) != next {
+		t.Fatal("recovery must replace both frames")
+	}
+	delete(store.srcs, 19)
+	get(200, 3, "", normal)
+	now = now.Add(hlsSrcTTL)
+	get(404, 3, "", "")
+
+	// A private still is never a fallback for a public poster.
+	store.srcs[19] = src.Src
+	frame = nil
+	redis.forget(fresh)
+	redis.forget(stale)
+	for range 2 {
+		if body := get(502, 4, "", ""); strings.TrimSpace(body) != `{"error":"snapshot unavailable"}` {
+			t.Fatalf("cold failure: %q", body)
+		}
+	}
+	if cacheGet(t.Context(), c, private) != "private frame" {
+		t.Fatal("public poster overwrote the private snapshot")
+	}
+
+	// Leave both the old backoff and its frame in Redis. Each edit must
+	// try the publisher again and must not serve the previous image.
+	redis.plant(stale, next)
+	for i, edited := range []db.GetPublicVideoSourceRow{
+		{Src: src.Src, StillSrc: src.StillSrc + "/other"},
+		{Src: src.Src + "?other", StillSrc: src.StillSrc},
+		{Src: src.Src, StillSrc: src.StillSrc, Projection: json.RawMessage("null")},
+	} {
+		store.srcs[19], store.stillSrcs[19] = edited.Src, edited.StillSrc
+		store.projections[19] = edited.Projection
+		now = now.Add(hlsSrcTTL)
+		get(502, 5+i, "", "")
+	}
+}
+
+func TestHLSPosterConcurrentMiss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		jpg := gradientJPEG(t, 320, 180)
+		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-release
+			rec := httptest.NewRecorder()
+			_, _ = rec.Write(jpg)
+			return rec.Result(), nil
+		})}
+		const source = "https://stream.example/memfs/cam.m3u8"
+		store := fakeHLSStore{srcs: map[int32]string{1: source, 2: source}}
+		_, _, poster := newHLSHandlers(store, nil, client)
+		r := chi.NewRouter()
+		r.Get("/hls/{video_id}/poster.jpg", poster)
+		for _, id := range []string{"1", "1", "2"} {
+			go func() {
+				rec := httptest.NewRecorder()
+				r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hls/"+id+"/poster.jpg", nil))
+				if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+					t.Errorf("poster %s: status %d, size %d", id, rec.Code, rec.Body.Len())
+				}
+			}()
+		}
+		synctest.Wait()
+		pending := calls.Load()
+		close(release)
+		synctest.Wait()
+		if pending != 2 || calls.Load() != 2 {
+			t.Fatalf("got %d pending, %d total requests, want one per camera", pending, calls.Load())
+		}
+	})
 }
 
 func TestHLSPublicSrc(t *testing.T) {
