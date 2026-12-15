@@ -42,6 +42,16 @@ export const Route = createFileRoute('/cameras/popular')({
   component: PopularCamerasPage,
 })
 
+/** The podium's rank plates. PosterTile draws "#n" as its one `.num` chip;
+ *  a `display: contents` wrapper restyles it without adding a box to the
+ *  grid. Signal orange and chalk sit on the still, so they do not follow the
+ *  theme. */
+const PODIUM: Record<number, string> = {
+  1: '[&_.num]:bg-[#ff5a00] [&_.num]:text-[#0c0e12] [&_.num]:px-2 [&_.num]:text-sm',
+  2: '[&_.num]:bg-[#f3f2ec] [&_.num]:text-[#0c0e12] [&_.num]:px-2 [&_.num]:text-sm',
+  3: '[&_.num]:bg-[#f3f2ec] [&_.num]:text-[#0c0e12] [&_.num]:px-2 [&_.num]:text-sm',
+}
+
 function PopularCamerasPage() {
   const { videos, states, sublocations } = Route.useLoaderData()
   const tick = usePosterTick()
@@ -151,38 +161,43 @@ function PopularCamerasPage() {
                     ? `${video.sublocation_name}, ${video.state_name}`
                     : video.state_name
                   const views = video.view_count ?? 0
+                  const rank = rankById.get(video.video_id) ?? 0
                   return (
-                    <PosterTile
+                    <div
                       key={video.video_id}
-                      as="h2"
-                      rank={rankById.get(video.video_id)}
-                      title={video.title}
-                      meta={
-                        views > 0
-                          ? `${place} · ${plural(views, 'view')}`
-                          : place
-                      }
-                      poster={streamPoster(
-                        video.src,
-                        video.status === 'active',
-                        video.poster_url,
-                      )}
-                      live={video.status === 'active'}
-                      paused={video.status === 'paused'}
-                      tick={tick}
-                      link={
-                        stateSlug && sublocationSlug
-                          ? {
-                              to: '/locations/$slug/$sublocationSlug/$cameraSlug',
-                              params: {
-                                slug: stateSlug,
-                                sublocationSlug,
-                                cameraSlug: video.slug,
-                              },
-                            }
-                          : undefined
-                      }
-                    />
+                      className={`contents ${PODIUM[rank] ?? ''}`}
+                    >
+                      <PosterTile
+                        as="h2"
+                        rank={rank}
+                        title={video.title}
+                        meta={
+                          views > 0
+                            ? `${place} · ${plural(views, 'view')}`
+                            : place
+                        }
+                        poster={streamPoster(
+                          video.src,
+                          video.status === 'active',
+                          video.poster_url,
+                        )}
+                        live={video.status === 'active'}
+                        paused={video.status === 'paused'}
+                        tick={tick}
+                        link={
+                          stateSlug && sublocationSlug
+                            ? {
+                                to: '/locations/$slug/$sublocationSlug/$cameraSlug',
+                                params: {
+                                  slug: stateSlug,
+                                  sublocationSlug,
+                                  cameraSlug: video.slug,
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
                   )
                 })}
               </CameraGrid>

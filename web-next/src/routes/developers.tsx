@@ -1,5 +1,5 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
@@ -170,20 +170,83 @@ function Section({
   )
 }
 
+/* Each method its own tint, drawn as a filled 2px plate. The colours are
+   set per theme (the site's theme is the `html.dark` class) and every pair
+   holds at least 6:1 against its own fill. */
 const METHOD_TONE: Record<string, string> = {
-  GET: 'border-teal/40 text-teal',
-  DELETE: 'border-live/40 text-live',
+  GET: 'border-[#55708f] bg-[#e6eef7] text-[#2d4a6b] [html.dark_&]:border-[#55708f] [html.dark_&]:bg-[#141c27] [html.dark_&]:text-[#9fb8d6]',
+  POST: 'border-[#c8420e] bg-[#fdeee6] text-[#9a3412] [html.dark_&]:border-[#c8420e] [html.dark_&]:bg-[#1f130d] [html.dark_&]:text-[#ff7a33]',
+  PUT: 'border-[#a8730a] bg-[#fbf1dc] text-[#7a4f00] [html.dark_&]:border-[#a8730a] [html.dark_&]:bg-[#1e1a10] [html.dark_&]:text-[#f2c14e]',
+  PATCH:
+    'border-[#a8730a] bg-[#fbf1dc] text-[#7a4f00] [html.dark_&]:border-[#a8730a] [html.dark_&]:bg-[#1e1a10] [html.dark_&]:text-[#f2c14e]',
+  DELETE:
+    'border-[#b42318] bg-[#fbe9e9] text-[#a11d1d] [html.dark_&]:border-[#b42318] [html.dark_&]:bg-[#22100f] [html.dark_&]:text-[#ff6b66]',
 }
 
 function Method({ method }: { method: string }) {
   return (
     <span
-      className={`inline-block w-[4.25rem] shrink-0 rounded-[2px] border px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tracking-wide ${
-        METHOD_TONE[method] ?? 'border-accent/40 text-accent-ink'
+      className={`inline-block w-[4.25rem] shrink-0 rounded-[2px] border px-1.5 py-1 text-center font-mono text-[11px] leading-none font-bold tracking-[0.08em] ${
+        METHOD_TONE[method] ?? METHOD_TONE.GET
       }`}
     >
       {method}
     </span>
+  )
+}
+
+/** The id of the section the reader is in: the last one whose top has
+ *  passed the line under the sticky header. Drives the sidebar's mark. */
+function useActiveSection(ids: Array<string>): string | null {
+  const [active, setActive] = useState<string | null>(null)
+  const key = ids.join(' ')
+  useEffect(() => {
+    let frame = 0
+    const update = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        let current: string | null = null
+        for (const id of ids) {
+          const el = document.getElementById(id)
+          if (el && el.getBoundingClientRect().top <= 120) current = id
+        }
+        setActive(current)
+      })
+    }
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [key])
+  return active
+}
+
+/** A sidebar link; the section in view gets the orange edge and full ink. */
+function NavLink({
+  href,
+  active,
+  children,
+}: {
+  href: string
+  active: boolean
+  children: ReactNode
+}) {
+  return (
+    <a
+      href={href}
+      aria-current={active ? 'location' : undefined}
+      className={`block py-1 pl-3 transition-[color,box-shadow] duration-150 hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)] ${
+        active
+          ? 'font-semibold text-text shadow-[inset_3px_0_0_var(--color-accent)]'
+          : 'text-subtext1'
+      }`}
+    >
+      {children}
+    </a>
   )
 }
 
@@ -308,6 +371,23 @@ function DevelopersPage() {
     ['webhooks', 'Webhooks'],
     ['connector', 'AI connector'],
   ]
+  const active = useActiveSection([
+    ...nav.map(([id]) => id),
+    ...api.groups.map((g) => `ref-${slug(g.tag)}`),
+  ])
+  // Keep the marked link in sight inside the sidebar's own scroll box; set
+  // its scrollTop rather than scrollIntoView, which could move the page.
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const sidebar = navRef.current
+    const link = sidebar?.querySelector<HTMLElement>('a[aria-current]')
+    if (!sidebar || !link) return
+    const box = sidebar.getBoundingClientRect()
+    const at = link.getBoundingClientRect()
+    if (at.top < box.top) sidebar.scrollTop += at.top - box.top - 8
+    else if (at.bottom > box.bottom)
+      sidebar.scrollTop += at.bottom - box.bottom + 8
+  }, [active])
 
   return (
     <div className={pageShell}>
@@ -340,6 +420,7 @@ function DevelopersPage() {
 
       <div className="mt-10 grid grid-cols-1 gap-x-16 lg:grid-cols-[232px_minmax(0,1fr)]">
         <nav
+          ref={navRef}
           aria-label="On this page"
           className="mb-10 hidden self-start border-r border-border pr-6 text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
         >
@@ -348,13 +429,10 @@ function DevelopersPage() {
           </p>
           <ul className="m-0 mb-6 list-none p-0 pt-2">
             {nav.map(([id, label]) => (
-              <li key={id} className="mb-1.5">
-                <a
-                  href={`#${id}`}
-                  className="block py-0.5 pl-3 text-subtext1 transition-[color,box-shadow] hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)]"
-                >
+              <li key={id} className="mb-1">
+                <NavLink href={`#${id}`} active={active === id}>
                   {label}
-                </a>
+                </NavLink>
               </li>
             ))}
           </ul>
@@ -363,16 +441,18 @@ function DevelopersPage() {
           </p>
           <ul className="m-0 list-none p-0 pt-2">
             {api.groups.map((g) => (
-              <li key={g.tag} className="mb-1.5">
-                <a
+              <li key={g.tag} className="mb-1">
+                <NavLink
                   href={`#ref-${slug(g.tag)}`}
-                  className="block py-0.5 pl-3 text-subtext1 transition-[color,box-shadow] hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)]"
+                  active={active === `ref-${slug(g.tag)}`}
                 >
-                  {g.tag}{' '}
-                  <span className="font-mono text-xs text-subtext1">
-                    {g.operations.length}
+                  <span className="flex items-baseline justify-between gap-2 pr-1">
+                    {g.tag}
+                    <span className="num font-mono text-xs font-normal text-subtext1">
+                      {g.operations.length}
+                    </span>
                   </span>
-                </a>
+                </NavLink>
               </li>
             ))}
           </ul>

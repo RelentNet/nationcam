@@ -106,7 +106,9 @@ function LoadingSpinner() {
           className="h-8 w-8 border-2 border-accent border-t-transparent"
           style={{ animation: 'spin 800ms linear infinite' }}
         />
-        <p className="mt-4 font-mono text-sm text-subtext0">Loading...</p>
+        <p className="mt-4 font-mono text-sm text-subtext1" role="status">
+          Loading…
+        </p>
       </div>
     </div>
   )
@@ -161,7 +163,7 @@ function NotePage() {
       </header>
 
       {post.cover_url && (
-        <div className="mx-auto mt-8 aspect-video max-w-[1080px] overflow-hidden border border-border bg-crust">
+        <div className="mx-auto mt-8 aspect-video max-w-[1080px] overflow-hidden rounded-[2px] border border-border bg-crust">
           <img
             src={post.cover_url}
             alt=""

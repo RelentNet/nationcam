@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Frame } from '@/lib/types'
 import { buttonClasses } from '@/components/Button'
 import { Select } from '@/components/ui/Field'
@@ -33,6 +33,142 @@ function timeLabel(time: string): string {
   const period = h >= 12 ? 'PM' : 'AM'
   const hour12 = h % 12 === 0 ? 12 : h % 12
   return `${hour12}:${String(m).padStart(2, '0')} ${period}`
+}
+
+/** "14:15" → minutes since midnight. */
+function minutesOf(time: string): number {
+  const [h, m] = time.split(':').map(Number)
+  return h * 60 + m
+}
+
+/** The 24-hour axis under the deck: where in the day each tick sits. */
+const DAY_TICKS: Array<[number, string]> = [
+  [0, '12 AM'],
+  [25, '6 AM'],
+  [50, '12 PM'],
+  [75, '6 PM'],
+  [100, '12 AM'],
+]
+
+/**
+ * Which still the strip has on screen. The strip keeps its own selection
+ * (playback, scrubbing, the keys), so this reads it back from its scrubber
+ * whenever the strip re-renders, rather than owning it. Starts where the
+ * strip does: the newest still.
+ */
+function useOnScreen(frames: Array<Frame>) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [index, setIndex] = useState(frames.length - 1)
+  useEffect(() => {
+    setIndex(frames.length - 1)
+    const root = ref.current
+    if (!root) return
+    const read = () => {
+      const range = root.querySelector<HTMLInputElement>('input[type=range]')
+      const current = range
+        ? Number(range.value)
+        : Number(
+            root
+              .querySelector('[data-thumb][aria-current="true"]')
+              ?.getAttribute('data-thumb') ?? NaN,
+          )
+      if (Number.isInteger(current) && current >= 0) setIndex(current)
+    }
+    // A thumbnail's aria-current flips on every change of selection,
+    // playback included, so one observer catches them all.
+    const observer = new MutationObserver(read)
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['aria-current', 'value'],
+    })
+    root.addEventListener('input', read)
+    return () => {
+      observer.disconnect()
+      root.removeEventListener('input', read)
+    }
+  }, [frames])
+  return [ref, Math.min(index, frames.length - 1)] as const
+}
+
+/** The day at a glance over the player: the day, the time on screen, and a
+ *  24-hour axis with a hairline per capture and the on-screen marker. */
+function DeckHeader({
+  day,
+  frames,
+  onScreen,
+}: {
+  day: string
+  frames: Array<Frame>
+  onScreen: number
+}) {
+  const current = frames[onScreen] as Frame | undefined
+  const at = (time: string) => `${(minutesOf(time) / 1440) * 100}%`
+  return (
+    <div className="mb-2 rounded-[2px] border border-border bg-surface0 px-4 pt-3 pb-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="font-mono text-[11px] tracking-[0.12em] text-subtext1 uppercase">
+          {dayLabel(day)}
+        </span>
+        {current && (
+          <span className="inline-flex items-baseline gap-2">
+            <span className="font-mono text-[11px] tracking-[0.12em] text-accent-ink uppercase">
+              On screen
+            </span>
+            <span className="num font-display text-[22px] leading-none font-extrabold tracking-[0.02em] text-text">
+              {timeLabel(current.time)}
+            </span>
+          </span>
+        )}
+      </div>
+      <div aria-hidden="true" className="mt-3">
+        <div className="relative h-5 border-b border-border-strong">
+          {/* The outer quarters (before 6 AM, after 6 PM) sit on a faint
+              band so morning, midday and evening read at a glance. */}
+          <span className="absolute inset-y-0 left-0 w-1/4 bg-surface1" />
+          <span className="absolute inset-y-0 right-0 w-1/4 bg-surface1" />
+          {frames.map((f) => (
+            <span
+              key={f.url}
+              className="absolute bottom-0 h-2 w-px bg-overlay2"
+              style={{ left: at(f.time) }}
+            />
+          ))}
+          {DAY_TICKS.map(([pct]) => (
+            <span
+              key={pct}
+              className="absolute bottom-0 h-full w-px bg-border-strong"
+              style={{ left: `min(${pct}%, calc(100% - 1px))` }}
+            />
+          ))}
+          {current && (
+            <span
+              className="absolute -bottom-px h-[calc(100%+4px)] w-0.5 -translate-x-1/2 bg-accent transition-[left] duration-150 ease-out"
+              style={{ left: at(current.time) }}
+            />
+          )}
+        </div>
+        <div className="relative mt-1 h-4 font-mono text-[11px] leading-4 text-subtext1">
+          {DAY_TICKS.map(([pct, label], i) => (
+            <span
+              key={pct}
+              className={`num absolute top-0 whitespace-nowrap ${
+                i === 0
+                  ? ''
+                  : i === DAY_TICKS.length - 1
+                    ? '-translate-x-full'
+                    : '-translate-x-1/2'
+              }`}
+              style={{ left: `${pct}%` }}
+            >
+              {label}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export const Route = createFileRoute(
@@ -160,6 +296,7 @@ function ArchiveRoute() {
   const older = dayIndex >= 0 ? days[dayIndex + 1] : undefined
   const newer = dayIndex > 0 ? days[dayIndex - 1] : undefined
   const stepClass = buttonClasses({ variant: 'secondary', size: 'md' })
+  const [deckRef, onScreen] = useOnScreen(frames)
 
   return (
     <div className="wide pb-(--section-y)">
@@ -255,7 +392,12 @@ function ArchiveRoute() {
             ) : (
               <div className="grid items-start gap-x-4 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 {/* Scrub and play the day on the left… */}
-                <div className="min-w-0 lg:sticky lg:top-20">
+                <div className="min-w-0 lg:sticky lg:top-20" ref={deckRef}>
+                  <DeckHeader
+                    day={selectedDay}
+                    frames={frames}
+                    onScreen={onScreen}
+                  />
                   <SnapshotStrip
                     key={frames[0].url}
                     sublocationName={camera.title}
@@ -269,11 +411,24 @@ function ArchiveRoute() {
 
                 {/* …open or download any one still on the right. */}
                 <ul className="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
-                  {frames.map((frame) => (
+                  {frames.map((frame, i) => (
                     <li
                       key={frame.url}
-                      className="m-0 overflow-hidden rounded-[2px] border border-border bg-surface0"
+                      aria-current={i === onScreen ? 'true' : undefined}
+                      className={`relative m-0 overflow-hidden rounded-[2px] border bg-surface0 transition-[border-color,box-shadow] duration-150 ${
+                        i === onScreen
+                          ? 'border-accent ring-2 ring-accent'
+                          : 'border-border'
+                      }`}
                     >
+                      {i === onScreen && (
+                        <span className="pointer-events-none absolute inset-x-0 top-0 z-10 flex">
+                          <span className="h-0.5 flex-1 bg-accent" />
+                          <span className="absolute top-0 left-0 rounded-br-[2px] bg-accent px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-[0.1em] text-on-accent uppercase">
+                            On screen
+                          </span>
+                        </span>
+                      )}
                       <a
                         href={frame.url}
                         target="_blank"
