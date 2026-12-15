@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/singleflight"
 )
 
 // HLS proxy (DAN-241). Restreamer-backed cameras are played through
@@ -265,38 +267,38 @@ func newHLSClient() *http.Client {
 	}
 }
 
-// hlsSrcCache memoizes PlayableVideoSource hits for hlsSrcTTL. Misses and
-// errors are never cached.
-type hlsSrcCache struct {
-	store hlsStore
-	mu    sync.RWMutex
-	m     map[int32]hlsSrcEntry
+// hlsSrcCache memoizes successful source lookups for hlsSrcTTL. The public
+// poster and the visibility-aware player keep separate rows.
+type hlsSrcCache[T any] struct {
+	load func(context.Context, int32) (T, error)
+	mu   sync.RWMutex
+	m    map[int32]hlsSrcEntry[T]
 }
 
-type hlsSrcEntry struct {
-	src db.GetPlayableVideoSourceRow
+type hlsSrcEntry[T any] struct {
+	src T
 	at  time.Time
 }
 
 // hlsSrcClock times the memo (tests move it).
 var hlsSrcClock = time.Now
 
-func (c *hlsSrcCache) get(ctx context.Context, id int32) (db.GetPlayableVideoSourceRow, error) {
+func (c *hlsSrcCache[T]) get(ctx context.Context, id int32) (T, error) {
 	c.mu.RLock()
 	e, ok := c.m[id]
 	c.mu.RUnlock()
 	if ok && hlsSrcClock().Sub(e.at) < hlsSrcTTL {
 		return e.src, nil
 	}
-	src, err := c.store.PlayableVideoSource(ctx, id)
+	src, err := c.load(ctx, id)
 	if err != nil {
-		return db.GetPlayableVideoSourceRow{}, err
+		return src, err
 	}
 	c.mu.Lock()
 	if c.m == nil || len(c.m) > 10000 {
-		c.m = make(map[int32]hlsSrcEntry)
+		c.m = make(map[int32]hlsSrcEntry[T])
 	}
-	c.m[id] = hlsSrcEntry{src: src, at: hlsSrcClock()}
+	c.m[id] = hlsSrcEntry[T]{src: src, at: hlsSrcClock()}
 	c.mu.Unlock()
 	return src, nil
 }
@@ -338,7 +340,9 @@ func hlsCopy(w io.Writer, body io.Reader) (int64, error) {
 
 func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manifest, segment, poster http.HandlerFunc) {
 	allow := &hlsHostAllowlist{store: store}
-	srcs := &hlsSrcCache{store: store}
+	srcs := &hlsSrcCache[db.GetPlayableVideoSourceRow]{load: store.PlayableVideoSource}
+	publicSrcs := &hlsSrcCache[db.GetPublicVideoSourceRow]{load: store.PublicVideoSource}
+	var posters singleflight.Group
 
 	forbid := func(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden", "detail": err.Error()})
@@ -463,54 +467,75 @@ func newHLSHandlers(store hlsStore, c *cache.Cache, client *http.Client) (manife
 			return
 		}
 		ctx := r.Context()
-		// Check visibility before either cache hit, even if a camera edit
-		// failed to invalidate Redis. Never read the private snapshot keys.
-		src, err := store.PublicVideoSource(ctx, int32(id))
+		// A visibility change takes effect within hlsSrcTTL, even if the
+		// camera edit failed to invalidate Redis.
+		src, err := publicSrcs.get(ctx, int32(id))
 		if err != nil || !HasStill(src.Src, src.StillSrc) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no snapshot for this camera"})
 			return
 		}
-		key := fmt.Sprintf("videos:snapshot:id:%d", id)
-		if img := cacheGet(ctx, c, key); img != "" {
-			writeStill(w, img)
+		scope := posterScope(int32(id), src)
+		result, _, _ := posters.Do(scope, func() (any, error) {
+			// A disconnect must not cancel the refresh for other viewers.
+			// The HTTP client's timeout leaves Redis usable after a timeout.
+			return loadPoster(context.WithoutCancel(ctx), c, client, int32(id), src, scope), nil
+		})
+		frame := result.(posterFrame)
+		if frame.img == "" {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
 			return
 		}
-
-		// Keep these outside videos:snapshot:{state}:{location}:{slug}.
-		// Only a successful refresh may extend the last good frame's life.
-		staleKey := fmt.Sprintf("videos:poster:stale:id:%d", id)
-		retryKey := fmt.Sprintf("videos:poster:retry:id:%d", id)
-		var fetchErr error
-		if cacheGet(ctx, c, retryKey) == "" {
-			var b []byte
-			b, fetchErr = StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
-			if fetchErr == nil {
-				img := string(b)
-				if c != nil {
-					_ = c.Set(ctx, key, img, posterTTL)
-					_ = c.Set(ctx, staleKey, img, posterStaleTTL)
-				}
-				writeStill(w, img)
-				return
-			}
-			if c != nil && ctx.Err() == nil {
-				_ = c.Set(ctx, retryKey, "1", posterRetryTTL)
-			}
-		}
-		img := cacheGet(ctx, c, staleKey)
-		if fetchErr != nil {
-			slog.Warn("poster fetch failed", "video_id", id, "error", fetchErr, "stale", img != "")
-		}
-		if img == "" {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "snapshot unavailable"})
+		if !frame.stale {
+			writeStill(w, frame.img)
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Cache-Control", "public, max-age=30")
 		w.Header().Set("X-Poster-Stale", "1")
-		_, _ = io.WriteString(w, img)
+		_, _ = io.WriteString(w, frame.img)
 	}
 	return manifest, segment, poster
+}
+
+type posterFrame struct {
+	img   string
+	stale bool
+}
+
+// Source edits must not inherit a stale frame, backoff or in-flight fetch.
+// NUL separates the two URL fields without putting either URL into Redis keys.
+func posterScope(id int32, src db.GetPublicVideoSourceRow) string {
+	sum := sha256.Sum256([]byte(src.Src + "\x00" + src.StillSrc + "\x00" + string(src.Projection)))
+	return fmt.Sprintf("%d:%x", id, sum[:8])
+}
+
+func loadPoster(ctx context.Context, c *cache.Cache, client *http.Client, id int32, src db.GetPublicVideoSourceRow, scope string) posterFrame {
+	key := fmt.Sprintf("videos:snapshot:id:%d", id)
+	if img := cacheGet(ctx, c, key); img != "" {
+		return posterFrame{img: img}
+	}
+
+	// Keep these outside videos:snapshot:{state}:{location}:{slug}.
+	staleKey := "videos:poster:stale:id:" + scope
+	retryKey := "videos:poster:retry:id:" + scope
+	if cacheGet(ctx, c, retryKey) != "" {
+		return posterFrame{img: cacheGet(ctx, c, staleKey), stale: true}
+	}
+	b, err := StillFor(ctx, client, src.Src, src.StillSrc, src.Projection)
+	if err != nil {
+		if c != nil {
+			_ = c.Set(ctx, retryKey, "1", posterRetryTTL)
+		}
+		img := cacheGet(ctx, c, staleKey)
+		slog.Warn("poster fetch failed", "video_id", id, "error", err, "stale", img != "")
+		return posterFrame{img: img, stale: true}
+	}
+	img := string(b)
+	if c != nil {
+		_ = c.Set(ctx, key, img, posterTTL)
+		_ = c.Set(ctx, staleKey, img, posterStaleTTL)
+	}
+	return posterFrame{img: img}
 }
 
 // serveHLSUpstream fetches one upstream file and relays it. Playlists are

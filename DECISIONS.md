@@ -2,8 +2,10 @@
 
 ## 2026-12-14 · REL-1239 · Public poster fallback
 
-Check public visibility before serving a cached poster. Keep the normal
-60-second JPEG and a separate last good copy for up to 24 hours. After a
+Cache public visibility for the same 10 seconds as HLS segments. Keep the
+normal 60-second JPEG and a separate last good copy for up to 24 hours.
+Key the fallback, retry delay and shared refresh by camera ID and a hash of
+both source URLs and the projection so edits isolate old frames. After a
 failed refresh, wait 30 seconds before retrying and serve that copy with
 `X-Poster-Stale: 1` and a 30-second browser cache lifetime. Only a successful
 fetch renews the copy. Without a frame, return 502 so GlitchTip still reports
