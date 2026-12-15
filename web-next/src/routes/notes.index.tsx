@@ -116,34 +116,40 @@ function NotesHeader() {
 function NoteCard({ post: p }: { post: Post }) {
   const scope = postScopeLink(p)
   return (
-    <article className="group flex flex-col border-r border-b border-border bg-surface0 transition-colors duration-150 hover:bg-surface1 hover:shadow-[inset_0_3px_0_var(--color-accent)]">
-      <Link to="/notes/$slug" params={{ slug: p.slug }} className="block">
-        <div className="aspect-video overflow-hidden border-b border-border bg-crust">
-          {p.cover_url ? (
-            <img
-              src={p.cover_url}
-              alt=""
-              loading="lazy"
-              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            />
-          ) : (
-            <div
-              className={`flex h-full w-full items-center justify-center ${kicker}`}
-            >
-              Field note
-            </div>
-          )}
-        </div>
-      </Link>
+    // One link per card: the title's, stretched over the whole card, so the
+    // cover is not a second, nameless tab stop. The scope link sits above it.
+    <article className="group relative flex flex-col border-r border-b border-border bg-surface0 transition-colors duration-150 hover:bg-surface1 hover:shadow-[inset_0_3px_0_var(--color-accent)]">
+      <div className="aspect-video overflow-hidden border-b border-border bg-crust">
+        {p.cover_url ? (
+          <img
+            src={p.cover_url}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div
+            className={`flex h-full w-full items-center justify-center ${kicker}`}
+          >
+            Field note
+          </div>
+        )}
+      </div>
       <div className="flex flex-1 flex-col p-5">
         {p.published_at && (
-          <p className={`mb-3 ${kicker}`}>{formatDate(p.published_at)}</p>
+          <p className={`mb-3 ${kicker}`}>
+            <time dateTime={p.published_at}>{formatDate(p.published_at)}</time>
+          </p>
         )}
-        <Link to="/notes/$slug" params={{ slug: p.slug }}>
-          <h3 className="mb-2 text-lg leading-snug transition-colors group-hover:text-accent-ink">
+        <h2 className="mb-2 text-lg leading-snug font-semibold">
+          <Link
+            to="/notes/$slug"
+            params={{ slug: p.slug }}
+            className="text-text no-underline transition-colors group-hover:text-accent-ink after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
+          >
             {p.title}
-          </h3>
-        </Link>
+          </Link>
+        </h2>
         {p.excerpt && (
           <p className="mb-4 line-clamp-3 flex-1 text-sm text-subtext1">
             {p.excerpt}
@@ -152,7 +158,7 @@ function NoteCard({ post: p }: { post: Post }) {
         {scope && (
           <Link
             {...scope.target}
-            className="mt-auto text-sm font-medium text-accent-ink underline-offset-4 hover:underline"
+            className="relative z-10 mt-auto self-start text-sm font-medium text-accent-ink underline-offset-4 hover:underline"
           >
             {scope.label} &rarr;
           </Link>

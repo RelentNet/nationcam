@@ -163,7 +163,10 @@ export default function LocationsHeroSection({
                   <img
                     src={branding.title_url}
                     alt={title}
-                    className="max-h-10 w-auto max-w-full"
+                    // A wordmark drawn in dark ink vanishes on the carbon
+                    // page: a soft light lift keeps its edges readable there.
+                    // `html.dark`, not `dark:` — the site's theme is the class.
+                    className="max-h-10 w-auto max-w-full [html.dark_&]:[filter:drop-shadow(0_0_1px_rgba(255,255,255,0.85))_drop-shadow(0_1px_12px_rgba(255,255,255,0.28))]"
                   />
                 ) : (
                   title

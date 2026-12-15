@@ -127,7 +127,8 @@ function EventRow({ event: e }: { event: EventItem }) {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-sm font-medium text-accent-ink hover:underline"
           >
-            Event site <ExternalLink size={12} />
+            Event site <ExternalLink size={12} aria-hidden="true" />
+            <span className="sr-only">(opens in a new tab)</span>
           </a>
         )}
       </div>
@@ -137,7 +138,7 @@ function EventRow({ event: e }: { event: EventItem }) {
 
 function EventsEmpty() {
   return (
-    <div className="mt-10 border border-border bg-surface0">
+    <div className="mt-10 rounded-[2px] border border-border bg-surface0">
       <p className={`mb-0 border-b border-border px-5 py-3 ${kicker}`}>
         Schedule · 0 events
       </p>
@@ -198,7 +199,7 @@ function EventsPage() {
               <section
                 key={group.key}
                 aria-label={group.label}
-                className="border border-border bg-surface0"
+                className="overflow-hidden rounded-[2px] border border-border bg-surface0"
               >
                 <div className="flex min-h-11 items-center justify-between gap-4 border-b border-border bg-surface1 px-5">
                   <h2 className={`mb-0 text-xl ${caps}`}>{group.label}</h2>

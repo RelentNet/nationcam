@@ -122,7 +122,10 @@ function StatePage() {
     <div className="wide pb-(--section-y)">
       <LocationsHeroSection
         title={state.name}
-        branding={state}
+        // The state's name in the display face, as every other viewing
+        // page sets its title: a state's uploaded wordmark is often dark
+        // ink that disappears on the dark page. The seal and hero stay.
+        branding={{ ...state, title_url: '' }}
         tagline={state.description || undefined}
         breadcrumb={<LocationCrumbs state={state} />}
         stats={
@@ -321,12 +324,17 @@ function LocationsList({
 }) {
   return (
     <section className={CARD} aria-labelledby="locations-in-state">
-      <h2
-        id="locations-in-state"
-        className="mb-0 border-b border-border px-4 py-3 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase"
-      >
-        Locations in {name}
-      </h2>
+      <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
+        <h2
+          id="locations-in-state"
+          className="mb-0 font-mono text-[11px] leading-none tracking-[0.12em] text-subtext1 uppercase"
+        >
+          Locations in {name}
+        </h2>
+        <span className="num font-mono text-[11px] leading-none text-subtext1">
+          {sublocations.length}
+        </span>
+      </div>
       <ul className="m-0 list-none p-0">
         {sublocations.map((s) => (
           <li
@@ -336,11 +344,20 @@ function LocationsList({
             <Link
               to="/locations/$slug/$sublocationSlug"
               params={{ slug, sublocationSlug: s.slug }}
-              className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-sm text-text no-underline transition-colors hover:bg-surface1 hover:text-accent-ink"
+              className="group flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-sm text-text no-underline transition-[color,background-color,box-shadow] hover:bg-surface1 hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)]"
             >
               <span className="min-w-0 truncate font-medium">{s.name}</span>
-              <span className="num shrink-0 text-xs text-subtext1">
-                {plural(s.video_count, 'camera')}
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-subtext1">
+                <span className="num">
+                  {s.video_count > 0
+                    ? plural(s.video_count, 'camera')
+                    : 'Coming soon'}
+                </span>
+                <ArrowRight
+                  size={14}
+                  aria-hidden="true"
+                  className="transition-transform group-hover:translate-x-0.5 group-hover:text-accent-ink"
+                />
               </span>
             </Link>
           </li>
