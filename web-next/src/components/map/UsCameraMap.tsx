@@ -205,14 +205,16 @@ export function UsCameraMap({
   compact = false,
 }: UsCameraMapProps) {
   const canvas = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(975)
+  // The atlas can render on the server. Pins need the real container
+  // width for both clustering and placement, even on the first frame.
+  const [width, setWidth] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
   const [localId, setLocalId] = useState<number | null>(null)
   const selected = selectedCameraId === undefined ? localId : selectedCameraId
   const { view, target, setTarget, zoom } = useViewport()
   const [left, top, w, h] = view
   const groups = useMemo(
-    () => clusterMapCameras(cameras, 975 / target[2], width),
+    () => (width ? clusterMapCameras(cameras, 975 / target[2], width) : []),
     [cameras, target, width],
   )
   const pins = layout(groups, view, width, selected)
@@ -230,23 +232,13 @@ export function UsCameraMap({
   const focused = pins.find((p) => p.group.cameras[0].id === hover)
   const active = pins.find((p) => p.active)
   const tooltip = focused ?? (active && !active.side ? active : undefined)
-  // Put the readout beyond the fan so it never hides the next channel.
-  const tipPosition = tooltip && {
-    left: Math.max(8, Math.min(width - 232, tooltip.x - 112)),
-    ...(tooltip.y > (width * ratio) / 2
-      ? {
-          bottom: Math.min(
-            width * ratio - 100,
-            width * ratio - tooltip.y + (tooltip.group.anchor ? 92 : 24),
-          ),
-        }
-      : {
-          top: Math.min(
-            width * ratio - 100,
-            tooltip.y + (tooltip.group.anchor ? 92 : 24),
-          ),
-        }),
-  }
+  const tipGap = tooltip?.group.anchor ? 92 : 24
+  // In translateY, 100% is the actual tooltip height, including wrapped text.
+  const tipY =
+    tooltip &&
+    (tooltip.y > (width * ratio) / 2
+      ? `calc(${tooltip.y - tipGap}px - 100%)`
+      : `${tooltip.y + tipGap}px`)
   const focusAfterZoom = useRef<number | null>(null)
 
   useEffect(() => {
@@ -298,6 +290,7 @@ export function UsCameraMap({
         {US_REGIONS.map((region) => (
           <button
             key={region.label}
+            className="min-h-11!"
             type="button"
             aria-pressed={target === region.viewBox}
             onClick={() => {
@@ -403,14 +396,24 @@ export function UsCameraMap({
             <div
               className="map-tip"
               key={tooltip.camera.id}
-              style={tipPosition}
+              style={{
+                left: Math.max(8, Math.min(width - 232, tooltip.x - 112)),
+                top: 0,
+                transform: `translateY(clamp(8px, ${tipY}, calc(${width * ratio - 8}px - 100%)))`,
+              }}
             >
-              <strong>{tooltip.camera.title}</strong>
-              <div>
-                {tooltip.camera.locationName} · {tooltip.camera.stateName}
-              </div>
-              {tooltip.group.cameras.length > 1 && (
-                <div>{tooltip.group.cameras.length} cameras · Zoom in</div>
+              {tooltip.group.cameras.length > 1 ? (
+                <>
+                  <strong>{locationLabel(tooltip.group.cameras)}</strong>
+                  <div>{tooltip.group.cameras.length} cameras · Zoom in</div>
+                </>
+              ) : (
+                <>
+                  <strong>{tooltip.camera.title}</strong>
+                  <div>
+                    {tooltip.camera.locationName} · {tooltip.camera.stateName}
+                  </div>
+                </>
               )}
             </div>
           )}

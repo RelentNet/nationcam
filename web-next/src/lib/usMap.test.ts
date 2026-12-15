@@ -58,6 +58,10 @@ describe('Census Albers USA, 975 x 610', () => {
 })
 
 describe('camera beacons', () => {
+  it('keeps western region jumps within the atlas', () => {
+    for (const region of US_REGIONS)
+      expect(region.viewBox[0]).toBeGreaterThanOrEqual(0)
+  })
   const copies = (count: number, lat: number, lng: number) =>
     Array.from({ length: count }, (_, id): MapCameraItem => ({
       id,
@@ -118,15 +122,19 @@ describe('highway plates', () => {
     ['nevada', 'tahoe', 'View on SR-431', 'NV', 'SR-431'],
     ['california', 'coast', 'HWY 101 North', 'CA', 'HWY-101'],
     ['wisconsin', 'milwaukee', 'Hoan Bridge South', 'WI', 'I-794'],
-    ['louisiana', 'venice-marina', 'Venice 2', 'LA', 'LA-23'],
+    ['louisiana', 'venice-marina', 'Venice 1', 'LA', 'LA-23'],
+    ['louisiana', 'other', 'Venice Marina', 'LA', ''],
+    ['iowa', 'other', 'Clinton Bridge', 'IA', 'US-30'],
+    ['california', 'other', 'Bay Bridge', 'CA', 'I-80'],
+    ['maryland', 'chesapeake', 'Bay Bridge', 'MD', ''],
     ['iowa', 'clinton', 'Clinton Mississippi River Bridge', 'IA', 'US-30'],
     ['iowa', 'quad-cities', 'Centennial Bridge', 'IA', 'US-67'],
     [
       'michigan',
       'all-in-pickleball-gym---byron-center',
-      'Court 5',
+      'All In Pickleball Court 5',
       'MI',
-      'US-131',
+      '',
     ],
     [
       'california',
@@ -136,6 +144,16 @@ describe('highway plates', () => {
       'I-80',
     ],
     ['hawaii', 'honolulu', 'Pali Highway at Waokanaka', 'HI', 'HI-61'],
+    ['hawaii', 'honolulu', 'Waikiki Beach', 'HI', ''],
+    ['wisconsin', 'madison', 'Join us 24 7', 'WI', ''],
+    ['delaware', 'lewes', 'Phase I 2', 'DE', ''],
+    ['delaware', 'rehoboth-beach', 'Sr 5 Lounge', 'DE', ''],
+    ['iowa', 'clinton-bridge', 'Harbor', 'IA', ''],
+    ['wisconsin', 'hoan-bridge', 'Riverwalk', 'WI', ''],
+    ['california', 'coast', 'SR 1a', 'CA', 'SR-1A'],
+    ['california', 'coast', 'Phase I 2 on I-80', 'CA', 'I-80'],
+    ['california', 'coast', 'Construction Phase I-80', 'CA', 'I-80'],
+    ['new-york-city', 'downtown', 'Skyline', '', ''],
     ['maine', 'portland', 'Harbor 2', 'ME', ''],
   ])('identifies %s / %s / %s', (state, location, title, stateAbbr, route) => {
     expect(routePlateFor(state, location, title)).toEqual({ stateAbbr, route })

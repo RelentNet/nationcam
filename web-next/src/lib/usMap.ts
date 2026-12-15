@@ -76,8 +76,8 @@ export type MapBox = [number, number, number, number]
 export const US_REGIONS: Array<{ label: string; viewBox: MapBox }> = [
   { label: 'All USA', viewBox: [0, 0, 975, 610] },
   { label: 'Gulf Coast', viewBox: [494, 411, 273, 170.8] },
-  { label: 'California', viewBox: [-126, 117, 468, 292.8] },
-  { label: 'Nevada', viewBox: [-10, 185, 292.5, 183] },
+  { label: 'California', viewBox: [0, 117, 468, 292.8] },
+  { label: 'Nevada', viewBox: [0, 185, 292.5, 183] },
   { label: 'Rockies', viewBox: [166, 176, 312, 195.2] },
   { label: 'Heartland', viewBox: [448, 177, 292.5, 183] },
   { label: 'Great Lakes', viewBox: [463, 63, 292.5, 183] },
@@ -149,44 +149,18 @@ export function clusterMapCameras(
   return pins
 }
 
-const routes: Record<string, string> = {
-  'venice-marina': 'LA-23',
-  'san-francisco-bay-bridge': 'I-80',
-  'donner-pass': 'I-80',
-  'quad-cities': 'I-74',
-  clinton: 'US-30',
-  'hoan-bridge': 'I-794',
-  'byron-center': 'US-131',
-  madison: 'US-12',
-  'rehoboth-beach': 'DE-1',
-  'indian-river-inlet': 'DE-1',
-  'copper-mountain': 'CO-91',
-  duluth: 'I-35',
-  frisco: 'CO-9',
-  'las-vegas-strip': 'SR-604',
-  'jefferson-city': 'US-54',
-  'lake-tahoe-east-shore': 'SR-431',
-  'national-harbor': 'I-95',
-  'nice-bridge': 'US-301',
-  honolulu: 'HI-92',
-  'osage-beach': 'US-54',
-  rocheport: 'I-70',
-  lewes: 'US-9',
-  'tahoe-city': 'SR-89',
-}
-
-const landmarks: Array<[RegExp, string]> = [
-  [/venice marina/i, 'LA-23'],
-  [/hoan bridge/i, 'I-794'],
-  [/byron center/i, 'US-131'],
-  [/centennial bridge/i, 'US-67'],
-  [/clinton .*bridge/i, 'US-30'],
-  [/bay bridge east span/i, 'I-80'],
-  [/lewis and clark bridge/i, 'I-265'],
-  [/lincoln and kennedy/i, 'I-65'],
-  [/mesaba avenue/i, 'MN-194'],
-  [/pali highway/i, 'HI-61'],
-  [/kalakaua/i, 'Kalakaua Av'],
+// A city or venue alone doesn't identify a highway. Match specific road
+// names in the camera title, scoped to their state (e.g. CA vs MD Bay Bridge).
+const landmarks: Array<[string, RegExp, string]> = [
+  ['WI', /\bHoan Bridge\b/i, 'I-794'],
+  ['IA', /\bCentennial Bridge\b/i, 'US-67'],
+  ['IA', /\bClinton\b.*\bBridge\b/i, 'US-30'],
+  ['CA', /\bBay Bridge\b/i, 'I-80'],
+  ['IN', /\bLewis and Clark Bridge\b/i, 'I-265'],
+  ['IN', /\bLincoln and Kennedy Bridges?\b/i, 'I-65'],
+  ['MN', /\bMesaba Avenue\b/i, 'MN-194'],
+  ['HI', /\bPali Highway\b/i, 'HI-61'],
+  ['HI', /\bKalakaua (?:Ave(?:nue)?|at Beachwalk)\b/i, 'Kalakaua Av'],
 ]
 
 export function routePlateFor(
@@ -195,14 +169,19 @@ export function routePlateFor(
   cameraTitle: string,
 ) {
   const stateAbbr =
-    US_STATES.find((state) => state.slug === stateSlug)?.abbr ??
-    stateSlug.toUpperCase()
-  const match = /\b(I|US|SR|HWY)[ -]*(\d{1,3}[a-z]?)\b/i.exec(cameraTitle)
-  const route = match
-    ? match[1].toUpperCase() + '-' + match[2].toUpperCase()
-    : (landmarks.find(([pattern]) =>
-        pattern.test(cameraTitle + ' ' + locationSlug.replaceAll('-', ' ')),
-      )?.[1] ??
-      (Object.hasOwn(routes, locationSlug) ? routes[locationSlug] : ''))
-  return { stateAbbr, route }
+    US_STATES.find((state) => state.slug === stateSlug)?.abbr ?? ''
+  if (!stateAbbr) return { stateAbbr, route: '' }
+
+  // The Roman numeral in "Phase I 2" also matches the spaced interstate form.
+  const match = /\b(I|US|SR|HWY)[ -]*(\d{1,3}[A-Za-z]?)\b/.exec(
+    cameraTitle.replace(/\bphase\s+I(?=\s+\d)/gi, ' '),
+  )
+  if (match)
+    return { stateAbbr, route: match[1] + '-' + match[2].toUpperCase() }
+
+  const landmark = landmarks.find(
+    ([state, pattern]) => state === stateAbbr && pattern.test(cameraTitle),
+  )
+  const terminus = stateAbbr === 'LA' && locationSlug === 'venice-marina'
+  return { stateAbbr, route: landmark?.[2] ?? (terminus ? 'LA-23' : '') }
 }

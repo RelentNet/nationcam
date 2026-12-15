@@ -9,6 +9,7 @@ export function RouteSign({
   route,
   className = '',
 }: RouteSignProps) {
+  if (!stateAbbr) return null
   return (
     <span
       className={`inline-flex items-center gap-2 rounded-[2px] border border-[var(--color-highway-border)] bg-[var(--color-highway)] px-2 py-1 font-mono text-xs leading-none font-semibold tracking-wide whitespace-nowrap text-white ${className}`}
