@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ThumbLayout } from '@/lib/thumbWindow'
 import {
   THUMB_WINDOW_RADIUS,
+  clampFrameIndex,
   indexAtScroll,
   scrollForIndex,
   spacerWidth,
@@ -10,6 +11,20 @@ import {
 
 const LAYOUT: ThumbLayout = { width: 98, gap: 8, pad: 20 }
 const R = THUMB_WINDOW_RADIUS
+
+describe('clampFrameIndex', () => {
+  it('selects the last remaining still when a shorter list replaces the old one', () => {
+    const frames = [{ url: 'a.jpg' }, { url: 'b.jpg' }, { url: 'c.jpg' }]
+    const index = clampFrameIndex(7, frames.length)
+    expect(frames[index].url).toBe('c.jpg')
+    expect(clampFrameIndex(index, 1)).toBe(0)
+  })
+
+  it('keeps a valid selection and stops backward steps at the first still', () => {
+    expect(clampFrameIndex(1, 3)).toBe(1)
+    expect(clampFrameIndex(-1, 3)).toBe(0)
+  })
+})
 
 describe('thumbWindow', () => {
   it('renders a 96-photo day whole, wherever the selection is', () => {

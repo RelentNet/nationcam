@@ -15,6 +15,7 @@ import { archiveStill } from '@/lib/stills'
 import {
   THUMB_WINDOW_RADIUS,
   THUMB_WINDOW_WHOLE,
+  clampFrameIndex,
   indexAtScroll,
   spacerWidth,
   thumbWindow,
@@ -156,8 +157,17 @@ type SnapshotStripProps = PublicStripProps | MemberStripProps
  * bearer-authenticated stills — see `MemberStrip`.
  */
 export default function SnapshotStrip(props: SnapshotStripProps) {
+  if (props.frames.length === 0) return null
+  return <SnapshotViewer {...props} />
+}
+
+function SnapshotViewer(props: SnapshotStripProps) {
   const { sublocationName, frames, sunrise, sunset, member } = props
-  const [index, setIndex] = useState(frames.length - 1)
+  const [selection, setIndex] = useState(frames.length - 1)
+  // A shorter list can arrive without a remount. Use a valid index on this
+  // render and forget the old selection so it won't return as the list grows.
+  const index = clampFrameIndex(selection, frames.length)
+  if (selection !== index) setIndex(index)
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(false)
   const [speed, setSpeed] = useState(DEFAULT_SPEED)
@@ -230,9 +240,9 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
   // playing), then the thumbnails either side of it.
   const memberPaths: Array<string> = []
   const heldPreviewRef = useRef<string | null>(null)
-  if (isMember && frames.length > 0) {
+  if (isMember) {
     const last = frames.length - 1
-    memberPaths.push(archiveStill(frames[Math.min(index, last)].url, 640))
+    memberPaths.push(archiveStill(frames[index].url, 640))
     for (
       let i = Math.max(0, index - MEMBER_PREVIEW_BEHIND);
       i <= Math.min(index + PRELOAD_AHEAD, last);
@@ -277,8 +287,6 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
     const box = thumb.getBoundingClientRect()
     row.scrollLeft += box.left - rowBox.left - (rowBox.width - box.width) / 2
   }, [isMember, windowed, index, frames.length])
-
-  if (frames.length === 0) return null
 
   const sunriseIndex = nearestFrameIndex(frames, clockMinutes(sunrise))
   const sunsetIndex = nearestFrameIndex(frames, clockMinutes(sunset))
@@ -342,7 +350,7 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
   }
 
   function stepBy(delta: number) {
-    setIndex((i) => Math.min(frames.length - 1, Math.max(0, i + delta)))
+    setIndex((i) => clampFrameIndex(i + delta, frames.length))
   }
 
   // Space toggles play, arrow keys step one frame — but only while focus is

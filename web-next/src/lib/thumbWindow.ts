@@ -16,6 +16,11 @@ export const THUMB_WINDOW_RADIUS = 40
  *  (a day at one still every 15 minutes is 96; "last 24 hours" is under 200). */
 export const THUMB_WINDOW_WHOLE = 200
 
+/** Keep a selection inside the current non-empty list of stills. */
+export function clampFrameIndex(index: number, count: number): number {
+  return Math.min(count - 1, Math.max(0, index))
+}
+
 export interface ThumbWindow {
   /** First index rendered. */
   start: number
