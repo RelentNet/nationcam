@@ -1,13 +1,12 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { Newspaper } from 'lucide-react'
+import { ArrowLeft, Newspaper } from 'lucide-react'
 import type { Post } from '@/lib/types'
 import { fetchPostBySlug } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import EditorialText from '@/components/EditorialText'
-import Reveal from '@/components/Reveal'
 import { buttonClasses } from '@/components/Button'
-import Eyebrow from '@/components/ui/Eyebrow'
+import { pageShell } from '@/components/PageHead'
 
 /** The three pages a note's scope link can lead to, with their params kept in
  *  step — same discriminated-union shape as PosterTile's LinkTarget. Kept in
@@ -67,6 +66,9 @@ function formatDate(iso: string | null): string {
     month: 'long',
     day: 'numeric',
     year: 'numeric',
+    // UTC on the server and in every browser, so the rendered date never
+    // differs between the two and hydration never mismatches.
+    timeZone: 'UTC',
   })
 }
 
@@ -92,7 +94,7 @@ export const Route = createFileRoute('/notes/$slug')({
 
 function LoadingSpinner() {
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <div
         className="flex flex-col items-center justify-center py-20"
         style={{
@@ -112,8 +114,8 @@ function LoadingSpinner() {
 
 function NoteNotFound() {
   return (
-    <div className="page-container page-enter text-center">
-      <h2>Note not found</h2>
+    <div className={`${pageShell} text-center`}>
+      <h1 className="text-h2">Note not found</h1>
       <p>The field note you are looking for does not exist.</p>
       <Link to="/notes" className={buttonClasses({ variant: 'primary' })}>
         Back to Field Notes
@@ -127,63 +129,66 @@ function NotePage() {
   const scope = postScopeLink(post)
 
   return (
-    <div className="page-container">
-      <article className="mx-auto max-w-[720px]">
-        <Reveal variant="blur">
-          <Eyebrow className="mb-4">
-            <Link
-              to="/notes"
-              className="transition-colors hover:text-accent-ink"
+    <article className={pageShell}>
+      <header className="mx-auto max-w-[760px]">
+        <p className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <Link
+            to="/notes"
+            className="inline-flex items-center gap-1.5 font-medium text-subtext1 transition-colors hover:text-accent-ink"
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+            Field notes
+          </Link>
+          {post.published_at && (
+            <time
+              dateTime={post.published_at}
+              className="font-mono text-subtext1"
             >
-              Field Notes
-            </Link>
-            {post.published_at && (
-              <> &middot; {formatDate(post.published_at)}</>
-            )}
-          </Eyebrow>
-          <h1 className="text-h1">{post.title}</h1>
-          {post.excerpt && (
-            <p className="text-lede text-subtext1">{post.excerpt}</p>
+              {formatDate(post.published_at)}
+            </time>
           )}
-        </Reveal>
-
-        {post.cover_url && (
-          <Reveal variant="scale">
-            <div className="mt-6 mb-8 aspect-video overflow-hidden rounded-xl bg-crust">
-              <img
-                src={post.cover_url}
-                alt=""
-                className="h-full w-full object-cover"
-              />
-            </div>
-          </Reveal>
+        </p>
+        <h1 className="mb-4 text-[clamp(32px,4vw,48px)] leading-[1.08]">
+          {post.title}
+        </h1>
+        {post.excerpt && (
+          <p className="mb-0 text-lede text-pretty text-subtext1">
+            {post.excerpt}
+          </p>
         )}
+      </header>
 
-        <div className="max-w-none [&>p:last-child]:mb-0 [&>ul:last-child]:mb-0">
-          {post.body_md.trim() ? (
-            <EditorialText text={post.body_md} />
-          ) : (
-            <p className="mb-0 text-subtext0">
-              <Newspaper
-                size={14}
-                className="mr-1.5 inline-block align-[-2px]"
-              />
-              This note has no body yet.
-            </p>
-          )}
+      {post.cover_url && (
+        <div className="mx-auto mt-8 aspect-video max-w-[1080px] overflow-hidden rounded-xl border border-border bg-crust">
+          <img
+            src={post.cover_url}
+            alt=""
+            className="h-full w-full object-cover"
+          />
         </div>
+      )}
 
-        {scope && (
-          <div className="mt-12 border-t border-border pt-6">
-            <Link
-              {...scope.target}
-              className="inline-flex items-center gap-1.5 font-sans text-sm font-medium text-accent-ink hover:underline"
-            >
-              &larr; See {scope.label} on NationCam
-            </Link>
-          </div>
+      <div className="mx-auto mt-10 max-w-[65ch] [&>p:last-child]:mb-0 [&>ul:last-child]:mb-0">
+        {post.body_md.trim() ? (
+          <EditorialText text={post.body_md} />
+        ) : (
+          <p className="mb-0 text-subtext0">
+            <Newspaper size={14} className="mr-1.5 inline-block align-[-2px]" />
+            This note has no body yet.
+          </p>
         )}
-      </article>
-    </div>
+      </div>
+
+      {scope && (
+        <div className="mx-auto mt-12 max-w-[65ch] border-t border-border pt-6">
+          <Link
+            {...scope.target}
+            className="inline-flex items-center gap-1.5 font-sans text-sm font-medium text-accent-ink underline-offset-4 hover:underline"
+          >
+            See {scope.label} on NationCam &rarr;
+          </Link>
+        </div>
+      )}
+    </article>
   )
 }

@@ -1,13 +1,10 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { ArrowRight, CheckCircle } from 'lucide-react'
+import { ArrowDown, ArrowRight, Check, CheckCircle } from 'lucide-react'
 import StartNow from '@/components/billing/StartNow'
 import Button, { buttonClasses } from '@/components/Button'
-import Eyebrow from '@/components/ui/Eyebrow'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
 import Panel from '@/components/ui/Panel'
-import RuledGrid, { RuledCell } from '@/components/ui/RuledGrid'
-import SectionHead from '@/components/ui/SectionHead'
 import { seo } from '@/lib/seo'
 import { submitContact } from '@/lib/api'
 
@@ -22,277 +19,254 @@ export const Route = createFileRoute('/free-camera')({
   component: FreeCameraPage,
 })
 
-const youGet = [
-  {
-    title: 'A live camera on NationCam',
-    text: 'At no charge to you.',
-  },
-  {
-    title: 'Your own page',
-    text: 'Customise it to advertise your business with your logo, a description and a link, as existing host locations have.',
-  },
-  {
-    title: 'Live weather and conditions',
-    text: 'Shown on your page next to the camera.',
-  },
-  {
-    title: 'An embed for your website',
-    text: 'Put the camera on your own site.',
-  },
-  {
-    title: 'A share of revenue',
-    text: 'If your camera becomes popular, we share revenue with you. The terms are agreed with you.',
-  },
+/** The example in the hero: a live public camera hosted this way. */
+const EXAMPLE = {
+  id: 7,
+  name: 'Venice Marina',
+  place: 'Venice, Louisiana',
+  state: 'louisiana',
+  sublocation: 'venice-marina',
+}
+
+const specs = [
+  { k: 'Hardware', v: '$0' },
+  { k: 'Monthly', v: '$0' },
+  { k: 'Live', v: '24/7' },
 ]
 
-const weNeed = [
-  'A site worth viewing.',
-  'Power at the mounting spot.',
-  'An internet connection at the site.',
-  'A place to mount the camera.',
-]
-
-const deal = [
+const cards = [
   {
-    k: 'You get',
-    title: 'A live camera on NationCam',
-    text: 'At no charge to you.',
-    highlight: true,
+    id: 'fc-get',
+    title: 'What you get',
+    kind: 'list' as const,
+    items: [
+      'A live camera on NationCam, at no charge.',
+      'Your own page with your logo, a description and a link to your business.',
+      'Live weather and conditions beside the camera, and a photo archive viewers can scrub through.',
+      'An embed to put the camera on your own website.',
+      'A share of revenue if your camera becomes popular, on terms agreed with you.',
+    ],
   },
   {
-    k: 'In return',
-    title: 'The view is public',
-    text: 'Anyone can watch it on NationCam.',
+    id: 'fc-need',
+    title: 'What you provide',
+    kind: 'list' as const,
+    items: [
+      'A site worth viewing.',
+      'Power at the mounting spot.',
+      'An internet connection at the site.',
+      'A place to mount the camera.',
+    ],
   },
   {
-    k: 'The camera',
-    title: 'Stays NationCam’s',
-    text: 'The camera is owned by NationCam and stays NationCam’s property.',
-  },
-  {
-    k: 'Selection',
-    title: 'We choose the sites',
-    text: 'Applying does not guarantee a camera.',
-  },
-]
-
-const howItWorks = [
-  {
-    title: 'Tell us about your site',
-    text: 'Fill in the form below: where it is and what the camera would look at.',
-  },
-  {
-    title: 'We review it',
-    text: 'We choose which sites get a camera, and we choose the camera for the site.',
-  },
-  {
-    title: 'The camera goes up',
-    text: 'Depending on where you are, we install it or you do, with our help.',
+    id: 'fc-flow',
+    title: 'How it works',
+    kind: 'steps' as const,
+    items: [
+      'Tell us about your site below: where it is and what the camera would look at.',
+      'We review it. We choose which sites get a camera, and which camera fits.',
+      'The camera goes up. Depending on where you are, we install it or you do, with our help.',
+    ],
   },
 ]
 
 const goodToKnow = [
-  {
-    k: 'Owner',
-    text: 'The camera is owned by NationCam and stays NationCam’s property.',
-  },
-  { k: 'Condition', text: 'The camera may not be new.' },
-  {
-    k: 'Camera',
-    text: 'We choose the camera for the site. We do not guarantee a resolution.',
-  },
-  {
-    k: 'View',
-    text: 'The view is public. Anyone can watch it on NationCam.',
-  },
-  {
-    k: 'Selection',
-    text: 'We choose which sites get a camera, so applying does not guarantee one.',
-  },
+  'The camera is owned by NationCam and stays NationCam’s property.',
+  'The camera may not be new, and we choose the model. We do not guarantee a resolution.',
+  'The view is public. Anyone can watch it on NationCam.',
+  'We choose which sites get a camera, so applying does not guarantee one.',
 ]
 
-const indexLabel = (i: number) => String(i + 1).padStart(2, '0')
-
-const tick =
-  "before:mr-2 before:inline-block before:h-0.5 before:w-3 before:align-middle before:bg-accent before:content-['']"
-
 function FreeCameraPage() {
+  const [still, setStill] = useState(true)
   return (
-    <div className="page-container">
-      {/* Hero */}
-      <section aria-labelledby="fc-h1">
-        <div className="grid grid-cols-1 items-center gap-12 min-[960px]:grid-cols-2 min-[960px]:gap-16">
-          <div>
-            <h1 id="fc-h1" className="text-h1">
-              Get a free camera for your site
-            </h1>
-            <p className="mt-5 max-w-[40ch] text-lede leading-normal text-subtext1">
-              NationCam installs one of its cameras at a place worth watching,
-              and the live view is public on NationCam.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3 max-[480px]:[&>a]:w-full">
-              <a
-                href="#apply"
-                className={buttonClasses({
-                  variant: 'primary',
-                  size: 'marketing',
-                })}
-              >
-                Apply for a camera
-                <ArrowRight size={16} aria-hidden="true" />
-              </a>
-              <Link
-                to="/construction"
-                className={buttonClasses({
-                  variant: 'secondary',
-                  size: 'marketing',
-                })}
-              >
-                Need a private camera?
-              </Link>
-            </div>
-          </div>
-
-          <dl
-            aria-label="The exchange"
-            className="m-0 overflow-hidden rounded-xl bg-surface0 shadow-[0_0_0_1px_var(--color-border)]"
-          >
-            {deal.map((d) => (
-              <div
-                key={d.k}
-                className={`grid grid-cols-1 gap-1.5 border-b border-border px-5 py-[18px] last:border-b-0 min-[520px]:grid-cols-[110px_1fr] min-[520px]:gap-4 ${
-                  d.highlight
-                    ? 'shadow-[inset_3px_0_0_var(--color-accent)]'
-                    : ''
-                }`}
-              >
-                <dt
-                  className={`mono-label ${d.highlight ? 'font-semibold text-accent-ink' : ''}`}
-                >
-                  {d.k}
-                </dt>
-                <dd className="m-0 text-sm leading-normal text-subtext1">
-                  <strong className="block font-display text-body leading-snug font-semibold tracking-tight text-text">
-                    {d.title}
-                  </strong>
-                  {d.text}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      {/* 01 What you get */}
-      <section className="section-y" aria-labelledby="fc-get">
-        <SectionHead
-          id="fc-get"
-          title="What you get"
-          body="A camera, a page of your own, and a way onto your own website."
-        />
-        <RuledGrid
-          as="ul"
-          cols={2}
-          className="lg:grid-cols-6 lg:[&>li]:col-span-2 lg:[&>li:nth-child(-n+2)]:col-span-3 max-lg:[&>li:first-child]:col-span-full"
-        >
-          {youGet.map((g) => (
-            <RuledCell key={g.title} as="li" title={g.title}>
-              <p>{g.text}</p>
-            </RuledCell>
-          ))}
-        </RuledGrid>
-      </section>
-
-      {/* 02 What we need */}
-      <section className="section-y" aria-labelledby="fc-need">
-        <SectionHead
-          id="fc-need"
-          title="What we need from you"
-          body="Four things at the site."
-        />
-        <div className="grid grid-cols-1 gap-8 min-[900px]:grid-cols-[7fr_5fr] min-[900px]:gap-16">
-          <ol className="m-0 list-none border-t border-text p-0">
-            {weNeed.map((item, i) => (
-              <li
-                key={item}
-                className="grid grid-cols-[56px_1fr] items-baseline border-b border-border py-4"
-              >
-                <span className={`mono-label ${tick}`}>{indexLabel(i)}</span>
-                <span className="font-display text-lg leading-snug font-semibold tracking-tight text-text">
-                  {item}
-                </span>
-              </li>
-            ))}
-          </ol>
-          <aside className="self-start rounded-xl border border-border bg-surface0 p-5 text-sm text-subtext1">
-            <Eyebrow className="!mb-2.5">Installation</Eyebrow>
-            <p className="mb-0 text-sm">
-              Depending on where you are, we install it or you do, with our
-              help.
-            </p>
-          </aside>
-        </div>
-      </section>
-
-      {/* 03 How applying works */}
-      <section className="section-y" aria-labelledby="fc-flow">
-        <SectionHead
-          id="fc-flow"
-          title="How applying works"
-          body="Three steps from application to a camera on site."
-        />
-        <ol className="m-0 grid list-none grid-cols-1 overflow-hidden rounded-xl border border-border bg-surface0 p-0 min-[768px]:grid-cols-3">
-          {howItWorks.map((s, i) => (
-            <li key={s.title} className="rule-cell min-w-0 px-6 py-5">
-              <span className={`mono-label mb-4 flex items-center ${tick}`}>
-                {indexLabel(i)}
-              </span>
-              <h3 className="mb-1.5">{s.title}</h3>
-              <p className="mb-0 text-sm text-subtext1">{s.text}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      {/* 04 Apply */}
+    <div className="wide pb-(--section-y)">
+      {/* Hero: the offer and the action, beside a live camera hosted this way. */}
       <section
-        id="apply"
-        className="section-y scroll-mt-24"
-        aria-labelledby="fc-app"
+        aria-labelledby="fc-h1"
+        className="measure grid grid-cols-1 items-center gap-x-14 gap-y-10 pt-10 sm:pt-14 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
       >
-        <SectionHead
-          id="fc-app"
-          title="Apply for a camera"
-          body="Tell us about your site. We will review it and get back to you."
-        />
-        <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
-          <aside aria-labelledby="fc-know" className="self-start">
-            <Eyebrow>
-              <span id="fc-know">Good to know</span>
-            </Eyebrow>
-            <dl className="m-0 border-t border-border">
-              {goodToKnow.map((g) => (
+        <div className="min-w-0">
+          <h1
+            id="fc-h1"
+            className="mb-5 max-w-[16ch] text-[clamp(36px,4.4vw,60px)] leading-[1.05]"
+          >
+            Get a free live camera for your waterfront, marina or landmark.
+          </h1>
+          <p className="mb-8 max-w-[50ch] text-lg text-pretty text-subtext1">
+            NationCam installs one of its cameras at a place worth watching, at
+            no charge. In return, the live view is public on NationCam.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <a
+              href="#apply"
+              className={buttonClasses({
+                variant: 'primary',
+                size: 'lg',
+                className: 'max-sm:w-full',
+              })}
+            >
+              Apply for a camera
+              <ArrowDown size={16} aria-hidden="true" />
+            </a>
+            <Link
+              to="/pricing"
+              className={buttonClasses({
+                variant: 'secondary',
+                size: 'lg',
+                className: 'max-sm:w-full',
+              })}
+            >
+              Need a private camera?
+            </Link>
+          </div>
+        </div>
+
+        <figure className="m-0 min-w-0">
+          <div className="overflow-hidden rounded-xl border border-border-strong bg-surface0">
+            <Link
+              to="/locations/$slug/$sublocationSlug"
+              params={{
+                slug: EXAMPLE.state,
+                sublocationSlug: EXAMPLE.sublocation,
+              }}
+              className="group relative block aspect-video overflow-hidden bg-crust"
+            >
+              {still && (
+                <img
+                  src={`/api/hls/${EXAMPLE.id}/poster.jpg`}
+                  alt={`Live view at ${EXAMPLE.name}`}
+                  width={640}
+                  height={360}
+                  decoding="async"
+                  onError={() => setStill(false)}
+                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
+              )}
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 bg-linear-to-t from-[rgba(7,8,11,0.9)] to-transparent to-50%"
+              />
+              <span className="absolute right-4 bottom-3 left-4 flex items-end justify-between gap-4 text-[#f4f5f7]">
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <span className="wall-live-dot" aria-hidden="true" />
+                    <span className="truncate">{EXAMPLE.name}</span>
+                  </span>
+                  <span className="block truncate pl-4 text-sm text-[#c3c9d4]">
+                    {EXAMPLE.place}
+                  </span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold">
+                  Watch live
+                  <ArrowRight size={16} aria-hidden="true" />
+                </span>
+              </span>
+            </Link>
+            <dl className="m-0 grid grid-cols-3 border-t border-border">
+              {specs.map((x) => (
                 <div
-                  key={g.k}
-                  className="grid gap-1 border-b border-border py-3 text-sm"
+                  key={x.k}
+                  className="border-r border-border px-4 py-3 last:border-r-0 sm:px-5 sm:py-4"
                 >
-                  <dt className="mono-label">{g.k}</dt>
-                  <dd className="m-0 text-text">{g.text}</dd>
+                  <dt className="text-sm text-subtext1">{x.k}</dt>
+                  <dd className="num m-0 text-2xl leading-tight font-medium text-text sm:text-3xl">
+                    {x.v}
+                  </dd>
                 </div>
               ))}
             </dl>
-            <p className="mt-4 mb-0 text-body text-subtext1">
-              Need a private camera for a job site?{' '}
+          </div>
+          <figcaption className="mt-4 text-sm leading-snug text-subtext1">
+            Venice Marina hosts a NationCam camera this way: a public page, live
+            weather and an embed on the marina&rsquo;s own site.
+          </figcaption>
+        </figure>
+      </section>
+
+      {/* The offer in three cards. */}
+      <section
+        aria-label="The offer"
+        className="measure section-y grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+      >
+        {cards.map((c) => (
+          <article
+            key={c.id}
+            aria-labelledby={c.id}
+            className={`rounded-xl border border-border bg-surface0 p-6 ${
+              c.id === 'fc-get' ? 'md:col-span-2 lg:col-span-1' : ''
+            }`}
+          >
+            <h2 id={c.id} className="mb-4 text-xl">
+              {c.title}
+            </h2>
+            {c.kind === 'list' ? (
+              <ul className="m-0 grid list-none gap-3 p-0">
+                {c.items.map((item) => (
+                  <li key={item} className="flex gap-3 text-sm text-text">
+                    <Check
+                      size={16}
+                      className="mt-1 shrink-0 text-accent-ink"
+                      aria-hidden="true"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ol className="m-0 grid list-none gap-3 p-0">
+                {c.items.map((item, n) => (
+                  <li key={item} className="flex gap-3 text-sm text-text">
+                    <span className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border-strong text-sm text-accent-ink">
+                      {n + 1}
+                    </span>
+                    <span className="pt-0.5">{item}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </article>
+        ))}
+      </section>
+
+      {/* Apply */}
+      <section
+        id="apply"
+        aria-labelledby="fc-app"
+        className="measure section-y scroll-mt-16"
+      >
+        <div className="grid grid-cols-1 gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
+          <div className="min-w-0 self-start lg:sticky lg:top-24">
+            <h2 id="fc-app" className="mb-3">
+              Apply for a camera
+            </h2>
+            <p className="mb-6 text-subtext1">
+              Tell us about your site. We review every application and get back
+              to you.
+            </p>
+            <h3 className="mb-3">Good to know</h3>
+            <ul className="m-0 list-none border-t border-border p-0">
+              {goodToKnow.map((g) => (
+                <li
+                  key={g}
+                  className="border-b border-border py-3 text-sm text-text"
+                >
+                  {g}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-6 mb-0 text-body text-subtext1">
+              Need a private camera for a job site, yard or property?{' '}
               <Link
-                to="/construction"
+                to="/pricing"
                 className="font-medium text-accent-ink underline underline-offset-2"
               >
-                See construction cameras.
+                See pricing.
               </Link>
             </p>
             {/* Only while card payment is on; otherwise nothing renders. */}
             <StartNow plan="pro" variant="inline" />
-          </aside>
+          </div>
           <ApplyForm />
         </div>
       </section>

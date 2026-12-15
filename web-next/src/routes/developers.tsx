@@ -1,4 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { useState } from 'react'
+import { Check, Copy, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
 import { API_BASE } from '@/lib/api'
@@ -6,7 +8,7 @@ import { v1Error } from '@/lib/v1/http'
 import { pageData } from '@/lib/v1/pageData'
 import { curlFor, readSpec } from '@/lib/openapi'
 import { SITE_URL, seo } from '@/lib/seo'
-import SectionHead from '@/components/ui/SectionHead'
+import PageHead, { pageShell } from '@/components/PageHead'
 
 /* ════════════════════════════════════════════════
    The developers page (DAN-584). The reference half
@@ -73,11 +75,58 @@ function Code({ children }: { children: ReactNode }) {
   )
 }
 
+type CopyState = 'idle' | 'copied' | 'failed'
+
+/** A code block with a copy button (visible on every device, not on hover). */
 function Pre({ children }: { children: string }) {
+  const [copied, setCopied] = useState<CopyState>('idle')
   return (
-    <pre className="my-4 overflow-x-auto rounded-lg border border-border bg-crust p-4 font-mono text-[13px] leading-relaxed text-subtext1">
-      <code>{children}</code>
-    </pre>
+    <div className="relative my-4">
+      <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-crust p-4 pr-14 font-mono text-[13px] leading-relaxed text-subtext1">
+        <code>{children}</code>
+      </pre>
+      <button
+        type="button"
+        aria-label={
+          copied === 'copied'
+            ? 'Copied'
+            : copied === 'failed'
+              ? 'Copy failed: select the text to copy it'
+              : 'Copy to clipboard'
+        }
+        onClick={() => {
+          // No clipboard (plain http, an old browser) or a refusal: say so on
+          // the button instead of throwing; the text can still be selected.
+          const done = (state: CopyState) => {
+            setCopied(state)
+            setTimeout(() => setCopied('idle'), 1500)
+          }
+          // The types say `clipboard` is always there; outside a secure
+          // context the property does not exist at all.
+          if (!('clipboard' in navigator)) {
+            done('failed')
+            return
+          }
+          try {
+            navigator.clipboard.writeText(children).then(
+              () => done('copied'),
+              () => done('failed'),
+            )
+          } catch {
+            done('failed')
+          }
+        }}
+        className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface0 text-subtext1 transition-colors hover:border-accent hover:text-accent-ink"
+      >
+        {copied === 'copied' ? (
+          <Check size={16} />
+        ) : copied === 'failed' ? (
+          <X size={16} />
+        ) : (
+          <Copy size={16} />
+        )}
+      </button>
+    </div>
   )
 }
 
@@ -101,19 +150,20 @@ function Prose({ text }: { text: string }) {
 
 function Section({
   id,
-  eyebrow,
   title,
   children,
 }: {
   id: string
-  eyebrow: string
   title: string
   children: ReactNode
 }) {
   return (
-    <section id={id} className="scroll-mt-24 pt-16 first:pt-0">
-      <SectionHead eyebrow={eyebrow} title={title} stacked className="mb-6" />
-      <div className="max-w-[72ch] [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_ul]:list-disc [&_ul]:pl-6">
+    <section
+      id={id}
+      className="scroll-mt-24 border-t border-border pt-8 pb-12 first:border-t-0 first:pt-0"
+    >
+      <h2 className="mb-5 text-h2">{title}</h2>
+      <div className="max-w-[72ch] [&_a]:text-accent-ink [&_a]:underline-offset-2 [&_a:hover]:underline [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_ul]:list-disc [&_ul]:pl-6">
         {children}
       </div>
     </section>
@@ -149,9 +199,7 @@ function FieldTable({
   if (fields.length === 0) return null
   return (
     <div className="mt-5">
-      <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
-        {caption}
-      </p>
+      <p className="mb-2 text-sm font-semibold text-text">{caption}</p>
       <div className="overflow-x-auto rounded-lg border border-border">
         <table className="w-full min-w-[520px] border-collapse text-left text-sm">
           <tbody>
@@ -168,7 +216,7 @@ function FieldTable({
                     </span>
                   )}
                 </td>
-                <td className="w-[24%] px-3 py-2 font-mono text-[12px] break-words text-subtext0">
+                <td className="w-[24%] px-3 py-2 font-mono text-[12px] break-words text-subtext1">
                   {f.type}
                   {showIn && f.in ? ` · ${f.in}` : ''}
                 </td>
@@ -188,7 +236,7 @@ function OperationCard({ op }: { op: Operation }) {
   return (
     <article
       id={op.id}
-      className="scroll-mt-24 border-t border-border py-8 first:border-t-0"
+      className="mt-4 scroll-mt-24 rounded-xl border border-border bg-surface0 p-5 sm:p-6"
     >
       <h3 className="m-0 text-lg">{op.summary}</h3>
       <p className="mt-3 mb-0 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -199,7 +247,7 @@ function OperationCard({ op }: { op: Operation }) {
       </p>
       <p className="mt-3 mb-0 flex flex-wrap gap-2 font-mono text-[11px]">
         {op.sessionOnly ? null : op.scopes.length === 0 ? (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
             any credential
           </span>
         ) : (
@@ -220,7 +268,7 @@ function OperationCard({ op }: { op: Operation }) {
           </span>
         )}
         {op.tool && (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
             tool: {op.tool}
           </span>
         )}
@@ -234,7 +282,7 @@ function OperationCard({ op }: { op: Operation }) {
       <FieldTable caption="Request body" fields={op.body} />
       <FieldTable caption={`Response · ${op.status}`} fields={op.response} />
       {op.response.length === 0 && (
-        <p className="mt-5 mb-0 text-sm text-subtext0">
+        <p className="mt-5 mb-0 text-sm text-subtext1">
           {op.returns === 'json'
             ? `Answers ${op.status} with no body.`
             : `Answers ${op.status} with the file itself (${op.returns}).`}
@@ -258,43 +306,64 @@ function DevelopersPage() {
   ]
 
   return (
-    <div className="page-container">
-      <SectionHead
-        as="h1"
-        eyebrow={`API v${api.version}`}
+    <div className={pageShell}>
+      <PageHead
+        meta={`API v${api.version} · OpenAPI 3.1`}
         title="NationCam for developers"
-        body={`Everything the NationCam interface does, it does through this API. ${api.operationCount} operations, described below from the same document the server runs on.`}
-      />
+        lede={`Everything the NationCam interface does, it does through this API. ${api.operationCount} operations, described below from the same document the server runs on.`}
+      >
+        <p className="mt-5 mb-0 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold">
+          <a
+            href="/api/v1/openapi.json"
+            className="text-accent-ink underline-offset-4 hover:underline"
+          >
+            openapi.json
+          </a>
+          <a
+            href="#start"
+            className="text-accent-ink underline-offset-4 hover:underline"
+          >
+            Getting started
+          </a>
+          <a
+            href="#connector"
+            className="text-accent-ink underline-offset-4 hover:underline"
+          >
+            AI connector
+          </a>
+        </p>
+      </PageHead>
 
-      <div className="grid grid-cols-1 gap-x-12 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="mt-10 grid grid-cols-1 gap-x-16 lg:grid-cols-[232px_minmax(0,1fr)]">
         <nav
           aria-label="On this page"
-          className="mb-10 hidden self-start text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
+          className="mb-10 hidden self-start border-r border-border pr-6 text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
         >
-          <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
-            Guide
-          </p>
+          <p className="mb-2 font-semibold text-text">Guide</p>
           <ul className="m-0 mb-6 list-none p-0">
             {nav.map(([id, label]) => (
               <li key={id} className="mb-1.5">
-                <a href={`#${id}`} className="text-subtext1 hover:text-text">
+                <a
+                  href={`#${id}`}
+                  className="block py-0.5 text-subtext1 transition-colors hover:text-accent-ink"
+                >
                   {label}
                 </a>
               </li>
             ))}
           </ul>
-          <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-label uppercase">
-            Reference
-          </p>
+          <p className="mb-2 font-semibold text-text">Reference</p>
           <ul className="m-0 list-none p-0">
             {api.groups.map((g) => (
               <li key={g.tag} className="mb-1.5">
                 <a
                   href={`#ref-${slug(g.tag)}`}
-                  className="text-subtext1 hover:text-text"
+                  className="block py-0.5 text-subtext1 transition-colors hover:text-accent-ink"
                 >
                   {g.tag}{' '}
-                  <span className="text-subtext0">{g.operations.length}</span>
+                  <span className="font-mono text-xs text-subtext1">
+                    {g.operations.length}
+                  </span>
                 </a>
               </li>
             ))}
@@ -302,7 +371,7 @@ function DevelopersPage() {
         </nav>
 
         <div className="min-w-0">
-          <Section id="start" eyebrow="Guide" title="Getting started">
+          <Section id="start" title="Getting started">
             <p>
               The API lives at <Code>{BASE}</Code>. Bodies are JSON, times are
               ISO 8601 in UTC, and every response carries an{' '}
@@ -338,7 +407,7 @@ function DevelopersPage() {
             </p>
           </Section>
 
-          <Section id="auth" eyebrow="Guide" title="Tokens and scopes">
+          <Section id="auth" title="Tokens and scopes">
             <p>
               Send the token as <Code>Authorization: Bearer …</Code> on every
               request. A token belongs to one account and never reaches another
@@ -378,7 +447,7 @@ function DevelopersPage() {
             </div>
           </Section>
 
-          <Section id="errors" eyebrow="Guide" title="Errors">
+          <Section id="errors" title="Errors">
             <p>
               Every error has the same shape. <Code>code</Code> is stable and
               meant for programs; <Code>message</Code> is meant for people.{' '}
@@ -400,7 +469,7 @@ function DevelopersPage() {
                       key={code}
                       className="border-b border-border last:border-b-0"
                     >
-                      <td className="w-16 px-3 py-2 font-mono text-[13px] text-subtext0">
+                      <td className="w-16 px-3 py-2 font-mono text-[13px] text-subtext1">
                         {status}
                       </td>
                       <td className="w-[34%] px-3 py-2 font-mono text-[13px] text-text">
@@ -416,7 +485,7 @@ function DevelopersPage() {
             </div>
           </Section>
 
-          <Section id="paging" eyebrow="Guide" title="Lists">
+          <Section id="paging" title="Lists">
             <p>
               Long lists come a page at a time. Ask with <Code>limit</Code> (50
               unless you say otherwise, 200 at most). If the answer has a{' '}
@@ -426,7 +495,7 @@ function DevelopersPage() {
             <Pre>{`{ "data": [ … ], "next_cursor": "MTIz" }`}</Pre>
           </Section>
 
-          <Section id="limits" eyebrow="Guide" title="Rate limits">
+          <Section id="limits" title="Rate limits">
             <p>
               Each token has a number of requests it may make per minute. Every
               response says where you stand:
@@ -450,7 +519,7 @@ function DevelopersPage() {
             </p>
           </Section>
 
-          <Section id="webhooks" eyebrow="Guide" title="Webhooks">
+          <Section id="webhooks" title="Webhooks">
             <p>
               Instead of asking repeatedly, give us an https address and we will
               POST to it when something changes in the account. Add one with{' '}
@@ -506,7 +575,7 @@ NationCam-Signature: t=1796400000,v1=5d41402abc4b2a76…
             </div>
           </Section>
 
-          <Section id="connector" eyebrow="Guide" title="AI connector">
+          <Section id="connector" title="AI connector">
             <p>
               The same operations are offered to AI assistants as Model Context
               Protocol tools at <Code>{BASE}/mcp</Code>: {api.toolCount} tools,
@@ -527,14 +596,9 @@ NationCam-Signature: t=1796400000,v1=5d41402abc4b2a76…
             <section
               key={g.tag}
               id={`ref-${slug(g.tag)}`}
-              className="scroll-mt-24 pt-16"
+              className="scroll-mt-24 border-t border-border pt-8 pb-12"
             >
-              <SectionHead
-                eyebrow="Reference"
-                title={g.tag}
-                stacked
-                className="mb-2"
-              />
+              <h2 className="mb-2 text-h2">{g.tag}</h2>
               {g.description && (
                 <p className="mt-0 mb-2 max-w-[72ch] text-subtext1">
                   {g.description}

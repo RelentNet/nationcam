@@ -1,10 +1,10 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { CheckCircle, Mail } from 'lucide-react'
+import { ArrowRight, Check, CheckCircle, Mail } from 'lucide-react'
+import type { ReactNode } from 'react'
 import Button from '@/components/Button'
-import Reveal from '@/components/Reveal'
 import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
+import { pageShell } from '@/components/PageHead'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
 import { seo } from '@/lib/seo'
 import { submitContact } from '@/lib/api'
@@ -42,108 +42,200 @@ const perks = [
     body: 'No fees or hidden costs for camera hosts.',
   },
   {
-    title: 'Quick setup',
-    body: 'We handle the technical integration for you.',
+    title: 'We handle the streaming',
+    body: 'The technical setup, the page and the audience are ours to run.',
   },
   {
     title: 'Full support',
-    body: 'Our team is available to help with any questions.',
+    body: 'A real person answers your questions.',
   },
 ]
 
-function ContactPage() {
-  const { topic, camera } = Route.useSearch()
-  if (topic === 'sponsor') return <SponsorPage camera={camera} />
-  return (
-    <div className="page-container">
-      <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
-        <Reveal variant="left">
-          <div>
-            <SectionHead
-              as="h1"
-              title="Get Your Camera on NationCam"
-              body="Fill out the form and our team will review your submission and get back to you about getting your camera live on the platform."
-              stacked
-              className="mb-8"
-            />
-            <ul className="border-t border-border">
-              {perks.map((p) => (
-                <li
-                  key={p.title}
-                  className="flex items-start gap-3 border-b border-border py-4"
-                >
-                  <CheckCircle
-                    size={18}
-                    className="mt-0.5 shrink-0 text-accent-fg"
-                  />
-                  <div>
-                    <p className="mb-0 font-sans text-sm font-medium text-text">
-                      {p.title}
-                    </p>
-                    <p className="mb-0 text-sm text-subtext1">{p.body}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-6 flex items-center gap-2 text-subtext1">
-              <Mail size={14} />
-              <span className="font-mono text-sm">support@nationcam.com</span>
-            </div>
-          </div>
-        </Reveal>
+const tabBase =
+  'inline-flex h-10 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-semibold whitespace-nowrap transition-colors duration-150 sm:px-4'
+const tabOn =
+  'bg-surface1 text-text shadow-[inset_0_-2px_0_var(--color-accent)]'
+const tabOff = 'text-subtext1 hover:bg-surface1 hover:text-accent-ink'
 
-        <Reveal variant="blur">
-          <div>
-            <ContactForm />
-          </div>
-        </Reveal>
+/** Host / Sponsor switch, plus a way out to the business pricing page. Both
+ *  tabs keep the camera the visitor came from, so switching back and forth
+ *  never loses it. */
+function ContactTabs({ sponsor }: { sponsor: boolean }) {
+  return (
+    <nav
+      aria-label="What you are contacting us about"
+      className="mb-10 grid w-full grid-cols-3 gap-1 rounded-lg border border-border bg-surface0 p-1 sm:inline-grid sm:w-auto"
+    >
+      {/* Each tab's search is the current one with only `topic` changed, so
+          `camera`, `utm_*` and anything else survive a switch, and with
+          `exact` the active tab's link equals the address while the other
+          differs in `topic`: exactly one tab is active and gets the router's
+          aria-current, whatever else is in the address. */}
+      <Link
+        to="/contact"
+        search={(prev) => ({ ...prev, topic: undefined })}
+        activeOptions={{ exact: true }}
+        className={`${tabBase} ${sponsor ? tabOff : tabOn}`}
+      >
+        <span className="sm:hidden">Host</span>
+        <span className="max-sm:hidden">Host a camera</span>
+      </Link>
+      <Link
+        to="/contact"
+        search={(prev) => ({ ...prev, topic: 'sponsor' as const })}
+        activeOptions={{ exact: true }}
+        className={`${tabBase} ${sponsor ? tabOn : tabOff}`}
+      >
+        <span className="sm:hidden">Sponsor</span>
+        <span className="max-sm:hidden">Sponsor a feed</span>
+      </Link>
+      <Link to="/pricing" className={`${tabBase} ${tabOff}`}>
+        <span className="sm:hidden">Business</span>
+        <span className="max-sm:hidden">Private cameras</span>
+        <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+    </nav>
+  )
+}
+
+/** The shared split: the pitch on the left, the form card on the right. */
+function ContactLayout({
+  sponsor,
+  aside,
+  form,
+}: {
+  sponsor: boolean
+  aside: ReactNode
+  form: ReactNode
+}) {
+  return (
+    <div className={pageShell}>
+      <ContactTabs sponsor={sponsor} />
+      <div className="grid grid-cols-1 items-start gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <div className="min-w-0">{aside}</div>
+        <div className="min-w-0">{form}</div>
       </div>
     </div>
   )
 }
 
-const sponsorOptions = [
+function ContactPage() {
+  const { topic, camera } = Route.useSearch()
+  if (topic === 'sponsor') return <SponsorPage camera={camera} />
+  return (
+    <ContactLayout
+      sponsor={false}
+      form={<ContactForm />}
+      aside={
+        <>
+          <h1 className="mb-4 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[1.05]">
+            Put your camera on NationCam.
+          </h1>
+          <p className="mb-8 max-w-[48ch] text-lg text-pretty text-subtext1">
+            Already have a camera with a view worth sharing? Tell us about it
+            and our team will get back to you about getting it live.
+          </p>
+          <ul className="m-0 list-none border-t border-border p-0">
+            {perks.map((p) => (
+              <li
+                key={p.title}
+                className="flex items-start gap-3 border-b border-border py-4"
+              >
+                <Check
+                  size={18}
+                  className="mt-0.5 shrink-0 text-accent-ink"
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="mb-0 text-sm font-semibold text-text">
+                    {p.title}
+                  </p>
+                  <p className="mb-0 text-sm text-subtext1">{p.body}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-6 mb-0 text-body text-subtext1">
+            No camera yet?{' '}
+            <Link
+              to="/free-camera"
+              className="font-medium text-accent-ink underline underline-offset-2"
+            >
+              Apply for a free one.
+            </Link>
+          </p>
+          <p className="mt-4 mb-0 flex items-center gap-2 text-subtext1">
+            <Mail size={16} aria-hidden="true" />
+            <a
+              href="mailto:support@nationcam.com"
+              className="font-mono text-sm hover:text-accent-ink"
+            >
+              support@nationcam.com
+            </a>
+          </p>
+        </>
+      }
+    />
+  )
+}
+
+const sponsorPrices = [
   {
-    title: `Shared, ${formatUSD(SPONSOR_SHARED_MONTHLY)} a month`,
+    name: 'Shared',
+    monthly: SPONSOR_SHARED_MONTHLY,
     body: 'Your video shares the camera with one other local sponsor.',
   },
   {
-    title: `Exclusive, ${formatUSD(SPONSOR_EXCLUSIVE_MONTHLY)} a month`,
+    name: 'Exclusive',
+    monthly: SPONSOR_EXCLUSIVE_MONTHLY,
     body: 'You are the only sponsor on that camera.',
-  },
-  {
-    title: 'Counted, not guessed',
-    body: 'We count every play of your video and every click on your link.',
   },
 ]
 
 /** /contact?topic=sponsor: a business asking to sponsor a public camera. */
 function SponsorPage({ camera }: { camera?: string }) {
   return (
-    <div className="page-container">
-      <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
-        <div>
-          <SectionHead
-            as="h1"
-            title="Sponsor a camera"
-            body="Your 10-second video plays before the live feed on a camera local people already watch, with a link to your business."
-            stacked
-            className="mb-8"
-          />
-          <ul className="border-t border-border">
-            {sponsorOptions.map((p) => (
-              <li key={p.title} className="border-b border-border py-4">
-                <p className="mb-0 font-sans text-sm font-medium text-text">
-                  {p.title}
+    <ContactLayout
+      sponsor
+      form={<SponsorForm camera={camera} />}
+      aside={
+        <>
+          <h1 className="mb-4 max-w-[16ch] text-[clamp(36px,4.4vw,56px)] leading-[1.05]">
+            Sponsor a camera.
+          </h1>
+          <p className="mb-8 max-w-[48ch] text-lg text-pretty text-subtext1">
+            Your 10-second video plays before the live feed on a camera local
+            people already watch, with a link to your business.
+          </p>
+          <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2">
+            {sponsorPrices.map((o) => (
+              <li
+                key={o.name}
+                className="rounded-xl border border-border bg-surface0 p-5"
+              >
+                <p className="mb-1 text-sm font-semibold text-text">{o.name}</p>
+                <p className="mb-2 text-subtext1">
+                  <span className="num text-4xl leading-none font-medium text-text">
+                    {formatUSD(o.monthly)}
+                  </span>{' '}
+                  <span className="text-sm">a month</span>
                 </p>
-                <p className="mb-0 text-sm text-subtext1">{p.body}</p>
+                <p className="mb-0 text-sm text-subtext1">{o.body}</p>
               </li>
             ))}
           </ul>
-        </div>
-        <SponsorForm camera={camera} />
-      </div>
-    </div>
+          <p className="mt-6 mb-0 flex items-start gap-3 text-sm text-subtext1">
+            <Check
+              size={18}
+              className="mt-0.5 shrink-0 text-accent-ink"
+              aria-hidden="true"
+            />
+            Counted, not guessed: we count every play of your video and every
+            click on your link.
+          </p>
+        </>
+      }
+    />
   )
 }
 

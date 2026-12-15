@@ -5,7 +5,7 @@ import { POSTS_REACHABLE, fetchPosts } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
-import SectionHead from '@/components/ui/SectionHead'
+import PageHead, { pageShell } from '@/components/PageHead'
 import { buttonClasses } from '@/components/Button'
 
 const NOTES_PER_PAGE = 12
@@ -71,6 +71,9 @@ function formatDate(iso: string | null): string {
     month: 'long',
     day: 'numeric',
     year: 'numeric',
+    // UTC on the server and in every browser, so the rendered date never
+    // differs between the two and hydration never mismatches.
+    timeZone: 'UTC',
   })
 }
 
@@ -103,20 +106,17 @@ export const Route = createFileRoute('/notes/')({
 
 function NotesHeader() {
   return (
-    <Reveal variant="blur">
-      <SectionHead
-        as="h1"
-        title="Field Notes"
-        body="Dispatches from the marinas, waterfronts and communities on NationCam."
-      />
-    </Reveal>
+    <PageHead
+      title="Field notes"
+      lede="Dispatches from the marinas, waterfronts and communities on NationCam, written by the people behind the cameras."
+    />
   )
 }
 
 function NoteCard({ post: p }: { post: Post }) {
   const scope = postScopeLink(p)
   return (
-    <article className="group overflow-hidden rounded-xl border border-border bg-surface0 transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-accent">
+    <article className="group flex flex-col overflow-hidden rounded-xl border border-border bg-surface0 transition-colors duration-150 hover:border-accent">
       <Link to="/notes/$slug" params={{ slug: p.slug }} className="block">
         <div className="aspect-video overflow-hidden bg-crust">
           {p.cover_url ? (
@@ -133,22 +133,26 @@ function NoteCard({ post: p }: { post: Post }) {
           )}
         </div>
       </Link>
-      <div className="p-5">
+      <div className="flex flex-1 flex-col p-5">
         {p.published_at && (
-          <p className="mono-label mb-2">{formatDate(p.published_at)}</p>
+          <p className="mb-3 font-mono text-sm leading-none text-subtext1">
+            {formatDate(p.published_at)}
+          </p>
         )}
         <Link to="/notes/$slug" params={{ slug: p.slug }}>
-          <h3 className="mb-2 font-display text-lg font-semibold transition-colors group-hover:text-accent-ink">
+          <h3 className="mb-2 text-lg leading-snug transition-colors group-hover:text-accent-ink">
             {p.title}
           </h3>
         </Link>
         {p.excerpt && (
-          <p className="mb-3 line-clamp-3 text-sm text-subtext1">{p.excerpt}</p>
+          <p className="mb-4 line-clamp-3 flex-1 text-sm text-subtext1">
+            {p.excerpt}
+          </p>
         )}
         {scope && (
           <Link
             {...scope.target}
-            className="text-xs font-medium text-accent-ink hover:underline"
+            className="mt-auto text-sm font-medium text-accent-ink underline-offset-4 hover:underline"
           >
             {scope.label} &rarr;
           </Link>
@@ -160,11 +164,11 @@ function NoteCard({ post: p }: { post: Post }) {
 
 function NotesEmpty() {
   return (
-    <div className="rounded-xl border border-border bg-surface0 px-6 py-16 text-center">
+    <div className="mt-10 rounded-xl border border-border bg-surface0 px-6 py-16 text-center">
       <Newspaper size={32} className="mx-auto mb-4 text-overlay1" />
-      <h3 className="mb-2">No field notes yet</h3>
+      <h2 className="mb-2 text-lg">No field notes yet</h2>
       <p className="mx-auto mb-0 max-w-[52ch] text-subtext1">
-        Check back soon — dispatches from the cameras will show up here.
+        Dispatches from the cameras show up here as they are written.
       </p>
     </div>
   )
@@ -208,9 +212,9 @@ function NotesPagination({
 
 function NotesSkeleton() {
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <NotesHeader />
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {Array.from({ length: 6 }).map((_, i) => (
           <div
             key={i}
@@ -235,14 +239,14 @@ function NotesIndexPage() {
   const { posts, hasMore, page } = Route.useLoaderData()
 
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <NotesHeader />
       {posts.length === 0 ? (
         <NotesEmpty />
       ) : (
         <>
           <Reveal stagger>
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {posts.map((p) => (
                 <NoteCard key={p.post_id} post={p} />
               ))}

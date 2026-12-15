@@ -2,7 +2,6 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import {
   Camera,
-  HardHat,
   Home,
   Mail,
   MapPin,
@@ -10,6 +9,7 @@ import {
   Moon,
   Search,
   Sun,
+  Tag,
   X,
 } from 'lucide-react'
 import { useTheme } from '@/components/ThemeProvider'
@@ -28,7 +28,7 @@ function isEditableElement(node: Element | null): boolean {
 const navLinks = [
   { to: '/' as const, label: 'Home', icon: Home },
   { to: '/locations' as const, label: 'Locations', icon: MapPin },
-  { to: '/construction' as const, label: 'Construction', icon: HardHat },
+  { to: '/pricing' as const, label: 'Pricing', icon: Tag },
   { to: '/free-camera' as const, label: 'Free Camera', icon: Camera },
   { to: '/contact' as const, label: 'Contact', icon: Mail },
 ]

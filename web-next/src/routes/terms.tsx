@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { seo } from '@/lib/seo'
-import SectionHead from '@/components/ui/SectionHead'
+import PageHead, { pageShell } from '@/components/PageHead'
 
 export const Route = createFileRoute('/terms')({
   head: () =>
@@ -15,15 +15,14 @@ export const Route = createFileRoute('/terms')({
 
 function TermsPage() {
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <article>
-        <SectionHead
-          as="h1"
-          eyebrow="Last updated: September 14, 2026"
+        <PageHead
+          meta="Last updated: September 14, 2026"
           title="Terms of Service"
-          stacked
+          lede="The rules for using nationcam.com, its live feeds and its services."
         />
-        <div className="max-w-[65ch] [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:border-t [&_h2]:border-border [&_h2]:pt-5 [&_h2]:text-xl [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_strong]:text-text [&_ul]:mb-6 [&_ul]:list-disc [&_ul]:pl-6">
+        <div className="mt-10 max-w-[65ch] [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:border-t [&_h2]:border-border [&_h2]:pt-5 [&_h2]:text-xl [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_strong]:text-text [&_ul]:mb-6 [&_ul]:list-disc [&_ul]:pl-6">
           <p>
             These Terms of Service (&ldquo;Terms&rdquo;) govern your use of
             nationcam.com and the live camera feeds, pages, and services we

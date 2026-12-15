@@ -256,7 +256,7 @@ export default function LiveWall({
           </span>
         </Link>
 
-        <Link to="/construction" className="wall-card primary group">
+        <Link to="/pricing" className="wall-card primary group">
           <strong className="block font-display text-lg leading-tight font-semibold">
             Private jobsite wall, from ${getPlan('essential').monthly}/mo
           </strong>
