@@ -105,7 +105,6 @@ function buildDetails(
       : { style: getStyle(config.style).title, resolution: resolution.label }),
     internet: getInternet(config.internet).title,
     cameras: clampCameras(config.cameras),
-    forever_video: config.foreverVideo,
     weather_station: config.weatherStation,
     start:
       startOptions.find((o) => o.value === form.start)?.label ?? form.start,

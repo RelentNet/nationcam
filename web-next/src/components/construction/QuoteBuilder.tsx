@@ -10,7 +10,6 @@ import type { Acquisition, QuoteConfig } from '@/lib/constructionPricing'
 import StartNow from '@/components/billing/StartNow'
 import SectionHead from '@/components/ui/SectionHead'
 import {
-  FOREVER_VIDEO_MONTHLY,
   MAX_CAMERAS,
   MIN_CAMERAS,
   WEATHER_STATION_MONTHLY,
@@ -140,6 +139,14 @@ function Body({ children }: { children: React.ReactNode }) {
   )
 }
 
+function SoonTag() {
+  return (
+    <span className="inline-block rounded-sm border border-border px-1.5 py-[3px] font-mono text-[10px] leading-none font-semibold tracking-[0.02em] text-subtext1 uppercase">
+      Coming soon
+    </span>
+  )
+}
+
 function PriceLine({ children }: { children: React.ReactNode }) {
   return (
     <span className="mt-auto block pt-3.5">
@@ -191,6 +198,10 @@ function PlanStep({ config, set }: StepProps) {
                   {f}
                 </span>
               ))}
+            </span>
+            <span className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-label">
+              <SoonTag />
+              <span>{p.recordedVideoDays} days of recorded video</span>
             </span>
           </OptionCard>
         ))}
@@ -439,19 +450,22 @@ function AddOnsStep({ config, set }: StepProps) {
   return (
     <Step n={6} title="Add-ons" hint="Optional. Pick any, or none.">
       <OptionGroup className={COLS_2}>
-        <OptionCard
-          type="checkbox"
-          name="forever-video"
-          value="forever-video"
-          checked={config.foreverVideo}
-          onChange={() => set({ foreverVideo: !config.foreverVideo })}
-        >
-          <Title>Forever video</Title>
+        {/* Not selectable: recorded video is not built yet (P8), so it
+            never reaches the estimate or the quote request. */}
+        <div className="rule-cell flex min-w-0 flex-col p-5 pb-[18px]">
+          <span className="font-display text-body leading-snug font-semibold tracking-tight text-subtext1">
+            Forever video
+          </span>
           <Body>Keep every recorded day permanently, on any plan.</Body>
           <PriceLine>
-            +{formatUSD(FOREVER_VIDEO_MONTHLY)} per camera / month
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <SoonTag />
+              <span className="font-sans font-normal text-subtext1">
+                Arrives with recorded video
+              </span>
+            </span>
           </PriceLine>
-        </OptionCard>
+        </div>
         <OptionCard
           type="checkbox"
           name="weather-station"
