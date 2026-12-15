@@ -39,6 +39,11 @@ export function wallCamera(
  * and has a page. The tiles are live cameras with a page and a still, taken in
  * the order of `ranked` (most watched first): one from each state not on the
  * wall yet, then the best of the rest when there are fewer states than tiles.
+ *
+ * When that leaves the wall empty (no lead, and no live camera has a still),
+ * the first live camera with a page takes the main screen, which plays the
+ * stream and needs no still. The wall never reads "no live camera" while the
+ * network count beside it says there are some.
  */
 export function pickWallCameras(
   lead: Video | null,
@@ -74,6 +79,13 @@ export function pickWallCameras(
     if (wall.length > before) statesOnWall.add(cam.stateSlug)
   }
   for (const cam of candidates) add(cam)
+
+  if (wall.length === 0 && size > 0) {
+    for (const v of ranked) {
+      const cam = v.status === 'active' && wallCamera(v, states, sublocations)
+      if (cam) return [cam]
+    }
+  }
   return wall
 }
 
@@ -91,32 +103,24 @@ export function promote<T>(wall: Array<T>, index: number): Array<T> {
 /* ──── What the rail offers ──── */
 
 /**
- * Locations cleared for paid sponsorship, as `state/location` slug prefixes.
- * A location with a host website is cleared too (see `isSponsorable`).
+ * The locations cleared for paid sponsorship, each as its exact
+ * `state/location` slugs. The whole list: a location is added here by hand
+ * once the right to sell a sponsor on its cameras is agreed.
  */
-export const CLEARED_SPONSOR_LOCATIONS = [
+export const CLEARED_SPONSOR_LOCATIONS: ReadonlySet<string> = new Set([
   'louisiana/venice-marina',
-  'michigan/all-in-pickleball',
-]
-
-/** A host that is a road agency or another public body, never a partner. */
-const PUBLIC_AGENCY = /\.gov(\/|:|$)|\bdot\b|511|department of transportation/i
+  'michigan/all-in-pickleball-gym---byron-center',
+])
 
 /**
- * Whether a sponsor may be sold on this camera. Only partner cameras: ones at
- * a cleared location, or at a location whose host has its own website. A state
- * DOT road feed is somebody else's stream with no host of ours, so it is never
- * offered for sponsorship.
+ * Whether a sponsor may be sold on this camera: only at a cleared location,
+ * matched exactly. Nothing else is read. A host website is not permission (a
+ * state DOT's traveller site is a host website too), and a slug that merely
+ * starts like a cleared one is another place.
  */
 export function isSponsorable(cam: WallCamera): boolean {
-  const { host_name: name, host_url: url } = cam.sublocation
-  if (PUBLIC_AGENCY.test(url || '') || PUBLIC_AGENCY.test(name || '')) {
-    return false
-  }
-  const key = `${cam.stateSlug}/${cam.sublocation.slug}`
-  return (
-    CLEARED_SPONSOR_LOCATIONS.some((p) => key.startsWith(p)) || Boolean(url)
-  )
+  const key = `${cam.stateSlug.trim()}/${cam.sublocation.slug.trim()}`
+  return CLEARED_SPONSOR_LOCATIONS.has(key.toLowerCase())
 }
 
 /** Sponsorship, per camera per month: shared with one other sponsor. */

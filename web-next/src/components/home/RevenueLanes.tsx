@@ -89,6 +89,7 @@ export default function RevenueLanes() {
             <div>
               <Link
                 to="/construction"
+                search={{ plan: plan.id }}
                 className={buttonClasses({
                   variant: recommended ? 'primary' : 'secondary',
                   size: 'lg',

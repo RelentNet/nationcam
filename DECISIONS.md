@@ -19,9 +19,12 @@ six-camera wall. What that settled:
   has one banner slot under the content at every width. Every other public
   page keeps its two 160px columns.
 - **The sponsor offer is shown only on cameras we may sell.** `isSponsorable`
-  in `lib/homeWall.ts`: a location in `CLEARED_SPONSOR_LOCATIONS` or one with
-  a host website, and never a public agency's (state DOT, 511, `.gov`). Every
-  other camera offers "Host a free camera". Sponsoring is $150 a month shared
+  in `lib/homeWall.ts` is an exact list, `CLEARED_SPONSOR_LOCATIONS`, of
+  `state/location` slugs (Venice Marina and All In Pickleball today), added
+  to by hand when the right is agreed. Nothing is inferred: a host website is
+  not permission (Colorado DOT's COtrip is a host website), and neither is a
+  slug that starts like a cleared one. Every other camera offers "Host a free
+  camera". Sponsoring is $150 a month shared
   or $300 exclusive, the figures in the approved mockup; they are constants in
   that file, not a price list in the API.
 - **`/contact?topic=sponsor`** is the sponsor inquiry. `/contact` alone is

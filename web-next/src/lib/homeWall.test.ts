@@ -149,6 +149,28 @@ describe('pickWallCameras', () => {
     expect(ids(wall)).toEqual([6, 15])
   })
 
+  it('plays a live camera with no still when nothing else can lead', () => {
+    // The network count would say one live camera; the wall must show it.
+    expect(ids(pickWallCameras(null, [honolulu], states, subs))).toEqual([30])
+    const paused = cam(6, 1, 10, { status: 'paused' })
+    const nowhere = cam(71, 3, null)
+    expect(
+      ids(pickWallCameras(paused, [paused, nowhere, honolulu], states, subs)),
+    ).toEqual([30])
+    // Only the main screen: a second still-less camera is not made a tile.
+    const hilo = road(31, 7, 70, false)
+    expect(ids(pickWallCameras(null, [honolulu, hilo], states, subs))).toEqual([
+      30,
+    ])
+  })
+
+  it('stays empty when no live camera has a page', () => {
+    const paused = cam(6, 1, 10, { status: 'paused' })
+    expect(
+      pickWallCameras(null, [paused, cam(71, 3, null)], states, subs),
+    ).toEqual([])
+  })
+
   it('has no lead when the featured camera is missing, paused or pageless', () => {
     expect(ids(pickWallCameras(null, [donner], states, subs))).toEqual([15])
     const paused = cam(6, 1, 10, { status: 'paused' })
@@ -197,15 +219,45 @@ describe('sponsorship is offered on partner cameras only', () => {
 
   it('offers it at the cleared locations', () => {
     expect(isSponsorable(on(venice1))).toBe(true)
-    // Cleared by its slug prefix: this location has no host website.
+    // This one has no host website: the list is what clears it.
     expect(isSponsorable(on(pickleball))).toBe(true)
   })
 
-  it('offers it where the host has its own website', () => {
+  it('reads the slugs whatever their case or stray spaces', () => {
+    const shouted = [sub(10, 1, ' Venice-Marina ')]
+    expect(isSponsorable(on(venice1, shouted))).toBe(true)
+  })
+
+  it('never takes a host website as permission', () => {
+    // Colorado DOT's traveller site is a host website like any other.
+    const cdot = [
+      sub(40, 4, 'copper-mountain', {
+        name: 'COtrip',
+        url: 'https://www.cotrip.org',
+      }),
+    ]
+    expect(isSponsorable(on(copper, cdot))).toBe(false)
+    expect(wallOffer(on(copper, cdot)).kind).toBe('host')
     const resort = [
       sub(40, 4, 'copper-mountain', { url: 'https://resort.example' }),
     ]
-    expect(isSponsorable(on(copper, resort))).toBe(true)
+    expect(isSponsorable(on(copper, resort))).toBe(false)
+  })
+
+  it('never clears a location whose slug only starts like a cleared one', () => {
+    const lookalikes = [
+      sub(10, 1, 'venice-marina-road'),
+      sub(11, 1, 'venice'),
+      sub(20, 2, 'all-in-pickleball'),
+      sub(21, 2, 'all-in-pickleball-gym---byron-center-2'),
+    ]
+    for (const place of lookalikes) {
+      const v = cam(99, place.state_id, place.sublocation_id)
+      expect(isSponsorable(on(v, lookalikes)), place.slug).toBe(false)
+    }
+    // The right slug in the wrong state is another place too.
+    const elsewhere = [sub(30, 3, 'venice-marina')]
+    expect(isSponsorable(on(donner, elsewhere))).toBe(false)
   })
 
   it('never offers it on a state DOT road feed', () => {
@@ -229,9 +281,6 @@ describe('sponsorship is offered on partner cameras only', () => {
       const list = [sub(30, 3, 'donner-pass', host)]
       expect(isSponsorable(on(donner, list)), JSON.stringify(host)).toBe(false)
     }
-    // Even a cleared location, if its host were a public agency.
-    const gov = [sub(10, 1, 'venice-marina', { url: 'https://parish.gov' })]
-    expect(isSponsorable(on(venice1, gov))).toBe(false)
   })
 
   it('makes the rail offer sponsorship from $150 on a partner camera', () => {

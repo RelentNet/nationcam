@@ -6,6 +6,7 @@ import {
   estimateMonthly,
   estimateUpfront,
   photoCameraNote,
+  planFromSearch,
   plans,
 } from '@/lib/constructionPricing'
 
@@ -55,5 +56,17 @@ describe('the estimate', () => {
     expect(estimateMonthly(c)).toBe(229 + 49 + 60 + 15)
     expect(estimateMonthly({ ...c, plan: 'premium' })).toBe(349 + 49 + 60)
     expect(estimateUpfront(c)).toBe(249)
+  })
+})
+
+describe('the plan a link asks for', () => {
+  it('is each of our three plans', () => {
+    for (const p of plans) expect(planFromSearch(p.id)).toBe(p.id)
+  })
+
+  it('is nothing for anything else, so the page keeps its default', () => {
+    for (const v of ['enterprise', 'Pro', '', undefined, null, 2, ['pro']]) {
+      expect(planFromSearch(v), JSON.stringify(v)).toBeUndefined()
+    }
   })
 })
