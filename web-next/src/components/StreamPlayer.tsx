@@ -18,6 +18,7 @@ import type { Projection } from '@/lib/dewarp/projection'
 import { createDewarpRenderer } from '@/lib/dewarp/renderer'
 import { dewarpAspect, resolveProjection } from '@/lib/dewarp/projection'
 import { viewFor } from '@/lib/dewarp/mapping'
+import { togglePlayerFullscreen } from '@/lib/playerFullscreen'
 import LiveBadge from '@/components/LiveBadge'
 import {
   fetchPlayerAudioStations,
@@ -545,21 +546,6 @@ export default function StreamPlayer({
     [radioActive],
   )
 
-  const toggleFullscreen = useCallback(() => {
-    const container = containerRef.current
-    if (!container) return
-    // State follows the fullscreenchange event below, not the request — a
-    // rejected request must not leave the button reading "Exit fullscreen".
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {})
-    } else {
-      // Fullscreen always starts at 1x: a zoomed frame entering fullscreen
-      // read as "cropped" on an ultrawide.
-      setXform({ zoom: 1, panX: 0, panY: 0 })
-      container.requestFullscreen().catch(() => {})
-    }
-  }, [])
-
   useEffect(() => {
     const handler = () => {
       const fs = !!document.fullscreenElement
@@ -604,6 +590,17 @@ export default function StreamPlayer({
   const resetZoom = useCallback(() => {
     setXform({ zoom: 1, panX: 0, panY: 0 })
   }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    const container = containerRef.current
+    if (!container) return
+    // Native video fullscreen would bypass the corrected image on the canvas.
+    void togglePlayerFullscreen(
+      container,
+      dewarpOn ? null : videoRef.current,
+      resetZoom,
+    )
+  }, [dewarpOn, resetZoom])
 
   // Wheel-to-zoom around the cursor. Must be a non-passive native listener —
   // React's synthetic onWheel is passive, so preventDefault() there would not
