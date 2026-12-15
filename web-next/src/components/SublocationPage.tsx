@@ -22,8 +22,9 @@ import type {
   Video,
   Weather,
 } from '@/lib/types'
+import type { WallCamera } from '@/lib/homeWall'
 import { SITE_URL, streamPoster } from '@/lib/seo'
-import { hasPoster } from '@/lib/homeWall'
+import { hasPoster, isSponsorable } from '@/lib/homeWall'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
 import CameraPlayer from '@/components/CameraPlayer'
 import CameraToolbar from '@/components/CameraToolbar'
@@ -123,6 +124,11 @@ export default function SublocationPage({
   const tick = usePosterTick()
   const { search, setSearch, sort, setSort, filtered } = useCameraFilter(videos)
   const liveCount = videos.filter((v) => v.status === 'active').length
+  // A camera's own page has its camera even if the list of the place's
+  // cameras came back empty.
+  const hasAnyCamera = Boolean(featured || videos.length > 0)
+  // The rule reads only the two slugs, so it needs no camera to ask.
+  const sponsorable = isSponsorable({ stateSlug, sublocation } as WallCamera)
   const others = siblings.filter(
     (s) => s.sublocation_id !== sublocation.sublocation_id,
   )
@@ -196,6 +202,7 @@ export default function SublocationPage({
         title={camera ? camera.title : sublocation.name}
         // The location's wordmark stands for the location, not for one camera.
         branding={camera ? { ...sublocation, title_url: '' } : sublocation}
+        allowSponsorBranding={sponsorable}
         fallbackTourism={
           sublocation.state_tourism_url
             ? {
@@ -274,7 +281,7 @@ export default function SublocationPage({
       <div className="measure">
         {/* Shown whenever the place has cameras: with every one paused there
             is no player, but the cameras and the reading stay. */}
-        {videos.length > 0 && (
+        {hasAnyCamera && (
           <FeaturedBlock
             video={featured}
             sublocation={sublocation}
@@ -424,7 +431,7 @@ export default function SublocationPage({
         )}
 
         {/* Empty state — framed as an invitation (the page is noindex'd). */}
-        {videos.length === 0 && (
+        {!hasAnyCamera && (
           <ComingSoon title={`Coming to ${sublocation.name}`}>
             <p className="mx-auto max-w-[65ch] text-subtext1">
               We don&rsquo;t have a live camera at {sublocation.name} yet. Know

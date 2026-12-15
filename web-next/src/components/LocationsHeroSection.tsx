@@ -17,6 +17,9 @@ interface LocationsHeroSectionProps {
   /** Tourism link used when `branding.tourism_url` is empty (a sublocation
    *  inherits its state's). */
   fallbackTourism?: { name: string; url: string }
+  /** Show the branding's sponsor logo and link. Off unless the page says the
+   *  place is cleared for a paid sponsor: never on a state page or a DOT feed. */
+  allowSponsorBranding?: boolean
 }
 
 /**
@@ -58,6 +61,7 @@ export default function LocationsHeroSection({
   tagline,
   actions,
   fallbackTourism,
+  allowSponsorBranding = false,
 }: LocationsHeroSectionProps) {
   const hero = branding?.hero_url ?? ''
   const heroIsImage = branding?.hero_kind === 'image'
@@ -69,6 +73,7 @@ export default function LocationsHeroSection({
   const tourismLabel =
     tourism?.name ||
     (tourism?.url ?? '').replace(/^https?:\/\/(www\.)?/, '').split('/')[0]
+  const sponsorLogo = allowSponsorBranding ? branding?.sponsor_url : undefined
   const sponsorLink = branding?.sponsor_link ?? ''
   const external = sponsorLink.startsWith('http')
 
@@ -170,9 +175,9 @@ export default function LocationsHeroSection({
             </div>
           </div>
 
-          {(actions || branding?.sponsor_url) && (
+          {(actions || sponsorLogo) && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {branding?.sponsor_url && (
+              {sponsorLogo && (
                 <a
                   href={sponsorLink || undefined}
                   target={external ? '_blank' : undefined}
@@ -181,7 +186,7 @@ export default function LocationsHeroSection({
                 >
                   <span>Sponsored by</span>
                   <img
-                    src={branding.sponsor_url}
+                    src={sponsorLogo}
                     alt={`${title} sponsor`}
                     className="h-10 rounded-sm"
                   />
