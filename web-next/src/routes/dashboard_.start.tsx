@@ -1,16 +1,23 @@
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, Circle, Loader2, LogIn } from 'lucide-react'
+import { Check, Loader2 } from 'lucide-react'
 import type { MyAccount, OwnerSublocation, OwnerVideo, Plan } from '@/lib/types'
 import type { StartPlan, StartStep, StartStepId } from '@/lib/onboarding'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import Button, { buttonClasses } from '@/components/Button'
-import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
 import { FormField } from '@/components/dashboardUi'
 import MyLocationsPanel from '@/components/owner/MyLocationsPanel'
 import MyCamerasPanel from '@/components/owner/MyCamerasPanel'
 import MembersPanel from '@/components/owner/MembersPanel'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceHeader,
+  WorkspaceLoading,
+  WorkspacePage,
+  crumbLink,
+} from '@/components/owner/Workspace'
 import {
   createCompanyAccount,
   fetchAccountBilling,
@@ -93,7 +100,7 @@ export const Route = createFileRoute('/dashboard_/start')({
 function StartRoute() {
   const { account, plan, fresh } = Route.useSearch()
   const navigate = useNavigate()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
 
   // A plan handed over in the address: park it, then take it out of the
   // address bar and the history entry.
@@ -120,41 +127,23 @@ function StartRoute() {
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
-  if (!authSettled.current) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
-    )
-  }
+  if (!authSettled.current) return <AuthPending />
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated)
     return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <Panel accentTop padding="lg">
-            <div className="mb-6 flex flex-col items-center gap-3 text-center">
-              <LogIn size={24} className="text-accent" />
-              <h2 className="mb-0 font-display text-h3">
-                Sign in to get started
-              </h2>
-              <p className="mb-0 text-sm text-subtext1">
-                {parked
-                  ? `You picked the ${startPlanName(parked)} plan. Sign in or create a login, and you will come straight back here.`
-                  : 'Sign in or create a login to set up a company account.'}
-              </p>
-            </div>
-            <Button size="lg" block onClick={login}>
-              Sign In
-            </Button>
-          </Panel>
-        </div>
-      </div>
+      <SignInCard
+        text={
+          parked
+            ? `You picked the ${startPlanName(parked)} plan. Sign in or create a login, and you will come straight back here.`
+            : 'Sign in or create a login to set up a company account.'
+        }
+        onLogin={login}
+      />
     )
-  }
 
   return (
     <StartContent
+      key={identityKey(user)}
       wanted={account ?? null}
       fresh={fresh === true && account === undefined}
       parked={parked}
@@ -258,34 +247,30 @@ function StartContent({
 
   const reload = () => load(account?.account_id ?? wanted)
 
-  const back = (
-    <Link
-      to="/dashboard"
-      className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-accent-ink"
-    >
-      <ArrowLeft size={14} />
-      Back to my dashboard
-    </Link>
-  )
+  const crumbs = (title: string) => [
+    <Link key="d" to="/dashboard" className={crumbLink}>
+      Dashboard
+    </Link>,
+    title,
+  ]
 
   if (busy && data === null) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
+      <WorkspacePage crumbs={crumbs('Company setup')} narrow>
+        <WorkspaceLoading />
+      </WorkspacePage>
     )
   }
   if (data === null) {
     return (
-      <div className="page-container space-y-6">
-        {back}
+      <WorkspacePage crumbs={crumbs('Company setup')} narrow>
         <p
           role="alert"
           className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
         >
           {loadError ?? 'Could not load your account.'}
         </p>
-      </div>
+      </WorkspacePage>
     )
   }
 
@@ -296,6 +281,7 @@ function StartContent({
     members: data.members,
   })
   const finished = startFinished(steps)
+  const done = steps.filter((st) => st.status === 'done').length
 
   const body = (step: StartStep) => {
     switch (step.id) {
@@ -359,73 +345,127 @@ function StartContent({
   }
 
   return (
-    <div className="page-container space-y-6" data-testid="start-checklist">
-      <div>
-        {back}
-        <SectionHead
-          as="h1"
+    <WorkspacePage
+      crumbs={crumbs(account ? account.name : 'Company setup')}
+      narrow
+    >
+      <div data-testid="start-checklist">
+        <WorkspaceHeader
           eyebrow="Company account"
           title={account ? account.name : 'Set up your company'}
-          body={
-            <p className="mb-0 text-sm text-subtext1">
-              {finished
-                ? 'Everything is set up. You can come back to this page any time.'
-                : 'A few steps, in order. You can leave and pick up where you left off.'}
-            </p>
+          meta={
+            finished
+              ? 'Everything is set up. You can come back to this page any time.'
+              : 'A few steps, in order. You can leave and pick up where you left off.'
           }
-          className="mb-0"
         />
-      </div>
 
-      {loadError && (
-        <p
-          role="alert"
-          className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
-        >
-          {loadError}
-        </p>
-      )}
+        <div className="mb-8">
+          <div className="mb-2 flex items-baseline justify-between gap-3">
+            <span className="mono-label">Progress</span>
+            <span className="num text-sm font-semibold text-text">
+              {done} of {steps.length} done
+            </span>
+          </div>
+          <div
+            className="flex gap-1"
+            role="progressbar"
+            aria-label="Setup progress"
+            aria-valuemin={0}
+            aria-valuemax={steps.length}
+            aria-valuenow={done}
+          >
+            {steps.map((st) => (
+              <span
+                key={st.id}
+                className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${
+                  st.status === 'done'
+                    ? 'bg-accent'
+                    : st.status === 'current'
+                      ? 'bg-accent/35'
+                      : 'bg-surface1'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
 
-      <ol className="m-0 list-none space-y-4 p-0">
-        {steps.map((step, i) => (
-          <li key={step.id} data-step={step.id} data-status={step.status}>
-            <Panel accentTop={step.status === 'current'}>
-              <div className="flex items-start gap-3">
-                <StepMark status={step.status} />
-                <div className="min-w-0 flex-1">
-                  <p className="mono-label mb-0">
+        {loadError && (
+          <p
+            role="alert"
+            className="mb-6 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
+          >
+            {loadError}
+          </p>
+        )}
+
+        <ol className="m-0 list-none p-0">
+          {steps.map((step, i) => {
+            const open =
+              step.status === 'current' ||
+              (step.optional && step.status !== 'done' && step.blocked === '')
+            const last = i === steps.length - 1
+            return (
+              <li
+                key={step.id}
+                data-step={step.id}
+                data-status={step.status}
+                className="relative flex gap-4 pb-6"
+              >
+                {!last && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-9 bottom-0 left-[15px] w-px ${
+                      step.status === 'done' ? 'bg-accent/50' : 'bg-border'
+                    }`}
+                  />
+                )}
+                <StepMark status={step.status} n={i + 1} />
+                <div
+                  className={`min-w-0 flex-1 rounded-xl border bg-surface0 p-4 sm:p-5 ${
+                    step.status === 'current'
+                      ? 'border-accent/50'
+                      : 'border-border'
+                  }`}
+                >
+                  <p className="mono-label mb-1">
                     Step {i + 1}
                     {step.optional ? ' · optional' : ''}
                   </p>
-                  <h2 className="mb-0 font-display text-h3">
+                  <h2
+                    className={`mb-0 font-display text-body leading-6 font-semibold ${
+                      step.status === 'todo' ? 'text-subtext1' : 'text-text'
+                    }`}
+                  >
                     {TITLES[step.id]}
                   </h2>
-                  <p className="mb-0 mt-1 text-sm text-subtext1">
+                  <p className="mt-1 mb-0 text-sm text-subtext1">
                     {summary(step, account, data)}
                   </p>
+                  {/* A step is open while it is the one to do, and the
+                      optional one whenever it can be done. Finished steps
+                      fold away. */}
+                  {open && (
+                    <div className="mt-5 min-w-0 border-t border-border pt-5">
+                      {body(step)}
+                    </div>
+                  )}
                 </div>
-              </div>
-              {/* A step is open while it is the one to do, and the optional
-                  one whenever it can be done. Finished steps fold away. */}
-              {(step.status === 'current' ||
-                (step.optional &&
-                  step.status !== 'done' &&
-                  step.blocked === '')) && (
-                <div className="mt-5 border-t border-border pt-5">
-                  {body(step)}
-                </div>
-              )}
-            </Panel>
-          </li>
-        ))}
-      </ol>
+              </li>
+            )
+          })}
+        </ol>
 
-      {finished && (
-        <Link to="/dashboard" className={buttonClasses({ variant: 'primary' })}>
-          Go to my dashboard
-        </Link>
-      )}
-    </div>
+        {finished && (
+          <Link
+            to="/dashboard"
+            className={buttonClasses({ variant: 'primary' })}
+          >
+            Go to my dashboard
+          </Link>
+        )}
+      </div>
+    </WorkspacePage>
   )
 }
 
@@ -456,25 +496,27 @@ function summary(step: StartStep, account: MyAccount | null, data: Loaded) {
   }
 }
 
-function StepMark({ status }: { status: StartStep['status'] }) {
+function StepMark({ status, n }: { status: StartStep['status']; n: number }) {
   if (status === 'done') {
     return (
       <span
-        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-teal/15 text-teal"
+        className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent"
         aria-label="Done"
       >
-        <Check size={14} />
+        <Check size={15} strokeWidth={2.5} />
       </span>
     )
   }
   return (
     <span
-      className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center ${
-        status === 'current' ? 'text-accent' : 'text-overlay1'
+      className={`num relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 bg-base text-sm font-semibold ${
+        status === 'current'
+          ? 'border-accent text-accent-ink'
+          : 'border-border-strong text-subtext0'
       }`}
       aria-label={status === 'current' ? 'To do now' : 'Later'}
     >
-      <Circle size={18} />
+      {n}
     </span>
   )
 }

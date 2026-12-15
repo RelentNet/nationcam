@@ -1,6 +1,13 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Camera, Loader2, LogIn, Settings2, Zap } from 'lucide-react'
+import {
+  ChevronRight,
+  CloudOff,
+  LayoutGrid,
+  Loader2,
+  Settings2,
+  Zap,
+} from 'lucide-react'
 import type {
   AlertRecord,
   Conditions,
@@ -22,15 +29,24 @@ import {
 import { startPoll } from '@/lib/poll'
 import { ApiV1Error } from '@/lib/v1/http'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import Button, { buttonClasses } from '@/components/Button'
-import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
 import SiteConditions from '@/components/site/SiteConditions'
 import SiteForecast from '@/components/site/SiteForecast'
 import StrikeRangePlot from '@/components/site/StrikeRangePlot'
 import WeatherDaysTable from '@/components/site/WeatherDaysTable'
 import DayRulesDialog from '@/components/site/DayRulesDialog'
-import { StatusPill } from '@/components/owner/ownerUi'
+import { OwnerCameraThumb, StatusPill } from '@/components/owner/ownerUi'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceHeader,
+  WorkspaceLoading,
+  WorkspaceNotice,
+  WorkspacePage,
+  WorkspaceSection,
+  crumbLink,
+} from '@/components/owner/Workspace'
 import {
   fetchMyAccounts,
   fetchMyVideos,
@@ -70,70 +86,54 @@ const SPANS = [14, 31, 90] as const
 
 function SiteRoute() {
   const { locationId } = Route.useParams()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
-  if (!authSettled.current) {
+  if (!authSettled.current) return <AuthPending />
+  if (!isAuthenticated)
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 size={22} className="animate-spin text-subtext0" />
-      </div>
+      <SignInCard
+        text="A site's weather record is only available to its team."
+        onLogin={login}
+      />
     )
-  }
-  if (!isAuthenticated) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          <Panel accentTop padding="lg">
-            <div className="mb-6 flex flex-col items-center gap-3 text-center">
-              <LogIn size={24} className="text-accent" />
-              <h2 className="mb-0 font-display text-h3">Sign in to continue</h2>
-              <p className="mb-0 text-sm text-subtext1">
-                A site&apos;s weather record is only available to its team.
-              </p>
-            </div>
-            <Button size="lg" block onClick={login}>
-              Sign In
-            </Button>
-          </Panel>
-        </div>
-      </div>
-    )
-  }
   const id = Number(locationId)
   if (!Number.isInteger(id) || id < 1) return <Missing />
   // Keyed: another location is a fresh page, nothing of the last one kept.
-  return <SitePage key={id} id={id} />
+  return <SitePage key={`${identityKey(user)}:${id}`} id={id} />
 }
 
-const back = (
-  <Link
-    to="/dashboard/overwatch"
-    className="mb-6 inline-flex items-center gap-1.5 font-mono text-xs text-label transition-colors hover:text-accent-ink"
-  >
-    <ArrowLeft size={13} />
-    Overwatch
-  </Link>
-)
+function crumbs(title: string) {
+  return [
+    <Link key="d" to="/dashboard" className={crumbLink}>
+      Dashboard
+    </Link>,
+    <Link key="o" to="/dashboard/overwatch" className={crumbLink}>
+      Overwatch
+    </Link>,
+    title,
+  ]
+}
 
 function Missing({ text }: { text?: string }) {
   return (
-    <div className="page-container">
-      {back}
-      <Panel className="mx-auto max-w-md text-center">
-        <h2 className="mb-1 font-display text-h3">
-          {text ? 'This site is not available' : 'Site not found'}
-        </h2>
-        <p className="mb-4 text-sm text-subtext1">
-          {text ??
-            "It doesn't exist, or your account doesn't have access to it."}
-        </p>
-        <Link to="/dashboard" className={buttonClasses({ variant: 'primary' })}>
-          Back to my cameras
-        </Link>
-      </Panel>
-    </div>
+    <WorkspacePage crumbs={crumbs('Site')}>
+      <WorkspaceNotice
+        icon={<CloudOff size={18} />}
+        title={text ? 'This site is not available' : 'Site not found'}
+        action={
+          <Link
+            to="/dashboard"
+            className={buttonClasses({ variant: 'primary' })}
+          >
+            Back to my cameras
+          </Link>
+        }
+      >
+        {text ?? "It doesn't exist, or your account doesn't have access to it."}
+      </WorkspaceNotice>
+    </WorkspacePage>
   )
 }
 
@@ -227,12 +227,9 @@ function SitePage({ id }: { id: number }) {
 
   if (state === 'loading') {
     return (
-      <div className="page-container">
-        {back}
-        <div className="flex min-h-[40vh] items-center justify-center">
-          <Loader2 size={22} className="animate-spin text-subtext0" />
-        </div>
-      </div>
+      <WorkspacePage crumbs={crumbs('Site')}>
+        <WorkspaceLoading />
+      </WorkspacePage>
     )
   }
   if (state === 'missing') return <Missing />
@@ -247,120 +244,157 @@ function SitePage({ id }: { id: number }) {
   const zone = days.timezone
 
   return (
-    <div className="page-container page-enter space-y-10">
-      <div>
-        {back}
-        <SectionHead
-          as="h1"
-          eyebrow="Site"
-          title={name}
-          body={
-            <p className="mono-label mb-0" data-testid="site-zone">
-              {location?.state_name ? `${location.state_name} · ` : ''}
-              {zoneCaption(zone, days.timezone_known)}
-            </p>
-          }
-          className="mb-0"
-        />
-      </div>
-
-      <section aria-labelledby="site-now" className="space-y-3">
-        <SectionHead id="site-now" stacked title="Now" />
-        <SiteConditions
-          locationId={id}
-          name={name}
-          getToken={getTokenRef.current}
-        />
-      </section>
-
-      <StrikesSection id={id} zone={zone} getToken={token} />
-
-      {conditions && (
-        <section aria-labelledby="site-forecast" className="space-y-3">
-          <SectionHead id="site-forecast" stacked title="Forecast" />
-          <SiteForecast conditions={conditions} />
-        </section>
-      )}
-
-      <section aria-labelledby="site-days" className="space-y-3">
-        <SectionHead
-          id="site-days"
-          stacked
-          title="Weather days"
-          body="What the weather was each day, from what was recorded here, judged by the rules below."
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {SPANS.map((n) => (
-            <Button
-              key={n}
-              size="sm"
-              variant={span === n ? 'primary' : 'secondary'}
-              disabled={daysLoading}
-              onClick={() => {
-                setSpan(n)
-                void reloadDays(n)
-              }}
-            >
-              {n} days
-            </Button>
-          ))}
-          {daysLoading && (
-            <Loader2 size={15} className="animate-spin text-subtext0" />
-          )}
-        </div>
-        {daysError && (
-          <p
-            role="alert"
-            className="mb-0 rounded-md bg-live/10 px-3.5 py-3 text-sm text-live"
-            data-testid="days-error"
+    <WorkspacePage crumbs={crumbs(name)}>
+      <WorkspaceHeader
+        eyebrow="Site"
+        title={name}
+        badges={location && <StatusPill status={location.status} />}
+        meta={
+          <span className="font-mono text-xs" data-testid="site-zone">
+            {location?.state_name ? `${location.state_name} · ` : ''}
+            {zoneCaption(zone, days.timezone_known)}
+          </span>
+        }
+        actions={
+          <Link
+            to="/dashboard/overwatch"
+            className={buttonClasses({ variant: 'secondary', size: 'sm' })}
           >
-            {daysError}
-          </p>
-        )}
-        <RulesSummary
-          days={days}
-          heading={rules.heading}
-          accountId={rules.editAccountId}
-          getToken={token}
-          onSaved={() => void reloadDays(span)}
-        />
-        {days.note && (
-          <p className="mb-0 rounded-md bg-surface1 px-3.5 py-3 text-sm text-subtext1">
-            {days.note}
-          </p>
-        )}
-        {days.data.length > 0 && <WeatherDaysTable answer={days} />}
-      </section>
+            <LayoutGrid size={14} />
+            Overwatch
+          </Link>
+        }
+      />
 
-      <AlertHistorySection id={id} zone={zone} getToken={token} />
+      <div className="space-y-10">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-10 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+          <div className="min-w-0">
+            <SiteConditions
+              locationId={id}
+              name={name}
+              getToken={getTokenRef.current}
+              title="Now"
+            />
+          </div>
+          <div className="min-w-0 space-y-10">
+            <StrikesSection id={id} zone={zone} getToken={token} />
+            <CamerasHere cameras={cameras} getToken={token} />
+          </div>
+        </div>
 
-      <section aria-labelledby="site-cameras" className="space-y-3">
-        <SectionHead id="site-cameras" stacked title="Cameras here" />
-        {cameras.length === 0 ? (
-          <p className="mb-0 text-sm text-subtext1">
-            No camera here that you can open.
-          </p>
-        ) : (
-          <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
-            {cameras.map((c) => (
-              <li key={c.video_id}>
-                <Link
-                  to="/dashboard/cameras/$videoId"
-                  params={{ videoId: String(c.video_id) }}
-                  className="flex items-center gap-3 rounded-lg border border-border bg-surface0 px-4 py-3 transition-colors hover:border-accent"
+        {conditions && (
+          <WorkspaceSection id="site-forecast" title="Forecast">
+            <SiteForecast conditions={conditions} />
+          </WorkspaceSection>
+        )}
+
+        <WorkspaceSection
+          id="site-days"
+          title="Weather days"
+          note="What the weather was each day, from what was recorded here, judged by the rules below."
+          actions={
+            <div
+              className="flex items-center gap-1 rounded-md border border-border p-0.5"
+              role="group"
+              aria-label="Days shown"
+            >
+              {SPANS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={span === n}
+                  disabled={daysLoading}
+                  onClick={() => {
+                    setSpan(n)
+                    void reloadDays(n)
+                  }}
+                  className={`num h-7 rounded px-2.5 font-mono text-xs font-medium transition-colors duration-150 disabled:opacity-60 ${
+                    span === n
+                      ? 'bg-surface1 text-text'
+                      : 'text-subtext1 hover:text-text'
+                  }`}
                 >
-                  <Camera size={16} className="shrink-0 text-label" />
-                  <span className="min-w-0 flex-1 truncate font-medium text-text">
-                    {c.title}
-                  </span>
-                  <StatusPill status={c.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+                  {n}d
+                </button>
+              ))}
+              <span className="flex w-6 justify-center" aria-hidden="true">
+                {daysLoading && (
+                  <Loader2 size={13} className="animate-spin text-subtext0" />
+                )}
+              </span>
+            </div>
+          }
+        >
+          {daysError && (
+            <p
+              role="alert"
+              className="mb-0 rounded-md bg-live/10 px-3.5 py-3 text-sm text-live"
+              data-testid="days-error"
+            >
+              {daysError}
+            </p>
+          )}
+          <RulesSummary
+            days={days}
+            heading={rules.heading}
+            accountId={rules.editAccountId}
+            getToken={token}
+            onSaved={() => void reloadDays(span)}
+          />
+          {days.note && (
+            <p className="mb-0 rounded-md bg-surface1 px-3.5 py-3 text-sm text-subtext1">
+              {days.note}
+            </p>
+          )}
+          {days.data.length > 0 && <WeatherDaysTable answer={days} />}
+        </WorkspaceSection>
+
+        <AlertHistorySection id={id} zone={zone} getToken={token} />
+      </div>
+    </WorkspacePage>
+  )
+}
+
+/* ──── Cameras here ──── */
+
+function CamerasHere({
+  cameras,
+  getToken,
+}: {
+  cameras: Array<OwnerVideo>
+  getToken: () => Promise<string | null>
+}) {
+  return (
+    <WorkspaceSection id="site-cameras" title="Cameras here">
+      {cameras.length === 0 ? (
+        <p className="mb-0 text-sm text-subtext1">
+          No camera here that you can open.
+        </p>
+      ) : (
+        <ul className="m-0 list-none divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface0 p-0">
+          {cameras.map((c) => (
+            <li key={c.video_id}>
+              <Link
+                to="/dashboard/cameras/$videoId"
+                params={{ videoId: String(c.video_id) }}
+                className="flex items-center gap-3 px-4 py-3 no-underline transition-colors duration-150 hover:bg-surface1/50"
+              >
+                <OwnerCameraThumb video={c} getToken={getToken} />
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text">
+                  {c.title}
+                </span>
+                <StatusPill status={c.status} />
+                <ChevronRight
+                  size={15}
+                  aria-hidden="true"
+                  className="shrink-0 text-subtext0"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </WorkspaceSection>
   )
 }
 
@@ -399,7 +433,7 @@ function RulesSummary({
   }
 
   return (
-    <div className="rounded-md border border-border bg-surface0 px-4 py-3">
+    <div className="rounded-xl border border-border bg-surface0 px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="mono-label mb-1">{heading}</p>
@@ -492,9 +526,8 @@ function StrikesSection({
 
   if (strikes === null || strikes === undefined) return null
   return (
-    <section aria-labelledby="site-strikes" className="space-y-3">
-      <SectionHead id="site-strikes" stacked title="Lightning range" />
-      <Panel>
+    <WorkspaceSection id="site-strikes" title="Lightning range">
+      <div className="rounded-xl border border-border bg-surface0 p-4 sm:p-5">
         {strikes === 'unavailable' ? (
           <div className="flex items-center gap-2 text-sm text-label">
             <Zap size={14} aria-hidden="true" />
@@ -504,8 +537,8 @@ function StrikesSection({
         ) : (
           <StrikeRangePlot strikes={strikes} timeZone={zone} now={now} />
         )}
-      </Panel>
-    </section>
+      </div>
+    </WorkspaceSection>
   )
 }
 
@@ -569,13 +602,11 @@ function AlertHistorySection({
   }
 
   return (
-    <section aria-labelledby="site-alerts" className="space-y-3">
-      <SectionHead
-        id="site-alerts"
-        stacked
-        title="Alert history"
-        body="National Weather Service alerts seen in force here in the last 30 days, newest first."
-      />
+    <WorkspaceSection
+      id="site-alerts"
+      title="Alert history"
+      note="National Weather Service alerts seen in force here in the last 30 days, newest first."
+    >
       {state === 'loading' && (
         <Loader2 size={18} className="animate-spin text-subtext0" />
       )}
@@ -590,12 +621,12 @@ function AlertHistorySection({
         </p>
       )}
       {rows.length > 0 && (
-        <ul className="m-0 list-none space-y-2 p-0" data-testid="alert-history">
+        <ul
+          className="m-0 list-none divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface0 p-0"
+          data-testid="alert-history"
+        >
           {rows.map((a) => (
-            <li
-              key={`${a.source}-${a.id}`}
-              className="rounded-md border border-border bg-surface0 px-4 py-3"
-            >
+            <li key={`${a.source}-${a.id}`} className="px-4 py-3 sm:px-5">
               <p className="mb-0.5 font-medium text-text">
                 {a.event}{' '}
                 <span className="font-mono text-[11px] text-label">
@@ -605,7 +636,7 @@ function AlertHistorySection({
               {a.headline && (
                 <p className="mb-1 text-sm text-subtext1">{a.headline}</p>
               )}
-              <p className="mb-0 font-mono text-[11px] text-label">
+              <p className="num mb-0 font-mono text-[11px] break-words text-label">
                 {a.onset && `From ${formatAt(a.onset, zone)} · `}
                 {a.ends && `until ${formatAt(a.ends, zone)} · `}
                 seen {formatAt(a.first_seen_at, zone)} to{' '}
@@ -626,6 +657,6 @@ function AlertHistorySection({
           Load older alerts
         </Button>
       )}
-    </section>
+    </WorkspaceSection>
   )
 }

@@ -19,11 +19,14 @@ const DOT: Record<LightningStatus, string> = {
 export default function SiteBadge({ badge }: { badge: Badge }) {
   return (
     <span
-      className="ml-3 inline-flex items-center gap-2.5 align-middle font-mono text-[11px] tracking-normal text-subtext1 normal-case"
+      className="inline-flex items-center gap-2.5 rounded border border-border bg-surface0 px-2 py-0.5 align-middle font-mono text-[11px] font-normal tracking-normal text-subtext1 normal-case"
       data-testid="site-badge"
     >
       {badge.temp !== null && (
-        <span title={badge.tempSource ?? undefined} className="tabular-nums">
+        <span
+          title={badge.tempSource ?? undefined}
+          className="font-semibold text-text tabular-nums"
+        >
           {badge.temp}
         </span>
       )}

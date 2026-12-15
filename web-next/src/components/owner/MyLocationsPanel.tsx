@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Landmark, Pencil, Trash2 } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { CloudSun, Landmark, Pencil, Trash2 } from 'lucide-react'
 import type { OwnerSublocation, State, Visibility } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
 import {
@@ -426,7 +427,7 @@ function LocationRow({
       <Landmark size={18} className="text-accent" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="mb-0 truncate font-display text-sm font-semibold text-text sm:text-body">
+          <p className="mb-0 min-w-0 truncate font-display text-sm font-semibold text-text sm:text-body">
             {location.name}
           </p>
           <StatusPill status={location.status} />
@@ -439,9 +440,19 @@ function LocationRow({
           {location.video_count !== 1 ? 's' : ''}
         </p>
         <ReviewNote note={location.review_note} />
+        {location.status === 'approved' && (
+          <Link
+            to="/dashboard/sites/$locationId"
+            params={{ locationId: String(location.sublocation_id) }}
+            className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-accent-ink hover:underline"
+          >
+            <CloudSun size={13} />
+            Site weather and history
+          </Link>
+        )}
       </div>
       {canEdit && (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-col items-center gap-1 sm:flex-row">
           <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
           <ActionBtn
             icon={Trash2}

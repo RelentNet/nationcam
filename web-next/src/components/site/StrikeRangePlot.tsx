@@ -46,7 +46,7 @@ export default function StrikeRangePlot({
         height={size}
         role="img"
         aria-label={`Lightning strikes within ${PLOT_MILES} miles in the last hour: ${strikes.length}`}
-        className="shrink-0"
+        className="h-auto max-w-full shrink-0"
         data-testid="strike-plot"
       >
         {RING_MILES.map((mi) => {
@@ -111,20 +111,20 @@ export default function StrikeRangePlot({
           </circle>
         ))}
       </svg>
-      <figcaption className="space-y-1.5 font-mono text-xs text-label">
-        <p className="mb-0 text-text">
+      <figcaption className="min-w-0 space-y-1.5 font-mono text-xs text-label tabular-nums">
+        <p className="mb-0 font-sans text-sm font-semibold text-text">
           {strikes.length === 0
             ? `No strikes within ${PLOT_MILES} miles in the last hour`
             : `${strikes.length} strike${strikes.length === 1 ? '' : 's'} within ${PLOT_MILES} miles in the last hour`}
         </p>
         {strikes.length > 0 && (
-          <p className="mb-0">
+          <p className="mb-0 text-xs">
             {within10.length} within 10 miles
             {nearest &&
               ` · nearest ${nearest.distance_mi.toFixed(1)} mi ${compassPoint(nearest.bearing_deg)} at ${clockAt(nearest.at, timeZone)}`}
           </p>
         )}
-        <p className="mb-0">
+        <p className="mb-0 text-xs">
           The site is the centre, north is up. Newer strikes are drawn stronger.
         </p>
         <p className="mb-0 text-[11px] leading-normal">
