@@ -269,7 +269,9 @@ export default function OpsPanel({
             />
             {waitingOnReport ? (
               <RowSkeleton rows={5} />
-            ) : !report || report.top_cameras.length === 0 ? (
+            ) : !report ? (
+              <Empty text="Top cameras unavailable." />
+            ) : report.top_cameras.length === 0 ? (
               <Empty text="No camera views yet." />
             ) : (
               <ol className="m-0 list-none divide-y divide-border p-0">

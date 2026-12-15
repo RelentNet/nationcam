@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -242,7 +242,13 @@ export default function AdsPanel({
   const [copiedId, setCopiedId] = useState<number | null>(null)
 
   // One clock reading per list, so a pill's count and its rows agree.
-  const now = useMemo(() => Date.now(), [allAds])
+  // Ticks once a minute, so a campaign that starts or ends while the list is
+  // open changes its state and its filter without a reload.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(t)
+  }, [])
   const filterCounts = useMemo(() => adFilterCounts(allAds, now), [allAds, now])
 
   // The row's numbers are the campaign's lifetime totals; the windowed

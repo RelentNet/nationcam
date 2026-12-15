@@ -247,20 +247,52 @@ export default function AdminShell({
 }) {
   const [open, setOpen] = useState(false)
   const openerRef = useRef<HTMLButtonElement>(null)
+  const drawerRef = useRef<HTMLDivElement>(null)
 
-  // Escape closes the drawer, and the page behind it does not scroll.
+  // While the drawer is open: Escape closes it, Tab stays inside it, the page
+  // behind does not scroll, and focus goes back to the opener afterwards.
   useEffect(() => {
     if (!open) return
+    const drawer = drawerRef.current
+    const focusable = () =>
+      Array.from(
+        drawer?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled])',
+        ) ?? [],
+      )
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        setOpen(false)
+        return
+      }
+      if (e.key !== 'Tab') return
+      const items = focusable()
+      const first = items.at(0)
+      const last = items.at(-1)
+      if (!first || !last) return
+      const at = document.activeElement
+      const leaving = e.shiftKey ? at === first : at === last
+      if (leaving || !drawer?.contains(at)) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
+    }
+    // Past the lg breakpoint the sidebar takes over and the drawer is hidden
+    // by CSS; left open it would keep the page scroll-locked.
+    const wide = window.matchMedia('(min-width: 1024px)')
+    const onWide = () => {
+      if (wide.matches) setOpen(false)
     }
     const opener = openerRef.current
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     window.addEventListener('keydown', onKey)
+    wide.addEventListener('change', onWide)
+    focusable().at(0)?.focus()
     return () => {
       document.body.style.overflow = prev
       window.removeEventListener('keydown', onKey)
+      wide.removeEventListener('change', onWide)
       opener?.focus()
     }
   }, [open])
@@ -305,11 +337,13 @@ export default function AdminShell({
           <button
             type="button"
             aria-label="Close sections"
+            tabIndex={-1}
             onClick={() => setOpen(false)}
             className="absolute inset-0 h-full w-full cursor-default bg-black/60"
             style={{ animation: 'fade-in 150ms ease-out' }}
           />
           <div
+            ref={drawerRef}
             className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col border-r border-border bg-base shadow-2xl"
             style={{ animation: 'slide-in-left 220ms var(--spring-smooth)' }}
           >

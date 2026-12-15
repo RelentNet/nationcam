@@ -10,6 +10,7 @@ import {
   formatSponsorReport,
   formatVisitDuration,
   percentDelta,
+  trafficPillLabel,
 } from '@/lib/analytics'
 import { PanelHeaderStatic } from '@/components/dashboardUi'
 import Panel from '@/components/ui/Panel'
@@ -134,11 +135,7 @@ export default function AnalyticsPanel({
                 }
                 aria-hidden="true"
               />
-              {traffic
-                ? `${traffic.active_visitors} online now`
-                : activeReport
-                  ? 'Traffic off'
-                  : 'Loading'}
+              {trafficPillLabel(activeReport, error !== null && !loading)}
             </span>
             <div
               role="group"

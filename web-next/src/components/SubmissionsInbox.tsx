@@ -274,6 +274,8 @@ export default function SubmissionsInbox({
 
   const [data, setData] = useState<TabData>({})
   const [loading, setLoading] = useState(true)
+  // Whether the All list in `data` came from a request that worked.
+  const [allLoaded, setAllLoaded] = useState(false)
   const [msg, setMsg] = useState<FormMsg>(null)
   useAutoHide(msg, setMsg)
   const [toggling, setToggling] = useState<number | null>(null)
@@ -306,9 +308,13 @@ export default function SubmissionsInbox({
   const load = async () => {
     try {
       const token = await getToken()
+      let allOk = true
       const lists = await Promise.all(
         TABS.map((t) =>
-          fetchSubmissions(token, t.kinds).catch(() => [] as Array<Submission>),
+          fetchSubmissions(token, t.kinds).catch(() => {
+            if (t.id === 'all') allOk = false
+            return [] as Array<Submission>
+          }),
         ),
       )
       const next: TabData = {}
@@ -316,6 +322,7 @@ export default function SubmissionsInbox({
         next[t.id] = Array.isArray(lists[i]) ? lists[i] : []
       })
       setData(next)
+      setAllLoaded(allOk)
     } finally {
       setLoading(false)
     }
@@ -328,12 +335,13 @@ export default function SubmissionsInbox({
     load()
   }, [])
 
-  // The All list is the newest 200, so it is only the whole truth below that.
+  // The All list is the newest 200, so it is only the whole truth below that;
+  // a request that failed is no count at all (it must not clear the badge).
   const all = data.all
   useEffect(() => {
-    if (loading || !all || all.length >= 200) return
+    if (loading || !allLoaded || !all || all.length >= 200) return
     onOpenCount?.(all.filter((s) => !s.handled).length)
-  }, [loading, all, onOpenCount])
+  }, [loading, allLoaded, all, onOpenCount])
 
   const selectTab = (id: TabId) => {
     setTab(id)

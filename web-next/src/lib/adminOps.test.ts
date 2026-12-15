@@ -227,6 +227,20 @@ describe('ad state and filters', () => {
     expect(counts.active + counts.paused).toBe(counts.all)
     expect(matchesAdFilter(ads[2], 'paused', NOW)).toBe(true)
   })
+
+  // The API's two ad types, as the ads table's CHECK spells them.
+  it('files each ad under Pre-roll or Banners by its API type', () => {
+    const preroll = { ...base, type: 'preroll_video' } as const
+    const banner = { ...base, type: 'banner_html' } as const
+    expect(matchesAdFilter(preroll, 'preroll', NOW)).toBe(true)
+    expect(matchesAdFilter(preroll, 'banner', NOW)).toBe(false)
+    expect(matchesAdFilter(banner, 'banner', NOW)).toBe(true)
+    expect(matchesAdFilter(banner, 'preroll', NOW)).toBe(false)
+    const counts = adFilterCounts([preroll, preroll, preroll, banner], NOW)
+    expect(counts.preroll).toBe(3)
+    expect(counts.banner).toBe(1)
+    expect(counts.preroll + counts.banner).toBe(counts.all)
+  })
 })
 
 describe('adDisplayDomain', () => {

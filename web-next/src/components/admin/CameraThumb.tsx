@@ -18,7 +18,11 @@ export default function CameraThumb({
   className?: string
 }) {
   const urls = video ? cameraThumbUrls(video) : []
-  const [failed, setFailed] = useState(0)
+  // Failures are counted against the address list they happened on, so a
+  // corrected still address is tried at once on a row that is already drawn.
+  const key = urls.join('|')
+  const [failure, setFailure] = useState({ key, count: 0 })
+  const failed = failure.key === key ? failure.count : 0
   const src = urls.at(failed)
 
   return (
@@ -31,7 +35,7 @@ export default function CameraThumb({
           alt=""
           loading="lazy"
           decoding="async"
-          onError={() => setFailed((n) => n + 1)}
+          onError={() => setFailure({ key, count: failed + 1 })}
           className="h-full w-full object-cover"
         />
       ) : (

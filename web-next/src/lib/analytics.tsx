@@ -159,6 +159,22 @@ export function formatCtr(impressions: number, clicks: number): string {
   return `${((clicks / impressions) * 100).toFixed(1)}%`
 }
 
+/**
+ * The Analytics toolbar's status pill. A report that could not be loaded is
+ * "Unavailable", never "Loading" for good; traffic that failed upstream is
+ * told apart from traffic that was never set up.
+ */
+export function trafficPillLabel(
+  report: Pick<StaffAnalyticsReport, 'traffic' | 'traffic_status'> | null,
+  failed: boolean,
+): string {
+  if (!report) return failed ? 'Unavailable' : 'Loading'
+  if (report.traffic) return `${report.traffic.active_visitors} online now`
+  return report.traffic_status === 'error'
+    ? 'Traffic unavailable'
+    : 'Traffic off'
+}
+
 /** Percent change vs previous period, or null when there is no baseline. */
 export function percentDelta(current: number, previous: number): number | null {
   if (previous <= 0) return current > 0 ? 100 : null
