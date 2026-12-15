@@ -114,7 +114,10 @@ export default function BannerSlot({
     }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting) && !impressedRef.current) {
+        if (
+          entries.some((e) => e.isIntersecting && e.intersectionRatio >= 0.5) &&
+          !impressedRef.current
+        ) {
           impressedRef.current = true
           recordAdImpression(ad.ad_id, videoId)
           io.disconnect()
@@ -140,6 +143,7 @@ export default function BannerSlot({
           href={adClickUrl(ad.ad_id, videoId)}
           target="_blank"
           rel="noopener noreferrer sponsored"
+          className="block max-w-full min-w-0 no-underline"
         >
           {creative}
         </a>

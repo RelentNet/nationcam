@@ -1559,3 +1559,30 @@ a.wall-card.primary:hover {
     margin-left: 176px;
   }
 }
+
+/* RelentNet house banner hover/focus states (avoids <style> inside <body><div>) */
+.rn-nc-rail,
+.rn-nc-mob {
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+a:hover .rn-nc-rail,
+a:focus-visible .rn-nc-rail,
+a:hover .rn-nc-mob,
+a:focus-visible .rn-nc-mob {
+  border-color: #c9a24d !important;
+  background-color: #11151c !important;
+}
+a:hover .rn-nc-cta,
+a:focus-visible .rn-nc-cta,
+a:hover .rn-nc-mob-cta,
+a:focus-visible .rn-nc-mob-cta {
+  background-color: #c9a24d !important;
+  color: #08090b !important;
+}
+@media (max-width: 360px) {
+  .rn-nc-mob-h {
+    font-size: 17px !important;
+  }
+}
