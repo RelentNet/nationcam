@@ -7,6 +7,7 @@ import {
   formatVisitDuration,
   percentDelta,
   resolveUmamiConfig,
+  trafficPillLabel,
 } from './analytics'
 
 describe('resolveUmamiConfig', () => {
@@ -70,5 +71,40 @@ describe('analytics formatting helpers', () => {
     expect(text).toContain('Plays (impressions): 1,420')
     expect(text).toContain('Tracked clicks: 43')
     expect(text).toContain('Click-through rate: 3.0%')
+  })
+
+  it('labels lifetime totals as lifetime, never as a window', () => {
+    const text = formatSponsorReport(
+      { name: 'Relentnet', scope: 'House', impressions: 17521, clicks: 184 },
+      null,
+      '2026-12-15T09:00:00Z',
+    )
+    expect(text).toContain('Period: Lifetime (as of 2026-12-15 UTC)')
+    expect(text).not.toContain('Last')
+    expect(text).toContain('Click-through rate: 1.1%')
+  })
+})
+
+describe('trafficPillLabel', () => {
+  const traffic = { active_visitors: 12 } as never
+
+  it('waits while loading and gives up when the report failed', () => {
+    expect(trafficPillLabel(null, false)).toBe('Loading')
+    expect(trafficPillLabel(null, true)).toBe('Unavailable')
+  })
+
+  it('tells failed traffic apart from traffic that is not set up', () => {
+    expect(trafficPillLabel({ traffic, traffic_status: 'ok' }, false)).toBe(
+      '12 online now',
+    )
+    expect(
+      trafficPillLabel({ traffic: null, traffic_status: 'error' }, false),
+    ).toBe('Traffic unavailable')
+    expect(
+      trafficPillLabel(
+        { traffic: null, traffic_status: 'unconfigured' },
+        false,
+      ),
+    ).toBe('Traffic off')
   })
 })

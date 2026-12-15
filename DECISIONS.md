@@ -1,5 +1,16 @@
 # Engineering decisions
 
+## 2026-12-15 · /admin console overhaul: app shell, command-center Ops, visual lists
+
+- **App shell, not a marketing page.** `/admin` drops `.page-container`, the hero and the 14 stat tiles for a 1600px workspace with a sticky grouped sidebar (`AdminShell.tsx`; a section bar plus slide-over drawer under 1024px). The marketing footer is hidden on `/admin` only.
+- **The tab is in the URL.** `?tab=` through `tabFromSearch` / `searchForTab` (`lib/adminNav.ts`); Ops is the default and keeps the bare `/admin` address, so existing links need no change.
+- **One 30-day analytics request** feeds the sidebar badges, Ops and the Analytics tab's first paint (a ref-held promise in `routes/admin.tsx`). Refresh in Analytics and "Refresh all" force a new one.
+- **Camera thumbnails come from our own API first** (`snapshot.jpg?w=320`: cached, watermarked, small), falling back to `streamPoster(src, …, still_src)`. Hotlinking a publisher's still or a raw multi-megabyte frame per row was the alternative.
+- **Lifetime views show only for the report's top 10 cameras.** `/staff/cameras` carries no `view_count` and this change does not touch `api/`; adding the field there is the follow-up.
+- **Ads rows never print `html_code`.** They show type, scope and placement badges, the click destination's domain, and lifetime plays / clicks / CTR. "Copy report" on a row is labelled lifetime (`formatSponsorReport(…, null, …)`); the windowed report stays in Analytics.
+- **Row actions are always visible** in every admin list (they were hover-only, which hides them on touch). Streams sort by health by default: failed, then other non-running, then running.
+- **Accounts has one primary action** (`New customer`); `Create Account` is secondary.
+
 ## 2026-12-15 · Replace PostHog with self-hosted Umami & add /admin Analytics tab
 
 - **Self-hosted Umami (`analytics.relentnet.dev`).** Deployed Umami (Postgres + Node, ~200 MB RAM) in plain Docker Compose on Hetzner alongside GlitchTip (`errors.relentnet.dev`) to serve all RelentNet & client sites under one cookieless, MIT-licensed instance with a ~3.5 KB script (replacing the 220 KB `posthog-js` bundle).

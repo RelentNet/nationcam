@@ -1,6 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowUpRight,
+  Check,
   Code,
+  Copy,
   Film,
   Globe,
   Landmark,
@@ -21,6 +24,7 @@ import type {
   Video,
 } from '@/lib/types'
 import type { FormMsg, ScopeKind } from '@/components/dashboardUi'
+import type { AdFilter, AdState } from '@/lib/adminOps'
 import Field, { Input, Textarea } from '@/components/ui/Field'
 import {
   ActionBtn,
@@ -28,6 +32,7 @@ import {
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
+  FilterPills,
   FormField,
   FormFooter,
   ListToolbar,
@@ -36,7 +41,7 @@ import {
   PaginationBar,
   PanelHeader,
   SelectField,
-  StatusDot,
+  StatusBanner,
   ToggleRow,
   staggerStyle,
   toISO,
@@ -44,6 +49,14 @@ import {
   useAutoHide,
 } from '@/components/dashboardUi'
 import { createAd, deleteAd, updateAd } from '@/lib/api'
+import {
+  AD_FILTERS,
+  adDisplayDomain,
+  adFilterCounts,
+  adState,
+  matchesAdFilter,
+} from '@/lib/adminOps'
+import { formatCtr, formatSponsorReport } from '@/lib/analytics'
 
 /* ════════════════════════════════════════════════
    Ads Panel — moved from routes/dashboard.tsx during
@@ -225,9 +238,45 @@ export default function AdsPanel({
   const [search, setSearch] = useState('')
   const [sortKey, setSortKey] = useState('a-z')
   const [page, setPage] = useState(1)
+  const [filter, setFilter] = useState<AdFilter>('all')
+  const [copiedId, setCopiedId] = useState<number | null>(null)
+
+  // One clock reading per list, so a pill's count and its rows agree.
+  // Ticks once a minute, so a campaign that starts or ends while the list is
+  // open changes its state and its filter without a reload.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(t)
+  }, [])
+  const filterCounts = useMemo(() => adFilterCounts(allAds, now), [allAds, now])
+
+  // The row's numbers are the campaign's lifetime totals; the windowed
+  // report is on the Analytics tab.
+  const copyReport = async (ad: Ad) => {
+    const text = formatSponsorReport(
+      {
+        name: ad.name,
+        scope: adPlacementLabel(ad),
+        impressions: ad.impressions,
+        clicks: ad.clicks,
+      },
+      null,
+      new Date().toISOString(),
+    )
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(ad.ad_id)
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === ad.ad_id ? null : cur))
+      }, 2000)
+    } catch {
+      setMsg({ text: 'Could not copy: the clipboard is blocked.', ok: false })
+    }
+  }
 
   const filtered = useMemo(() => {
-    let result = [...allAds]
+    let result = allAds.filter((a) => matchesAdFilter(a, filter, now))
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       result = result.filter(
@@ -260,7 +309,7 @@ export default function AdsPanel({
         break
     }
     return result
-  }, [allAds, search, sortKey])
+  }, [allAds, search, sortKey, filter, now])
 
   const total = filtered.length
   const totalPages = Math.ceil(total / PER_PAGE)
@@ -343,6 +392,21 @@ export default function AdsPanel({
           </CreatePanel>
         )}
 
+        {!showCreate && msg && <StatusBanner msg={msg} />}
+
+        {!loading && allAds.length > 0 && (
+          <FilterPills
+            label="Filter ads"
+            options={AD_FILTERS}
+            counts={filterCounts}
+            value={filter}
+            onChange={(next) => {
+              setFilter(next)
+              setPage(1)
+            }}
+          />
+        )}
+
         <DataList
           loading={loading}
           empty={allAds.length === 0}
@@ -362,10 +426,12 @@ export default function AdsPanel({
             ) : undefined
           }
         >
-          {total === 0 && search ? (
+          {total === 0 ? (
             <div className="py-8 text-center">
               <p className="mb-0 text-sm text-subtext0">
-                No ads matching &ldquo;{search}&rdquo;
+                {search
+                  ? `No ads matching “${search}”`
+                  : 'No ads in this filter'}
               </p>
             </div>
           ) : (
@@ -375,6 +441,9 @@ export default function AdsPanel({
                   key={a.ad_id}
                   ad={a}
                   index={i}
+                  state={adState(a, now)}
+                  copied={copiedId === a.ad_id}
+                  onCopyReport={() => void copyReport(a)}
                   onEdit={() => setEditing(a)}
                   onDelete={() =>
                     setConfirmDelete({ id: a.ad_id, name: a.name })
@@ -618,81 +687,179 @@ function adWindowLabel(ad: Ad): string {
   return 'Always'
 }
 
+const PLACEMENT_LABELS: Record<string, string> = {
+  left: 'Left rail',
+  right: 'Right rail',
+  mobile: 'Mobile',
+}
+
+/** Where the ad runs, in a sponsor's words: "House · Right rail". */
+function adPlacementLabel(ad: Ad): string {
+  const scope = adScopeLabel(ad).label
+  return ad.type === 'banner_html' && ad.placement
+    ? `${scope} · ${PLACEMENT_LABELS[ad.placement] ?? ad.placement}`
+    : `${scope} · Pre-roll`
+}
+
+const AD_STATE: Record<AdState, { label: string; live: boolean }> = {
+  running: { label: 'Live', live: true },
+  scheduled: { label: 'Scheduled', live: false },
+  ended: { label: 'Ended', live: false },
+  paused: { label: 'Paused', live: false },
+}
+
+function AdStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-[4.5rem] flex-col-reverse gap-1 text-right">
+      <dt className="mono-label">{label}</dt>
+      <dd className="num m-0 text-body leading-5 font-semibold text-text">
+        {value}
+      </dd>
+    </div>
+  )
+}
+
 function AdRow({
   ad,
   index,
+  state,
+  copied,
+  onCopyReport,
   onEdit,
   onDelete,
 }: {
   ad: Ad
   index: number
+  state: AdState
+  copied: boolean
+  onCopyReport: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
   const isBanner = ad.type === 'banner_html'
   const scope = adScopeLabel(ad)
   const ScopeIcon = scope.icon
+  const domain = adDisplayDomain(ad.click_url)
+  const status = AD_STATE[state]
 
   return (
     <div
-      className="group flex items-center gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5"
+      className="flex flex-col gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface1/40 sm:px-5 lg:flex-row lg:items-center lg:gap-4"
       style={staggerStyle(index)}
     >
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10">
-        {isBanner ? (
-          <Code size={18} className="text-accent" />
-        ) : (
-          <VideoIcon size={18} className="text-accent" />
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <p className="mb-0 truncate font-display text-sm font-semibold text-text sm:text-body">
-          {ad.name}
-        </p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0">
-            {isBanner ? 'Banner' : 'Pre-roll'}
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent">
-            <ScopeIcon size={11} />
-            {scope.label}
-          </span>
-          {isBanner && ad.placement && (
-            <span className="inline-flex shrink-0 items-center rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0">
-              {ad.placement}
-            </span>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-surface1">
+          {isBanner ? (
+            <Code size={18} className="text-subtext1" />
+          ) : (
+            <VideoIcon size={18} className="text-subtext1" />
           )}
-          <span className="text-xs text-subtext0">{adWindowLabel(ad)}</span>
-          <span className="font-mono text-[11px] text-overlay2">
-            w:{ad.weight} &middot; {ad.impressions} imp &middot; {ad.clicks} clk
-          </span>
         </div>
-        {isBanner && ad.html_code && (
-          // Rendered as escaped text (React auto-escapes), never as live markup.
-          <code className="mt-1 block truncate font-mono text-[11px] text-overlay2">
-            {ad.html_code}
-          </code>
-        )}
+
+        <div className="min-w-0 flex-1">
+          <p className="mb-0 truncate font-display text-body font-semibold text-text">
+            {ad.name}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-flex shrink-0 items-center rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext1">
+              {isBanner ? 'Banner' : 'Pre-roll'}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext1">
+              <ScopeIcon size={11} />
+              {scope.label}
+            </span>
+            {isBanner && ad.placement && (
+              <span className="inline-flex shrink-0 items-center rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext1">
+                {PLACEMENT_LABELS[ad.placement] ?? ad.placement}
+              </span>
+            )}
+            {domain && (
+              <a
+                href={ad.click_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Where a click goes"
+                className="inline-flex min-h-6 min-w-0 items-center gap-0.5 text-xs text-subtext1 no-underline transition-colors duration-150 hover:text-accent-ink"
+              >
+                <span className="truncate">{domain}</span>
+                <ArrowUpRight size={12} className="shrink-0" />
+              </a>
+            )}
+            <span className="text-xs text-subtext1">{adWindowLabel(ad)}</span>
+            {ad.weight !== 1 && (
+              <span
+                className="font-mono text-[11px] text-subtext1"
+                title="Weight: how often it is picked against the other ads in its scope"
+              >
+                weight {ad.weight}
+              </span>
+            )}
+            {ad.is_override && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-live/30 px-1.5 py-px font-mono text-[11px] text-live">
+                <ShieldAlert size={11} />
+                Override
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
-      {ad.is_override && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-live/10 px-2 py-1 text-xs font-medium text-live">
-          <ShieldAlert size={12} />
-          <span className="hidden sm:inline">Override</span>
-        </span>
-      )}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-5 gap-y-2 lg:justify-end">
+        {/* Lifetime delivery: what a sponsor is billed on */}
+        <dl
+          className="m-0 flex items-center gap-5"
+          aria-label="Lifetime delivery"
+        >
+          <AdStat
+            label="Plays"
+            value={ad.impressions.toLocaleString('en-US')}
+          />
+          <AdStat label="Clicks" value={ad.clicks.toLocaleString('en-US')} />
+          <AdStat
+            label="CTR"
+            value={
+              ad.impressions > 0 ? formatCtr(ad.impressions, ad.clicks) : '—'
+            }
+          />
+        </dl>
 
-      <StatusDot active={ad.enabled} label={ad.enabled ? 'On' : 'Off'} />
+        <div className="flex items-center gap-3">
+          <span
+            className={`inline-flex w-24 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[11px] font-medium tracking-[0.02em] uppercase ${
+              status.live ? 'bg-teal/10 text-teal' : 'bg-surface1 text-subtext1'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full ${status.live ? 'bg-teal' : 'bg-overlay2'}`}
+              style={
+                status.live
+                  ? { animation: 'pulse-live 2s ease-in-out infinite' }
+                  : undefined
+              }
+            />
+            {status.label}
+          </span>
 
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-        <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
-        <ActionBtn
-          icon={Trash2}
-          onClick={onDelete}
-          label="Delete"
-          variant="danger"
-        />
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onCopyReport}
+              title="Copy a sponsor report of the lifetime plays, clicks and CTR"
+              className="inline-flex h-8 w-[7.25rem] items-center justify-center gap-1.5 rounded-md border border-border-input bg-surface0 text-xs font-semibold text-text transition-colors duration-150 hover:border-accent hover:text-accent-ink"
+            >
+              {copied ? <Check size={13} /> : <Copy size={13} />}
+              {copied ? 'Copied' : 'Copy report'}
+            </button>
+            <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
+            <ActionBtn
+              icon={Trash2}
+              onClick={onDelete}
+              label="Delete"
+              variant="danger"
+            />
+          </div>
+        </div>
       </div>
     </div>
   )

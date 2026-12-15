@@ -75,6 +75,15 @@ export function isAppSurface(pathname: string): boolean {
 }
 
 /**
+ * The staff console is a full-height workspace with its own sidebar: the
+ * marketing footer under it would be a second page stacked below the tool.
+ * Only `/admin`; the owner dashboard keeps the footer.
+ */
+export function isAdminSurface(pathname: string): boolean {
+  return /^\/admin(\/|$)/.test(pathname)
+}
+
+/**
  * The construction sales page (DAN-204) and the free-camera application page
  * (DAN-223) are public pages with the normal navbar, footer and analytics,
  * but no ads: a network ad for a competing camera company must not sit beside
@@ -212,7 +221,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             <DeferredGrain />
             <Navbar />
             <PageBody>{children}</PageBody>
-            <Footer />
+            {!isAdminSurface(pathname) && <Footer />}
           </ThemeProvider>
         </AuthBridge>
         <TanStackDevtools

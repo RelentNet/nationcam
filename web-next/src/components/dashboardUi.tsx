@@ -28,7 +28,6 @@ import Field, {
   controlClasses,
 } from '@/components/ui/Field'
 import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
 import Eyebrow from '@/components/ui/Eyebrow'
 
 /* ════════════════════════════════════════════════
@@ -80,21 +79,54 @@ export function StatusBanner({ msg }: { msg: FormMsg }) {
   )
 }
 
-/* ──── Panel header (read-only, no create action) ──── */
+/* ──── Workspace header bar: title and one-line subtitle on the left,
+   the panel's controls right-aligned on the same row, one hairline under
+   it. Shared by every admin and owner panel. ──── */
+
+function HeaderBar({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string
+  subtitle: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-4">
+      <div className="min-w-0 flex-1 basis-64">
+        <h2 className="mb-0 font-display text-2xl font-semibold tracking-tight text-text">
+          {title}
+        </h2>
+        <p className="mt-1 mb-0 max-w-[72ch] text-sm text-subtext1">
+          {subtitle}
+        </p>
+      </div>
+      {children && (
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ──── Panel header (no create toggle; `actions` holds any controls) ──── */
 
 export function PanelHeaderStatic({
   title,
   subtitle,
+  actions,
 }: {
   title: string
   subtitle: string
+  /** Controls shown right-aligned on the title row. */
+  actions?: React.ReactNode
 }) {
   return (
-    <SectionHead
-      title={title}
-      body={subtitle}
-      className="mb-6! min-[900px]:items-start!"
-    />
+    <HeaderBar title={title} subtitle={subtitle}>
+      {actions}
+    </HeaderBar>
   )
 }
 
@@ -246,7 +278,7 @@ export function ListToolbar({
               key={opt.value}
               type="button"
               onClick={() => onSortChange(opt.value)}
-              className={`flex items-center gap-1 rounded px-2 py-1.5 font-mono text-[11px] tracking-[0.02em] uppercase transition-colors duration-150 ${
+              className={`flex min-h-6 items-center gap-1 rounded px-2 py-1.5 font-mono text-[11px] tracking-[0.02em] uppercase transition-colors duration-150 ${
                 isActive
                   ? 'bg-accent/12 text-accent-ink'
                   : 'text-subtext1 hover:text-text'
@@ -264,6 +296,53 @@ export function ListToolbar({
       <span className="mono-label shrink-0 tabular-nums">{resultCount}</span>
     </div>
   )
+}
+
+/* ──── Filter pills (one choice, each with its live count; sits above
+   the list it filters) ──── */
+
+export function FilterPills<T extends string>({
+  label,
+  options,
+  counts,
+  value,
+  onChange,
+  children,
+}: {
+  /** Names the group for screen readers ("Filter cameras"). */
+  label: string
+  options: Array<{ value: T; label: string }>
+  counts: Record<T, number>
+  value: T
+  onChange: (next: T) => void
+  /** Extra pills after the standard ones. */
+  children?: React.ReactNode
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => onChange(o.value)}
+          aria-pressed={value === o.value}
+          className={filterPillClass(value === o.value)}
+        >
+          {o.label}
+          <span className="num text-subtext0">{counts[o.value]}</span>
+        </button>
+      ))}
+      {children}
+    </div>
+  )
+}
+
+export function filterPillClass(on: boolean): string {
+  return `inline-flex h-8 items-center gap-2 rounded-md border px-3 text-[13px] font-medium transition-colors duration-150 ${
+    on
+      ? 'border-accent bg-accent/10 text-accent-ink'
+      : 'border-border text-subtext1 hover:border-border-input hover:text-text'
+  }`
 }
 
 /* ──── Pagination bar ──── */
@@ -371,33 +450,25 @@ export function PanelHeader({
   createLabel: string
 }) {
   return (
-    <SectionHead
-      title={title}
-      className="mb-6! min-[900px]:items-start!"
-      body={
-        <>
-          <p>{subtitle}</p>
-          <Button
-            variant={showCreate ? 'secondary' : 'primary'}
-            size="sm"
-            onClick={onToggleCreate}
-            className="mt-4"
-          >
-            {showCreate ? (
-              <>
-                <X size={15} />
-                Cancel
-              </>
-            ) : (
-              <>
-                <Plus size={15} />
-                {createLabel}
-              </>
-            )}
-          </Button>
-        </>
-      }
-    />
+    <HeaderBar title={title} subtitle={subtitle}>
+      <Button
+        variant={showCreate ? 'secondary' : 'primary'}
+        size="sm"
+        onClick={onToggleCreate}
+      >
+        {showCreate ? (
+          <>
+            <X size={15} />
+            Cancel
+          </>
+        ) : (
+          <>
+            <Plus size={15} />
+            {createLabel}
+          </>
+        )}
+      </Button>
+    </HeaderBar>
   )
 }
 

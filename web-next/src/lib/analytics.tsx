@@ -159,6 +159,22 @@ export function formatCtr(impressions: number, clicks: number): string {
   return `${((clicks / impressions) * 100).toFixed(1)}%`
 }
 
+/**
+ * The Analytics toolbar's status pill. A report that could not be loaded is
+ * "Unavailable", never "Loading" for good; traffic that failed upstream is
+ * told apart from traffic that was never set up.
+ */
+export function trafficPillLabel(
+  report: Pick<StaffAnalyticsReport, 'traffic' | 'traffic_status'> | null,
+  failed: boolean,
+): string {
+  if (!report) return failed ? 'Unavailable' : 'Loading'
+  if (report.traffic) return `${report.traffic.active_visitors} online now`
+  return report.traffic_status === 'error'
+    ? 'Traffic unavailable'
+    : 'Traffic off'
+}
+
 /** Percent change vs previous period, or null when there is no baseline. */
 export function percentDelta(current: number, previous: number): number | null {
   if (previous <= 0) return current > 0 ? 100 : null
@@ -178,10 +194,13 @@ export function formatVisitDuration(
   return `${mins}m ${secs}s`
 }
 
-/** Ready-to-email plain-English sponsor report for one campaign. */
+/**
+ * Ready-to-email plain-English sponsor report for one campaign. `days` null
+ * means the numbers are the campaign's lifetime totals, not a window.
+ */
 export function formatSponsorReport(
   campaign: Pick<AdCampaignRow, 'name' | 'scope' | 'impressions' | 'clicks'>,
-  days: number,
+  days: number | null,
   generatedAt: string,
 ): string {
   const dateLabel = generatedAt.slice(0, 10)
@@ -191,7 +210,7 @@ export function formatSponsorReport(
   return [
     `NationCam Sponsor Report — ${campaign.name}`,
     `Placement: ${campaign.scope}`,
-    `Period: Last ${days} days (as of ${dateLabel} UTC)`,
+    `Period: ${days === null ? 'Lifetime' : `Last ${days} days`} (as of ${dateLabel} UTC)`,
     `Plays (impressions): ${plays}`,
     `Tracked clicks: ${clicks}`,
     `Click-through rate: ${ctr}`,

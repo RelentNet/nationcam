@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
+  Activity,
   ArrowDownAZ,
   ArrowUpAZ,
   Check,
@@ -24,6 +25,7 @@ import {
   useAutoHide,
 } from '@/components/dashboardUi'
 import { createStream, deleteStream, restartStream } from '@/lib/api'
+import { formatUptime, sortStreamsByHealth } from '@/lib/adminOps'
 
 /* ════════════════════════════════════════════════
    Streams Panel — moved from routes/dashboard.tsx
@@ -35,9 +37,10 @@ const STREAM_SORT_OPTIONS: Array<{
   label: string
   icon: typeof ArrowDownAZ
 }> = [
+  // Problems first: the default, so a failed stream is never below the fold.
+  { value: 'health', label: 'Health', icon: Activity },
   { value: 'a-z', label: 'A→Z', icon: ArrowDownAZ },
   { value: 'z-a', label: 'Z→A', icon: ArrowUpAZ },
-  { value: 'running', label: 'Running', icon: Radio },
 ]
 
 export default function StreamsPanel({
@@ -69,7 +72,7 @@ export default function StreamsPanel({
 
   // Search + sort
   const [search, setSearch] = useState('')
-  const [sortKey, setSortKey] = useState('a-z')
+  const [sortKey, setSortKey] = useState('health')
 
   const filtered = useMemo(() => {
     let result = [...allStreams]
@@ -81,21 +84,9 @@ export default function StreamsPanel({
           s.streamId.toLowerCase().includes(q),
       )
     }
-    switch (sortKey) {
-      case 'a-z':
-        result.sort((a, b) => a.name.localeCompare(b.name))
-        break
-      case 'z-a':
-        result.sort((a, b) => b.name.localeCompare(a.name))
-        break
-      case 'running':
-        result.sort((a, b) => {
-          if (a.status === 'running' && b.status !== 'running') return -1
-          if (a.status !== 'running' && b.status === 'running') return 1
-          return a.name.localeCompare(b.name)
-        })
-        break
-    }
+    if (sortKey === 'health') return sortStreamsByHealth(result)
+    result.sort((a, b) => a.name.localeCompare(b.name))
+    if (sortKey === 'z-a') result.reverse()
     return result
   }, [allStreams, search, sortKey])
 
@@ -298,20 +289,28 @@ function StreamRow({
   const isRunning = stream.status === 'running'
   const isFailed = stream.status === 'failed'
   const dotColor = isRunning ? 'bg-teal' : isFailed ? 'bg-live' : 'bg-overlay2'
-  const runtime = formatRuntime(stream.runtimeSeconds)
+  const runtime = formatUptime(stream.runtimeSeconds)
 
   return (
     <div
-      className="group flex items-center gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5"
+      // A stream that is not running wears a red edge, so it cannot be missed.
+      className={`flex items-center gap-4 border-l-2 px-4 py-4 transition-colors duration-150 sm:px-5 ${
+        isRunning
+          ? 'border-l-transparent hover:bg-surface1/40'
+          : 'border-l-live bg-live/[0.03]'
+      }`}
       style={staggerStyle(index)}
     >
-      <Radio size={18} className="text-accent" />
+      <Radio
+        size={18}
+        className={`shrink-0 ${isRunning ? 'text-subtext1' : 'text-live'}`}
+      />
 
       <div className="min-w-0 flex-1">
         <p className="mb-0 truncate font-display text-sm font-semibold text-text sm:text-body">
           {stream.name}
         </p>
-        <p className="mb-0 mt-0.5 truncate font-mono text-xs text-subtext0">
+        <p className="mb-0 mt-0.5 truncate font-mono text-xs text-subtext1">
           {runtime}
           {stream.fps ? ` · ${stream.fps.toFixed(1)} fps` : ''}
           {stream.bitrateKbit
@@ -326,8 +325,8 @@ function StreamRow({
           isRunning
             ? 'bg-teal/10 text-teal'
             : isFailed
-              ? 'bg-live/10 text-live'
-              : 'bg-surface1 text-subtext0'
+              ? 'border border-live/30 text-live'
+              : 'bg-surface1 text-subtext1'
         }`}
       >
         <span
@@ -342,7 +341,7 @@ function StreamRow({
       </span>
 
       {/* Actions */}
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={onCopy}
@@ -375,15 +374,4 @@ function StreamRow({
       </div>
     </div>
   )
-}
-
-/* ──── Utilities ──── */
-
-function formatRuntime(seconds: number): string {
-  if (seconds <= 0) return 'not started'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m uptime`
-  if (m > 0) return `${m}m uptime`
-  return `${seconds}s uptime`
 }

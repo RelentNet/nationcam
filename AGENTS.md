@@ -905,6 +905,24 @@ v1's `camera`/`location` shapes become them.
   location with its cameras → account (`PUT /locations/{id}/account`); the
   pickers list the console's shared camera/location lists, which since
   DAN-383 are the admin lists, so private and still-pending ones are offered).
+- **Admin shell** (2026-12): `/admin` is a full-width workspace, not a
+  marketing page. `components/admin/AdminShell.tsx` draws a sticky grouped
+  sidebar on `lg+` (Overview: Ops, Analytics; Network: Cameras, Streams,
+  Locations, States; Revenue & Leads: Ads, Accounts, Inbox, Review; Content &
+  Access: Notes, Events, Audio, Users) and, under 1024px, a section bar with a
+  slide-over drawer. The section list, the default (`ops`) and the `?tab=`
+  parsing are `lib/adminNav.ts` (`ADMIN_NAV`, `tabFromSearch`,
+  `searchForTab`; unit tested); the route's `validateSearch` uses them, and
+  Ops keeps the bare `/admin` address. The marketing footer is not rendered
+  on `/admin` (`isAdminSurface` in `__root.tsx`). `routes/admin.tsx` loads the
+  shared lists once and makes one 30-day `fetchStaffAnalytics` request that
+  the sidebar badges, Ops and the Analytics tab share (`loadReport`). The
+  list rules staff see are pure helpers in `lib/adminOps.ts` (camera and ad
+  filters and counts, `cameraThumbUrls`, `cameraPublicPath`,
+  `adDisplayDomain`, `sortStreamsByHealth`, `attentionItems`; unit tested).
+  `PanelHeader` / `PanelHeaderStatic` (`dashboardUi.tsx`) are one compact
+  header bar shared with `/dashboard`; `PanelHeaderStatic` takes `actions`.
+  Row actions in every admin list are always visible, never hover-only.
 - **Photo interval and capture health** (DAN-208, API in "Plans and
   retention" → "Capture interval" and "Snapshot archive"):
   - **Edit Camera → "Photo every"** (`components/admin/

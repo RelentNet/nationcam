@@ -534,7 +534,7 @@ function AudioRow({
         />
       </button>
 
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+      <div className="flex shrink-0 items-center gap-1">
         <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
         <ActionBtn
           icon={Trash2}
