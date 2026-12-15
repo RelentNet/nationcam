@@ -1773,11 +1773,6 @@ function StreamRow({
 }) {
   const isRunning = stream.status === 'running'
   const isFailed = stream.status === 'failed'
-  const statusColor = isRunning
-    ? 'text-teal'
-    : isFailed
-      ? 'text-live'
-      : 'text-subtext0'
   const dotColor = isRunning
     ? 'bg-teal'
     : isFailed
@@ -2168,7 +2163,14 @@ function EditVideoModal({
             onSelect={(v) => setSublocationId(Number(v))}
           />
         )}
-        <Dropdown label="Status" options={STATUS_OPTIONS} selectedValue={status} onSelect={(v) => setStatus(String(v))} />
+        <Dropdown
+          label="Status"
+          options={STATUS_OPTIONS}
+          selectedValue={status}
+          onSelect={(v) => {
+            if (v === 'active' || v === 'inactive') setStatus(v)
+          }}
+        />
         <FormFooter msg={msg} submitting={submitting} label="Save Changes" />
       </form>
     </ModalShell>

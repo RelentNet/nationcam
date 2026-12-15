@@ -20,6 +20,11 @@ RUN apk add --no-cache ca-certificates tzdata ffmpeg
 
 COPY --from=builder /bin/server /bin/server
 
+# Separate names keep blank Compose overrides from erasing the image defaults.
+ARG SENTRY_RELEASE
+ARG SOURCE_COMMIT
+ENV BUILD_SENTRY_RELEASE=$SENTRY_RELEASE BUILD_SOURCE_COMMIT=$SOURCE_COMMIT
+
 EXPOSE 8080
 
 ENTRYPOINT ["/bin/server"]

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +30,20 @@ import (
 
 	"github.com/brandon-relentnet/nationcam/api/internal/webhooks"
 )
+
+func sentryOptions(dsn string) sentry.ClientOptions {
+	return sentry.ClientOptions{
+		Dsn: dsn,
+		Release: cmp.Or(
+			strings.TrimSpace(os.Getenv("SENTRY_RELEASE")),
+			strings.TrimSpace(os.Getenv("SOURCE_COMMIT")),
+			strings.TrimSpace(os.Getenv("BUILD_SENTRY_RELEASE")),
+			strings.TrimSpace(os.Getenv("BUILD_SOURCE_COMMIT")),
+		),
+		SendDefaultPII: false,
+		EnableTracing:  false,
+	}
+}
 
 func main() {
 	// Structured logging.
@@ -198,11 +214,7 @@ func run() error {
 	payments := newPayments(cfg)
 
 	if cfg.SentryDSN != "" {
-		if err := sentry.Init(sentry.ClientOptions{
-			Dsn:            cfg.SentryDSN,
-			SendDefaultPII: false,
-			EnableTracing:  false,
-		}); err != nil {
+		if err := sentry.Init(sentryOptions(cfg.SentryDSN)); err != nil {
 			// A parse error can contain the DSN. Keep the API available.
 			slog.Warn("could not initialize Sentry, error reporting disabled")
 		} else {

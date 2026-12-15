@@ -32,6 +32,9 @@ services:
   api:
     build:
       context: ./api
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
+        SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -41,6 +44,8 @@ services:
     environment:
       PORT: "8080"
       SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      SOURCE_COMMIT: ${SOURCE_COMMIT:-}
       DATABASE_URL: "host=postgres port=5432 user=nationcam password=${POSTGRES_PASSWORD} dbname=nationcam sslmode=disable"
       REDIS_URL: redis://redis:6379/0
       LOGTO_ENDPOINT: ${LOGTO_ENDPOINT:-https://auth.nationcam.com}
@@ -149,6 +154,8 @@ services:
     build:
       context: ./web-next
       args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:-}
+        SENTRY_RELEASE: ${SENTRY_RELEASE:-}
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
         # Admin Ops tab links; empty = command.nationcam.com / errors.relentnet.dev / analytics.relentnet.dev
         VITE_COMMAND_URL: ${VITE_COMMAND_URL:-}
