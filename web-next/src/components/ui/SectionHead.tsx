@@ -2,10 +2,9 @@ import type { ReactNode } from 'react'
 import Eyebrow from '@/components/ui/Eyebrow'
 
 interface SectionHeadProps {
-  /** Mono eyebrow text ("Included"). */
+  /** A line of real information above the title ("Last updated: …", an API
+   *  version). Not a decorative label: most sections have none. */
   eyebrow?: ReactNode
-  /** Section number in the eyebrow ("01"). */
-  number?: string
   title: ReactNode
   /** One or two sentences beside the title (right column from 900px). */
   body?: ReactNode
@@ -19,13 +18,12 @@ interface SectionHeadProps {
 }
 
 /**
- * Section header: a hairline rule with an orange 48px lead segment, the mono
- * eyebrow, the h2, and an optional body. Title and body sit side by side
+ * Section header: a hairline rule with a 48px accent lead segment, the h2,
+ * and an optional body. Title and body sit side by side
  * (5fr / 6fr) from 900px unless `stacked`.
  */
 export default function SectionHead({
   eyebrow,
-  number,
   title,
   body,
   id,
@@ -39,14 +37,10 @@ export default function SectionHead({
         stacked ? '' : 'lg:grid-cols-[5fr_6fr] lg:items-end'
       } ${className}`}
     >
-      {(eyebrow || number) && (
-        <Eyebrow number={number} className="col-span-full mb-0">
-          {eyebrow}
-        </Eyebrow>
-      )}
+      {eyebrow && <Eyebrow className="col-span-full mb-0">{eyebrow}</Eyebrow>}
       <Heading
         id={id}
-        className="mb-0 font-display text-h2 font-bold tracking-tight text-balance text-text"
+        className="mb-0 font-display text-h2 font-semibold tracking-tight text-balance text-text"
       >
         {title}
       </Heading>

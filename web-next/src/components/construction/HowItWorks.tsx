@@ -13,8 +13,6 @@ export default function HowItWorks({ config }: { config: QuoteConfig }) {
     <>
       <SectionHead
         id="how-it-works-heading"
-        number="04"
-        eyebrow="Process"
         title="How it works"
         body="Written from the setup you picked above."
       />

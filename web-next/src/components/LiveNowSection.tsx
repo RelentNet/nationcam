@@ -84,7 +84,6 @@ export default function LiveNowSection({
       <Reveal variant="blur">
         <SectionHead
           id="home-live-now"
-          eyebrow="Live now"
           title="Every Camera, One Click Away"
           body="Jump straight into any live feed in our network."
         />

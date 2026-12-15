@@ -1,37 +1,38 @@
 @import 'tailwindcss';
 
 /* ═══════════════════════════════════════════════
-   Observatory Theme — Light Mode (default)
+   Live Wall theme: light mode
    ═══════════════════════════════════════════════ */
-/* Brand accents (brand board, DAN-58): orange #f97316 is the accent for
-   highlights and headings; slate blue #647a96 supports icons and secondary
-   UI; the logo carries the navy. Page surfaces and the neutral text scale are
-   the original Observatory palette on purpose — the navy/white surfaces were
-   tried and rejected (Daniel, 2026-09-27). LIVE stays red: it is the one
-   signal that must not blend into the accent. */
+/* Direction C, "Live Wall" (2026-12-15). Dark matte charcoal is the default
+   (html.dark below); this is the daylight counterpart: cool paper, white
+   cards, near-black ink and a cobalt accent. LIVE stays red and is used for
+   the live dot only; gold marks the recommended plan and nothing else. The
+   logo keeps the brand orange (--color-brand) so it matches the favicon and
+   app icons. */
 :root {
-  --color-accent: #f97316;
-  --color-accent-hover: #ea580c;
-  --color-accent-glow: rgba(249, 115, 22, 0.14);
+  --color-accent: #0052cc;
+  --color-accent-hover: #003e9c;
+  --color-accent-glow: rgba(0, 82, 204, 0.14);
   --color-live: #dc2626;
   --color-live-glow: rgba(220, 38, 38, 0.25);
-  --color-slate: #647a96;
-  /* `teal` is the informational/"calm" tone used across panels; it now maps
-     to the brand's slate blue so the name stays and the palette changes. */
+  --color-gold: #fbbf24;
+  --color-brand: #f97316;
+  --color-slate: #55708f;
+  /* `teal` is the informational/"calm" tone used across panels. */
   --color-teal: var(--color-slate);
 
-  --color-text: #1a1a2e;
-  --color-subtext1: #4a5568;
-  --color-subtext0: #718096;
-  --color-overlay2: #a0aec0;
-  --color-overlay1: #cbd5e0;
-  --color-overlay0: #e2e8f0;
-  --color-surface2: #eae6de;
-  --color-surface1: #f5f1eb;
+  --color-text: #12161a;
+  --color-subtext1: #454f5b;
+  --color-subtext0: #5f6b78;
+  --color-overlay2: #9aa4af;
+  --color-overlay1: #c9cfd6;
+  --color-overlay0: #dfe3e6;
+  --color-surface2: #e3e6e1;
+  --color-surface1: #eceeea;
   --color-surface0: #ffffff;
-  --color-base: #faf8f5;
-  --color-mantle: #f0ece4;
-  --color-crust: #e5e0d8;
+  --color-base: #f5f6f3;
+  --color-mantle: #ecefea;
+  --color-crust: #e1e5df;
 
   /* Spring easings from Motion MCP */
   --spring-snappy: linear(
@@ -72,14 +73,12 @@
 
   /* ── NationCam Mono roles (DAN-231). New names only — every value below
      points at an existing palette colour, nothing new is introduced. ── */
-  /* Orange as text: no orange reaches 4.5:1 on the light base, so
-     accent-fg (accent-hover, 3.4:1) is for large text and non-text marks
-     (focus rings, numbers ≥ 24px), and accent-ink falls back to ink for small
-     text in light mode. In dark mode both are the accent itself (7:1). */
-  --color-accent-fg: var(--color-accent-hover);
-  --color-accent-ink: var(--color-text);
-  /* Dark ink on orange buttons in both themes (light-mode --color-text). */
-  --color-on-accent: #1a1a2e;
+  /* Accent as text: cobalt is 6:1 on the light base and sky is 9:1 on
+     charcoal, so both roles are the accent itself in both themes. */
+  --color-accent-fg: var(--color-accent);
+  --color-accent-ink: var(--color-accent);
+  /* Ink on accent buttons: white on cobalt here, near-black on sky in dark. */
+  --color-on-accent: #ffffff;
   --color-live-bg: var(--color-surface0);
   /* Hairline roles */
   --color-border: var(--color-overlay0);
@@ -88,13 +87,16 @@
   --color-label: var(--color-subtext1); /* mono labels */
   --grain-opacity: 0.028;
 
-  /* Rhythm + measure (draft frame): 128px sections / 24px gutter on
+  /* Rhythm + measure (draft frame): 96px sections / 24px gutter on
      desktop, 72px / 16px under 768px. */
-  --section-y: 128px;
+  --section-y: 96px;
   --measure: 1080px;
+  /* The wide measure for walls and catalogues: put `wide` on a wrapper and
+     every `measure` / `page-container` inside it uses this instead. */
+  --measure-wide: 1440px;
   --gutter: 24px;
   --nav-h: 64px;
-  --tracking-display: -0.025em;
+  --tracking-display: -0.02em;
   --tracking-mono: 0.02em;
 
   /* Extended spring easings — from Motion MCP studio */
@@ -155,34 +157,35 @@
 }
 
 /* ═══════════════════════════════════════════════
-   Observatory Theme — Dark Mode
+   Live Wall theme: dark mode (the default), matte anodized charcoal
    ═══════════════════════════════════════════════ */
 html.dark {
-  --color-accent: #f97316;
-  --color-accent-hover: #fb923c;
-  --color-accent-glow: rgba(249, 115, 22, 0.2);
+  --color-accent: #38bdf8;
+  --color-accent-hover: #7dd3fc;
+  --color-accent-glow: rgba(56, 189, 248, 0.16);
   --color-live: #ef4444;
   --color-live-glow: rgba(239, 68, 68, 0.3);
   --color-slate: #8fa6c2;
   --color-teal: var(--color-slate);
 
-  --color-text: #e8e4dc;
-  --color-subtext1: #94a3b8;
-  --color-subtext0: #64748b;
-  --color-overlay2: #475569;
-  --color-overlay1: #334155;
-  --color-overlay0: #1e293b;
-  --color-surface2: #2d3a50;
-  --color-surface1: #243044;
-  --color-surface0: #1a2233;
-  --color-base: #0a0e17;
-  --color-mantle: #0f1520;
-  --color-crust: #080c14;
+  --color-text: #f4f6f8;
+  --color-subtext1: #a1aab8;
+  --color-subtext0: #737e8e;
+  --color-overlay2: #4b5563;
+  --color-overlay1: #373e4a;
+  --color-overlay0: #282d36;
+  --color-surface2: #2a3039;
+  --color-surface1: #21252c;
+  --color-surface0: #1a1d22;
+  --color-base: #121417;
+  --color-mantle: #0d0f12;
+  --color-crust: #090b0e;
 
-  --color-accent-fg: var(--color-accent);
-  --color-accent-ink: var(--color-accent);
+  --color-on-accent: #090b0e;
   --color-live-bg: var(--color-crust);
-  --color-border-input: var(--color-overlay2);
+  --color-border: #282d36;
+  --color-border-strong: #373e4a;
+  --color-border-input: #4b5563;
   --grain-opacity: 0.04;
 }
 
@@ -211,6 +214,8 @@ html.dark .brand-shield-fill {
   --color-accent-glow: var(--color-accent-glow);
   --color-live: var(--color-live);
   --color-live-glow: var(--color-live-glow);
+  --color-gold: var(--color-gold);
+  --color-brand: var(--color-brand);
   --color-teal: var(--color-teal);
   --color-slate: var(--color-slate);
 
@@ -236,8 +241,9 @@ html.dark .brand-shield-fill {
   --color-border-input: var(--color-border-input);
   --color-label: var(--color-label);
 
-  --font-display: 'Saira', ui-sans-serif, system-ui, sans-serif;
-  --font-sans: 'Outfit', ui-sans-serif, system-ui, sans-serif;
+  --font-display:
+    'Space Grotesk', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
   /* NationCam Mono type scale. xs/sm/base are Tailwind's own 12/14/16;
@@ -263,11 +269,11 @@ html.dark .brand-shield-fill {
 
   --tracking-mono: 0.02em;
 
-  /* Radius scale 4/6/8/12 (same as Tailwind's sm/md/lg/xl, pinned). */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  /* Radius scale 2/3/4/6: the Live Wall's crisp, near-square corners. */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
   --radius-pill: 100px;
 
   /* max-w-measure = the 1080px content measure */
@@ -288,6 +294,7 @@ body {
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.6;
+  font-variant-numeric: lining-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition:
@@ -567,7 +574,7 @@ body {
 /* ── NationCam Mono utilities (DAN-231) ── */
 
 /* The measure without the vertical margins: `measure` on a section's inner
-   wrapper, `section-y` for the 128px/72px top rhythm between sections. */
+   wrapper, `section-y` for the 96px/72px top rhythm between sections. */
 @utility measure {
   width: 100%;
   max-width: calc(var(--measure) + 2 * var(--gutter));
@@ -577,6 +584,18 @@ body {
 
 @utility section-y {
   padding-top: var(--section-y);
+}
+
+/* Wide wrapper: see --measure-wide. */
+@utility wide {
+  --measure: var(--measure-wide);
+}
+
+/* Stats and prices: display face, tabular lining figures. */
+@utility num {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 /* Mono eyebrow / label: 12px JetBrains Mono, uppercase, label colour. */
@@ -630,7 +649,7 @@ body {
     font-family: var(--font-display);
     font-size: clamp(32px, 5vw, 48px);
     line-height: 1.1;
-    font-weight: 800;
+    font-weight: 600;
     letter-spacing: var(--tracking-display);
     color: var(--color-text);
     text-wrap: balance;
@@ -641,7 +660,7 @@ body {
     font-family: var(--font-display);
     font-size: clamp(26px, 3.4vw, 32px);
     line-height: 1.15;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: var(--tracking-display);
     color: var(--color-text);
     text-wrap: balance;
@@ -697,7 +716,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 .stream-player {
   position: relative;
   overflow: hidden;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   background: var(--color-crust);
 }
 
@@ -851,6 +870,386 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   border: none;
   border-radius: 50%;
   background: var(--color-accent);
+}
+
+/* ═══════════════════════════════════════════════
+   Live Wall (home page) — components/home/LiveWall.tsx
+   One main screen (2x2) and five tiles in a fixed 3x3 mosaic, with the
+   action rail beside it. The cells never change size: promoting a tile only
+   swaps what two cells show.
+   ═══════════════════════════════════════════════ */
+.wall {
+  --wall-gap: 4px;
+  --wall-bar: 64px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 22vw, 28rem);
+  gap: 12px;
+  /* <main> clears 56px of the 64px navbar; the rest of it is added here. */
+  padding: 20px clamp(12px, 1.25vw, 24px) 0;
+}
+
+.wall-screen {
+  min-width: 0;
+}
+
+.wall-mosaic {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: var(--wall-gap);
+  aspect-ratio: 16 / 9;
+  /* The whole wall, bar included, stays above the fold on a short, wide
+     window; the cells crop their pictures instead of growing past it. */
+  max-height: max(320px, calc(100svh - var(--nav-h) - var(--wall-bar) - 44px));
+}
+
+.wall-stage,
+.wall-tile {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-crust);
+}
+
+.wall-stage {
+  grid-column: 1 / 3;
+  grid-row: 1 / 3;
+}
+
+/* The player (and the pre-roll in front of it) fills the cell instead of
+   keeping its own 16:9 box. */
+.wall-stage .stream-player {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.wall-tile {
+  display: block;
+  padding: 0;
+  border: 0;
+  color: #f4f6f8;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wall-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 200ms var(--spring-ease-out);
+}
+
+.wall-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(9, 11, 14, 0.88), transparent 50%);
+}
+
+.wall-tile:hover img {
+  transform: scale(1.03);
+}
+
+.wall-tile:hover,
+.wall-tile:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.wall-tile-label {
+  position: absolute;
+  z-index: 1;
+  right: 12px;
+  bottom: 8px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.wall-tile-swap {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: rgba(9, 11, 14, 0.75);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.wall-tile:hover .wall-tile-swap,
+.wall-tile:focus-visible .wall-tile-swap {
+  opacity: 1;
+}
+
+.wall-live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-live);
+}
+
+.wall-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: var(--wall-bar);
+  margin-top: var(--wall-gap);
+  padding: 0 12px 0 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface0);
+}
+
+.wall-rail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wall-card {
+  display: block;
+  padding: 16px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+a.wall-card:hover {
+  border-color: var(--color-accent);
+  background: var(--color-surface1);
+}
+
+a.wall-card.primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+a.wall-card.primary:hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+}
+
+.wall-stat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  border-color: var(--color-border);
+  background: var(--color-surface0);
+}
+
+/* The state list takes whatever height the card has left and shows only
+   whole rows: rows past the last one that fits are 0 tall and clipped. */
+.wall-states {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-rows: repeat(auto-fill, 40px);
+  grid-auto-rows: 0;
+  min-height: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.wall-states li {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wall-states a {
+  display: flex;
+  height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.wall-states a:hover {
+  color: var(--color-accent-ink);
+}
+
+.wall-states .num {
+  color: var(--color-subtext1);
+}
+
+@media (max-width: 1023px) {
+  .wall {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wall-mosaic {
+    max-height: none;
+  }
+  .wall-rail {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wall-states {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  /* Phone: the main screen full width, its bar right under it, then two
+     tiles and three. The mosaic box dissolves so the bar can sit between. */
+  .wall-screen {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--wall-gap);
+  }
+  .wall-mosaic {
+    display: contents;
+  }
+  .wall-stage {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .wall-bar {
+    grid-column: 1 / -1;
+    order: 1;
+    margin-top: 0;
+  }
+  .wall-tile {
+    order: 2;
+    grid-column: span 3;
+    aspect-ratio: 16 / 9;
+  }
+  .wall-tile:nth-of-type(n + 3) {
+    grid-column: span 2;
+    aspect-ratio: 4 / 3;
+  }
+  .wall-tile-label {
+    right: 8px;
+    left: 8px;
+  }
+  .wall-rail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ═══════════════════════════════════════════════
+   Lanes: priced columns that share their row lines (subgrid), so the price,
+   the features and the button sit on one line across every column.
+   ═══════════════════════════════════════════════ */
+.lanes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface0);
+}
+
+.lanes.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.lane {
+  position: relative;
+  display: grid;
+  grid-row: span var(--lane-rows, 7);
+  grid-template-rows: subgrid;
+  min-width: 0;
+  border-left: 1px solid var(--color-border);
+}
+
+.lane:first-child {
+  border-left: 0;
+}
+
+.lane > * {
+  margin: 0;
+  padding: 14px 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+.lane > :first-child {
+  min-height: 88px;
+  padding-top: 20px;
+  border-top: 0;
+}
+
+.lane > :last-child {
+  padding-bottom: 20px;
+}
+
+.lane.alt {
+  background: var(--color-base);
+}
+
+/* A lane that is one choice of a radio group: the whole column is the label. */
+.lane.pick {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.lane.pick:hover {
+  background: var(--color-surface1);
+}
+
+.lane.pick:has(:checked) {
+  background: var(--color-base);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+
+.lane.pick:has(:focus-visible) {
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1099px) {
+  .lanes:not(.three) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lanes:not(.three) .lane:nth-child(odd) {
+    border-left: 0;
+  }
+  .lanes:not(.three) .lane:nth-child(n + 3) > :first-child {
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+@media (max-width: 767px) {
+  .lanes:not(.three),
+  .lanes.three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lanes .lane {
+    border-left: 0;
+  }
+  .lanes .lane:nth-child(n + 2) > :first-child {
+    border-top: 1px solid var(--color-border);
+  }
+  .lane > :first-child {
+    min-height: 0;
+  }
 }
 
 /* ═══════════════════════════════════════════════

@@ -53,7 +53,6 @@ function NewCamerasPage() {
         <div>
           <SectionHead
             as="h1"
-            eyebrow="Newest"
             title="Newest Cameras"
             body="The latest additions to our network, newest first."
           />

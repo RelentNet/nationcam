@@ -5,7 +5,7 @@ import type {
   TextareaHTMLAttributes,
 } from 'react'
 
-/** Shared control look: 40px, base background, 3:1 input border, orange
+/** Shared control look: 40px, base background, 3:1 input border, accent
  *  focus ring. Exported for controls that cannot use the components. */
 export const controlClasses =
   'block w-full min-w-0 rounded-md border border-border-input bg-base px-3 font-sans text-sm text-text transition-[border-color,box-shadow] duration-150 placeholder:text-subtext0 focus:border-accent-fg focus:shadow-[0_0_0_1px_var(--color-accent-fg),0_0_0_4px_var(--color-accent-glow)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60'

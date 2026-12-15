@@ -123,14 +123,8 @@ function FreeCameraPage() {
       <section aria-labelledby="fc-h1">
         <div className="grid grid-cols-1 items-center gap-12 min-[960px]:grid-cols-2 min-[960px]:gap-16">
           <div>
-            <div
-              aria-hidden="true"
-              className="mb-7 h-[3px] w-16 bg-gradient-to-r from-accent to-accent-hover"
-            />
-            <Eyebrow variant="pill">Free camera</Eyebrow>
             <h1 id="fc-h1" className="text-h1">
-              Get a <span className="text-accent-fg">free camera</span> for your
-              site
+              Get a free camera for your site
             </h1>
             <p className="mt-5 max-w-[40ch] text-lede leading-normal text-subtext1">
               NationCam installs one of its cameras at a place worth watching,
@@ -192,8 +186,6 @@ function FreeCameraPage() {
       {/* 01 What you get */}
       <section className="section-y" aria-labelledby="fc-get">
         <SectionHead
-          number="01"
-          eyebrow="What you get"
           id="fc-get"
           title="What you get"
           body="A camera, a page of your own, and a way onto your own website."
@@ -203,13 +195,8 @@ function FreeCameraPage() {
           cols={2}
           className="lg:grid-cols-6 lg:[&>li]:col-span-2 lg:[&>li:nth-child(-n+2)]:col-span-3 max-lg:[&>li:first-child]:col-span-full"
         >
-          {youGet.map((g, i) => (
-            <RuledCell
-              key={g.title}
-              as="li"
-              index={indexLabel(i)}
-              title={g.title}
-            >
+          {youGet.map((g) => (
+            <RuledCell key={g.title} as="li" title={g.title}>
               <p>{g.text}</p>
             </RuledCell>
           ))}
@@ -219,8 +206,6 @@ function FreeCameraPage() {
       {/* 02 What we need */}
       <section className="section-y" aria-labelledby="fc-need">
         <SectionHead
-          number="02"
-          eyebrow="Requirements"
           id="fc-need"
           title="What we need from you"
           body="Four things at the site."
@@ -252,8 +237,6 @@ function FreeCameraPage() {
       {/* 03 How applying works */}
       <section className="section-y" aria-labelledby="fc-flow">
         <SectionHead
-          number="03"
-          eyebrow="Applying"
           id="fc-flow"
           title="How applying works"
           body="Three steps from application to a camera on site."
@@ -278,8 +261,6 @@ function FreeCameraPage() {
         aria-labelledby="fc-app"
       >
         <SectionHead
-          number="04"
-          eyebrow="Application"
           id="fc-app"
           title="Apply for a camera"
           body="Tell us about your site. We will review it and get back to you."

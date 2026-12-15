@@ -6,7 +6,7 @@ export interface DataTableColumn {
   header: ReactNode
   /** Mono sub-line under a highlighted header ("$79 / camera / mo"). */
   sub?: ReactNode
-  /** Plan-style column head: Saira, ink, orange top rule. */
+  /** Plan-style column head: display face, ink, accent top rule. */
   highlight?: boolean
 }
 

@@ -219,6 +219,14 @@ export const defaultConfig: QuoteConfig = {
 
 /* ──── Lookups ──── */
 
+/**
+ * The plan a link asked for (`/construction?plan=essential`), or undefined for
+ * anything that is not one of ours. The value comes from the address bar.
+ */
+export function planFromSearch(value: unknown): PlanId | undefined {
+  return plans.find((p) => p.id === value)?.id
+}
+
 export function getPlan(id: PlanId): Plan {
   return plans.find((p) => p.id === id) ?? plans[0]
 }

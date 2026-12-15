@@ -49,7 +49,6 @@ function PopularCamerasPage() {
         <div>
           <SectionHead
             as="h1"
-            eyebrow="Most watched"
             title="Most Watched Cameras"
             body="Every camera in our network, ranked by total views."
           />

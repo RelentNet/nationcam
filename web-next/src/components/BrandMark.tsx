@@ -5,7 +5,7 @@ import { SHIELD, WORDMARK } from '@/lib/brandPaths'
  * The NationCam brand marks as inline SVG, drawn from the same path data as
  * public/brand/*.svg and the favicons. Border and navy lettering use
  * `currentColor`, so a parent's `text-text` makes them navy in light mode and
- * white in dark mode; the orange C / CAM always use the accent token. The
+ * white in dark mode; the orange C / CAM always use the brand token (--color-brand). The
  * shield's fill is white in light mode and transparent in dark mode
  * (`.brand-shield-fill` in styles.css), matching the reverse artwork.
  */
@@ -66,13 +66,13 @@ export function Shield({
           </>
         )}
         <GlyphPath glyph={pair.n} fill="currentColor" />
-        <GlyphPath glyph={pair.c} fill="var(--color-accent)" />
+        <GlyphPath glyph={pair.c} fill="var(--color-brand)" />
       </g>
     </svg>
   )
 }
 
-/** NATIONCAM wordmark: NATION in currentColor, CAM in the accent. */
+/** NATIONCAM wordmark: NATION in currentColor, CAM in the brand orange. */
 export function Wordmark({
   className = '',
   title = 'NationCam',
@@ -92,7 +92,7 @@ export function Wordmark({
         transform={`translate(0 ${String(WORDMARK.capHeight)}) scale(${String(WORDMARK.scaleX)} 1)`}
       >
         <path d={WORDMARK.nation} fill="currentColor" />
-        <path d={WORDMARK.cam} fill="var(--color-accent)" />
+        <path d={WORDMARK.cam} fill="var(--color-brand)" />
       </g>
     </svg>
   )

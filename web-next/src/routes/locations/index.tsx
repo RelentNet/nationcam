@@ -231,7 +231,6 @@ function LocationsHeader() {
     <Reveal variant="blur">
       <SectionHead
         as="h1"
-        eyebrow="Browse by state"
         title="Locations"
         body="Browse live cameras across the United States. Select a state to view available cameras."
       />
