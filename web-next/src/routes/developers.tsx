@@ -1,5 +1,5 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
@@ -375,6 +375,19 @@ function DevelopersPage() {
     ...nav.map(([id]) => id),
     ...api.groups.map((g) => `ref-${slug(g.tag)}`),
   ])
+  // Keep the marked link in sight inside the sidebar's own scroll box; set
+  // its scrollTop rather than scrollIntoView, which could move the page.
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const sidebar = navRef.current
+    const link = sidebar?.querySelector<HTMLElement>('a[aria-current]')
+    if (!sidebar || !link) return
+    const box = sidebar.getBoundingClientRect()
+    const at = link.getBoundingClientRect()
+    if (at.top < box.top) sidebar.scrollTop += at.top - box.top - 8
+    else if (at.bottom > box.bottom)
+      sidebar.scrollTop += at.bottom - box.bottom + 8
+  }, [active])
 
   return (
     <div className={pageShell}>
@@ -407,6 +420,7 @@ function DevelopersPage() {
 
       <div className="mt-10 grid grid-cols-1 gap-x-16 lg:grid-cols-[232px_minmax(0,1fr)]">
         <nav
+          ref={navRef}
           aria-label="On this page"
           className="mb-10 hidden self-start border-r border-border pr-6 text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
         >

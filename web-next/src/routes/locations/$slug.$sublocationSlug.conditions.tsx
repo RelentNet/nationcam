@@ -8,6 +8,7 @@ import {
   fetchConditions,
   fetchLightning,
   fetchSublocationBySlug,
+  fetchWeather,
 } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { SITE_URL, seo } from '@/lib/seo'
@@ -34,12 +35,21 @@ export const Route = createFileRoute(
     // Same coordinate gate as the API: no lat/lng, no page.
     if (sublocation.lat == null || sublocation.lng == null) throw notFound()
 
-    const [conditions, lightning, alerts] = await Promise.all([
+    // Weather is read only for the location's time zone (the tide chart's
+    // "Now"); null on any failure, and the mark is then left out.
+    const [conditions, lightning, alerts, weather] = await Promise.all([
       fetchConditions(params.sublocationSlug),
       fetchLightning(params.sublocationSlug),
       fetchAlerts(params.sublocationSlug),
+      fetchWeather(params.sublocationSlug),
     ])
-    return { sublocation, conditions, lightning, alerts }
+    return {
+      sublocation,
+      conditions,
+      lightning,
+      alerts,
+      timeZone: weather?.timezone ?? null,
+    }
   },
   head: ({ loaderData, params }) => {
     if (!loaderData) return {}
@@ -99,14 +109,56 @@ function dayLabel(date: string): string {
   })
 }
 
-/** "2026-09-26 01:15" → "1:15 AM Sat" — NOAA's naive local timestamp. */
+/**
+ * "2026-09-26 01:15" → that wall-clock time as UTC milliseconds. NOAA's
+ * times are the station's clock with no zone; reading them as UTC on the
+ * server and in every browser gives the same labels and the same chart, so
+ * hydration never disagrees. Null for anything else.
+ */
+function wallMs(time: string): number | null {
+  const m = time.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null
+}
+
+/** Now on the location's own wall clock, in the same UTC-ms terms as
+ *  `wallMs`. Null for a zone this browser does not know. */
+function wallNow(timeZone: string): number | null {
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
+        .formatToParts(new Date())
+        .map((p) => [p.type, p.value]),
+    )
+    const ms = Date.UTC(
+      +parts.year,
+      +parts.month - 1,
+      +parts.day,
+      +parts.hour,
+      +parts.minute,
+    )
+    return Number.isNaN(ms) ? null : ms
+  } catch {
+    return null
+  }
+}
+
+/** "2026-09-26 01:15" → "Sat 1:15 AM", the station's own clock. */
 function tideTimeLabel(time: string): string {
-  const d = new Date(time.replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return time
-  return d.toLocaleString('en-US', {
+  const ms = wallMs(time)
+  if (ms === null) return time
+  return new Date(ms).toLocaleString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
     weekday: 'short',
+    timeZone: 'UTC',
   })
 }
 
@@ -138,29 +190,46 @@ const STRETCH = {
   className: 'absolute inset-0 h-full w-full overflow-visible',
 } as const
 
-/** The next 48 hours of hi/lo tide predictions as a curve: a 0 ft datum
- *  line, each turn labelled with its height, and a "Now" mark when the
- *  current time falls inside the plotted window. A glance at "is the tide
- *  coming in", not a navigational chart. */
-function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
+/** The next 48 hours of hi/lo tide predictions as a curve: a dashed 0 ft
+ *  datum line, each turn labelled with its height, and a "Now" mark when
+ *  the location's current time falls inside the plotted window. A glance at
+ *  "is the tide coming in", not a navigational chart. */
+function TideCurve({
+  predictions,
+  timeZone,
+}: {
+  predictions: Array<TidePrediction>
+  /** The location's IANA zone; without one there is no "Now" mark. */
+  timeZone: string | null
+}) {
   const fillId = useId()
-  // Only after mount: the server's clock would disagree with the viewer's
-  // on where "now" falls, and the mark would flash on hydration.
+  // After mount only (the server cannot render a moment that stays true),
+  // then every minute. On the location's clock, so every viewer sees the
+  // mark in the same place against the station's times.
   const [now, setNow] = useState<number | null>(null)
-  useEffect(() => setNow(Date.now()), [])
-  if (predictions.length < 2) return null
+  useEffect(() => {
+    if (!timeZone) {
+      setNow(null)
+      return
+    }
+    const tick = () => setNow(wallNow(timeZone))
+    tick()
+    const id = setInterval(tick, 60_000)
+    return () => clearInterval(id)
+  }, [timeZone])
+
+  const parsed = predictions.flatMap((p) => {
+    const t = wallMs(p.time)
+    return t === null ? [] : [{ p, t }]
+  })
+  if (parsed.length < 2) return null
 
   const padX = 6
   const top = 16
   const bottom = 80
 
-  // ponytail: NOAA's times are the station's wall clock with no zone, read
-  // here in the viewer's zone; "Now" is right for a viewer in the station's
-  // zone. Needs the station's UTC offset from the API to be exact elsewhere.
-  const times = predictions.map((p) =>
-    new Date(p.time.replace(' ', 'T')).getTime(),
-  )
-  const heights = predictions.map((p) => p.height_ft)
+  const times = parsed.map(({ t }) => t)
+  const heights = parsed.map(({ p }) => p.height_ft)
   const minT = Math.min(...times)
   const maxT = Math.max(...times)
   // The datum (0 ft, MLLW) is always on the chart, so a low tide below it
@@ -172,8 +241,8 @@ function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
   const xOf = (t: number) => padX + ((t - minT) / spanT) * (100 - padX * 2)
   const yOf = (h: number) => bottom - ((h - minH) / spanH) * (bottom - top)
 
-  const points = predictions.map((p, i) => ({
-    x: xOf(times[i]),
+  const points = parsed.map(({ p, t }) => ({
+    x: xOf(t),
     y: yOf(p.height_ft),
     p,
   }))
@@ -211,8 +280,9 @@ function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
           x2={100}
           y1={zeroY}
           y2={zeroY}
-          stroke="var(--color-border-strong)"
+          stroke="var(--color-subtext0)"
           strokeWidth={1}
+          strokeDasharray="4 4"
           vectorEffect="non-scaling-stroke"
         />
         {nowX !== null && (
@@ -235,12 +305,6 @@ function TideCurve({ predictions }: { predictions: Array<TidePrediction> }) {
           vectorEffect="non-scaling-stroke"
         />
       </svg>
-      <span
-        className="absolute right-0 -translate-y-1/2 bg-surface0 px-1 py-0.5 font-mono text-[10px] leading-none tracking-[0.08em] text-subtext1 uppercase"
-        style={{ top: `${zeroY}%` }}
-      >
-        0 ft · MLLW
-      </span>
       {nowX !== null && (
         <span
           className="absolute top-0 -translate-x-1/2 rounded-[2px] bg-text px-1.5 py-0.5 font-mono text-[10px] leading-none font-semibold tracking-[0.1em] text-(--color-base) uppercase"
@@ -382,8 +446,12 @@ function ForecastCard({
   range: [number, number]
 }) {
   const span = range[1] - range[0] || 1
-  const left = ((low_f - range[0]) / span) * 100
-  const width = Math.max(((high_f - low_f) / span) * 100, 2)
+  const width = Math.min(Math.max(((high_f - low_f) / span) * 100, 2), 100)
+  // A flat day at the top of the range keeps its sliver inside the track.
+  const left = Math.min(
+    Math.max(((low_f - range[0]) / span) * 100, 0),
+    100 - width,
+  )
   return (
     <RuledCell className="p-5">
       <h3 className="mb-2 text-sm leading-none font-semibold text-text">
@@ -431,7 +499,8 @@ function RailHeading({ id, children }: { id: string; children: ReactNode }) {
 
 function ConditionsRoute() {
   const { slug } = Route.useParams()
-  const { sublocation, conditions, lightning, alerts } = Route.useLoaderData()
+  const { sublocation, conditions, lightning, alerts, timeZone } =
+    Route.useLoaderData()
   const hubParams = { slug, sublocationSlug: sublocation.slug }
 
   return (
@@ -511,12 +580,26 @@ function ConditionsRoute() {
                 <SectionTitle
                   id="cond-tides"
                   title="Tides"
-                  aside={conditions.tides.station_name}
+                  aside={
+                    <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span>{conditions.tides.station_name}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className="w-4 border-t border-dashed border-subtext0"
+                        />
+                        0 ft · MLLW
+                      </span>
+                    </span>
+                  }
                 />
                 <div
                   className={`${CARD} grid items-center gap-x-6 gap-y-4 p-5 md:grid-cols-[minmax(0,1fr)_260px]`}
                 >
-                  <TideCurve predictions={conditions.tides.predictions} />
+                  <TideCurve
+                    predictions={conditions.tides.predictions}
+                    timeZone={timeZone}
+                  />
                   <table className="w-full border-collapse text-sm">
                     <caption className="sr-only">
                       High and low tides over the next 48 hours
