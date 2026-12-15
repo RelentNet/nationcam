@@ -173,7 +173,7 @@ function WindDial({ weather: w }: { weather: Weather }) {
         {bearing != null && (
           <g transform={`rotate(${bearing} 28 28)`}>
             <path d="M28 42L23 28H33Z" fill="currentColor" opacity=".6" />
-            <path d="M28 12L34 30L28 27L22 30Z" fill="#ff5a00" />
+            <path d="M28 12L34 30L28 27L22 30Z" fill="var(--color-accent)" />
             <circle
               cx="28"
               cy="28"
@@ -245,7 +245,7 @@ function SolarArc({
             <path
               d="M8 48A40 40 0 0 1 88 48"
               fill="none"
-              stroke="#ff5a00"
+              stroke="var(--color-accent)"
               strokeWidth="2"
               pathLength="1"
               strokeDasharray={`${progress.pct} 1`}
@@ -256,7 +256,7 @@ function SolarArc({
               r="5"
               className={
                 progress.isDay
-                  ? 'fill-[#ff5a00] stroke-surface0'
+                  ? 'fill-accent stroke-surface0'
                   : 'fill-surface0 stroke-subtext1'
               }
               strokeWidth="2"
@@ -298,9 +298,9 @@ const toneLabelClasses: Record<Tone, string> = {
 }
 
 const gauge = {
-  calm: { segments: 2, color: 'bg-slate' },
-  caution: { segments: 4, color: 'bg-[#ff5a00]' },
-  alert: { segments: 6, color: 'bg-[#e62824]' },
+  calm: { segments: 2, color: 'bg-overlay2' },
+  caution: { segments: 4, color: 'bg-accent' },
+  alert: { segments: 6, color: 'bg-live' },
 }
 
 function StatusTile({
@@ -941,15 +941,15 @@ export default function NowPanel({
             </p>
             <div className="flex items-center gap-3 text-xs leading-none text-subtext1">
               <span className="inline-flex items-center">
-                <i className="mr-1.5 inline-block h-2 w-2 bg-slate" />
+                <i className="mr-1.5 inline-block h-2 w-2 bg-overlay2" />
                 Calm
               </span>
               <span className="inline-flex items-center">
-                <i className="mr-1.5 inline-block h-2 w-2 bg-[#ff5a00]" />
+                <i className="mr-1.5 inline-block h-2 w-2 bg-accent" />
                 Caution
               </span>
               <span className="inline-flex items-center">
-                <i className="mr-1.5 inline-block h-2 w-2 bg-[#e62824]" />
+                <i className="mr-1.5 inline-block h-2 w-2 bg-live" />
                 Alert
               </span>
             </div>
