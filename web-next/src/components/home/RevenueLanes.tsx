@@ -53,7 +53,7 @@ export default function RevenueLanes() {
   ]
 
   return (
-    <section className="measure section-y" aria-labelledby="home-lanes">
+    <section className="measure pt-14 sm:pt-16" aria-labelledby="home-lanes">
       <h2 id="home-lanes" className="mb-2">
         Put NationCam to work
       </h2>
@@ -67,7 +67,7 @@ export default function RevenueLanes() {
             <div>
               <h3 className="mb-0 text-[22px] leading-tight">{plan.name}</h3>
               {recommended && (
-                <span className="mt-2 inline-block rounded-sm bg-gold px-2 text-sm leading-6 font-bold text-[#121417]">
+                <span className="mt-2 inline-block rounded-sm border border-accent/35 bg-accent/15 px-2 text-sm leading-6 font-semibold text-accent-hover">
                   Recommended
                 </span>
               )}

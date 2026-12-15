@@ -1,6 +1,5 @@
 import type { QuoteConfig } from '@/lib/constructionPricing'
 import { howItWorks, photoCameraNote } from '@/lib/constructionPricing'
-import SectionHead from '@/components/ui/SectionHead'
 
 /**
  * "How it works", written from the visitor's current picks. Renders its head
@@ -11,18 +10,21 @@ export default function HowItWorks({ config }: { config: QuoteConfig }) {
   const note = photoCameraNote(config)
   return (
     <>
-      <SectionHead
-        id="how-it-works-heading"
-        title="How it works"
-        body="Written from the setup you picked above."
-      />
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-x-12 gap-y-2">
+        <h2 id="how-it-works-heading" className="mb-0">
+          How it works
+        </h2>
+        <p className="mb-0 text-subtext1">
+          Written from the setup you picked above.
+        </p>
+      </div>
       <ol className="m-0 grid list-none grid-cols-1 overflow-hidden rounded-xl border border-border bg-surface0 p-0 sm:grid-cols-2 lg:grid-cols-5">
         {steps.map((step, i) => (
           <li
             key={step.title}
-            className="rule-cell grid min-w-0 grid-cols-[48px_1fr] gap-x-3 gap-y-1 p-6 lg:grid-cols-1 lg:px-5 lg:pb-7"
+            className="rule-cell grid min-w-0 grid-cols-[48px_1fr] content-start gap-x-3 gap-y-1 p-5 lg:grid-cols-1"
           >
-            <span className="row-span-2 flex items-baseline gap-1.5 font-mono text-xs leading-[1.6] font-semibold whitespace-nowrap text-accent-ink before:inline-block before:h-0.5 before:w-2 before:self-center before:bg-accent before:content-[''] lg:mb-7 lg:row-auto">
+            <span className="row-span-2 flex items-baseline gap-1.5 font-mono text-xs leading-[1.6] font-semibold whitespace-nowrap text-accent-ink before:inline-block before:h-0.5 before:w-2 before:self-center before:bg-accent before:content-[''] lg:row-auto lg:mb-3">
               {String(i + 1).padStart(2, '0')}
             </span>
             <h3 className="mb-0">{step.title}</h3>

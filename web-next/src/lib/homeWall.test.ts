@@ -3,8 +3,10 @@ import type { State, Sublocation, Video } from '@/lib/types'
 import type { WallCamera } from '@/lib/homeWall'
 import {
   WALL_SIZE,
+  flagshipTier,
   isSponsorable,
   networkStat,
+  pickMostWatched,
   pickWallCameras,
   promote,
   wallCamera,
@@ -192,6 +194,87 @@ describe('pickWallCameras', () => {
 
   it('honours a smaller wall', () => {
     expect(pickWallCameras(venice1, ranked, states, subs, 3)).toHaveLength(3)
+  })
+})
+
+describe('the wall puts the best-looking cameras first', () => {
+  const on = (v: Video, list = subs) => wallCamera(v, states, list)!
+
+  it('ranks a partner camera, then a view people come for, then a road', () => {
+    expect(flagshipTier(on(venice1))).toBe(0)
+    expect(flagshipTier(on(pickleball))).toBe(0)
+    // Named for the place: the Strip, a mountain pass.
+    expect(flagshipTier(on(vegas))).toBe(1)
+    expect(flagshipTier(on(donner))).toBe(1)
+    expect(flagshipTier(on(iowa))).toBe(2)
+  })
+
+  it('reads the camera title as well as the location', () => {
+    const titled = (title: string) =>
+      flagshipTier(on(road(90, 6, 60), subs)) === 2 &&
+      flagshipTier(on({ ...road(90, 6, 60), title }))
+    expect(titled('Las Vegas Blvd at Bellagio')).toBe(1)
+    expect(titled('Bay Bridge East Span')).toBe(1)
+    expect(titled('Downtown Duluth from the Alworth Building')).toBe(1)
+    expect(titled('Centennial Bridge')).toBe(2)
+    // A word that only contains a scenic one is still a road.
+    expect(titled('I-80 underpass at 4th Street')).toBe(2)
+  })
+
+  it('shows a scenic camera before a more-watched highway camera', () => {
+    // Iowa's bridge camera is the most watched; the wall has three tiles.
+    const byViews = [iowa, vegas, donner, copper, pickleball]
+    expect(ids(pickWallCameras(venice1, byViews, states, subs, 4))).toEqual([
+      6, 12, 20, 15,
+    ])
+  })
+
+  it('keeps most-watched order among cameras that look alike', () => {
+    expect(
+      ids(pickWallCameras(null, [copper, vegas, donner], states, subs)),
+    ).toEqual([24, 20, 15])
+  })
+
+  it('still uses a road camera when nothing better is left', () => {
+    expect(ids(pickWallCameras(venice1, [iowa, vegas], states, subs))).toEqual([
+      6, 20, 58,
+    ])
+  })
+})
+
+describe('pickMostWatched', () => {
+  const row = (list: Array<Video>, size: number) =>
+    pickMostWatched(list, size).map((r) => [r.video.video_id, r.rank])
+
+  it('never shows a camera with no still while enough others have one', () => {
+    // Honolulu is 6th most watched and has no still: the 7th takes its tile.
+    const top = pickMostWatched(ranked, 6)
+    expect(top.map((r) => r.video.video_id)).toEqual([7, 9, 6, 12, 15, 24])
+    expect(top.map((r) => r.video.video_id)).not.toContain(honolulu.video_id)
+  })
+
+  it('keeps each camera’s true place in the ranking', () => {
+    expect(pickMostWatched(ranked, 6).map((r) => r.rank)).toEqual([
+      1, 2, 3, 4, 5, 7,
+    ])
+  })
+
+  it('fills with still-less cameras only when too few have a still', () => {
+    const hilo = road(31, 7, 70, false)
+    expect(row([honolulu, venice1, hilo, donner], 3)).toEqual([
+      [30, 1],
+      [6, 2],
+      [15, 4],
+    ])
+    expect(row([honolulu, hilo], 6)).toEqual([
+      [30, 1],
+      [31, 2],
+    ])
+  })
+
+  it('is empty for an empty ranking or a row of no tiles', () => {
+    expect(pickMostWatched([], 6)).toEqual([])
+    expect(pickMostWatched(ranked, 0)).toEqual([])
   })
 })
 

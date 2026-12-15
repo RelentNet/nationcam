@@ -1,5 +1,14 @@
 # Engineering decisions
 
+## 2026-12-15 · Visual polish: single orange brand accent, unobstructed hero, unified /construction
+
+Live screenshots after PR #171 surfaced six visual flaws that local text checks missed:
+
+- **No pre-roll ad blocking the homepage hero.** Removed `PrerollGate` from `LiveWall` on `/` so visitors immediately see a live camera; pre-roll stays on dedicated camera watch pages.
+- **One brand accent (`#f97316` signal orange) on matte charcoal (`#0e1014`).** Replaced the clashing electric cyan (`#38BDF8`) and yellow `Recommended` pill so the UI matches the `ROUTE NC` orange/white shield logo, favicon, and watermark. Removed the solid-white active toggle box and solid-accent right-rail card.
+- **Homepage right rail, flagship ranking, and dead-tile guard.** Right rail renders a balanced state directory; `pickWallCameras` prioritizes HD partner feeds and iconic skylines over low-res night overpasses; *Most watched* filters out poster-less cameras (preventing empty black cards); removed the redundant second weather wall at the bottom of `/`.
+- **Single unified `/construction` configurator with real visual proof.** Replaced the duplicated `PlanPicker` + `QuoteBuilder` + `ComparePlans` stack (7,313px tall, 0 images) with a visual split hero showing four live NationCam camera posters inside an Overwatch wall frame, followed by one unified `Configurator` + sticky `QuoteSummary` + `QuoteForm`.
+
 ## 2026-12-15 · Live Wall redesign (Direction C) and pricing page
 
 Brandon picked Direction C of the redesign mockups: the home page opens on a

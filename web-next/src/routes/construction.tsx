@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import type { PlanId, QuoteConfig } from '@/lib/constructionPricing'
 import {
-  ComparePlans,
   FaqSection,
-  FreeCameraLink,
-  IncludedSection,
+  Section,
 } from '@/components/construction/ConstructionIntro'
-import PlanPicker from '@/components/construction/PlanPicker'
-import QuoteBuilder from '@/components/construction/QuoteBuilder'
+import ConstructionHero from '@/components/construction/ConstructionHero'
+import Configurator from '@/components/construction/Configurator'
+import HowItWorks from '@/components/construction/HowItWorks'
+import QuoteForm from '@/components/construction/QuoteForm'
 import { defaultConfig, planFromSearch } from '@/lib/constructionPricing'
 import { seo } from '@/lib/seo'
 
@@ -23,15 +23,15 @@ export const Route = createFileRoute('/construction')({
     seo({
       title: 'Construction Cameras | NationCam',
       description:
-        'Build a quote for job-site cameras: pick a plan, buy or rent a camera or bring your own, choose internet and add-ons, and see a running estimate.',
+        'Every job site on one private wall. Pick a plan, rent or buy an Axis kit or bring your own RTSP camera, and see a running estimate before you ask for a quote.',
       path: '/construction',
     }),
   component: ConstructionPage,
 })
 
 function ConstructionPage() {
-  // One configuration for the whole page: the plan cards and estimator at the
-  // top, the builder and the quote form below all edit and read this. It
+  // One configuration for the whole page: the configurator edits it, and
+  // "How it works" and the quote form read it. It
   // starts on the plan the link named, if it named one. The value is checked
   // again here: the router hands a route the address's own keys as well as
   // what `validateSearch` returned, so `?plan=bogus` would arrive as written.
@@ -43,13 +43,17 @@ function ConstructionPage() {
     setConfig((prev) => ({ ...prev, ...patch }))
 
   return (
-    <div className="wide pb-(--section-y)">
-      <PlanPicker config={config} set={set} />
-      <IncludedSection />
-      <ComparePlans />
-      <QuoteBuilder config={config} set={set} />
+    // Tighter than the site's 96px rhythm: one flow, not six chapters.
+    <div className="wide pb-(--section-y) [--section-y:64px]">
+      <ConstructionHero />
+      <Configurator config={config} set={set} />
+      <Section id="quote" labelledBy="quote-heading">
+        <QuoteForm config={config} />
+      </Section>
+      <Section labelledBy="how-it-works-heading">
+        <HowItWorks config={config} />
+      </Section>
       <FaqSection />
-      <FreeCameraLink />
     </div>
   )
 }

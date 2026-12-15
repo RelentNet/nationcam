@@ -302,6 +302,68 @@ export function formatUSD(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`
 }
 
+/** One charge in the estimate. The lines add up to the two totals. */
+export interface EstimateLine {
+  label: string
+  /** Per month, for the whole site. */
+  monthly: number
+  /** Once. */
+  upfront: number
+}
+
+/**
+ * The estimate, one line per charge. `estimateMonthly` and `estimateUpfront`
+ * are the sums of these (the tests hold them to it), so the breakdown a
+ * visitor reads can never disagree with the total they are quoted.
+ */
+export function estimateLines(c: QuoteConfig): Array<EstimateLine> {
+  const n = clampCameras(c.cameras)
+  const plan = getPlan(c.plan)
+  const lines: Array<EstimateLine> = [
+    {
+      label: `${n} × ${plan.name} plan`,
+      monthly: n * plan.monthly,
+      upfront: 0,
+    },
+  ]
+  if (c.acquisition === 'own') {
+    lines.push({ label: 'Your own RTSP cameras', monthly: 0, upfront: 0 })
+  } else {
+    const res = getResolution(c.style, c.resolution)
+    const rent = c.acquisition === 'rent'
+    lines.push({
+      label: `${n} × ${getStyle(c.style).title} ${res.label}, ${rent ? 'rented' : 'bought'}`,
+      monthly: rent ? n * res.rent : 0,
+      upfront: rent ? 0 : n * res.buy,
+    })
+  }
+  const internet = getInternet(c.internet)
+  lines.push({
+    label:
+      internet.monthly > 0
+        ? 'Site internet from NationCam'
+        : 'Your own site internet',
+    monthly: internet.monthly,
+    upfront: 0,
+  })
+  if (c.weatherStation) {
+    lines.push({
+      label: 'On-site weather station',
+      monthly: weatherStationMonthly(c.plan),
+      upfront: WEATHER_STATION_UPFRONT,
+    })
+  }
+  return lines
+}
+
+/** "$49/mo", "$949 once", "$15/mo + $249 once", or "$0". */
+export function formatCharge(line: EstimateLine): string {
+  const parts: Array<string> = []
+  if (line.monthly > 0) parts.push(`${formatUSD(line.monthly)}/mo`)
+  if (line.upfront > 0) parts.push(`${formatUSD(line.upfront)} once`)
+  return parts.length > 0 ? parts.join(' + ') : '$0'
+}
+
 /* ──── Plain-words description ──── */
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)

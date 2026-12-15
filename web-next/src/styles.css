@@ -5,14 +5,15 @@
    ═══════════════════════════════════════════════ */
 /* Direction C, "Live Wall" (2026-12-15). Dark matte charcoal is the default
    (html.dark below); this is the daylight counterpart: cool paper, white
-   cards, near-black ink and a cobalt accent. LIVE stays red and is used for
-   the live dot only; gold marks the recommended plan and nothing else. The
-   logo keeps the brand orange (--color-brand) so it matches the favicon and
-   app icons. */
+   cards and near-black ink. One accent in both themes: the orange of the
+   ROUTE NC shield (--color-brand), burnt here so it reads as text on paper
+   (5:1) and signal orange on charcoal. LIVE stays red and is used for the
+   live dot only. No second accent: nothing on a public page is cyan, cobalt
+   or yellow. */
 :root {
-  --color-accent: #0052cc;
-  --color-accent-hover: #003e9c;
-  --color-accent-glow: rgba(0, 82, 204, 0.14);
+  --color-accent: #c2410c;
+  --color-accent-hover: #9a3412;
+  --color-accent-glow: rgba(194, 65, 12, 0.14);
   --color-live: #dc2626;
   --color-live-glow: rgba(220, 38, 38, 0.25);
   --color-gold: #fbbf24;
@@ -73,11 +74,13 @@
 
   /* ── NationCam Mono roles (DAN-231). New names only — every value below
      points at an existing palette colour, nothing new is introduced. ── */
-  /* Accent as text: cobalt is 6:1 on the light base and sky is 9:1 on
-     charcoal, so both roles are the accent itself in both themes. */
+  /* Accent as text: burnt orange is 5:1 on the light base and signal orange
+     is 6.8:1 on charcoal, so both roles are the accent itself in both
+     themes. */
   --color-accent-fg: var(--color-accent);
   --color-accent-ink: var(--color-accent);
-  /* Ink on accent buttons: white on cobalt here, near-black on sky in dark. */
+  /* Ink on accent buttons: white on burnt orange here, near-black on signal
+     orange in dark. */
   --color-on-accent: #ffffff;
   --color-live-bg: var(--color-surface0);
   /* Hairline roles */
@@ -160,32 +163,32 @@
    Live Wall theme: dark mode (the default), matte anodized charcoal
    ═══════════════════════════════════════════════ */
 html.dark {
-  --color-accent: #38bdf8;
-  --color-accent-hover: #7dd3fc;
-  --color-accent-glow: rgba(56, 189, 248, 0.16);
+  --color-accent: #f97316;
+  --color-accent-hover: #fb923c;
+  --color-accent-glow: rgba(249, 115, 22, 0.16);
   --color-live: #ef4444;
   --color-live-glow: rgba(239, 68, 68, 0.3);
   --color-slate: #8fa6c2;
   --color-teal: var(--color-slate);
 
-  --color-text: #f4f6f8;
-  --color-subtext1: #a1aab8;
+  --color-text: #f4f5f7;
+  --color-subtext1: #9aa3b2;
   --color-subtext0: #737e8e;
-  --color-overlay2: #4b5563;
-  --color-overlay1: #373e4a;
-  --color-overlay0: #282d36;
-  --color-surface2: #2a3039;
-  --color-surface1: #21252c;
-  --color-surface0: #1a1d22;
-  --color-base: #121417;
-  --color-mantle: #0d0f12;
-  --color-crust: #090b0e;
+  --color-overlay2: #4b5362;
+  --color-overlay1: #353b48;
+  --color-overlay0: #262b36;
+  --color-surface2: #242a35;
+  --color-surface1: #1c2029;
+  --color-surface0: #15181f;
+  --color-base: #0e1014;
+  --color-mantle: #0a0c0f;
+  --color-crust: #07080b;
 
-  --color-on-accent: #090b0e;
+  --color-on-accent: #0c0e12;
   --color-live-bg: var(--color-crust);
-  --color-border: #282d36;
-  --color-border-strong: #373e4a;
-  --color-border-input: #4b5563;
+  --color-border: #262b36;
+  --color-border-strong: #353b48;
+  --color-border-input: #4b5362;
   --grain-opacity: 0.04;
 }
 
@@ -816,22 +819,36 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .stream-controls .volume-slider {
+  display: flex;
+  align-items: center;
   width: 0;
   overflow: hidden;
   transition: width 200ms ease;
 }
 
-.stream-controls .volume-group:hover .volume-slider {
+.stream-controls .volume-group:hover .volume-slider,
+.stream-controls .volume-group:focus-within .volume-slider {
   width: 64px;
 }
 
 .stream-controls input[type='range'] {
   appearance: none;
   -webkit-appearance: none;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stream-controls input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.3);
-  cursor: pointer;
+}
+
+.stream-controls input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .stream-controls input[type='range']::-webkit-slider-thumb {
@@ -839,6 +856,15 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   -webkit-appearance: none;
   width: 12px;
   height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: white;
+}
+
+.stream-controls input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: none;
   border-radius: 50%;
   background: white;
 }
@@ -1011,9 +1037,9 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: var(--wall-bar);
+  min-height: var(--wall-bar);
   margin-top: var(--wall-gap);
-  padding: 0 12px 0 16px;
+  padding: 10px 12px 10px 16px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface0);
@@ -1043,15 +1069,19 @@ a.wall-card:hover {
   background: var(--color-surface1);
 }
 
+/* The paid offer: a raised charcoal card with one orange edge, and the only
+   solid orange on the rail is its button. Never a filled accent block. */
 a.wall-card.primary {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
+  border-color: var(--color-border-strong);
+  background: var(--color-surface1);
+  box-shadow:
+    inset 0 2px 0 var(--color-accent),
+    inset 2px 0 0 var(--color-accent);
 }
 
 a.wall-card.primary:hover {
-  border-color: var(--color-accent-hover);
-  background: var(--color-accent-hover);
+  border-color: var(--color-accent);
+  background: var(--color-surface2);
 }
 
 .wall-stat {
@@ -1062,34 +1092,40 @@ a.wall-card.primary:hover {
   background: var(--color-surface0);
 }
 
-/* The state list takes whatever height the card has left and shows only
-   whole rows: rows past the last one that fits are 0 tall and clipped. */
+/* The state list: top eight states in two columns of four rows. Every row is
+   visible in the DOM with no clipped links; the full list sits lower on the page. */
 .wall-states {
   display: grid;
-  flex: 1 1 0;
-  grid-template-rows: repeat(auto-fill, 40px);
-  grid-auto-rows: 0;
-  min-height: 0;
+  flex: 1 1 160px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(38px, 1fr));
+  column-gap: 20px;
+  min-height: 152px;
   margin: 16px 0 0;
   padding: 0;
-  overflow: hidden;
   list-style: none;
 }
 
 .wall-states li {
   min-height: 0;
-  overflow: hidden;
 }
 
 .wall-states a {
   display: flex;
-  height: 40px;
+  height: 100%;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border-top: 1px solid var(--color-border);
   color: var(--color-text);
+  font-size: 14px;
   text-decoration: none;
+}
+
+.wall-states a > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wall-states a:hover {
@@ -1117,11 +1153,11 @@ a.wall-card.primary:hover {
 }
 
 @media (max-width: 639px) {
-  /* Phone: the main screen full width, its bar right under it, then two
-     tiles and three. The mosaic box dissolves so the bar can sit between. */
+  /* Phone: the main screen full width, its bar right under it, then two rows
+     of two tiles plus a wide fifth tile so every camera title stays legible. */
   .wall-screen {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--wall-gap);
   }
   .wall-mosaic {
@@ -1139,16 +1175,16 @@ a.wall-card.primary:hover {
   }
   .wall-tile {
     order: 2;
-    grid-column: span 3;
     aspect-ratio: 16 / 9;
   }
-  .wall-tile:nth-of-type(n + 3) {
-    grid-column: span 2;
-    aspect-ratio: 4 / 3;
+  .wall-tile:nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
+    aspect-ratio: 21 / 9;
   }
   .wall-tile-label {
     right: 8px;
     left: 8px;
+    font-size: 13px;
   }
   .wall-rail {
     grid-template-columns: minmax(0, 1fr);
@@ -1200,6 +1236,12 @@ a.wall-card.primary:hover {
   padding-bottom: 20px;
 }
 
+/* The three-plan picker keeps its badge beside the plan's name, so its first
+   row needs no height held for a second line. */
+.lanes.three .lane > :first-child {
+  min-height: 0;
+}
+
 .lane.alt {
   background: var(--color-base);
 }
@@ -1215,8 +1257,10 @@ a.wall-card.primary:hover {
 }
 
 .lane.pick:has(:checked) {
-  background: var(--color-base);
-  box-shadow: inset 0 0 0 2px var(--color-accent);
+  background: var(--color-surface1);
+  box-shadow:
+    inset 0 0 0 1px var(--color-accent),
+    inset 0 3px 0 var(--color-accent);
 }
 
 .lane.pick:has(:focus-visible) {

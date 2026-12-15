@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import type { State, Sublocation, Video } from '@/lib/types'
 import {
-  fetchAlerts,
   fetchLightning,
   fetchStates,
   fetchSublocationsByState,
@@ -13,13 +12,12 @@ import {
 import { pageData } from '@/lib/v1/pageData'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
-import NowPanel from '@/components/NowPanel'
 import LiveWall from '@/components/home/LiveWall'
 import RevenueLanes from '@/components/home/RevenueLanes'
 import { buttonClasses } from '@/components/Button'
 import Panel from '@/components/ui/Panel'
 import { pickFeatured } from '@/lib/featured'
-import { networkStat, pickWallCameras } from '@/lib/homeWall'
+import { networkStat, pickMostWatched, pickWallCameras } from '@/lib/homeWall'
 import { seo, streamPoster } from '@/lib/seo'
 
 /** The ranked row shows a handful of tiles — /cameras/popular has the rest. */
@@ -27,8 +25,8 @@ const HOME_ROW_SIZE = 6
 
 export const Route = createFileRoute('/')({
   loader: async () => {
-    // Feature a real camera so the hero can run a targeted pre-roll, picked
-    // server-side so the client hydrates the same one. The cameras and states
+    // Feature a real camera on the wall's main screen, picked server-side so
+    // the client hydrates the same one. The cameras and states
     // are what the homepage is: if they cannot be read the page fails with
     // that status (429/503) rather than rendering an empty 200. The popular
     // row is optional and is simply left out.
@@ -51,18 +49,18 @@ export const Route = createFileRoute('/')({
       )
     ).flat()
     const featured = pickFeatured(videos)
-    // Conditions for the featured camera's sublocation. A null weather (no
-    // coordinates, or an upstream failure) omits the section.
+    // Conditions for the featured camera's sublocation, for the one-line
+    // readout on the wall's bar. Null (no coordinates, or an upstream
+    // failure) leaves it out. The full panel is on the camera's own page.
     const featuredSub =
       sublocations.find((s) => featured?.sublocation_id === s.sublocation_id) ??
       null
-    const [weather, lightning, alerts] = featuredSub
+    const [weather, lightning] = featuredSub
       ? await Promise.all([
           fetchWeather(featuredSub.slug),
           fetchLightning(featuredSub.slug),
-          fetchAlerts(featuredSub.slug),
         ])
-      : [null, null, []]
+      : [null, null]
     return {
       featured,
       videos,
@@ -72,7 +70,6 @@ export const Route = createFileRoute('/')({
       featuredSub,
       weather,
       lightning,
-      alerts,
     }
   },
   head: () =>
@@ -95,7 +92,6 @@ function HomePage() {
     featuredSub,
     weather,
     lightning,
-    alerts,
   } = Route.useLoaderData()
   // Most watched first; the plain list when that optional read failed.
   const ranked = popularVideos.length > 0 ? popularVideos : videos
@@ -120,19 +116,6 @@ function HomePage() {
         sublocations={sublocations}
       />
       <StateIndex states={states} />
-      {featuredSub && weather && (
-        <section className="measure section-y" aria-labelledby="home-cond">
-          <h2 id="home-cond" className="mb-8">
-            Right now at {featured?.title ?? featuredSub.name}
-          </h2>
-          <NowPanel
-            weather={weather}
-            sublocation={featuredSub}
-            lightning={lightning}
-            alerts={alerts}
-          />
-        </section>
-      )}
       <FAQSection />
     </div>
   )
@@ -167,7 +150,8 @@ function MostWatchedSection({
 }: RowProps & { videos: Array<Video> }) {
   const tick = usePosterTick()
   if (videos.length === 0) return null
-  const top = videos.slice(0, HOME_ROW_SIZE)
+  // Cameras with a still only, each keeping its true place in the ranking.
+  const top = pickMostWatched(videos, HOME_ROW_SIZE)
 
   return (
     <section className="measure section-y" aria-labelledby="home-popular">
@@ -175,14 +159,14 @@ function MostWatchedSection({
         Most watched
       </h2>
       <CameraGrid>
-        {top.map((video, index) => (
+        {top.map(({ video, rank }) => (
           <PosterTile
             key={video.video_id}
             title={video.title}
             meta={video.sublocation_name || video.state_name}
             poster={streamPoster(video.src, true, video.poster_url)}
             live
-            rank={index + 1}
+            rank={rank}
             tick={tick}
             link={cameraLinkFor(video, { states, sublocations })}
           />
