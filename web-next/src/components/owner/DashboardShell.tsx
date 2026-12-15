@@ -57,7 +57,7 @@ const isView = (id: DashboardNavId): id is DashboardView =>
   (DASHBOARD_VIEWS as ReadonlyArray<string>).includes(id)
 
 const rowClass = (on: boolean) =>
-  `relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium no-underline transition-colors duration-150 ${
+  `relative flex h-9 w-full items-center gap-2.5 rounded-[2px] px-2.5 text-left text-sm font-medium no-underline transition-colors duration-150 ${
     on
       ? 'bg-surface1 text-text'
       : 'text-subtext1 hover:bg-surface1/60 hover:text-text'
@@ -106,7 +106,7 @@ function AccountBlock({
             value={account.account_id}
             onChange={(e) => onAccount(Number(e.target.value))}
             data-testid="account-switcher"
-            className="h-10 w-full cursor-pointer appearance-none truncate rounded-md border border-border-input bg-surface0 pr-8 pl-3 text-sm font-semibold text-text transition-colors duration-150 hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
+            className="h-10 w-full cursor-pointer appearance-none truncate rounded-[2px] border border-border-input bg-surface0 pr-8 pl-3 text-sm font-semibold text-text transition-colors duration-150 hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
           >
             {accounts.map((a) => (
               <option key={a.account_id} value={a.account_id}>
@@ -240,7 +240,7 @@ function SidebarBody({
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
         <span
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface1 font-display text-sm font-semibold text-text"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] bg-surface1 font-display text-sm font-semibold text-text"
         >
           {(userName ?? 'N').charAt(0).toUpperCase()}
         </span>
@@ -255,7 +255,7 @@ function SidebarBody({
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-subtext1 transition-colors duration-150 hover:bg-surface1 hover:text-text"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-subtext1 transition-colors duration-150 hover:bg-surface1 hover:text-text"
           >
             <X size={16} />
           </button>
@@ -292,7 +292,7 @@ function SidebarBody({
           <button
             type="button"
             onClick={onLeave}
-            className="flex h-8 w-full items-center justify-between rounded-md px-2.5 text-sm text-subtext1 transition-colors duration-150 hover:bg-live/10 hover:text-live"
+            className="flex h-8 w-full items-center justify-between rounded-[2px] px-2.5 text-sm text-subtext1 transition-colors duration-150 hover:bg-live/10 hover:text-live"
           >
             Leave account
             <LogOut size={14} aria-hidden="true" />
@@ -327,9 +327,6 @@ export default function DashboardShell({
         setOpen(false)
         return
       }
-      // The site search (Ctrl/Cmd-K) opens over everything and locks the
-      // page scroll itself; close the drawer so the two never hand the
-      // scroll lock back to each other in the wrong order.
       if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {
         setOpen(false)
         return
@@ -355,11 +352,13 @@ export default function DashboardShell({
     const opener = openerRef.current
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', onKey)
+    // Capture Ctrl/Cmd+K before the navbar opens CameraSearch so the drawer
+    // releases its scroll lock before search saves the previous overflow.
+    window.addEventListener('keydown', onKey, true)
     wide.addEventListener('change', onWide)
     focusable().at(0)?.focus()
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       wide.removeEventListener('change', onWide)
       document.body.style.overflow = prev
       opener?.focus()
@@ -396,7 +395,7 @@ export default function DashboardShell({
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
           aria-expanded={open}
-          className="ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border-input bg-surface0 px-3 text-[13px] font-semibold text-text transition-colors duration-150 hover:border-accent hover:text-accent-ink"
+          className="ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-[2px] border border-border-input bg-surface0 px-3 text-[13px] font-semibold text-text transition-colors duration-150 hover:border-accent hover:text-accent-ink"
         >
           <Menu size={15} />
           Menu

@@ -84,9 +84,9 @@ function Badge({ badge }: { badge: NavBadge }) {
     )
   const tone =
     badge.tone === 'accent'
-      ? 'rounded-full bg-accent px-1.5 font-semibold text-on-accent'
+      ? 'rounded-[2px] bg-accent px-1.5 font-semibold text-on-accent'
       : badge.tone === 'alert'
-        ? 'rounded-full bg-live/10 px-1.5 font-semibold text-text ring-1 ring-live/60 ring-inset'
+        ? 'rounded-[2px] bg-live/10 px-1.5 font-semibold text-text ring-1 ring-live/60 ring-inset'
         : 'text-subtext1'
   return (
     <span
@@ -124,7 +124,7 @@ function SidebarBody({
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
         <span
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface1 font-display text-sm font-semibold text-text"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] bg-surface1 font-display text-sm font-semibold text-text"
         >
           {(userName ?? 'N').charAt(0).toUpperCase()}
         </span>
@@ -139,12 +139,12 @@ function SidebarBody({
             type="button"
             onClick={onClose}
             aria-label="Close sections"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-subtext1 transition-colors duration-150 hover:bg-surface1 hover:text-text"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] text-subtext1 transition-colors duration-150 hover:bg-surface1 hover:text-text"
           >
             <X size={16} />
           </button>
         ) : (
-          <span className="shrink-0 rounded border border-border px-1.5 py-1 font-mono text-[11px] leading-none text-subtext1 uppercase">
+          <span className="shrink-0 rounded-[2px] border border-border px-1.5 py-1 font-mono text-[11px] leading-none text-subtext1 uppercase">
             Staff
           </span>
         )}
@@ -170,7 +170,7 @@ function SidebarBody({
                       type="button"
                       onClick={() => onSelect(item.id)}
                       aria-current={on ? 'page' : undefined}
-                      className={`relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium transition-colors duration-150 ${
+                      className={`relative flex h-9 w-full items-center gap-2.5 rounded-[2px] px-2.5 text-left text-sm font-medium transition-colors duration-150 ${
                         on
                           ? 'bg-surface1 text-text'
                           : 'text-subtext1 hover:bg-surface1/60 hover:text-text'
@@ -206,7 +206,7 @@ function SidebarBody({
             href={l.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex h-8 items-center justify-between rounded-md px-2.5 text-sm text-subtext1 no-underline transition-colors duration-150 hover:bg-surface1/60 hover:text-text"
+            className="flex h-8 items-center justify-between rounded-[2px] px-2.5 text-sm text-subtext1 no-underline transition-colors duration-150 hover:bg-surface1/60 hover:text-text"
           >
             {l.label}
             <ArrowUpRight size={14} aria-label="Opens in a new tab" />
@@ -216,7 +216,7 @@ function SidebarBody({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="flex h-8 w-full items-center justify-between rounded-md px-2.5 text-sm text-subtext1 transition-colors duration-150 hover:bg-surface1/60 hover:text-text disabled:opacity-60"
+          className="flex h-8 w-full items-center justify-between rounded-[2px] px-2.5 text-sm text-subtext1 transition-colors duration-150 hover:bg-surface1/60 hover:text-text disabled:opacity-60"
         >
           Refresh all
           <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
@@ -265,6 +265,10 @@ export default function AdminShell({
         setOpen(false)
         return
       }
+      if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {
+        setOpen(false)
+        return
+      }
       if (e.key !== 'Tab') return
       const items = focusable()
       const first = items.at(0)
@@ -286,12 +290,14 @@ export default function AdminShell({
     const opener = openerRef.current
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', onKey)
+    // Capture Ctrl/Cmd+K before the navbar opens CameraSearch so the drawer
+    // releases its scroll lock before search saves the previous overflow.
+    window.addEventListener('keydown', onKey, true)
     wide.addEventListener('change', onWide)
     focusable().at(0)?.focus()
     return () => {
       document.body.style.overflow = prev
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       wide.removeEventListener('change', onWide)
       opener?.focus()
     }
@@ -310,7 +316,7 @@ export default function AdminShell({
 
       <div className="sticky top-(--nav-h) z-30 flex h-12 shrink-0 items-center gap-3 border-b border-border bg-base px-4 lg:hidden">
         <ActiveIcon size={16} className="shrink-0 text-accent" />
-        <span className="min-w-0 truncate font-display text-base font-semibold text-text">
+        <span className="min-w-0 truncate font-display text-body leading-6 font-semibold text-text">
           {adminTabLabel(active)}
         </span>
         {activeBadge && <Badge badge={activeBadge} />}
@@ -320,7 +326,7 @@ export default function AdminShell({
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
           aria-expanded={open}
-          className="ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border-input bg-surface0 px-3 text-[13px] font-semibold text-text transition-colors duration-150 hover:border-accent hover:text-accent-ink"
+          className="ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-[2px] border border-border-input bg-surface0 px-3 text-[13px] font-semibold text-text transition-colors duration-150 hover:border-accent hover:text-accent-ink"
         >
           <Menu size={15} />
           Sections

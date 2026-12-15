@@ -84,6 +84,23 @@ export default function LocationsHeroSection({
     if (hero && !heroIsImage) afterLoadIdle(() => setHeroVideoReady(true))
   }, [hero, heroIsImage])
 
+  // Beside the breadcrumb from `sm`; on a phone, where the crumbs wrap, it
+  // sits on its own line under the title instead of floating between them.
+  const tourismLink = (className: string) =>
+    tourism?.url && (
+      <a
+        href={tourism.url}
+        target="_blank"
+        rel="noopener"
+        className={`group inline-flex min-w-0 items-center gap-1.5 ${className}`}
+      >
+        <span className="max-sm:sr-only">Official tourism:</span>
+        <span className="truncate font-medium text-accent-ink underline-offset-4 group-hover:underline">
+          {tourismLabel} ↗
+        </span>
+      </a>
+    )
+
   return (
     <header className="relative isolate border-b border-border">
       {hero && (
@@ -112,7 +129,9 @@ export default function LocationsHeroSection({
 
       <div className="measure pt-5 pb-4">
         {(breadcrumb || tourism?.url) && (
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
+          <div
+            className={`mb-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 font-mono text-xs tracking-[0.06em] text-subtext1 uppercase ${breadcrumb ? '' : 'max-sm:hidden'}`}
+          >
             {breadcrumb && (
               <nav
                 aria-label="Breadcrumb"
@@ -121,19 +140,7 @@ export default function LocationsHeroSection({
                 {breadcrumb}
               </nav>
             )}
-            {tourism?.url && (
-              <a
-                href={tourism.url}
-                target="_blank"
-                rel="noopener"
-                className="group ml-auto inline-flex min-w-0 items-center gap-1.5"
-              >
-                <span className="max-sm:sr-only">Official tourism:</span>
-                <span className="truncate font-medium text-accent-ink underline-offset-4 group-hover:underline">
-                  {tourismLabel} ↗
-                </span>
-              </a>
-            )}
+            {tourismLink('ml-auto max-sm:hidden')}
           </div>
         )}
 
@@ -165,6 +172,11 @@ export default function LocationsHeroSection({
               {stats && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs tracking-[0.06em] text-subtext1 uppercase">
                   {stats}
+                </div>
+              )}
+              {tourism?.url && (
+                <div className="mt-2 font-mono text-xs tracking-[0.06em] uppercase sm:hidden">
+                  {tourismLink('max-w-full')}
                 </div>
               )}
               {tagline && (

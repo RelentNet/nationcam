@@ -67,8 +67,7 @@ export const ADSENSE_CLIENT = 'ca-pub-7286243668972753'
 
 /**
  * Dashboard, admin and the sign-in callback are app surfaces, not content:
- * they render full-width with no ad slots and no AdSense loader. (The
- * construction and free-camera pages are ad-free too, see `isAdFreeSurface`.)
+ * they render full-width with no ad slots and no AdSense loader.
  */
 export function isAppSurface(pathname: string): boolean {
   return /^\/(dashboard|admin|callback)(\/|$)/i.test(pathname)
@@ -92,14 +91,13 @@ export function isWorkspaceSurface(pathname: string): boolean {
 }
 
 /**
- * The pricing page (DAN-204, formerly `/construction`, which now redirects
- * here) and the free-camera application page (DAN-223) are public pages with
- * the normal navbar, footer and analytics, but no ads: a network ad for a
- * competing camera company must not sit beside their forms. No ad slots and
- * no AdSense loader, like an app surface.
+ * Public forms, company information, docs and legal pages keep the navbar,
+ * footer and analytics, but skip both ad slots and the AdSense loader.
  */
 export function isAdFreeSurface(pathname: string): boolean {
-  return /^\/(pricing|construction|free-camera)(\/|$)/i.test(pathname)
+  return /^\/(pricing|construction|free-camera|contact|about|developers|privacy|terms)(\/|$)/i.test(
+    pathname,
+  )
 }
 
 /**
@@ -285,8 +283,8 @@ function adScopeFromMatches(matches: ReturnType<typeof useMatches>): AdScope {
  * element at all and the page keeps its full width. One mobile slot sits below
  * the content under 1280px (camera and state pages carry their own inline slot
  * on desktop, so it is hidden there to avoid a second impression). The home
- * page keeps its one slot below the wall at every width. Dashboard/admin/auth
- * surfaces and the ad-free pricing and free-camera pages have no ad slot.
+ * page keeps its one slot below the wall at every width. App surfaces and
+ * ad-free public pages have no ad slot.
  */
 function PageBody({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })

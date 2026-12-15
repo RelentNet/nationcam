@@ -3,7 +3,11 @@ import { US_STATES } from './usMapData'
 import {
   US_REGIONS,
   clusterMapCameras,
+  locationLabel,
+  pinLabel,
   projectAlbersUsa,
+  regionCounts,
+  regionForState,
   routePlateFor,
 } from './usMap'
 import type { MapCameraItem } from './usMap'
@@ -157,5 +161,71 @@ describe('highway plates', () => {
     ['maine', 'portland', 'Harbor 2', 'ME', ''],
   ])('identifies %s / %s / %s', (state, location, title, stateAbbr, route) => {
     expect(routePlateFor(state, location, title)).toEqual({ stateAbbr, route })
+  })
+})
+
+describe('regions', () => {
+  const at = (
+    id: number,
+    stateSlug: string,
+    lat: number,
+    lng: number,
+    loc = stateSlug,
+  ): MapCameraItem => ({
+    id,
+    lat,
+    lng,
+    title: 'Camera ' + id,
+    slug: String(id),
+    stateSlug,
+    stateName: stateSlug,
+    locationSlug: loc,
+    locationName: loc === 'venice-marina' ? 'Venice Marina' : loc,
+    poster: null,
+    status: 'active',
+    sponsorable: false,
+  })
+  const venice = [1, 2, 3].map((id) =>
+    at(id, 'louisiana', 29.27, -89.35, 'venice-marina'),
+  )
+  const honolulu = at(4, 'hawaii', 21.3069, -157.8583)
+  const duluth = at(5, 'minnesota', 46.78, -92.1)
+  // Donner Pass is inside the Nevada box too; California still frames it.
+  const sf = at(6, 'California', 37.77, -122.42)
+  const donner = at(7, 'California', 39.32, -120.33)
+  const all = [...venice, honolulu, duluth, sf, donner]
+  const box = (label: string) =>
+    US_REGIONS.find((r) => r.label === label)!.viewBox
+
+  it("counts each camera once, in its state's region", () => {
+    const counts = regionCounts(all)
+    const of = (label: string) =>
+      counts[US_REGIONS.findIndex((r) => r.label === label)]
+    expect(counts).toHaveLength(US_REGIONS.length)
+    expect(of('All USA')).toBe(7)
+    expect(of('Gulf Coast')).toBe(3)
+    expect(of('Hawaii')).toBe(1)
+    expect(of('Great Lakes')).toBe(1)
+    expect(of('California')).toBe(2)
+    expect(of('Nevada')).toBe(0)
+    expect(counts.slice(1).reduce((a, b) => a + b)).toBe(of('All USA'))
+  })
+
+  it('frames a state in the region that holds its cameras', () => {
+    expect(regionForState('louisiana', all)).toBe(box('Gulf Coast'))
+    expect(regionForState('hawaii', all)).toBe(box('Hawaii'))
+    expect(regionForState('minnesota', all)).toBe(box('Great Lakes'))
+    expect(regionForState('California', all)).toBe(box('California'))
+  })
+
+  it('goes back to All USA for no state, or one with nothing on the map', () => {
+    expect(regionForState(null, all)).toBe(box('All USA'))
+    expect(regionForState('texas', all)).toBe(box('All USA'))
+  })
+
+  it('names a cluster by its place, whichever camera in it is chosen', () => {
+    expect(locationLabel(venice)).toBe('Venice Marina')
+    expect(pinLabel(venice)).toBe('Venice Marina')
+    expect(pinLabel([venice[0]])).toBe('Camera 1')
   })
 })
