@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus, RotateCcw } from 'lucide-react'
-import type { CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Minus, Plus, RotateCcw, Sun } from 'lucide-react'
+import { RouteSign } from './RouteSign'
+import type { CSSProperties, RefObject } from 'react'
 import type { CameraCluster, MapBox, MapCameraItem } from '@/lib/usMap'
 import { US_STATES } from '@/lib/usMapData'
 import {
@@ -11,7 +12,14 @@ import {
   projectAlbersUsa,
   regionCounts,
   regionForState,
+  routePlateFor,
 } from '@/lib/usMap'
+import {
+  invertContiguousAlbers,
+  isDaylightAt,
+  mainlandStates,
+  solarNightOverlay,
+} from '@/lib/solar'
 import { formatCoords } from '@/lib/homeWall'
 
 export type { MapCameraItem } from '@/lib/usMap'
@@ -109,6 +117,151 @@ function useViewport() {
 
 function isLive(camera: MapCameraItem) {
   return /^(live|active|online)$/i.test(camera.status)
+}
+
+function SolarOverlay({ date }: { date: Date }) {
+  const id = useId()
+  const { night, twilight, terminator } = useMemo(
+    () => solarNightOverlay(date),
+    [date],
+  )
+  if (!twilight) return null
+  return (
+    <g pointerEvents="none">
+      <defs>
+        <clipPath id={id}>
+          {mainlandStates.map((state) => (
+            <path key={state.slug} d={state.d} />
+          ))}
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${id})`}>
+        <path
+          d={twilight}
+          className="fill-[#334965]/20 [html.dark_&]:fill-[#090b29]/30"
+        />
+        {night && (
+          <path
+            d={night}
+            className="fill-[#283c58]/25 [html.dark_&]:fill-[#030519]/45"
+          />
+        )}
+        {terminator && (
+          <path
+            d={terminator}
+            fill="none"
+            vectorEffect="non-scaling-stroke"
+            strokeDasharray="5 3"
+            className="stroke-[#675741]/70 [html.dark_&]:stroke-[#ffc569]/65"
+          />
+        )}
+      </g>
+    </g>
+  )
+}
+
+// Keep pointer updates local. Project against the current SVG transform,
+// including any regional crop, without relaying out pins on every move.
+function MapReadout({
+  canvas,
+  readout,
+  date,
+}: {
+  canvas: RefObject<HTMLDivElement | null>
+  readout: string
+  date: Date | null
+}) {
+  const [point, setPoint] =
+    useState<ReturnType<typeof invertContiguousAlbers>>(null)
+  const phase =
+    point && date ? ' · ' + isDaylightAt(point.lat, point.lng, date) : ''
+  const cursor = point
+    ? `CURSOR ${point.lat.toFixed(2)}° N · ${(-point.lng).toFixed(2)}° W${phase}`
+    : ''
+  useEffect(() => {
+    const node = canvas.current
+    const svg = node?.querySelector('svg')
+    if (!node || !svg) return
+    const clear = () => setPoint(null)
+    const move = (event: PointerEvent) => {
+      const matrix = svg.getScreenCTM()
+      if (!matrix || event.pointerType === 'touch') return clear()
+      const { x, y } = new DOMPoint(
+        event.clientX,
+        event.clientY,
+      ).matrixTransform(matrix.inverse())
+      setPoint(invertContiguousAlbers(x, y))
+    }
+    node.addEventListener('pointermove', move)
+    node.addEventListener('pointerleave', clear)
+    node.addEventListener('pointercancel', clear)
+    node.addEventListener('click', clear)
+    return () => {
+      node.removeEventListener('pointermove', move)
+      node.removeEventListener('pointerleave', clear)
+      node.removeEventListener('pointercancel', clear)
+      node.removeEventListener('click', clear)
+    }
+  }, [canvas])
+  return (
+    <div className="flex min-h-8 w-[320px] shrink-0 items-center border-l border-border px-3 font-mono text-xs whitespace-nowrap text-subtext1 uppercase tabular-nums @max-[340px]/atlas:px-1 @max-[340px]/atlas:text-[11px] @max-[760px]/atlas:order-first @max-[760px]/atlas:w-full @max-[760px]/atlas:border-b @max-[760px]/atlas:border-l-0">
+      <span aria-live="polite" className={cursor ? 'sr-only' : ''}>
+        {readout}
+      </span>
+      <span aria-hidden="true">{cursor}</span>
+    </div>
+  )
+}
+
+function Preview({ group }: { group: CameraCluster }) {
+  const lead = group.cameras[0]
+  const count = group.cameras.length
+  const place = locationLabel(group.cameras)
+  const plate = routePlateFor(lead.stateSlug, lead.locationSlug, lead.title)
+  const [image, setImage] = useState<'loading' | 'ready' | 'error'>(
+    lead.poster ? 'loading' : 'error',
+  )
+  return (
+    <>
+      <div className="relative grid aspect-video place-items-center bg-[#10151e]">
+        {image !== 'ready' && (
+          <span className="font-mono text-xs tracking-widest text-slate-300">
+            {image === 'loading' ? 'LOADING' : 'NO PREVIEW'}
+          </span>
+        )}
+        {lead.poster && (
+          <img
+            src={lead.poster}
+            alt=""
+            onLoad={() => setImage('ready')}
+            onError={() => setImage('error')}
+            className={`absolute inset-0 size-full object-cover ${image === 'ready' ? '' : 'invisible'}`}
+          />
+        )}
+        <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 bg-black/85 px-2 py-1 font-mono text-xs leading-none font-semibold text-white">
+          {isLive(lead) ? (
+            <>
+              <i className="size-2 rounded-full bg-[#e62824]" />
+              LIVE
+            </>
+          ) : (
+            'OFFLINE'
+          )}
+        </span>
+        {plate.route && (
+          <RouteSign {...plate} className="absolute right-2 bottom-2" />
+        )}
+      </div>
+      <div className="px-2 py-2 font-mono text-[11px]">
+        <strong className="block truncate text-text">
+          {count > 1 || lead.title === place
+            ? place
+            : `${lead.title} · ${place}`}
+        </strong>
+        {count > 1 ? `${count} cameras · Click to zoom` : 'Click to watch'}
+      </div>
+    </>
+  )
 }
 
 // Reserve space for pins first, then add labels only where they fit.
@@ -217,6 +370,14 @@ export function UsCameraMap({
   // width for both clustering and placement, even on the first frame.
   const [width, setWidth] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
+  const [solar, setSolar] = useState(true)
+  const [date, setDate] = useState<Date | null>(null)
+  useEffect(() => {
+    const tick = () => setDate(new Date())
+    tick()
+    const timer = setInterval(tick, 5 * 60_000)
+    return () => clearInterval(timer)
+  }, [])
   const [localId, setLocalId] = useState<number | null>(null)
   const selected = selectedCameraId === undefined ? localId : selectedCameraId
   const { view, target, setTarget, zoom } = useViewport()
@@ -240,7 +401,11 @@ export function UsCameraMap({
   const focused = pins.find((p) => p.group.cameras[0].id === hover)
   const active = pins.find((p) => p.active)
   const tooltip = focused ?? (active && !active.side ? active : undefined)
-  const tipGap = tooltip?.group.anchor ? 92 : 24
+  const preview = focused && width >= 300
+  const tipWidth = preview
+    ? Math.min(202, Math.floor(((width * ratio - 78) * 16) / 9))
+    : 224
+  const tipGap = !preview && tooltip?.group.anchor ? 92 : 24
   // In translateY, 100% is the actual tooltip height, including wrapped text.
   const tipY =
     tooltip &&
@@ -342,7 +507,7 @@ export function UsCameraMap({
             className={`flex items-center justify-between gap-2 px-3 whitespace-nowrap ${
               compact
                 ? 'min-h-[38px]! shrink-0 grow text-[14px]! last:border-r-0'
-                : 'min-h-11! min-w-0'
+                : 'min-h-11! min-w-0 @max-[420px]/atlas:gap-1 @max-[420px]/atlas:px-2 @max-[420px]/atlas:text-[14px]!'
             }`}
             type="button"
             aria-pressed={target === region.viewBox}
@@ -397,6 +562,7 @@ export function UsCameraMap({
                 </path>
               )
             })}
+            {solar && date && <SolarOverlay date={date} />}
             <path
               d={grid}
               className="map-grid"
@@ -436,9 +602,17 @@ export function UsCameraMap({
                     ? `Zoom to ${count} cameras in ${locationLabel(group.cameras)}`
                     : `${camera.title}, ${camera.locationName}, ${camera.stateName}`
                 }
-                onMouseEnter={() => setHover(id)}
-                onMouseLeave={() => setHover(null)}
-                onFocus={() => setHover(id)}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== 'touch') setHover(id)
+                }}
+                onPointerLeave={() => setHover(null)}
+                onFocus={(event) => {
+                  if (
+                    event.currentTarget.matches(':focus-visible') ||
+                    matchMedia('(hover:hover)').matches
+                  )
+                    setHover(id)
+                }}
                 onBlur={() => setHover(null)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') setHover(null)
@@ -463,15 +637,24 @@ export function UsCameraMap({
           })}
           {tooltip && (
             <div
-              className="map-tip"
+              className={`map-tip ${preview ? 'overflow-hidden p-0!' : ''}`}
               key={tooltip.camera.id}
               style={{
-                left: Math.max(8, Math.min(width - 232, tooltip.x - 112)),
+                width: Math.min(width - 16, tipWidth),
+                left: Math.max(
+                  8,
+                  Math.min(width - tipWidth - 8, tooltip.x - tipWidth / 2),
+                ),
                 top: 0,
                 transform: `translateY(clamp(8px, ${tipY}, calc(${width * ratio - 8}px - 100%)))`,
               }}
             >
-              {tooltip.group.cameras.length > 1 ? (
+              {preview ? (
+                <Preview
+                  key={tooltip.group.cameras[0].poster}
+                  group={tooltip.group}
+                />
+              ) : tooltip.group.cameras.length > 1 ? (
                 <>
                   <strong>{locationLabel(tooltip.group.cameras)}</strong>
                   <div>{tooltip.group.cameras.length} cameras · Zoom in</div>
@@ -487,10 +670,11 @@ export function UsCameraMap({
             </div>
           )}
         </div>
-        <div className="map-tools">
+        <div className="map-tools flex-wrap @max-[420px]/atlas:[&_button]:px-2!">
           {onSelectState && (
             <select
               aria-label="Select state"
+              className="min-h-10 flex-1"
               value={selectedStateSlug ?? ''}
               onChange={(e) => onSelectState(e.target.value || null)}
             >
@@ -502,14 +686,25 @@ export function UsCameraMap({
               ))}
             </select>
           )}
-          {readout && (
-            <p
-              aria-live="polite"
-              className="num mb-0 flex items-center border-l border-border px-3 font-mono text-xs tracking-[0.06em] whitespace-nowrap text-subtext1 uppercase max-sm:hidden"
-            >
-              {readout}
-            </p>
-          )}
+          <MapReadout
+            canvas={canvas}
+            readout={readout}
+            date={solar ? date : null}
+          />
+          <button
+            type="button"
+            aria-pressed={solar}
+            title="Day and night across the contiguous US"
+            className="min-h-8 aria-pressed:bg-surface2 aria-pressed:text-text! aria-pressed:shadow-[inset_0_-2px_var(--color-accent)]"
+            onClick={() => setSolar((value) => !value)}
+          >
+            <Sun
+              size={16}
+              aria-hidden="true"
+              className={solar ? 'text-accent-ink' : ''}
+            />
+            Solar
+          </button>
           <button
             type="button"
             aria-label="Zoom in"
