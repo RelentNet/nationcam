@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_ANALYTICS_URL,
   DEFAULT_COMMAND_URL,
   DEFAULT_ERRORS_URL,
   adIsRunning,
@@ -28,7 +29,9 @@ describe('authentikAdminUrl', () => {
     expect(authentikAdminUrl(undefined)).toBeNull()
     expect(authentikAdminUrl('not a url')).toBeNull()
     expect(authentikAdminUrl('javascript:alert(1)')).toBeNull()
-    expect(authentikAdminUrl('https:id.nationcam.com/application/o/nc/')).toBeNull()
+    expect(
+      authentikAdminUrl('https:id.nationcam.com/application/o/nc/'),
+    ).toBeNull()
     expect(authentikAdminUrl('https://accounts.google.com')).toBeNull()
   })
 })
@@ -41,6 +44,7 @@ describe('resolveOpsLinks', () => {
       identityAdmin: 'https://id.nationcam.com/if/admin/',
       command: DEFAULT_COMMAND_URL,
       errors: DEFAULT_ERRORS_URL,
+      analytics: DEFAULT_ANALYTICS_URL,
     })
   })
 

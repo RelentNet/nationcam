@@ -116,6 +116,11 @@ services:
       STRIPE_PRICES: ${STRIPE_PRICES:-}
       STRIPE_AUTOMATIC_TAX: ${STRIPE_AUTOMATIC_TAX:-false}
       BILLING_RETURN_ORIGIN: ${BILLING_RETURN_ORIGIN:-https://nationcam.com}
+      # Self-hosted Umami analytics reader (optional; powers /admin Analytics tab)
+      UMAMI_API_URL: ${UMAMI_API_URL:-}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_USERNAME: ${UMAMI_USERNAME:-}
+      UMAMI_PASSWORD: ${UMAMI_PASSWORD:-}
     volumes:
       - uploads:/app/data/uploads
       - snapshots:/app/data/snapshots
@@ -145,9 +150,11 @@ services:
       context: ./web-next
       args:
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
-        # Admin Ops tab links; empty = command.nationcam.com / errors.relentnet.dev
+        # Admin Ops tab links; empty = command.nationcam.com / errors.relentnet.dev / analytics.relentnet.dev
         VITE_COMMAND_URL: ${VITE_COMMAND_URL:-}
         VITE_ERRORS_URL: ${VITE_ERRORS_URL:-}
+        VITE_ANALYTICS_URL: ${VITE_ANALYTICS_URL:-}
+        VITE_UMAMI_WEBSITE_ID: ${VITE_UMAMI_WEBSITE_ID:-}
         # Sign-in provider, baked into the client bundle (see AGENTS.md
         # "Sign-in provider settings"). Leave AUTH_AUTHORITY empty to sign in
         # through Logto from the three LOGTO_* values below. The admin claim

@@ -1,0 +1,199 @@
+import { useEffect } from 'react'
+import { afterLoadIdle } from '@/lib/afterLoadIdle'
+
+export const DEFAULT_UMAMI_URL = 'https://analytics.relentnet.dev'
+export const DEFAULT_UMAMI_WEBSITE_ID = 'e9c3c99f-3186-479d-ae90-4540fc06e35b'
+
+declare global {
+  interface Window {
+    umami?: {
+      track: (
+        eventOrPayload?: string | Record<string, unknown>,
+        data?: Record<string, string | number | boolean>,
+      ) => void
+    }
+  }
+}
+
+export interface UmamiConfig {
+  url: string
+  websiteId: string
+}
+
+/** Resolve Umami script host + website ID from Vite env with safe defaults. */
+export function resolveUmamiConfig(
+  env: Record<string, string | undefined>,
+): UmamiConfig {
+  const rawUrl = env.VITE_ANALYTICS_URL?.trim()
+  let url = DEFAULT_UMAMI_URL
+  if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+    try {
+      url = new URL(rawUrl).origin
+    } catch {
+      url = DEFAULT_UMAMI_URL
+    }
+  }
+  const websiteId =
+    env.VITE_UMAMI_WEBSITE_ID?.trim() || DEFAULT_UMAMI_WEBSITE_ID
+  return { url, websiteId }
+}
+
+let injected = false
+
+/**
+ * Client-only Umami bootstrap (~3.5 KB gzip, cookieless, self-hosted at
+ * analytics.relentnet.dev). Runs only in production builds after load+idle so
+ * SSR never touches `window` and local dev traffic never pollutes prod.
+ */
+export default function UmamiInit() {
+  useEffect(() => {
+    if (injected || !import.meta.env.PROD) return
+    injected = true
+    const { url, websiteId } = resolveUmamiConfig(import.meta.env)
+    afterLoadIdle(() => {
+      if (document.querySelector('script[data-umami-nationcam]')) return
+      const s = document.createElement('script')
+      s.defer = true
+      s.src = `${url}/script.js`
+      s.dataset.websiteId = websiteId
+      s.dataset.domains = 'nationcam.com,www.nationcam.com'
+      s.dataset.umamiNationcam = '1'
+      document.head.appendChild(s)
+    })
+  }, [])
+  return null
+}
+
+/**
+ * Record a named custom event in Umami. Safe no-op during SSR, local dev, or
+ * when a script blocker prevents Umami from loading.
+ */
+export function trackEvent(
+  name: string,
+  data?: Record<string, string | number | boolean>,
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.umami?.track(name, data)
+  } catch {
+    /* analytics is best-effort */
+  }
+}
+
+/* ──── Staff analytics report types & helpers ──── */
+
+export interface TrafficDay {
+  date: string
+  pageviews: number
+  sessions: number
+}
+
+export interface MetricRow {
+  label: string
+  count: number
+}
+
+export interface TrafficReport {
+  active_visitors: number
+  pageviews: number
+  visitors: number
+  visits: number
+  bounces: number
+  total_time: number
+  prev_pageviews: number
+  prev_visitors: number
+  daily: Array<TrafficDay>
+  top_pages: Array<MetricRow>
+  top_referrers: Array<MetricRow>
+  top_countries: Array<MetricRow>
+  top_devices: Array<MetricRow>
+  top_events: Array<MetricRow>
+}
+
+export interface AdDay {
+  date: string
+  impressions: number
+  clicks: number
+}
+
+export interface AdCampaignRow {
+  ad_id: number
+  name: string
+  type: string
+  scope: string
+  enabled: boolean
+  impressions: number
+  clicks: number
+}
+
+export interface StaffAnalyticsReport {
+  days: number
+  generated_at: string
+  traffic_status: 'ok' | 'unconfigured' | 'error'
+  traffic?: TrafficReport | null
+  ads: {
+    total_impressions: number
+    total_clicks: number
+    daily: Array<AdDay>
+    campaigns: Array<AdCampaignRow>
+  }
+  business: {
+    company_accounts: number
+    active_cameras: number
+    total_views: number
+    unhandled_leads: number
+    leads_by_kind: Array<{ kind: string; count: number }>
+  }
+  top_cameras: Array<{
+    video_id: number
+    title: string
+    location: string
+    state_name: string
+    views: number
+  }>
+}
+
+/** CTR as a formatted percentage string ("2.4%", or "0.0%" with zero plays). */
+export function formatCtr(impressions: number, clicks: number): string {
+  if (impressions <= 0) return '0.0%'
+  return `${((clicks / impressions) * 100).toFixed(1)}%`
+}
+
+/** Percent change vs previous period, or null when there is no baseline. */
+export function percentDelta(current: number, previous: number): number | null {
+  if (previous <= 0) return current > 0 ? 100 : null
+  return Math.round(((current - previous) / previous) * 100)
+}
+
+/** Average visit duration in mm:ss (or "0s" when visits <= 0). */
+export function formatVisitDuration(
+  totalTimeSec: number,
+  visits: number,
+): string {
+  if (visits <= 0 || totalTimeSec <= 0) return '0s'
+  const avg = Math.round(totalTimeSec / visits)
+  if (avg < 60) return `${avg}s`
+  const mins = Math.floor(avg / 60)
+  const secs = avg % 60
+  return `${mins}m ${secs}s`
+}
+
+/** Ready-to-email plain-English sponsor report for one campaign. */
+export function formatSponsorReport(
+  campaign: Pick<AdCampaignRow, 'name' | 'scope' | 'impressions' | 'clicks'>,
+  days: number,
+  generatedAt: string,
+): string {
+  const dateLabel = generatedAt.slice(0, 10)
+  const plays = campaign.impressions.toLocaleString('en-US')
+  const clicks = campaign.clicks.toLocaleString('en-US')
+  const ctr = formatCtr(campaign.impressions, campaign.clicks)
+  return [
+    `NationCam Sponsor Report — ${campaign.name}`,
+    `Placement: ${campaign.scope}`,
+    `Period: Last ${days} days (as of ${dateLabel} UTC)`,
+    `Plays (impressions): ${plays}`,
+    `Tracked clicks: ${clicks}`,
+    `Click-through rate: ${ctr}`,
+  ].join('\n')
+}

@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import {
   Activity,
+  BarChart3,
   Building2,
   CalendarDays,
   ClipboardCheck,
@@ -53,6 +54,7 @@ import AudioPanel from '@/components/admin/AudioPanel'
 import ReviewQueuePanel from '@/components/admin/ReviewQueuePanel'
 import UsersPanel from '@/components/admin/UsersPanel'
 import AccountsPanel from '@/components/admin/AccountsPanel'
+import AnalyticsPanel from '@/components/admin/AnalyticsPanel'
 import OpsPanel from '@/components/admin/OpsPanel'
 import SubmissionsInbox from '@/components/SubmissionsInbox'
 
@@ -73,17 +75,17 @@ type Tab =
   | 'review'
   | 'users'
   | 'accounts'
+  | 'analytics'
   | 'ops'
 
-// Ops is the hub: first, and a full row below the lg width so the other
-// twelve tabs fill the 3- and 4-column grids evenly.
 const TABS: Array<{
   id: Tab
   label: string
   icon: typeof Film
   wide?: boolean
 }> = [
-  { id: 'ops', label: 'Ops', icon: Activity, wide: true },
+  { id: 'ops', label: 'Ops', icon: Activity },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'cameras', label: 'Cameras', icon: Film },
   { id: 'states', label: 'States', icon: MapPin },
   { id: 'sublocations', label: 'Locations', icon: Landmark },
@@ -523,6 +525,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
         {activeTab === 'accounts' && (
           <AccountsPanel videos={allVideos} sublocations={allSublocations} />
         )}
+        {activeTab === 'analytics' && <AnalyticsPanel getToken={getToken} />}
         {activeTab === 'ops' && (
           <OpsPanel
             videos={allVideos}

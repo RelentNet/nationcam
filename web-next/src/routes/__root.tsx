@@ -16,7 +16,7 @@ import GrainOverlay from '@/components/GrainOverlay'
 import ThemeProvider, { themeInitScript } from '@/components/ThemeProvider'
 import AuthBridge from '@/components/auth/AuthBridge'
 import { isOverwatchHost } from '@/lib/overwatchHost'
-import PostHogInit from '@/lib/posthog'
+import UmamiInit from '@/lib/analytics'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 
 import appCss from '@/styles.css?url'
@@ -204,7 +204,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body>
-        <PostHogInit />
+        <UmamiInit />
         <AdSenseLoader />
         {/* The sign-in client is loaded lazily by AuthBridge, never in this bundle. */}
         <AuthBridge>

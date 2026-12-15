@@ -129,6 +129,12 @@ type Config struct {
 	// (NWS_USER_AGENT_CONTACT, default nationcam.com): a site or a shared
 	// mailbox, never a person's own address.
 	NWSUserAgentContact string
+
+	// Self-hosted Umami analytics reader (all optional; never logged).
+	UmamiAPIURL    string
+	UmamiWebsiteID string
+	UmamiUsername  string
+	UmamiPassword  string
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -213,6 +219,11 @@ func Load() (*Config, error) {
 		OpenMeteoAPIKey:        strings.TrimSpace(os.Getenv("OPEN_METEO_API_KEY")),
 		WeatherRecorderSources: strings.TrimSpace(os.Getenv("WEATHER_RECORDER_SOURCES")),
 		NWSUserAgentContact:    strings.TrimSpace(os.Getenv("NWS_USER_AGENT_CONTACT")),
+
+		UmamiAPIURL:    strings.TrimSpace(os.Getenv("UMAMI_API_URL")),
+		UmamiWebsiteID: strings.TrimSpace(os.Getenv("UMAMI_WEBSITE_ID")),
+		UmamiUsername:  strings.TrimSpace(os.Getenv("UMAMI_USERNAME")),
+		UmamiPassword:  strings.TrimSpace(os.Getenv("UMAMI_PASSWORD")),
 	}, nil
 }
 
