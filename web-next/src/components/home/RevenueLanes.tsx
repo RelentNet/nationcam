@@ -134,7 +134,7 @@ export default function RevenueLanes() {
       price: (
         <>
           {formatUSD(SPONSOR_SHARED_MONTHLY)}
-          <span className="px-[0.05em] text-subtext1">&ndash;</span>
+          <span className="text-subtext1">&ndash;</span>
           {formatUSD(SPONSOR_EXCLUSIVE_MONTHLY)}
         </>
       ),

@@ -32,7 +32,7 @@ export function usePosterTick(): number {
 
 /**
  * What a camera with no still shows instead of an empty black box: a test
- * slate with a hairline grid, a centre reticule and a cue, in the theme's own
+ * slate with a hairline grid, a centre reticule and an optional cue, in the theme's own
  * colours so it reads in light and dark. The caller puts its own readout
  * ("Live · no still") where its tile has room.
  */
@@ -175,10 +175,7 @@ export default function PosterTile({
         />
       ) : (
         // Lifted above centre: the title scrim covers the bottom.
-        <SignalSlate
-          cue={link ? 'Click to open live feed' : undefined}
-          className="pb-[18%]"
-        />
+        <SignalSlate className="pb-[18%]" />
       )}
       {/* The scrim the title sits on. Heavier than the Live Wall's: on a
           180px phone tile the title and meta reach 45% up, and white text
@@ -205,21 +202,24 @@ export default function PosterTile({
           )}
           {slate && (
             <span className={READOUT}>
-              {live && !paused ? 'Live · no still' : 'No still'}
+              {paused ? 'Paused' : live ? 'Live · no still' : 'No still'}
             </span>
           )}
         </span>
       )}
-      {paused ? (
-        <span className={`${CHIP} bg-black/75`}>
-          <Pause size={12} aria-hidden="true" />
-          Paused
-        </span>
-      ) : (
-        selected && (
-          <span className={`${CHIP} bg-accent text-on-accent`}>On screen</span>
-        )
-      )}
+      {/* A slate says "Paused" in its own readout. */}
+      {paused
+        ? !slate && (
+            <span className={`${CHIP} bg-black/75`}>
+              <Pause size={12} aria-hidden="true" />
+              Paused
+            </span>
+          )
+        : selected && (
+            <span className={`${CHIP} bg-accent text-on-accent`}>
+              On screen
+            </span>
+          )}
       <span className="absolute inset-x-3 bottom-2 block">
         <Title className="mb-0 flex items-center gap-2 font-display text-[17px] leading-tight font-bold tracking-[0.03em] text-white uppercase">
           {live && !paused && (

@@ -140,11 +140,19 @@ export default function LiveWall({
   const [mapState, setMapState] = useState<string | null | undefined>()
   const tick = usePosterTick()
   const bus = useRef<HTMLOListElement>(null)
-  // Stills that would not load (a feed refusing or down right now). The
-  // address is remembered, so the next refresh tries the camera again.
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
-  const fail = (src: string) =>
-    setFailed((prev) => (prev.has(src) ? prev : new Set(prev).add(src)))
+  // Cameras whose still would not load (a feed refusing or down right now),
+  // for this refresh only: the next tick tries every camera again.
+  const [failedAt, setFailedAt] = useState({ tick, ids: new Set<number>() })
+  const failed = failedAt.tick === tick ? failedAt.ids : new Set<number>()
+  const fail = (id: number) =>
+    setFailedAt((prev) =>
+      prev.tick === tick && prev.ids.has(id)
+        ? prev
+        : {
+            tick,
+            ids: new Set(prev.tick === tick ? prev.ids : []).add(id),
+          },
+    )
 
   const pins = useMemo(
     () => network.map(mapCamera).filter((c): c is MapCameraItem => c !== null),
@@ -498,15 +506,15 @@ export default function LiveWall({
                       onClick={() => cut(cam, 'multiviewer')}
                       className="group relative block aspect-video w-full overflow-hidden bg-crust text-left"
                     >
-                      {src && !failed.has(src) ? (
+                      {src && !failed.has(cam.video.video_id) ? (
                         <img
                           ref={(img) => {
                             // A still that failed before hydration fires no
                             // error event.
                             if (img?.complete && img.naturalWidth === 0)
-                              fail(src)
+                              fail(cam.video.video_id)
                           }}
-                          onError={() => fail(src)}
+                          onError={() => fail(cam.video.video_id)}
                           src={src}
                           width={320}
                           height={180}

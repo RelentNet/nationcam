@@ -133,13 +133,13 @@ function Spotlight({
       aria-label={stateName ? `${stateName} brief` : 'Live network spotlight'}
       className="flex min-h-0 flex-1 flex-col border border-border bg-surface0 max-lg:hidden"
     >
-      <p className="mb-0 flex h-9 shrink-0 items-center justify-between border-b border-border px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+      <p className="mb-0 flex h-9 shrink-0 items-center justify-between gap-3 border-b border-border px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
         {stateName ? 'State brief' : 'Live network spotlight'}
-        <span>Most watched</span>
+        <span className="truncate">Most watched</span>
       </p>
       <Link
         {...toCamera}
-        className="group relative block min-h-0 flex-1 overflow-hidden bg-crust no-underline"
+        className="group relative block aspect-video shrink-0 grow overflow-hidden bg-crust no-underline"
       >
         {!still || failedSrc === src ? (
           <SignalSlate cue="Click to open live feed" className="pb-10" />
@@ -169,7 +169,7 @@ function Spotlight({
           </span>
         </span>
       </Link>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3">
         <p className="num mb-0 flex min-w-0 items-center gap-2 font-mono text-xs tracking-[0.06em] whitespace-nowrap text-subtext1 uppercase">
           <LiveDot />
           {stateName
@@ -302,13 +302,11 @@ function LocationsPage() {
             {/* The map beside its filters: both fit in one desktop screen, and
                 a phone gets the filters first, then the map. */}
             <div className="mb-8 grid gap-6 lg:grid-cols-[minmax(0,640px)_minmax(0,1fr)]">
-              {/* Beside the map the column is laid over the map's height, so
-                  it never makes the row taller and the spotlight fills the
-                  rest of it exactly. */}
-              <div className="relative min-w-0 lg:order-2">
-                <div
-                  className={`flex min-w-0 flex-col gap-3 ${pins.length > 0 ? 'lg:absolute lg:inset-0' : ''}`}
-                >
+              {/* The spotlight stretches to the map's height; its 16:9
+                  preview never shrinks, so on a narrow desktop the row grows
+                  instead of the picture collapsing. */}
+              <div className="min-w-0 lg:order-2">
+                <div className="flex h-full min-w-0 flex-col gap-3">
                   <SearchInput
                     value={query}
                     onChange={search}

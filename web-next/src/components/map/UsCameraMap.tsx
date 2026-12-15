@@ -254,11 +254,14 @@ export function UsCameraMap({
   // own framing; any other one frames the state's region.
   const ownChange = useRef(false)
   const chosenCamera = cameras.find((c) => c.id === selected)
+  // Paused cameras are on the map but never counted as live.
+  const live = cameras.filter(isLive)
+  const liveStates = new Set(live.map((c) => c.stateSlug)).size
   const readout = chosenCamera
     ? formatCoords(chosenCamera.lat, chosenCamera.lng)
     : selectedStateSlug
-      ? `${cameras.filter((c) => c.stateSlug === selectedStateSlug).length} live · ${US_STATES.find((s) => s.slug === selectedStateSlug)?.abbr ?? ''}`
-      : `${cameras.length} live · ${states.length} ${states.length === 1 ? 'state' : 'states'}`
+      ? `${live.filter((c) => c.stateSlug === selectedStateSlug).length} live · ${US_STATES.find((s) => s.slug === selectedStateSlug)?.abbr ?? ''}`
+      : `${live.length} live · ${liveStates} ${liveStates === 1 ? 'state' : 'states'}`
 
   useEffect(() => {
     if (!frameSelectedState) return
@@ -279,7 +282,8 @@ export function UsCameraMap({
       pressed.offsetLeft -
       nav.offsetLeft -
       (nav.clientWidth - pressed.offsetWidth) / 2
-    nav.scrollTo({ left: scroll, behavior: 'smooth' })
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    nav.scrollTo({ left: scroll, behavior: reduced ? 'auto' : 'smooth' })
   }, [compact, target])
 
   useEffect(() => {
@@ -338,7 +342,7 @@ export function UsCameraMap({
             className={`flex items-center justify-between gap-2 px-3 whitespace-nowrap ${
               compact
                 ? 'min-h-[38px]! shrink-0 grow text-[14px]! last:border-r-0'
-                : 'min-h-11!'
+                : 'min-h-11! min-w-0'
             }`}
             type="button"
             aria-pressed={target === region.viewBox}
@@ -350,9 +354,9 @@ export function UsCameraMap({
               }
             }}
           >
-            {region.label}
+            <span className="min-w-0 truncate">{region.label}</span>
             <span
-              className={`num font-mono text-xs font-semibold tracking-normal ${counts[i] ? '' : 'opacity-50'}`}
+              className={`num shrink-0 font-mono text-xs font-semibold tracking-normal ${counts[i] ? '' : 'opacity-50'}`}
             >
               {counts[i]}
             </span>
