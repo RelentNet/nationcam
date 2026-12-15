@@ -185,7 +185,7 @@ export default function PosterTile({
         className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
       />
       {(rank !== undefined || showPlate || slate) && (
-        <span className="absolute top-2 left-2 flex items-center gap-1.5">
+        <span className="absolute top-2 right-2 left-2 flex flex-wrap items-center gap-1.5">
           {rank !== undefined && (
             <span className="num rounded-[2px] bg-black/75 px-1.5 py-1 font-mono text-xs leading-none font-semibold">
               #{rank}
