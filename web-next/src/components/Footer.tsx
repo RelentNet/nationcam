@@ -62,13 +62,11 @@ export default function Footer() {
           <span>
             &copy; {new Date().getFullYear()} NationCam. All rights reserved.
           </span>
-          <Link
-            to="/contact"
-            search={{ topic: 'sponsor' }}
-            className={linkClass}
-          >
-            Sponsor a camera
-          </Link>
+          {/* Never a sponsor link: the footer is on every page, including
+              road-camera pages whose feed terms allow no sponsor offer. */}
+          <a href="mailto:support@nationcam.com" className={linkClass}>
+            support@nationcam.com
+          </a>
         </div>
       </div>
     </footer>
