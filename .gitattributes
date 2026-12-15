@@ -1,0 +1,2 @@
+# Go compares these HTTP responses byte for byte, including newlines.
+api/**/*.golden text eol=lf

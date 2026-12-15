@@ -46,8 +46,12 @@ export function initSentry(): Promise<Capture | null> {
   if (SENTRY_DSN && !import.meta.env.SSR) {
     sdk = import('@sentry/browser')
       .then((Sentry) => {
+        const release =
+          import.meta.env.VITE_SENTRY_RELEASE?.trim() ||
+          import.meta.env.VITE_SOURCE_COMMIT?.trim()
         Sentry.init({
           dsn: SENTRY_DSN,
+          ...(release && { release }),
           environment: import.meta.env.MODE,
           sendDefaultPii: false,
           tracesSampleRate: 0,

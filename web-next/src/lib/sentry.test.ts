@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { initSentry, scrubEvent, scrubText } from './sentry'
+
+vi.mock('@sentry/browser', () => ({
+  init: vi.fn(),
+  captureException: vi.fn(),
+  eventFiltersIntegration: vi.fn(),
+  globalHandlersIntegration: vi.fn(),
+  linkedErrorsIntegration: vi.fn(),
+  dedupeIntegration: vi.fn(),
+}))
 
 describe('scrubText', () => {
   it('cuts query strings and fragments from URLs and paths', () => {
@@ -99,7 +108,31 @@ describe('scrubEvent', () => {
 })
 
 describe('initSentry', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.clearAllMocks()
+  })
+
   it('loads nothing without a DSN', async () => {
     expect(await initSentry()).toBeNull()
+  })
+
+  it.each([
+    [' stable ', 'abc123', 'stable'],
+    ['  ', ' abc123 ', 'abc123'],
+    ['', '', undefined],
+  ])('uses release %j and commit %j', async (release, commit, expected) => {
+    vi.resetModules()
+    vi.stubEnv('SSR', false)
+    vi.stubEnv('VITE_SENTRY_DSN', 'mock')
+    vi.stubEnv('VITE_SENTRY_RELEASE', release)
+    vi.stubEnv('VITE_SOURCE_COMMIT', commit)
+    const { initSentry } = await import('./sentry')
+    const { init } = await import('@sentry/browser')
+    await initSentry()
+    expect(init).toHaveBeenCalledOnce()
+    const options = vi.mocked(init).mock.calls[0][0]
+    if (expected) expect(options).toHaveProperty('release', expected)
+    else expect(options).not.toHaveProperty('release')
   })
 })

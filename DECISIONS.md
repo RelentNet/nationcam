@@ -1,5 +1,16 @@
 # Engineering decisions
 
+## 2026-12-15 · CI coverage and GlitchTip releases
+
+CI checks both npm apps because Compose still builds the rollback SPA.
+Only that app allows an empty test suite. The API's live and database
+integration tests stay opt-in so pull requests need no credentials.
+
+The browser and API use the public SENTRY_RELEASE label or fall back to
+Coolify's SOURCE_COMMIT. The browser reads these at build time. The API
+prefers runtime values and keeps the image values as a fallback when
+Compose supplies empty strings. Nitro has no Sentry client.
+
 ## 2026-12-15 · Visual identity shift: Live US Camera Map + Sharp `0–2px` Interstate Highway Broadcast Control
 
 Following a 3-world visual bake-off (Live Map Radar vs Interstate Highway Broadcast vs Daylight Atlas), Brandon selected the **Live Map Radar + Sharp `0px` Highway Broadcast** mashup to replace the generic dark-SaaS card aesthetic:
