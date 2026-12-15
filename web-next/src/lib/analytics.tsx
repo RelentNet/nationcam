@@ -178,10 +178,13 @@ export function formatVisitDuration(
   return `${mins}m ${secs}s`
 }
 
-/** Ready-to-email plain-English sponsor report for one campaign. */
+/**
+ * Ready-to-email plain-English sponsor report for one campaign. `days` null
+ * means the numbers are the campaign's lifetime totals, not a window.
+ */
 export function formatSponsorReport(
   campaign: Pick<AdCampaignRow, 'name' | 'scope' | 'impressions' | 'clicks'>,
-  days: number,
+  days: number | null,
   generatedAt: string,
 ): string {
   const dateLabel = generatedAt.slice(0, 10)
@@ -191,7 +194,7 @@ export function formatSponsorReport(
   return [
     `NationCam Sponsor Report — ${campaign.name}`,
     `Placement: ${campaign.scope}`,
-    `Period: Last ${days} days (as of ${dateLabel} UTC)`,
+    `Period: ${days === null ? 'Lifetime' : `Last ${days} days`} (as of ${dateLabel} UTC)`,
     `Plays (impressions): ${plays}`,
     `Tracked clicks: ${clicks}`,
     `Click-through rate: ${ctr}`,

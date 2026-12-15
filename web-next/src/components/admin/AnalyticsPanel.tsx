@@ -11,18 +11,10 @@ import {
   formatVisitDuration,
   percentDelta,
 } from '@/lib/analytics'
-import { fetchStaffAnalytics } from '@/lib/api'
-import { resolveOpsLinks } from '@/lib/adminOps'
-import { resolveAuthConfig } from '@/lib/authConfig'
 import { PanelHeaderStatic } from '@/components/dashboardUi'
 import Panel from '@/components/ui/Panel'
 
 const WINDOWS: Array<7 | 30 | 90> = [7, 30, 90]
-
-const OPS_LINKS = resolveOpsLinks(
-  resolveAuthConfig(import.meta.env),
-  import.meta.env,
-)
 
 const KIND_LABELS: Record<string, string> = {
   construction_quote: 'Construction quotes',
@@ -31,25 +23,38 @@ const KIND_LABELS: Record<string, string> = {
 }
 
 export default function AnalyticsPanel({
-  getToken,
+  loadReport,
+  initialReport,
+  analyticsUrl,
 }: {
-  getToken: () => Promise<string | null>
+  /** Fetches a window's report. The console shares the 30-day one with its
+   *  sidebar and Ops, so opening this tab on 30d costs no second request;
+   *  `force` is the Refresh button. */
+  loadReport: (
+    days: 7 | 30 | 90,
+    force?: boolean,
+  ) => Promise<StaffAnalyticsReport>
+  /** The shared 30-day report when it has already arrived. */
+  initialReport: StaffAnalyticsReport | null
+  /** Umami's own address, for "Open Umami". */
+  analyticsUrl: string
 }) {
   const [days, setDays] = useState<7 | 30 | 90>(30)
-  const [report, setReport] = useState<StaffAnalyticsReport | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [report, setReport] = useState<StaffAnalyticsReport | null>(
+    initialReport,
+  )
+  const [loading, setLoading] = useState(!initialReport)
   const [error, setError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const reqIdRef = useRef(0)
 
   const load = useCallback(
-    async (windowDays: 7 | 30 | 90) => {
+    async (windowDays: 7 | 30 | 90, force = false) => {
       const reqId = ++reqIdRef.current
       setLoading(true)
       setError(null)
       try {
-        const token = await getToken()
-        const data = await fetchStaffAnalytics(token, windowDays)
+        const data = await loadReport(windowDays, force)
         if (reqId !== reqIdRef.current) return
         setReport(data)
       } catch (err) {
@@ -62,7 +67,7 @@ export default function AnalyticsPanel({
         if (reqId === reqIdRef.current) setLoading(false)
       }
     },
-    [getToken],
+    [loadReport],
   )
 
   useEffect(() => {
@@ -111,63 +116,72 @@ export default function AnalyticsPanel({
     ) ?? 0
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <PanelHeaderStatic
-          title="Analytics"
-          subtitle="Live web traffic from Umami paired with exact sponsor billing and lead counts"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {traffic && (
-            <span className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface0 px-3 py-2 font-mono text-xs text-text">
+    <div className="space-y-6">
+      <PanelHeaderStatic
+        title="Analytics"
+        subtitle="Web traffic from Umami beside exact sponsor billing and lead counts"
+        actions={
+          <>
+            {/* Reserved from the first paint, so the controls never jump
+                when the count arrives. */}
+            <span className="inline-flex h-9 min-w-[7.5rem] items-center gap-2 rounded-lg border border-border bg-surface0 px-3 font-mono text-xs text-text">
               <span
-                className="h-2 w-2 rounded-full bg-live"
+                className={`h-2 w-2 rounded-full ${traffic ? 'bg-live' : 'bg-overlay2'}`}
+                style={
+                  traffic
+                    ? { animation: 'pulse-live 2s ease-in-out infinite' }
+                    : undefined
+                }
                 aria-hidden="true"
               />
-              {traffic.active_visitors} online now
+              {traffic
+                ? `${traffic.active_visitors} online now`
+                : activeReport
+                  ? 'Traffic off'
+                  : 'Loading'}
             </span>
-          )}
-          <div
-            role="group"
-            aria-label="Date range"
-            className="inline-flex rounded-lg border border-border bg-surface0 p-0.5"
-          >
-            {WINDOWS.map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setDays(w)}
-                aria-pressed={days === w}
-                className={`rounded-md px-3 py-1.5 font-mono text-xs transition-colors ${
-                  days === w
-                    ? 'bg-accent font-semibold text-on-accent'
-                    : 'text-subtext1 hover:text-text'
-                }`}
-              >
-                {w}d
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => void load(days)}
-            disabled={loading}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface0 px-3 text-xs font-medium text-text transition-colors hover:border-border-input disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-          <a
-            href={OPS_LINKS.analytics}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface0 px-3 text-xs font-medium text-accent-ink transition-colors hover:border-accent"
-          >
-            Open Umami
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </a>
-        </div>
-      </div>
+            <div
+              role="group"
+              aria-label="Date range"
+              className="inline-flex h-9 items-center rounded-lg border border-border bg-surface0 p-0.5"
+            >
+              {WINDOWS.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setDays(w)}
+                  aria-pressed={days === w}
+                  className={`h-full rounded-md px-3 font-mono text-xs transition-colors ${
+                    days === w
+                      ? 'bg-accent font-semibold text-on-accent'
+                      : 'text-subtext1 hover:text-text'
+                  }`}
+                >
+                  {w}d
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => void load(days, true)}
+              disabled={loading}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface0 px-3 text-xs font-medium text-text transition-colors hover:border-border-input disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+            <a
+              href={analyticsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface0 px-3 text-xs font-medium text-accent-ink no-underline transition-colors hover:border-accent"
+            >
+              Open Umami
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          </>
+        }
+      />
 
       {error && (
         <Panel>

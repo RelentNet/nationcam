@@ -6,9 +6,11 @@ import {
   KeyRound,
   Loader2,
   Pencil,
+  Plus,
   Receipt,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react'
 import type {
   AccountStorage,
@@ -26,10 +28,11 @@ import {
   ClearableDateField,
   CreatePanel,
   DataList,
+  FilterPills,
   FormField,
   FormFooter,
   ModalShell,
-  PanelHeader,
+  PanelHeaderStatic,
   SelectField,
   ShorterRetentionConfirm,
   StatusBanner,
@@ -245,15 +248,30 @@ export default function AccountsPanel({
   return (
     <div className="space-y-6">
       <div className="space-y-4">
-        <PanelHeader
+        {/* One primary action: a sold customer. A bare account is the
+            rarer, secondary path. */}
+        <PanelHeaderStatic
           title="Accounts"
           subtitle="Customer accounts share their cameras and locations between members. Personal accounts are created automatically."
-          showCreate={showCreate}
-          onToggleCreate={() => {
-            setShowCreate(!showCreate)
-            setMsg(null)
-          }}
-          createLabel="Create Account"
+          actions={
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setShowCreate(!showCreate)
+                  setMsg(null)
+                }}
+              >
+                {showCreate ? <X size={15} /> : <Plus size={15} />}
+                {showCreate ? 'Cancel' : 'Create Account'}
+              </Button>
+              <Button size="sm" onClick={() => setNewCustomer(true)}>
+                <UserPlus size={15} />
+                New customer
+              </Button>
+            </>
+          }
         />
 
         {showCreate && (
@@ -282,34 +300,13 @@ export default function AccountsPanel({
 
         {!showCreate && msg && <StatusBanner msg={msg} />}
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            className="flex flex-wrap gap-1"
-            role="group"
-            aria-label="Filter by billing state"
-          >
-            {BILLING_FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                onClick={() => setFilter(f.value)}
-                aria-pressed={filter === f.value}
-                className={`h-8 rounded-md border px-2.5 font-mono text-xs font-medium transition-colors ${
-                  filter === f.value
-                    ? 'border-accent bg-accent/10 text-accent-ink'
-                    : 'border-border text-subtext1 hover:border-accent hover:text-text'
-                }`}
-              >
-                {f.label}
-                <span className="ml-1.5 text-subtext0">{counts[f.value]}</span>
-              </button>
-            ))}
-          </div>
-          <Button size="sm" onClick={() => setNewCustomer(true)}>
-            <UserPlus size={15} />
-            New customer
-          </Button>
-        </div>
+        <FilterPills
+          label="Filter by billing state"
+          options={BILLING_FILTERS}
+          counts={counts}
+          value={filter}
+          onChange={setFilter}
+        />
 
         {loadError && (
           <p className="mb-0 rounded-lg bg-live/10 px-3.5 py-2.5 text-sm text-live">
@@ -371,7 +368,7 @@ export default function AccountsPanel({
                 </p>
               </div>
               <BillingCell account={a} />
-              <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+              <div className="flex shrink-0 items-center gap-1">
                 <ActionBtn
                   icon={Receipt}
                   onClick={() => setBilling(a)}

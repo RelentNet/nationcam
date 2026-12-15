@@ -1,23 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
-import {
-  Activity,
-  BarChart3,
-  Building2,
-  CalendarDays,
-  ClipboardCheck,
-  Film,
-  Inbox,
-  Landmark,
-  Loader2,
-  LogIn,
-  MapPin,
-  Megaphone,
-  Music2,
-  Newspaper,
-  Radio,
-  Users,
-} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ClipboardCheck, Loader2, LogIn } from 'lucide-react'
 import type {
   Ad,
   AdminPost,
@@ -28,10 +11,13 @@ import type {
   Sublocation,
   Video,
 } from '@/lib/types'
+import type { AdminTab } from '@/lib/adminNav'
+import type { CameraFilter } from '@/lib/adminOps'
+import type { StaffAnalyticsReport } from '@/lib/analytics'
+import type { NavBadges } from '@/components/admin/AdminShell'
 import { useAuth } from '@/hooks/useAuth'
 import Button from '@/components/Button'
 import Panel from '@/components/ui/Panel'
-import SectionHead from '@/components/ui/SectionHead'
 import {
   fetchAds,
   fetchAllEvents,
@@ -39,9 +25,14 @@ import {
   fetchAllSublocationsAdmin,
   fetchAllVideosAdmin,
   fetchAudioStations,
+  fetchStaffAnalytics,
   fetchStatesAdmin,
   fetchStreams,
 } from '@/lib/api'
+import { DEFAULT_ADMIN_TAB, searchForTab, tabFromSearch } from '@/lib/adminNav'
+import { fleetSnapshot, resolveOpsLinks } from '@/lib/adminOps'
+import { resolveAuthConfig } from '@/lib/authConfig'
+import AdminShell from '@/components/admin/AdminShell'
 import CamerasPanel from '@/components/admin/CamerasPanel'
 import StatesPanel from '@/components/admin/StatesPanel'
 import SublocationsPanel from '@/components/admin/SublocationsPanel'
@@ -58,52 +49,27 @@ import AnalyticsPanel from '@/components/admin/AnalyticsPanel'
 import OpsPanel from '@/components/admin/OpsPanel'
 import SubmissionsInbox from '@/components/SubmissionsInbox'
 
-/* ────────────────────────────────────────────────
-   Tab bar
-   ──────────────────────────────────────────────── */
+// Read once: the build's sign-in settings, as UserMenu does (importing
+// authClient would pull the OIDC client in just for a URL).
+const OPS_LINKS = resolveOpsLinks(
+  resolveAuthConfig(import.meta.env),
+  import.meta.env,
+)
 
-type Tab =
-  | 'cameras'
-  | 'states'
-  | 'sublocations'
-  | 'streams'
-  | 'ads'
-  | 'notes'
-  | 'events'
-  | 'audio'
-  | 'submissions'
-  | 'review'
-  | 'users'
-  | 'accounts'
-  | 'analytics'
-  | 'ops'
-
-const TABS: Array<{
-  id: Tab
-  label: string
-  icon: typeof Film
-  wide?: boolean
-}> = [
-  { id: 'ops', label: 'Ops', icon: Activity },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'cameras', label: 'Cameras', icon: Film },
-  { id: 'states', label: 'States', icon: MapPin },
-  { id: 'sublocations', label: 'Locations', icon: Landmark },
-  { id: 'streams', label: 'Streams', icon: Radio },
-  { id: 'ads', label: 'Ads', icon: Megaphone },
-  { id: 'notes', label: 'Notes', icon: Newspaper },
-  { id: 'events', label: 'Events', icon: CalendarDays },
-  { id: 'audio', label: 'Audio', icon: Music2 },
-  { id: 'submissions', label: 'Inbox', icon: Inbox },
-  { id: 'review', label: 'Review', icon: ClipboardCheck },
-  { id: 'users', label: 'Users', icon: Users },
-  { id: 'accounts', label: 'Accounts', icon: Building2 },
+const SHELL_LINKS = [
+  { label: 'Overwatch', href: '/dashboard/overwatch' },
+  { label: 'Umami', href: OPS_LINKS.analytics },
+  { label: 'GlitchTip', href: OPS_LINKS.errors },
 ]
 
 // Behind sign-in, so no crawler ever sees it and there is nothing to
-// server-render — the sign-in client is browser-only anyway.
+// server-render — the sign-in client is browser-only anyway. The open section
+// lives in `?tab=`, so a refresh or a shared link lands on it; Ops is the
+// bare `/admin`.
 export const Route = createFileRoute('/admin')({
   ssr: false,
+  validateSearch: (search: Record<string, unknown>): { tab?: AdminTab } =>
+    searchForTab(tabFromSearch(search.tab)),
   component: AdminPage,
 })
 
@@ -202,9 +168,17 @@ function AdminPage() {
 
 function AdminConsole({ userName }: { userName: string | null }) {
   const { getToken } = useAuth()
-  const [activeTab, setActiveTab] = useState<Tab>('cameras')
+  const navigate = useNavigate()
+  const activeTab = Route.useSearch().tab ?? DEFAULT_ADMIN_TAB
+  const goTo = useCallback(
+    (tab: AdminTab) => {
+      void navigate({ to: '/admin', search: searchForTab(tab) })
+      window.scrollTo({ top: 0 })
+    },
+    [navigate],
+  )
 
-  // Non-paginated data for dropdowns + stat cards
+  // Non-paginated data for the dropdowns, the sidebar counts and Ops
   const [allStates, setAllStates] = useState<Array<State>>([])
   const [allSublocations, setAllSublocations] = useState<Array<Sublocation>>([])
   const [allVideos, setAllVideos] = useState<Array<Video>>([])
@@ -217,234 +191,247 @@ function AdminConsole({ userName }: { userName: string | null }) {
   )
   const [dataLoading, setDataLoading] = useState(true)
   const [dataError, setDataError] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
-  // Fetch non-paginated data (for dropdowns + stat cards)
-  const fetchOverview = async () => {
-    setDataLoading(true)
-    setDataError(false)
-    try {
-      const token = await getToken()
-      // The staff lists carry every status and visibility, so
-      // private cameras and locations show up (and can be switched) here and
-      // in the Accounts pickers (DAN-383).
-      const [statesData, videosData, sublocationsData] = await Promise.all([
-        fetchStatesAdmin(token),
-        fetchAllVideosAdmin(token),
-        fetchAllSublocationsAdmin(token),
-      ])
-      setAllStates(statesData)
-      setAllVideos(videosData)
-      setAllSublocations(sublocationsData)
+  // The Cameras filter lives here so Ops can open the list already filtered,
+  // and so it is still set when staff come back to the tab.
+  const [cameraFilter, setCameraFilter] = useState<CameraFilter>('all')
 
-      try {
-        const streamsData = await fetchStreams(token)
-        setAllStreams(streamsData)
-      } catch {
-        setAllStreams([])
+  // `silent` re-fetches without the skeletons and never raises the error
+  // screen: a failed background refresh keeps what is on the page.
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setDataLoading(true)
+        setDataError(false)
       }
-
       try {
-        const adsData = await fetchAds(token)
-        setAllAds(Array.isArray(adsData) ? adsData : [])
+        const token = await getToken()
+        // The staff lists carry every status and visibility, so private
+        // cameras and locations show up (and can be switched) here and in
+        // the Accounts pickers (DAN-383).
+        const [statesData, videosData, sublocationsData] = await Promise.all([
+          fetchStatesAdmin(token),
+          fetchAllVideosAdmin(token),
+          fetchAllSublocationsAdmin(token),
+        ])
+        setAllStates(statesData)
+        setAllVideos(videosData)
+        setAllSublocations(sublocationsData)
+
+        // Each of these is optional server-side config (no Restreamer, say):
+        // one failing empties its own list and never the console.
+        const soft = async <T,>(
+          request: Promise<Array<T>>,
+          set: (rows: Array<T>) => void,
+        ) => {
+          try {
+            const rows = await request
+            set(Array.isArray(rows) ? rows : [])
+          } catch {
+            set([])
+          }
+        }
+        await Promise.all([
+          soft(fetchStreams(token), setAllStreams),
+          soft(fetchAds(token), setAllAds),
+          soft(fetchAllPosts(token), setAllPosts),
+          soft(fetchAllEvents(token), setAllEvents),
+          soft(fetchAudioStations(token), setAllAudioStations),
+        ])
       } catch {
-        setAllAds([])
+        if (!silent) setDataError(true)
+      } finally {
+        if (!silent) setDataLoading(false)
       }
+    },
+    [getToken],
+  )
 
-      try {
-        const postsData = await fetchAllPosts(token)
-        setAllPosts(Array.isArray(postsData) ? postsData : [])
-      } catch {
-        setAllPosts([])
+  // One 30-day analytics request feeds the sidebar badges, Ops and the
+  // Analytics tab's default window: whoever asks second gets the same
+  // promise. `force` (a Refresh button) replaces it.
+  const [overview, setOverview] = useState<StaffAnalyticsReport | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(true)
+  const shared30 = useRef<Promise<StaffAnalyticsReport> | null>(null)
+  const loadReport = useCallback(
+    (days: 7 | 30 | 90, force = false): Promise<StaffAnalyticsReport> => {
+      if (days !== 30)
+        return getToken().then((t) => fetchStaffAnalytics(t, days))
+      if (force || !shared30.current) {
+        const request = getToken().then((t) => fetchStaffAnalytics(t, 30))
+        shared30.current = request
+        request
+          .then(
+            (report) => {
+              if (shared30.current === request) setOverview(report)
+            },
+            () => {
+              // Let the next caller try again; keep the last good numbers.
+              if (shared30.current === request) shared30.current = null
+            },
+          )
+          .finally(() => setOverviewLoading(false))
       }
+      return shared30.current
+    },
+    [getToken],
+  )
 
-      try {
-        const eventsData = await fetchAllEvents(token)
-        setAllEvents(Array.isArray(eventsData) ? eventsData : [])
-      } catch {
-        setAllEvents([])
+  // The inbox knows its open count exactly once it has loaded; keep the
+  // shared report (badge, Ops, Analytics) in step without another request.
+  const setOpenLeads = useCallback((openLeads: number) => {
+    setOverview((report) => {
+      if (!report || report.business.unhandled_leads === openLeads)
+        return report
+      const next = {
+        ...report,
+        business: { ...report.business, unhandled_leads: openLeads },
       }
-
-      try {
-        const audioData = await fetchAudioStations(token)
-        setAllAudioStations(Array.isArray(audioData) ? audioData : [])
-      } catch {
-        setAllAudioStations([])
-      }
-    } catch {
-      setDataError(true)
-    } finally {
-      setDataLoading(false)
-    }
-  }
-
-  // Silent refresh — re-fetches data without showing skeleton loaders.
-  const refreshData = async () => {
-    try {
-      const token = await getToken()
-      // The staff lists carry every status and visibility, so
-      // private cameras and locations show up (and can be switched) here and
-      // in the Accounts pickers (DAN-383).
-      const [statesData, videosData, sublocationsData] = await Promise.all([
-        fetchStatesAdmin(token),
-        fetchAllVideosAdmin(token),
-        fetchAllSublocationsAdmin(token),
-      ])
-      setAllStates(statesData)
-      setAllVideos(videosData)
-      setAllSublocations(sublocationsData)
-
-      try {
-        const streamsData = await fetchStreams(token)
-        setAllStreams(Array.isArray(streamsData) ? streamsData : [])
-      } catch {
-        setAllStreams([])
-      }
-
-      try {
-        const adsData = await fetchAds(token)
-        setAllAds(Array.isArray(adsData) ? adsData : [])
-      } catch {
-        setAllAds([])
-      }
-
-      try {
-        const postsData = await fetchAllPosts(token)
-        setAllPosts(Array.isArray(postsData) ? postsData : [])
-      } catch {
-        setAllPosts([])
-      }
-
-      try {
-        const eventsData = await fetchAllEvents(token)
-        setAllEvents(Array.isArray(eventsData) ? eventsData : [])
-      } catch {
-        setAllEvents([])
-      }
-
-      try {
-        const audioData = await fetchAudioStations(token)
-        setAllAudioStations(Array.isArray(audioData) ? audioData : [])
-      } catch {
-        setAllAudioStations([])
-      }
-    } catch {
-      // Silent refresh — don't crash the page on failure
-    }
-  }
-
-  const refreshAll = async () => {
-    await refreshData()
-  }
-
-  useEffect(() => {
-    fetchOverview()
+      shared30.current = Promise.resolve(next)
+      return next
+    })
   }, [])
 
-  const tabCounts: Partial<Record<Tab, number>> = {
-    cameras: allVideos.length,
-    states: allStates.length,
-    sublocations: allSublocations.length,
-    streams: allStreams.length,
-    ads: allAds.length,
-    notes: allPosts.length,
-    events: allEvents.length,
-    audio: allAudioStations.length,
+  const refreshAll = async () => {
+    setRefreshing(true)
+    await Promise.all([load(true), loadReport(30, true).catch(() => null)])
+    setRefreshing(false)
   }
+  const refreshLists = useCallback(() => void load(true), [load])
+
+  useEffect(() => {
+    void load()
+    loadReport(30).catch(() => null)
+  }, [load, loadReport])
+
+  const snap = useMemo(
+    () => fleetSnapshot(allVideos, allStreams, allAds, Date.now()),
+    [allVideos, allStreams, allAds],
+  )
+  // The review queue holds pending locations as well as pending cameras.
+  const pendingReview =
+    snap.camerasPending +
+    allSublocations.filter((s) => s.status === 'pending').length
+  const openLeads = overview?.business.unhandled_leads ?? 0
+  // Lifetime views, for the cameras the report ranks (its top ten).
+  const viewsById = useMemo(
+    () => new Map(overview?.top_cameras.map((c) => [c.video_id, c.views])),
+    [overview],
+  )
+
+  const badges: NavBadges = {}
+  if (!dataLoading) {
+    const count = (tab: AdminTab, n: number) => {
+      if (n > 0) badges[tab] = { text: String(n), tone: 'count' }
+    }
+    count('cameras', allVideos.length)
+    count('sublocations', allSublocations.length)
+    count('states', allStates.length)
+    count('ads', allAds.length)
+    count('notes', allPosts.length)
+    count('events', allEvents.length)
+    count('audio', allAudioStations.length)
+    if (snap.streamsTotal > 0) {
+      const down = snap.streamsTotal - snap.streamsRunning
+      badges.streams = {
+        text: `${snap.streamsRunning}/${snap.streamsTotal}`,
+        tone: down > 0 ? 'alert' : 'count',
+        label: `${snap.streamsRunning} of ${snap.streamsTotal} streams running`,
+      }
+    }
+    if (pendingReview > 0)
+      badges.review = {
+        text: String(pendingReview),
+        tone: 'accent',
+        label: `${pendingReview} waiting for review`,
+      }
+  }
+  if (overview?.traffic)
+    badges.analytics = {
+      text: String(overview.traffic.active_visitors),
+      tone: 'live',
+      label: `${overview.traffic.active_visitors} visitors online now`,
+    }
+  if (openLeads > 0)
+    badges.submissions = {
+      text: String(openLeads),
+      tone: 'accent',
+      label: `${openLeads} open leads`,
+    }
 
   // Error state — failed initial load
   if (dataError && !dataLoading) {
     return (
-      <div className="page-container">
-        <div
-          className="flex min-h-[40vh] flex-col items-center justify-center gap-5"
-          style={{
-            opacity: 0,
-            animation: 'scale-fade-in 400ms var(--spring-poppy) forwards',
-          }}
-        >
-          <ClipboardCheck size={28} className="text-live" />
-          <div className="text-center">
-            <h2 className="mb-1 font-display text-h3">Connection lost</h2>
-            <p className="mb-0 max-w-xs text-sm text-subtext1">
-              Could not reach the NationCam API. Check your connection and try
-              again.
-            </p>
-          </div>
-          <Button onClick={fetchOverview}>Retry</Button>
+      <div
+        className="flex min-h-[60vh] flex-col items-center justify-center gap-5 px-4"
+        style={{
+          opacity: 0,
+          animation: 'scale-fade-in 400ms var(--spring-poppy) forwards',
+        }}
+      >
+        <ClipboardCheck size={28} className="text-live" />
+        <div className="text-center">
+          <h2 className="mb-1 font-display text-h3">Connection lost</h2>
+          <p className="mb-0 max-w-xs text-sm text-subtext1">
+            Could not reach the NationCam API. Check your connection and try
+            again.
+          </p>
         </div>
+        <Button onClick={() => void load()}>Retry</Button>
       </div>
     )
   }
 
   return (
-    <div className="page-container space-y-6">
-      {/* ── Header ── */}
-      <SectionHead
-        as="h1"
-        eyebrow="Admin Console"
-        title={
-          userName ? (
-            <>
-              Hello, <span className="text-accent-ink">{userName}</span>
-            </>
-          ) : (
-            'Admin Console'
-          )
-        }
-        body={
-          !dataLoading ? (
-            <p className="mono-label">
-              {allVideos.length} cameras &middot; {allStates.length} states
-              &middot; {allStreams.length} streams
-            </p>
-          ) : undefined
-        }
-      />
-
-      {/* ── Tab Bar ── */}
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-7">
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.id
-          const count = dataLoading ? null : (tabCounts[tab.id] ?? null)
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              aria-pressed={isActive}
-              className={`group relative flex flex-col items-center gap-0.5 overflow-hidden rounded-xl border px-2 py-3 transition-colors duration-150 sm:gap-1 sm:px-4 sm:py-4 ${tab.wide ? 'col-span-3 sm:col-span-4 lg:col-span-1' : ''} ${
-                isActive
-                  ? 'border-accent bg-accent/8 text-accent-ink shadow-[inset_0_2px_0_var(--color-accent)]'
-                  : 'border-border bg-surface0 text-subtext1 hover:border-border-input hover:text-text'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <tab.icon size={15} />
-                {count !== null ? (
-                  <span className="font-display text-xl leading-none font-bold sm:text-2xl">
-                    {count}
-                  </span>
-                ) : dataLoading ? (
-                  <span className="inline-block h-5 w-6 animate-pulse rounded bg-surface1 sm:h-6 sm:w-8" />
-                ) : null}
-              </div>
-              <span className="mono-label leading-tight text-inherit">
-                {tab.label}
-              </span>
-            </button>
-          )
-        })}
-      </div>
-
-      {/* ── Tab Content ── */}
-      <div key={activeTab}>
+    <AdminShell
+      active={activeTab}
+      onSelect={goTo}
+      badges={badges}
+      userName={userName}
+      links={SHELL_LINKS}
+      refreshing={refreshing}
+      onRefresh={() => void refreshAll()}
+    >
+      <div
+        key={activeTab}
+        style={{ animation: 'fade-in 180ms ease-out' }}
+        data-testid={`admin-tab-${activeTab}`}
+      >
+        {activeTab === 'ops' && (
+          <OpsPanel
+            videos={allVideos}
+            streams={allStreams}
+            snap={snap}
+            pendingReview={pendingReview}
+            report={overview}
+            loading={dataLoading}
+            reportLoading={overviewLoading}
+            links={OPS_LINKS}
+            onGo={goTo}
+            onFilterCameras={(filter) => {
+              setCameraFilter(filter)
+              goTo('cameras')
+            }}
+          />
+        )}
+        {activeTab === 'analytics' && (
+          <AnalyticsPanel
+            loadReport={loadReport}
+            initialReport={overview}
+            analyticsUrl={OPS_LINKS.analytics}
+          />
+        )}
         {activeTab === 'cameras' && (
           <CamerasPanel
             videos={allVideos}
             states={allStates}
             sublocations={allSublocations}
+            viewsById={viewsById}
+            filter={cameraFilter}
+            onFilterChange={setCameraFilter}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -452,7 +439,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
           <StatesPanel
             states={allStates}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -461,7 +448,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
             sublocations={allSublocations}
             states={allStates}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -470,7 +457,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
             <StreamsPanel
               streams={allStreams}
               getToken={getToken}
-              onSuccess={refreshAll}
+              onSuccess={refreshLists}
               loading={dataLoading}
             />
             <CaptureHealthPanel videos={allVideos} getToken={getToken} />
@@ -483,7 +470,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
             sublocations={allSublocations}
             videos={allVideos}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -494,7 +481,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
             sublocations={allSublocations}
             videos={allVideos}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -505,7 +492,7 @@ function AdminConsole({ userName }: { userName: string | null }) {
             sublocations={allSublocations}
             videos={allVideos}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
@@ -515,27 +502,19 @@ function AdminConsole({ userName }: { userName: string | null }) {
             states={allStates}
             sublocations={allSublocations}
             getToken={getToken}
-            onSuccess={refreshAll}
+            onSuccess={refreshLists}
             loading={dataLoading}
           />
         )}
-        {activeTab === 'submissions' && <SubmissionsInbox />}
-        {activeTab === 'review' && <ReviewQueuePanel />}
+        {activeTab === 'submissions' && (
+          <SubmissionsInbox onOpenCount={setOpenLeads} />
+        )}
+        {activeTab === 'review' && <ReviewQueuePanel onChange={refreshLists} />}
         {activeTab === 'users' && <UsersPanel />}
         {activeTab === 'accounts' && (
           <AccountsPanel videos={allVideos} sublocations={allSublocations} />
         )}
-        {activeTab === 'analytics' && <AnalyticsPanel getToken={getToken} />}
-        {activeTab === 'ops' && (
-          <OpsPanel
-            videos={allVideos}
-            streams={allStreams}
-            ads={allAds}
-            loading={dataLoading}
-            onShowStreams={() => setActiveTab('streams')}
-          />
-        )}
       </div>
-    </div>
+    </AdminShell>
   )
 }

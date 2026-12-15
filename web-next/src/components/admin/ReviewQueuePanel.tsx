@@ -38,7 +38,13 @@ import StreamPlayer from '@/components/StreamPlayer'
    camera, and Approve / Reject-with-note.
    ════════════════════════════════════════════════ */
 
-export default function ReviewQueuePanel() {
+export default function ReviewQueuePanel({
+  onChange,
+}: {
+  /** Called after an approve or reject lands, so the console's lists and
+   *  its Review badge follow the queue. */
+  onChange?: () => void
+} = {}) {
   const { getToken } = useAuth()
 
   const [sublocations, setSublocations] = useState<Array<OwnerSublocation>>([])
@@ -86,6 +92,7 @@ export default function ReviewQueuePanel() {
       else await approveVideo(id, token)
       setMsg({ text: 'Approved.', ok: true })
       await load()
+      onChange?.()
     } catch (err) {
       setMsg({
         text: err instanceof Error ? err.message : 'Failed to approve.',
@@ -108,6 +115,7 @@ export default function ReviewQueuePanel() {
       setMsg({ text: 'Rejected.', ok: true })
       setRejecting(null)
       await load()
+      onChange?.()
     } catch (err) {
       setMsg({
         text: err instanceof Error ? err.message : 'Failed to reject.',

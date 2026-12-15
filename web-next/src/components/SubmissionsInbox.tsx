@@ -263,7 +263,13 @@ const COLUMNS: Record<TabId, Array<Column>> = {
 
 type TabData = Partial<Record<TabId, Array<Submission>>>
 
-export default function SubmissionsInbox() {
+export default function SubmissionsInbox({
+  onOpenCount,
+}: {
+  /** Told how many entries are still open, once the list has loaded and
+   *  whenever that changes, so the console's Inbox badge follows the page. */
+  onOpenCount?: (open: number) => void
+} = {}) {
   const { getToken } = useAuth()
 
   const [data, setData] = useState<TabData>({})
@@ -321,6 +327,13 @@ export default function SubmissionsInbox() {
   useEffect(() => {
     load()
   }, [])
+
+  // The All list is the newest 200, so it is only the whole truth below that.
+  const all = data.all
+  useEffect(() => {
+    if (loading || !all || all.length >= 200) return
+    onOpenCount?.(all.filter((s) => !s.handled).length)
+  }, [loading, all, onOpenCount])
 
   const selectTab = (id: TabId) => {
     setTab(id)

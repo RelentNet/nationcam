@@ -483,8 +483,8 @@ export default function SublocationsPanel({
     <>
       <div className="space-y-4">
         <PanelHeader
-          title="Sublocations"
-          subtitle="Specific locations within a state"
+          title="Locations"
+          subtitle="Places within a state, each holding one or more cameras"
           showCreate={showCreate}
           onToggleCreate={() => {
             setShowCreate(!showCreate)
@@ -681,7 +681,7 @@ function SublocationRow({
         busy={visibilityBusy}
         label={sublocation.name}
       />
-      <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+      <div className="flex shrink-0 items-center gap-1">
         {canRejectUnreviewed(sublocation) && (
           <ActionBtn
             icon={Ban}

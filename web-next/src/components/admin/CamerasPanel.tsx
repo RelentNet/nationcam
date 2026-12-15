@@ -1,7 +1,17 @@
 import { useMemo, useState } from 'react'
-import { Ban, Check, Code, Copy, Film, Pencil, Trash2 } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Ban,
+  Check,
+  Code,
+  Copy,
+  Film,
+  Pencil,
+  Trash2,
+} from 'lucide-react'
 import type { State, Sublocation, Video, Visibility } from '@/lib/types'
 import type { FormMsg } from '@/components/dashboardUi'
+import type { CameraFilter } from '@/lib/adminOps'
 import { isPrivateCamera } from '@/lib/types'
 import {
   AboutField,
@@ -11,6 +21,7 @@ import {
   CreatePanel,
   DataList,
   ENTITY_SORT_OPTIONS,
+  FilterPills,
   FormField,
   FormFooter,
   ListToolbar,
@@ -21,9 +32,9 @@ import {
   RejectUnreviewedDialog,
   SelectField,
   StatusBanner,
-  StatusDot,
   UnreviewedTag,
   VisibilitySwitch,
+  filterPillClass,
   staggerStyle,
   useAutoHide,
 } from '@/components/dashboardUi'
@@ -36,8 +47,15 @@ import {
 } from '@/lib/api'
 import { SITE_URL, streamPoster } from '@/lib/seo'
 import { photoEvery } from '@/lib/capture'
+import {
+  CAMERA_FILTERS,
+  cameraFilterCounts,
+  cameraPublicPath,
+  matchesCameraFilter,
+} from '@/lib/adminOps'
 import { canRejectUnreviewed } from '@/lib/review'
 import EmbedSnippet from '@/components/EmbedSnippet'
+import CameraThumb from '@/components/admin/CameraThumb'
 import ProjectionEditor from '@/components/admin/ProjectionEditor'
 import CaptureIntervalEditor from '@/components/admin/CaptureIntervalEditor'
 
@@ -67,10 +85,22 @@ const STATUS_OPTIONS = [
   { value: 'inactive', label: 'Inactive' },
 ]
 
+/** What staff call each status; only `active` is on air. */
+const STATUS_LABELS: Record<Video['status'], string> = {
+  active: 'Live',
+  paused: 'Paused',
+  pending: 'Pending',
+  inactive: 'Off',
+  rejected: 'Rejected',
+}
+
 export default function CamerasPanel({
   videos: allVideos,
   states,
   sublocations,
+  viewsById,
+  filter,
+  onFilterChange,
   getToken,
   onSuccess,
   loading,
@@ -78,6 +108,13 @@ export default function CamerasPanel({
   videos: Array<Video>
   states: Array<State>
   sublocations: Array<Sublocation>
+  /** Lifetime views by camera id, for the cameras the analytics report
+   *  ranks; a camera not in it shows no view count. */
+  viewsById: ReadonlyMap<number, number>
+  /** The status/visibility pill in force; held by the console so Ops can
+   *  open this list already filtered. */
+  filter: CameraFilter
+  onFilterChange: (next: CameraFilter) => void
   getToken: () => Promise<string | null>
   onSuccess: () => void
   loading: boolean
@@ -181,8 +218,10 @@ export default function CamerasPanel({
     [allVideos],
   )
 
+  const filterCounts = useMemo(() => cameraFilterCounts(allVideos), [allVideos])
+
   const filtered = useMemo(() => {
-    let result = [...allVideos]
+    let result = allVideos.filter((v) => matchesCameraFilter(v, filter))
     if (onlyUnreviewed) result = result.filter((v) => v.unreviewed)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
@@ -214,7 +253,7 @@ export default function CamerasPanel({
         break
     }
     return result
-  }, [allVideos, search, sortKey, onlyUnreviewed])
+  }, [allVideos, search, sortKey, onlyUnreviewed, filter])
 
   const total = filtered.length
   const totalPages = Math.ceil(total / PER_PAGE)
@@ -385,24 +424,34 @@ export default function CamerasPanel({
 
         <StatusBanner msg={listMsg} />
 
-        {(unreviewedCount > 0 || onlyUnreviewed) && (
-          <button
-            type="button"
-            aria-pressed={onlyUnreviewed}
-            data-testid="filter-unreviewed"
-            onClick={() => {
-              setOnlyUnreviewed((v) => !v)
+        {/* Filters, above the list they filter */}
+        {!loading && allVideos.length > 0 && (
+          <FilterPills
+            label="Filter cameras"
+            options={CAMERA_FILTERS}
+            counts={filterCounts}
+            value={filter}
+            onChange={(next) => {
+              onFilterChange(next)
               setPage(1)
             }}
-            className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors duration-150 ${
-              onlyUnreviewed
-                ? 'border-accent bg-accent/10 text-accent-ink'
-                : 'border-border text-subtext1 hover:text-text'
-            }`}
           >
-            New private cameras
-            <span className="font-mono text-xs">{unreviewedCount}</span>
-          </button>
+            {(unreviewedCount > 0 || onlyUnreviewed) && (
+              <button
+                type="button"
+                aria-pressed={onlyUnreviewed}
+                data-testid="filter-unreviewed"
+                onClick={() => {
+                  setOnlyUnreviewed((v) => !v)
+                  setPage(1)
+                }}
+                className={filterPillClass(onlyUnreviewed)}
+              >
+                New private cameras
+                <span className="num text-subtext0">{unreviewedCount}</span>
+              </button>
+            )}
+          </FilterPills>
         )}
 
         {/* List */}
@@ -425,10 +474,12 @@ export default function CamerasPanel({
             ) : undefined
           }
         >
-          {total === 0 && search ? (
+          {total === 0 ? (
             <div className="py-8 text-center">
               <p className="mb-0 text-sm text-subtext0">
-                No cameras matching &ldquo;{search}&rdquo;
+                {search
+                  ? `No cameras matching “${search}”`
+                  : 'No cameras in this filter'}
               </p>
             </div>
           ) : (
@@ -440,6 +491,7 @@ export default function CamerasPanel({
                   index={i}
                   states={states}
                   sublocations={sublocations}
+                  views={viewsById.get(v.video_id) ?? 0}
                   visibilityBusy={visBusy === v.video_id}
                   onVisibility={(next) => handleVisibility(v, next)}
                   onReject={() => setRejecting(v)}
@@ -511,6 +563,7 @@ function VideoRow({
   index,
   states,
   sublocations,
+  views,
   visibilityBusy,
   onVisibility,
   onReject,
@@ -521,6 +574,8 @@ function VideoRow({
   index: number
   states: Array<State>
   sublocations: Array<Sublocation>
+  /** Lifetime views; 0 when the camera has none or is not ranked. */
+  views: number
   visibilityBusy: boolean
   onVisibility: (next: Visibility) => void
   onReject: () => void
@@ -537,92 +592,140 @@ function VideoRow({
   )?.slug
   // A private camera has no public page, embed or directory links.
   const canEmbed = Boolean(stateSlug && subSlug) && !isPrivateCamera(video)
+  const publicPath = cameraPublicPath(video)
   const viaLocation =
     video.visibility !== 'private' && video.sublocation_visibility === 'private'
+  const interval = video.capture_interval_minutes ?? 15
 
   return (
     <div style={staggerStyle(index)}>
-      <div className="group flex items-center gap-4 px-4 py-4 transition-colors duration-150 hover:bg-surface1/40 sm:px-5">
-        {/* Icon */}
-        <Film size={18} className="text-accent" />
+      <div className="flex flex-col gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface1/40 sm:px-5 md:flex-row md:items-center md:gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <CameraThumb video={video} />
 
-        {/* Info */}
-        <div className="min-w-0 flex-1">
-          <p className="mb-0 truncate font-display text-sm font-semibold text-text sm:text-body">
-            {video.title}
-          </p>
-          <div className="mt-0.5 flex items-center gap-2">
-            <span className="truncate text-xs text-subtext0">
-              {video.state_name}
-              {video.sublocation_name ? ` · ${video.sublocation_name}` : ''}
-            </span>
-            <span className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0">
-              {typeLabel}
-            </span>
-            {(video.capture_interval_minutes ?? 15) < 15 && (
-              <span
-                className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext0"
-                title="How often this camera is photographed for its archive"
-              >
-                {photoEvery(video.capture_interval_minutes)}
+          {/* Info */}
+          <div className="min-w-0 flex-1">
+            <p className="mb-0 flex items-center gap-1.5">
+              <span className="truncate font-display text-body font-semibold text-text">
+                {video.title}
               </span>
-            )}
-            {video.unreviewed && <UnreviewedTag />}
-            {video.projection && (
-              <span
-                className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
-                title={`Dewarp profile: ${video.projection.profile}`}
-              >
-                Dewarp
+              {publicPath && (
+                <a
+                  href={publicPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${video.title} in a new tab`}
+                  title="Open the live camera page"
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded text-subtext1 transition-colors duration-150 hover:text-accent"
+                >
+                  <ArrowUpRight size={15} />
+                </a>
+              )}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="truncate text-xs text-subtext1">
+                {video.state_name}
+                {video.sublocation_name ? ` · ${video.sublocation_name}` : ''}
               </span>
-            )}
+              <span className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext1">
+                {typeLabel}
+              </span>
+              <span
+                className="shrink-0 rounded bg-surface2 px-1.5 py-px font-mono text-[11px] text-subtext1"
+                title={`${photoEvery(interval)} for its archive`}
+              >
+                {interval}m
+              </span>
+              {views > 0 && (
+                <span className="num shrink-0 text-xs text-subtext1">
+                  {views.toLocaleString('en-US')} views
+                </span>
+              )}
+              {video.unreviewed && <UnreviewedTag />}
+              {video.projection && (
+                <span
+                  className="shrink-0 rounded bg-accent/10 px-1.5 py-px font-mono text-[11px] text-accent"
+                  title={`Dewarp profile: ${video.projection.profile}`}
+                >
+                  Dewarp
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Visibility — always visible, unlike the hover-only actions */}
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <VisibilitySwitch
-            value={video.visibility ?? 'public'}
-            onChange={onVisibility}
-            busy={visibilityBusy}
-            label={video.title}
-          />
-          {viaLocation && (
-            <span className="font-mono text-[10px] text-subtext0 uppercase">
-              Private via location
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 md:justify-end">
+          <div className="flex items-center gap-3">
+            {/* Visibility */}
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <VisibilitySwitch
+                value={video.visibility ?? 'public'}
+                onChange={onVisibility}
+                busy={visibilityBusy}
+                label={video.title}
+              />
+              {viaLocation && (
+                <span className="font-mono text-[11px] text-subtext1 uppercase">
+                  Private via location
+                </span>
+              )}
+            </div>
+
+            {/* Status: a fixed width, so the columns line up down the list */}
+            <span
+              className={`inline-flex w-[5.5rem] shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[11px] font-medium tracking-[0.02em] uppercase ${
+                isActive
+                  ? 'bg-teal/10 text-teal'
+                  : video.status === 'pending'
+                    ? 'bg-accent/10 text-accent-ink'
+                    : 'bg-surface1 text-subtext1'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  isActive
+                    ? 'bg-teal'
+                    : video.status === 'pending'
+                      ? 'bg-accent'
+                      : 'bg-overlay2'
+                }`}
+                style={
+                  isActive
+                    ? { animation: 'pulse-live 2s ease-in-out infinite' }
+                    : undefined
+                }
+              />
+              {STATUS_LABELS[video.status]}
             </span>
-          )}
-        </div>
+          </div>
 
-        {/* Status */}
-        <StatusDot active={isActive} label={isActive ? 'Live' : 'Off'} />
-
-        {/* Actions */}
-        {/* min-w keeps the columns aligned when a private camera has no
-            Embed button */}
-        <div className="flex min-w-[136px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-          {canEmbed && (
+          {/* Actions: always on show. The min-w keeps the columns aligned
+              when a private camera has no Embed button. */}
+          <div className="flex shrink-0 items-center justify-end gap-1 md:min-w-[136px]">
+            {canEmbed && (
+              <ActionBtn
+                icon={Code}
+                onClick={() => setShowEmbed((v) => !v)}
+                label="Embed code"
+              />
+            )}
+            {canRejectUnreviewed(video) && (
+              <ActionBtn
+                icon={Ban}
+                onClick={onReject}
+                label="Reject"
+                variant="danger"
+              />
+            )}
+            <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
             <ActionBtn
-              icon={Code}
-              onClick={() => setShowEmbed((v) => !v)}
-              label="Embed code"
-            />
-          )}
-          {canRejectUnreviewed(video) && (
-            <ActionBtn
-              icon={Ban}
-              onClick={onReject}
-              label="Reject"
+              icon={Trash2}
+              onClick={onDelete}
+              label="Delete"
               variant="danger"
             />
-          )}
-          <ActionBtn icon={Pencil} onClick={onEdit} label="Edit" />
-          <ActionBtn
-            icon={Trash2}
-            onClick={onDelete}
-            label="Delete"
-            variant="danger"
-          />
+          </div>
         </div>
       </div>
       {showEmbed && stateSlug && subSlug && (
