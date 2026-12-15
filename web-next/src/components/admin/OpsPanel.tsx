@@ -58,8 +58,8 @@ export default function OpsPanel({
       <section className="space-y-3">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat
-            label="Cameras live"
-            value={snap.camerasLive}
+            label="Active cameras"
+            value={snap.camerasActive}
             note={`${snap.camerasPending} waiting for review`}
             loading={loading}
           />

@@ -8,21 +8,22 @@ export const DEFAULT_IDENTITY_ADMIN_URL = 'https://id.nationcam.com/if/admin/'
 export const DEFAULT_COMMAND_URL = 'https://command.nationcam.com'
 export const DEFAULT_ERRORS_URL = 'https://errors.relentnet.dev'
 
-/** An https (or http) URL's origin, or null for anything else. */
-function originOf(url: string | null | undefined): string | null {
-  if (!url) return null
+/** An https:// or http:// URL's parsed form, or null for anything else. */
+function parseHttpUrl(url: string | null | undefined): URL | null {
+  const trimmed = url?.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null
   try {
-    const u = new URL(url.trim())
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : null
+    const u = new URL(trimmed)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u : null
   } catch {
     return null
   }
 }
 
-/** An env URL when it is a valid http(s) URL, else the fallback. */
+/** An env URL when it is a valid http(s):// URL (serialized), else the fallback. */
 function envUrl(env: AuthEnv, key: string, fallback: string): string {
-  const value = env[key]?.trim()
-  return value && originOf(value) ? value : fallback
+  const parsed = parseHttpUrl(env[key])
+  return parsed ? parsed.href : fallback
 }
 
 /**
@@ -35,17 +36,18 @@ export function usesLogtoFallback(config: Pick<AuthConfig, 'prompt'>): boolean {
 }
 
 /**
- * Authentik's admin console for an issuer such as
+ * Authentik's admin console for an Authentik issuer such as
  * `https://id.nationcam.com/application/o/nationcam/`: `{origin}/if/admin/`.
- * Null for an empty or invalid issuer.
+ * Null for empty, invalid, or non-Authentik issuers.
  */
 export function authentikAdminUrl(authority: string | null | undefined) {
-  const origin = originOf(authority)
-  return origin ? `${origin}/if/admin/` : null
+  const parsed = parseHttpUrl(authority)
+  if (!parsed || !parsed.pathname.includes('/application/o/')) return null
+  return `${parsed.origin}/if/admin/`
 }
 
 export interface OpsLinks {
-  /** Authentik's admin console; null when the build signs in through Logto. */
+  /** Authentik's admin console; null when the build uses Logto or another OIDC provider. */
   identityAdmin: string | null
   command: string
   errors: string
@@ -58,14 +60,14 @@ export function resolveOpsLinks(
   return {
     identityAdmin: usesLogtoFallback(config)
       ? null
-      : (authentikAdminUrl(config.authority) ?? DEFAULT_IDENTITY_ADMIN_URL),
+      : authentikAdminUrl(config.authority),
     command: envUrl(env, 'VITE_COMMAND_URL', DEFAULT_COMMAND_URL),
     errors: envUrl(env, 'VITE_ERRORS_URL', DEFAULT_ERRORS_URL),
   }
 }
 
 export interface FleetSnapshot {
-  camerasLive: number
+  camerasActive: number
   camerasDown: number
   camerasPending: number
   streamsRunning: number
@@ -92,7 +94,7 @@ export function fleetSnapshot(
 ): FleetSnapshot {
   const count = <T>(xs: Array<T>, f: (x: T) => boolean) => xs.filter(f).length
   return {
-    camerasLive: count(videos, (v) => v.status === 'active'),
+    camerasActive: count(videos, (v) => v.status === 'active'),
     camerasDown: count(
       videos,
       (v) => v.status === 'paused' || v.status === 'inactive',
