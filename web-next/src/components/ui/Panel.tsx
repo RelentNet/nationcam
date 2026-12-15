@@ -18,7 +18,7 @@ const paddings = {
   lg: 'p-4 sm:p-7',
 }
 
-/** radius-xl surface card with a hairline ring, optionally glowing. */
+/** Square surface card with a hairline ring, optionally glowing. */
 export default function Panel({
   children,
   glow = false,
@@ -30,7 +30,7 @@ export default function Panel({
   const ring = glow ? 'glow-accent' : 'shadow-[0_0_0_1px_var(--color-border)]'
   return (
     <Tag
-      className={`relative overflow-hidden rounded-xl bg-surface0 ${ring} ${paddings[padding]} ${
+      className={`relative overflow-hidden rounded-[2px] bg-surface0 ${ring} ${paddings[padding]} ${
         accentTop
           ? "before:absolute before:inset-x-0 before:top-0 before:h-[3px] before:bg-accent before:content-['']"
           : ''

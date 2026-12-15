@@ -1,19 +1,12 @@
 @import 'tailwindcss';
 
-/* ═══════════════════════════════════════════════
-   Live Wall theme: light mode
-   ═══════════════════════════════════════════════ */
-/* Direction C, "Live Wall" (2026-12-15). Dark matte charcoal is the default
-   (html.dark below); this is the daylight counterpart: cool paper, white
-   cards and near-black ink. One accent in both themes: the orange of the
-   ROUTE NC shield (--color-brand), burnt here so it reads as text on paper
-   (5:1) and signal orange on charcoal. LIVE stays red and is used for the
-   live dot only. No second accent: nothing on a public page is cyan, cobalt
-   or yellow. */
+/* Broadcast: daylight paper, green reserved for route signs. */
 :root {
-  --color-accent: #c2410c;
+  --color-accent: #c8420e;
+  --color-highway: #0b6e4f;
+  --color-highway-border: #179b70;
   --color-accent-hover: #9a3412;
-  --color-accent-glow: rgba(194, 65, 12, 0.14);
+  --color-accent-glow: rgba(200, 66, 14, 0.14);
   --color-live: #dc2626;
   --color-live-glow: rgba(220, 38, 38, 0.25);
   --color-gold: #fbbf24;
@@ -22,7 +15,7 @@
   /* `teal` is the informational/"calm" tone used across panels. */
   --color-teal: var(--color-slate);
 
-  --color-text: #12161a;
+  --color-text: #111316;
   --color-subtext1: #454f5b;
   --color-subtext0: #5f6b78;
   --color-overlay2: #9aa4af;
@@ -31,7 +24,7 @@
   --color-surface2: #e3e6e1;
   --color-surface1: #eceeea;
   --color-surface0: #ffffff;
-  --color-base: #f5f6f3;
+  --color-base: #f4f2ec;
   --color-mantle: #ecefea;
   --color-crust: #e1e5df;
 
@@ -72,13 +65,9 @@
   );
   --spring-gentle: linear(0, 1.2533, 0.9361, 1.0161, 1, 1, 1);
 
-  /* ── NationCam Mono roles (DAN-231). New names only — every value below
-     points at an existing palette colour, nothing new is introduced. ── */
-  /* Accent as text: burnt orange is 5:1 on the light base and signal orange
-     is 6.8:1 on charcoal, so both roles are the accent itself in both
-     themes. */
-  --color-accent-fg: var(--color-accent);
-  --color-accent-ink: var(--color-accent);
+  /* Darken small orange text for contrast on daylight paper. */
+  --color-accent-fg: #b4390b;
+  --color-accent-ink: #b4390b;
   /* Ink on accent buttons: white on burnt orange here, near-black on signal
      orange in dark. */
   --color-on-accent: #ffffff;
@@ -98,8 +87,8 @@
      every `measure` / `page-container` inside it uses this instead. */
   --measure-wide: 1440px;
   --gutter: 24px;
-  --nav-h: 64px;
-  --tracking-display: -0.02em;
+  --nav-h: 56px;
+  --tracking-display: -0.01em;
   --tracking-mono: 0.02em;
 
   /* Extended spring easings — from Motion MCP studio */
@@ -160,35 +149,37 @@
 }
 
 /* ═══════════════════════════════════════════════
-   Live Wall theme: dark mode (the default), matte anodized charcoal
+   Broadcast: matte carbon (default)
    ═══════════════════════════════════════════════ */
 html.dark {
-  --color-accent: #f97316;
-  --color-accent-hover: #fb923c;
-  --color-accent-glow: rgba(249, 115, 22, 0.16);
-  --color-live: #ef4444;
-  --color-live-glow: rgba(239, 68, 68, 0.3);
+  --color-accent: #ff5a00;
+  --color-accent-fg: var(--color-accent);
+  --color-accent-ink: var(--color-accent);
+  --color-accent-hover: #ff7426;
+  --color-accent-glow: rgba(255, 90, 0, 0.16);
+  --color-live: #e62824;
+  --color-live-glow: rgba(230, 40, 36, 0.28);
   --color-slate: #8fa6c2;
   --color-teal: var(--color-slate);
 
-  --color-text: #f4f5f7;
-  --color-subtext1: #9aa3b2;
-  --color-subtext0: #737e8e;
-  --color-overlay2: #4b5362;
-  --color-overlay1: #353b48;
-  --color-overlay0: #262b36;
-  --color-surface2: #242a35;
-  --color-surface1: #1c2029;
-  --color-surface0: #15181f;
-  --color-base: #0e1014;
-  --color-mantle: #0a0c0f;
-  --color-crust: #07080b;
+  --color-text: #f3f2ec;
+  --color-subtext1: #a1a8b5;
+  --color-subtext0: #7a8291;
+  --color-overlay2: #475063;
+  --color-overlay1: #343b4a;
+  --color-overlay0: #232833;
+  --color-surface2: #1e222b;
+  --color-surface1: #16191f;
+  --color-surface0: #101216;
+  --color-base: #08090b;
+  --color-mantle: #050608;
+  --color-crust: #030405;
 
   --color-on-accent: #0c0e12;
   --color-live-bg: var(--color-crust);
-  --color-border: #262b36;
-  --color-border-strong: #353b48;
-  --color-border-input: #4b5362;
+  --color-border: #232833;
+  --color-border-strong: #343b4a;
+  --color-border-input: #475063;
   --grain-opacity: 0.04;
 }
 
@@ -244,8 +235,7 @@ html.dark .brand-shield-fill {
   --color-border-input: var(--color-border-input);
   --color-label: var(--color-label);
 
-  --font-display:
-    'Space Grotesk', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', 'Inter', system-ui, sans-serif;
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
@@ -272,12 +262,15 @@ html.dark .brand-shield-fill {
 
   --tracking-mono: 0.02em;
 
-  /* Radius scale 2/3/4/6: the Live Wall's crisp, near-square corners. */
+  --radius-xs: 2px;
   --radius-sm: 2px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
-  --radius-pill: 100px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 2px;
+  --radius-2xl: 2px;
+  --radius-3xl: 2px;
+  --radius-4xl: 2px;
+  --radius-pill: 2px;
 
   /* max-w-measure = the 1080px content measure */
   --container-measure: 1080px;
@@ -569,9 +562,9 @@ body {
   text-align: left;
 }
 
-/* Card: radius-xl, hairline border, surface0. */
+/* Card: hairline border, surface0. */
 .section-container {
-  @apply rounded-xl border border-border bg-surface0 p-6;
+  @apply rounded-[2px] border border-border bg-surface0 p-6;
 }
 
 /* ── NationCam Mono utilities (DAN-231) ── */
@@ -652,7 +645,7 @@ body {
     font-family: var(--font-display);
     font-size: clamp(32px, 5vw, 48px);
     line-height: 1.1;
-    font-weight: 600;
+    font-weight: 800;
     letter-spacing: var(--tracking-display);
     color: var(--color-text);
     text-wrap: balance;
@@ -663,7 +656,7 @@ body {
     font-family: var(--font-display);
     font-size: clamp(26px, 3.4vw, 32px);
     line-height: 1.15;
-    font-weight: 600;
+    font-weight: 700;
     letter-spacing: var(--tracking-display);
     color: var(--color-text);
     text-wrap: balance;
@@ -707,7 +700,7 @@ html.dark ::-webkit-scrollbar-track {
 }
 html.dark ::-webkit-scrollbar-thumb {
   background: var(--color-overlay1);
-  border-radius: 4px;
+  border-radius: 2px;
 }
 html.dark ::-webkit-scrollbar-thumb:hover {
   background: var(--color-overlay2);
@@ -806,7 +799,7 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.375rem;
+  border-radius: 2px;
   color: #e8e4dc;
   background: transparent;
   border: none;
@@ -1343,5 +1336,226 @@ a.wall-card.primary:hover {
 
   html {
     scroll-behavior: auto;
+  }
+}
+
+/* The map responds to the space its host gives it, including split views. */
+.camera-map {
+  position: relative;
+  container: atlas / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  background: var(--color-base);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+.camera-map button,
+.map-tools select {
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background-color 0.15s;
+}
+.map-regions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--color-surface0);
+}
+.map-regions button,
+.map-tools button {
+  font: 600 16px/1 var(--font-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-subtext1);
+  min-height: 40px;
+}
+.map-regions button {
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+.map-regions button[aria-pressed='true'] {
+  color: var(--color-text);
+  background: var(--color-surface2);
+  box-shadow: inset 0 -2px var(--color-accent);
+}
+.map-regions button:hover,
+.map-tools button:enabled:hover {
+  background: var(--color-surface1);
+  color: var(--color-accent-ink);
+}
+.camera-map button:focus-visible,
+.map-tools select:focus-visible {
+  outline-offset: -2px;
+}
+.map-tools {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface0);
+}
+.map-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 12px;
+  min-width: 44px;
+  border-left: 1px solid var(--color-border);
+}
+.map-tools button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.map-tools select {
+  margin-right: auto;
+  min-width: 0;
+  padding-inline: 8px;
+  background: var(--color-surface0);
+  font-size: 14px;
+}
+.map-canvas {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 975/610;
+}
+.map-state {
+  fill: var(--color-surface1);
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  transition: fill 0.15s;
+}
+.map-state[data-live='true'] {
+  fill: color-mix(in srgb, var(--color-subtext1) 22%, var(--color-surface2));
+}
+.map-state[data-selectable='true']:hover,
+.map-state[data-selected='true'] {
+  fill: color-mix(in srgb, var(--color-accent) 26%, var(--color-surface1));
+  stroke: var(--color-accent);
+  cursor: pointer;
+}
+.map-grid {
+  fill: none;
+  stroke: var(--color-subtext0);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  opacity: 0.28;
+  pointer-events: none;
+}
+.map-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -50%;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--color-accent-ink);
+}
+.map-pin[data-live='false'] {
+  color: var(--color-subtext1);
+}
+.map-signal {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border: 1px solid currentColor;
+  background: var(--color-crust);
+  font: 600 14px/1 var(--font-mono);
+  box-shadow:
+    0 0 0 2px var(--color-base),
+    0 0 14px var(--color-accent-glow);
+  border-radius: 2px;
+  transition: scale 0.15s;
+}
+.map-signal:empty {
+  min-width: 12px;
+  height: 12px;
+  background: currentColor;
+}
+.map-pin:hover,
+.map-pin:focus-visible,
+.map-pin[data-selected='true'] {
+  z-index: 1;
+}
+.map-pin:hover .map-signal,
+.map-pin:focus-visible .map-signal {
+  scale: 1.15;
+}
+.map-pin[data-selected='true'] .map-signal,
+.map-pin[data-selected='true'] .map-tag {
+  color: #08090b;
+  background: #ff5a00;
+  border-color: #ff5a00;
+}
+.map-tag,
+.map-tip {
+  position: absolute;
+  pointer-events: none;
+  color: var(--color-text);
+  background: var(--color-surface0);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 2px;
+}
+.map-tag {
+  padding: 4px 6px;
+  font: 600 11px/14px var(--font-mono);
+  text-transform: uppercase;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-tag[data-side='left'] {
+  right: calc(100% + 2px);
+}
+.map-tag[data-side='right'] {
+  left: calc(100% + 2px);
+}
+.map-tip {
+  z-index: 2;
+  padding: 8px 12px;
+  width: min(224px, 100% - 16px);
+  border-left: 2px solid var(--color-accent);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 12px #0002;
+}
+.map-tip strong {
+  font: 700 16px/1.2 var(--font-display);
+}
+.map-tip div {
+  color: var(--color-subtext1);
+}
+@container atlas (min-width:900px) {
+  .map-regions {
+    grid-template-columns: repeat(7, minmax(0, 1fr)) 1.3fr 1fr;
+  }
+}
+@container atlas (min-width:920px) {
+  .camera-map:not(.camera-map-compact) .map-regions {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    grid-template-columns: 144px;
+    border-top: 1px solid var(--color-border);
+    border-left: 1px solid var(--color-border);
+  }
+  .camera-map:not(.camera-map-compact) .map-regions button {
+    text-align: left;
+    padding-left: 16px;
+    min-height: 44px;
+  }
+  .camera-map:not(.camera-map-compact)
+    .map-regions
+    button[aria-pressed='true'] {
+    box-shadow: inset 2px 0 var(--color-accent);
+  }
+  .camera-map:not(.camera-map-compact) .map-canvas {
+    margin-left: 176px;
   }
 }

@@ -35,7 +35,7 @@ export const Route = createRootRoute({
       // AdSense site-ownership verification ("Meta tag" method). Harmless on
       // app surfaces, and a <meta> is hoisted, so it never disturbs hydration.
       { name: 'google-adsense-account', content: 'ca-pub-7286243668972753' },
-      { name: 'theme-color', content: '#0e1014' },
+      { name: 'theme-color', content: '#08090B' },
     ],
     links: [
       { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
@@ -50,7 +50,7 @@ export const Route = createRootRoute({
       },
       {
         rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap',
+        href: 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap',
       },
       { rel: 'stylesheet', href: appCss },
     ],
