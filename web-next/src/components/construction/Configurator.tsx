@@ -1,4 +1,5 @@
 import { Minus, Plus } from 'lucide-react'
+import CoverageVisualizer from './CoverageVisualizer'
 import FieldOfView from './FieldOfView'
 import { EstimateCard, SummaryBar } from './QuoteSummary'
 import type { ReactNode } from 'react'
@@ -39,6 +40,14 @@ const cameraTitles: Record<Acquisition, string> = {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Static class names, so Tailwind sees each one. */
+const xlCols: Record<number, string> = {
+  1: 'xl:grid-cols-1',
+  2: 'xl:grid-cols-2',
+  3: 'xl:grid-cols-3',
+  4: 'xl:grid-cols-4',
+}
 
 /** The square selection mark of a ledger cell: hollow, or filled orange. */
 const mark =
@@ -389,6 +398,10 @@ export default function Configurator({ config, set }: ConfigProps) {
                   {style.sees} <span className="text-text">Best for:</span>{' '}
                   {style.bestFor} {style.goodToKnow}
                 </p>
+                <CoverageVisualizer
+                  style={config.style}
+                  resolution={config.resolution}
+                />
               </Group>
             )}
 
@@ -398,7 +411,12 @@ export default function Configurator({ config, set }: ConfigProps) {
                 num={next()}
                 title={`Resolution for ${style.title}`}
               >
-                <div className={`${ruled} grid-cols-2 xl:grid-cols-4`}>
+                {/* One column per resolution on a wide screen, and a lone
+                    last cell spans the row on two columns, so no empty grid
+                    area shows the hairline fill as a grey block. */}
+                <div
+                  className={`${ruled} grid-cols-2 *:last:odd:col-span-2 xl:*:last:odd:col-span-1 ${xlCols[style.resolutions.length] ?? 'xl:grid-cols-4'}`}
+                >
                   {style.resolutions.map((r) => (
                     <Pick
                       key={r.id}
