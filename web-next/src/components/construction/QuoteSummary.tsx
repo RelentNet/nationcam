@@ -229,6 +229,7 @@ export function SummaryBar({ config }: { config: QuoteConfig }) {
             {open ? 'Hide' : 'Details'}
             <ChevronUp
               size={16}
+              aria-hidden="true"
               className={`transition-transform ${open ? '' : 'rotate-180'}`}
             />
           </button>

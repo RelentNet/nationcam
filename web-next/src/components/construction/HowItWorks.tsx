@@ -26,7 +26,7 @@ export default function HowItWorks({ config }: { config: QuoteConfig }) {
         {steps.map((step, i) => (
           <li
             key={step.title}
-            className="grid min-w-0 grid-cols-[56px_1fr] content-start gap-x-3 gap-y-1.5 bg-surface0 p-5 lg:grid-cols-1"
+            className="grid min-w-0 grid-cols-[56px_minmax(0,1fr)] content-start gap-x-3 gap-y-1.5 bg-surface0 p-5 sm:max-lg:last:odd:col-span-2 lg:grid-cols-1"
           >
             <span className="num row-span-2 text-[40px] leading-[0.8] font-bold text-accent-ink lg:row-auto lg:mb-4">
               {String(i + 1).padStart(2, '0')}
