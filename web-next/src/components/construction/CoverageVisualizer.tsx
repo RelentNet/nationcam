@@ -111,6 +111,25 @@ function sector(from: number, to: number, r: number) {
   return `M${CX} ${CY} L${pt(from, r)} A${r} ${r} 0 ${large} 1 ${pt(to, r)} Z`
 }
 
+/** Plan labels: 9-unit mono type with 0.08em tracking is ~6.1 units a glyph. */
+const LABEL_CHAR = 6.1
+const LABELS: Array<{
+  text: string
+  x: number
+  y: number
+  anchor?: 'end' | 'middle'
+  ultraOnly?: boolean
+}> = [
+  { text: 'DOCK', x: 184, y: 34 },
+  { text: 'WATER', x: 20, y: 34 },
+  { text: 'MAST', x: 312, y: 60 },
+  { text: 'BUILDING', x: 337, y: 164 },
+  { text: 'LAYDOWN YARD', x: 46, y: 276 },
+  { text: 'ENTRY GATE', x: 200, y: H - 18, anchor: 'end' },
+  { text: 'DETAIL', x: 478, y: 234, ultraOnly: true },
+  { text: 'N', x: W - 26, y: 76, anchor: 'middle' },
+]
+
 const hair = {
   vectorEffect: 'non-scaling-stroke',
   strokeWidth: 1,
@@ -445,38 +464,44 @@ export default function CoverageVisualizer({
             vectorEffect="non-scaling-stroke"
           />
 
-          {/* Labels: too small to read on a phone, so drawn from sm up. */}
+          {/* Labels: too small to read on a phone, so drawn from sm up.
+              Each sits on an opaque backing so a coverage zone passing
+              behind never lowers its contrast. */}
           <g
-            className="fill-subtext1 font-mono max-sm:hidden"
+            className="font-mono max-sm:hidden"
             fontSize="9"
             letterSpacing="0.08em"
           >
-            <text x="184" y="34">
-              DOCK
-            </text>
-            <text x="20" y="34">
-              WATER
-            </text>
-            <text x="312" y="60">
-              MAST
-            </text>
-            <text x="337" y="164">
-              BUILDING
-            </text>
-            <text x="46" y="276">
-              LAYDOWN YARD
-            </text>
-            <text x="200" y={H - 18} textAnchor="end">
-              ENTRY GATE
-            </text>
-            {style === 'ultra' && (
-              <text x="478" y="234">
-                DETAIL
-              </text>
+            {LABELS.filter((l) => !l.ultraOnly || style === 'ultra').map(
+              (l) => {
+                const w = l.text.length * LABEL_CHAR + 4
+                const left =
+                  l.anchor === 'end'
+                    ? l.x - w + 2
+                    : l.anchor === 'middle'
+                      ? l.x - w / 2
+                      : l.x - 2
+                return (
+                  <g key={l.text}>
+                    <rect
+                      x={left}
+                      y={l.y - 8}
+                      width={w}
+                      height="11"
+                      className="fill-base"
+                    />
+                    <text
+                      x={l.x}
+                      y={l.y}
+                      textAnchor={l.anchor}
+                      className={l.text === 'N' ? 'fill-text' : 'fill-subtext1'}
+                    >
+                      {l.text}
+                    </text>
+                  </g>
+                )
+              },
             )}
-            <text x={W - 26} y="76" textAnchor="middle" className="fill-text">
-              N
-            </text>
           </g>
           <path
             d={`M${W - 26} 80L${W - 31} 94L${W - 26} 90L${W - 21} 94Z`}
@@ -497,7 +522,7 @@ export default function CoverageVisualizer({
             <span className="absolute left-0 font-mono text-[11px] leading-none text-subtext1">
               0
             </span>
-            <span className="absolute left-2/5 -translate-x-1/2 font-mono text-[11px] leading-none whitespace-nowrap text-subtext1">
+            <span className="absolute left-2/5 -translate-x-1/2 font-mono max-[359px]:hidden text-[11px] leading-none whitespace-nowrap text-subtext1">
               100 ft
             </span>
             <span className="absolute right-0 font-mono text-[11px] leading-none whitespace-nowrap text-subtext1">
@@ -523,7 +548,7 @@ export default function CoverageVisualizer({
         </div>
         <div className="min-w-0 bg-surface0 px-4 py-3">
           <dt className={kicker}>Effective coverage</dt>
-          <dd className="m-0 mt-1.5 min-h-[2lh] text-[15px] leading-snug text-text">
+          <dd className="m-0 mt-1.5 min-h-[2lh] text-[15px] sm:min-h-[3lh] leading-snug text-text">
             <span className="font-mono font-semibold tabular-nums">
               {spec.reachLabel}
             </span>{' '}
@@ -547,14 +572,14 @@ export default function CoverageVisualizer({
                   key={i}
                   className={`h-2 flex-1 transition-colors ${
                     i < spec.density
-                      ? 'bg-accent'
-                      : 'bg-surface1 shadow-[inset_0_0_0_1px_var(--color-border-strong)]'
+                      ? 'bg-accent forced-colors:bg-[Highlight]'
+                      : 'bg-surface1 shadow-[inset_0_0_0_1px_var(--color-border-strong)] forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-[Canvas]'
                   }`}
                 />
               ))}
             </div>
             <span className="mt-1.5 block truncate font-mono text-xs text-subtext1 tabular-nums">
-              {spec.resolution}
+              {spec.resolution} · {spec.density}/{DENSITY_SEGMENTS}
             </span>
           </dd>
         </div>

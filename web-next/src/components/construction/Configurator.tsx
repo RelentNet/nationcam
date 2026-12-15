@@ -390,10 +390,12 @@ export default function Configurator({ config, set }: ConfigProps) {
                     />
                   ))}
                 </div>
-                {/* Three lines are held so picking a style moves nothing. */}
+                {/* The longest text's lines are held (content box, so the
+                    padding is not counted) so picking a style moves nothing:
+                    7 on a phone, 3 from sm, 2 from xl. */}
                 <p
                   aria-live="polite"
-                  className="mt-0 mb-0 min-h-[3lh] border-x border-b border-border bg-base px-4 py-3 text-sm leading-snug text-subtext1 xl:min-h-[2lh]"
+                  className="mt-0 mb-0 box-content min-h-[7lh] sm:min-h-[3lh] border-x border-b border-border bg-base px-4 py-3 text-sm leading-snug text-subtext1 xl:min-h-[2lh]"
                 >
                   {style.sees} <span className="text-text">Best for:</span>{' '}
                   {style.bestFor} {style.goodToKnow}
