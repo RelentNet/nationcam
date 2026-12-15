@@ -74,7 +74,7 @@ export function SearchInput({
             onChange('')
             inputRef.current?.focus()
           }}
-          className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-sm text-subtext0 transition-colors hover:bg-surface1 hover:text-text"
+          className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[2px] text-subtext0 transition-colors hover:bg-surface1 hover:text-text"
           aria-label="Clear search"
         >
           <X size={16} aria-hidden="true" />
@@ -104,7 +104,7 @@ export default function CameraToolbar({
       <div
         role="group"
         aria-label="Sort"
-        className="flex h-10 items-center gap-1 rounded-md border border-border-strong bg-surface0 p-1"
+        className="flex h-10 items-center gap-1 rounded-[2px] border border-border-strong bg-surface0 p-1"
       >
         {SORT_OPTIONS.map((opt) => {
           const Icon = opt.icon
@@ -115,7 +115,7 @@ export default function CameraToolbar({
               type="button"
               onClick={() => onSortChange(opt.value)}
               aria-pressed={isActive}
-              className={`inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-sm px-3 text-sm font-medium whitespace-nowrap transition-colors duration-150 ${
+              className={`inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-[2px] px-3 text-sm font-medium whitespace-nowrap transition-colors duration-150 ${
                 isActive
                   ? 'bg-surface2 text-text'
                   : 'text-subtext1 hover:bg-surface1 hover:text-text'

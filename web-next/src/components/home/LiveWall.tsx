@@ -1,31 +1,36 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Maximize2, Video as VideoIcon } from 'lucide-react'
-import { useState } from 'react'
-import type { LightningResult, State, Weather } from '@/lib/types'
+import { ArrowRight, Video as VideoIcon } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import type { LightningResult, Weather } from '@/lib/types'
 import type { WallCamera } from '@/lib/homeWall'
-import { hasPoster, promote, wallOffer } from '@/lib/homeWall'
-import { getPlan } from '@/lib/constructionPricing'
+import type { MapCameraItem } from '@/lib/usMap'
+import { formatCoords, hasPoster, mapCamera, wallOffer } from '@/lib/homeWall'
+import { routePlateFor } from '@/lib/usMap'
 import { trackEvent } from '@/lib/analytics'
-import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
+import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
 import { usePosterTick } from '@/components/PosterTile'
-import { buttonClasses } from '@/components/Button'
+import { UsCameraMap } from '@/components/map/UsCameraMap'
+import { OnAirBadge, RouteSign } from '@/components/map/RouteSign'
 
 interface LiveWallProps {
-  /** Main screen first, from `pickWallCameras`. */
+  /** The multiviewer's channels, program first, from `pickWallCameras`. */
   cameras: Array<WallCamera>
+  /** Every live camera with a page: the map plots the ones it can place. */
+  network: Array<WallCamera>
   /** Live cameras and the states they are in, from `networkStat`. */
   stat: { cameras: number; states: number }
-  /** States with a live camera, most cameras first. */
-  states: Array<State>
   /** Conditions at one location (the featured camera's), shown while a
-   *  camera there is on the main screen. */
+   *  camera there is on the program monitor. */
   conditions: {
     sublocationId: number
     weather: Weather | null
     lightning: LightningResult
   } | null
 }
+
+type Mode = 'map' | 'wall'
 
 const cameraLink = (cam: WallCamera) => ({
   to: '/locations/$slug/$sublocationSlug/$cameraSlug' as const,
@@ -36,18 +41,21 @@ const cameraLink = (cam: WallCamera) => ({
   },
 })
 
-const still = (cam: WallCamera, tick?: number) =>
+const still = (cam: WallCamera, width: 320 | 640, tick?: number) =>
   hasPoster(cam.video)
     ? cameraStill(
         cam.stateSlug,
         cam.sublocation.slug,
         cam.video.slug,
-        640,
+        width,
         tick,
       )
     : undefined
 
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
+const plateOf = (cam: WallCamera) =>
+  routePlateFor(cam.stateSlug, cam.sublocation.slug, cam.video.title)
+
+const channel = (i: number) => String(i + 1).padStart(2, '0')
 
 /** "72° Clear · Wind 8 mph SE · No lightning nearby", from what is known. */
 function readout(weather: Weather | null, lightning: LightningResult) {
@@ -66,211 +74,430 @@ function readout(weather: Weather | null, lightning: LightningResult) {
   return parts.join(' · ')
 }
 
+const strip =
+  'flex h-11 items-center gap-2 px-3 font-display text-[15px] font-bold tracking-[0.08em] uppercase transition-colors sm:px-4'
+const label = 'font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase'
+const brackets = [
+  'top-3 left-3 border-t-[1.5px] border-l-[1.5px]',
+  'top-3 right-3 border-t-[1.5px] border-r-[1.5px]',
+  'bottom-3 left-3 border-b-[1.5px] border-l-[1.5px]',
+  'right-3 bottom-3 border-r-[1.5px] border-b-[1.5px]',
+]
+
 /**
- * The home page's wall: one live main screen, five stills around it and the
- * action rail. Clicking a still swaps it with the main screen; every cell
- * keeps its size, so nothing on the page moves.
+ * The home page's control room. RADAR MAP (default): every placeable camera
+ * on the US map beside the program monitor. MASTER WALL: the program monitor
+ * full width beside the program bus. Both share the multiviewer strip, and
+ * the monitor stays mounted across the switch, so the stream never restarts.
+ * Picking a pin, a state, a channel or a tile cuts the monitor to it.
  */
 export default function LiveWall({
   cameras,
+  network,
   stat,
-  states,
   conditions,
 }: LiveWallProps) {
-  const [wall, setWall] = useState(cameras)
+  const [mode, setMode] = useState<Mode>('map')
+  const [pgmId, setPgmId] = useState(cameras.at(0)?.video.video_id)
   const tick = usePosterTick()
-  const main = wall.length > 0 ? wall[0] : null
-  const offer = wallOffer(main)
+  const bus = useRef<HTMLOListElement>(null)
+
+  const pins = useMemo(
+    () => network.map(mapCamera).filter((c): c is MapCameraItem => c !== null),
+    [network],
+  )
+  const program =
+    cameras.find((c) => c.video.video_id === pgmId) ??
+    network.find((c) => c.video.video_id === pgmId) ??
+    cameras.at(0) ??
+    null
+  const offer = wallOffer(program)
+  const plate = program ? plateOf(program) : null
+  const coords = program
+    ? formatCoords(program.sublocation.lat, program.sublocation.lng)
+    : ''
   const here =
-    main && conditions?.sublocationId === main.sublocation.sublocation_id
+    program && conditions?.sublocationId === program.sublocation.sublocation_id
       ? readout(conditions.weather, conditions.lightning)
       : ''
+  const onBus = cameras.findIndex((c) => c.video.video_id === pgmId)
+  const radar = mode === 'map'
+
+  function cut(cam: WallCamera, from: string) {
+    if (cam.video.video_id === program?.video.video_id) return
+    trackEvent('wall_tile_promoted', { camera: cam.video.slug, from })
+    setPgmId(cam.video.video_id)
+  }
+
+  function cutToState(stateSlug: string | null) {
+    if (!stateSlug || program?.stateSlug === stateSlug) return
+    const cam =
+      cameras.find((c) => c.stateSlug === stateSlug) ??
+      network.find((c) => c.stateSlug === stateSlug && hasPoster(c.video)) ??
+      network.find((c) => c.stateSlug === stateSlug)
+    if (cam) cut(cam, 'map-state')
+  }
+
+  // Arrow keys step through the channels, digits jump (0 is CH 10).
+  function busKeys(e: KeyboardEvent) {
+    const n = cameras.length
+    let next = -1
+    if (e.key === 'ArrowDown') next = (Math.max(onBus, -1) + 1) % n
+    else if (e.key === 'ArrowUp') next = (Math.max(onBus, 0) - 1 + n) % n
+    else if (/^[0-9]$/.test(e.key)) next = e.key === '0' ? 9 : +e.key - 1
+    if (next < 0 || next >= n) return
+    e.preventDefault()
+    cut(cameras[next], 'bus')
+    bus.current
+      ?.querySelectorAll<HTMLButtonElement>('button')
+      [next]?.focus({ preventScroll: true })
+  }
 
   return (
-    <section className="wall" aria-label="Live camera wall">
-      <div className="wall-screen">
-        <div className="wall-mosaic">
-          <div className="wall-stage">
-            {main ? (
+    <section
+      className="px-[clamp(12px,1.25vw,24px)] pt-5"
+      aria-label="Live camera control room"
+    >
+      {/* Control strip */}
+      <div className="flex flex-wrap items-stretch border border-border bg-surface0">
+        <h1 className="mb-0 flex min-h-11 items-center gap-2.5 border-r border-border px-3 font-mono text-sm font-semibold tracking-[0.12em] whitespace-nowrap text-subtext1 uppercase sm:px-4">
+          <span
+            aria-hidden="true"
+            className="size-2 rounded-full bg-live shadow-[0_0_8px_var(--color-live-glow)]"
+          />
+          <span className="sr-only">NationCam live cameras: </span>
+          <span className="num">
+            <b className="font-semibold text-text">{stat.cameras}</b> live ·{' '}
+            <b className="font-semibold text-text">{stat.states}</b>{' '}
+            {stat.states === 1 ? 'state' : 'states'}
+          </span>
+        </h1>
+        <div
+          role="group"
+          aria-label="View"
+          className="flex border-r border-border"
+        >
+          {(
+            [
+              ['map', 'Radar map'],
+              ['wall', 'Master wall'],
+            ] as const
+          ).map(([value, name]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => setMode(value)}
+              className={`${strip} ${
+                mode === value
+                  ? 'bg-surface2 text-text shadow-[inset_0_-3px_0_var(--color-accent)]'
+                  : 'text-subtext1 hover:bg-surface1 hover:text-text'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`size-1.5 ${mode === value ? 'bg-accent shadow-[0_0_8px_var(--color-accent)]' : 'bg-overlay1'}`}
+              />
+              {name}
+            </button>
+          ))}
+        </div>
+        <nav
+          aria-label="Next steps"
+          className="flex grow basis-full border-t border-border sm:ml-auto sm:grow-0 sm:basis-auto sm:border-t-0"
+        >
+          <Link
+            to="/locations"
+            className={`${strip} grow justify-center text-text no-underline hover:bg-surface1 hover:text-accent-ink sm:border-l sm:border-border`}
+          >
+            All <span className="num">{stat.cameras}</span> cameras
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+          <Link
+            to="/pricing"
+            className={`${strip} grow justify-center border-l border-border text-accent-ink no-underline hover:bg-surface1`}
+          >
+            Private Overwatch
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        </nav>
+      </div>
+
+      <div
+        className={`grid grid-cols-1 border-x border-b border-border bg-surface0 ${
+          radar
+            ? 'lg:grid-cols-[minmax(0,1fr)_420px]'
+            : 'lg:grid-cols-[minmax(0,1fr)_340px]'
+        }`}
+      >
+        {/* Program monitor: first in the DOM, so a phone sees the picture
+            first, and never remounted by the view switch. */}
+        <div
+          className={`min-w-0 lg:row-start-1 lg:border-border ${
+            radar ? 'lg:col-start-2 lg:border-l' : 'lg:col-start-1 lg:border-r'
+          }`}
+        >
+          <div
+            className={`wall-stage relative aspect-video rounded-none! ${radar ? '' : 'lg:max-h-[max(360px,calc(100svh-300px))] lg:w-full'}`}
+          >
+            {program ? (
               // Straight to the live camera: the home page runs no pre-roll.
               // Sponsors play on the camera's own page (CameraPlayer).
               <StreamPlayer
-                key={main.video.video_id}
-                src={main.video.src}
-                type={main.video.type}
+                key={program.video.video_id}
+                src={program.video.src}
+                type={program.video.type}
                 autoplay
                 muted
-                live
-                projection={main.video.projection}
-                poster={still(main)}
+                projection={program.video.projection}
+                poster={still(program, 640)}
                 audioChannels
               />
             ) : (
               // No public camera to show: an empty frame, never a hand-built
               // stream address (every stream is signed through the API).
-              <div className="absolute inset-0 flex items-center justify-center">
-                <p className="mb-0 text-sm text-subtext1">
-                  No live camera right now
+              <div className="absolute inset-0 flex items-center justify-center bg-[repeating-linear-gradient(135deg,var(--color-crust)_0_14px,var(--color-mantle)_14px_28px)]">
+                <p className="mb-0 font-display text-2xl font-extrabold tracking-[0.14em] text-subtext0 uppercase">
+                  No signal
                 </p>
+              </div>
+            )}
+            {brackets.map((b) => (
+              <span
+                key={b}
+                aria-hidden="true"
+                className={`pointer-events-none absolute z-10 size-6 border-[rgba(243,242,236,0.55)] ${b}`}
+              />
+            ))}
+            {program && (
+              <div className="pointer-events-none absolute top-5 right-5 left-5 z-10 flex items-start justify-between gap-2">
+                <OnAirBadge
+                  channel={onBus >= 0 ? onBus + 1 : undefined}
+                  className="border-[rgba(243,242,236,0.18)]! bg-[rgba(9,10,12,0.82)]! text-[#f3f2ec]!"
+                />
+                {plate?.route && (
+                  <RouteSign stateAbbr={plate.stateAbbr} route={plate.route} />
+                )}
               </div>
             )}
           </div>
 
-          {wall.slice(1).map((cam, i) => {
-            const src = still(cam, tick)
-            return (
-              // Keyed by slot, not camera: the button stays put (and keeps
-              // focus) while what it shows changes.
-              <button
-                key={i}
-                type="button"
-                className="wall-tile"
-                aria-label={`Put ${cam.video.title} on the main screen`}
-                onClick={() => {
-                  trackEvent('wall_tile_promoted', { camera: cam.video.slug })
-                  setWall((w) => promote(w, i + 1))
-                }}
+          {program && (
+            <div aria-live="polite">
+              <div className="border-t border-border px-4 py-3">
+                <p className={`mb-0 ${label}`}>
+                  Program{plate?.stateAbbr && <> · {plate.stateAbbr}</>}
+                </p>
+                <p
+                  className={`mt-1 mb-0 line-clamp-2 font-display leading-[0.95] font-extrabold tracking-[0.01em] text-text uppercase ${
+                    radar
+                      ? 'min-h-[1.9em] text-[28px]'
+                      : 'min-h-[1.9em] text-[clamp(28px,3.2vw,44px)] lg:line-clamp-1 lg:min-h-0'
+                  }`}
+                >
+                  {program.video.title}
+                </p>
+              </div>
+              <dl
+                className={`m-0 grid border-t border-border ${radar ? '' : 'sm:grid-cols-3'}`}
               >
-                {src ? (
-                  <img
-                    src={src}
-                    srcSet={cameraStillSrcSet(
-                      cam.stateSlug,
-                      cam.sublocation.slug,
-                      cam.video.slug,
-                      tick,
-                    )}
-                    sizes="(min-width: 1024px) 26vw, (min-width: 640px) 33vw, 50vw"
-                    width={640}
-                    height={360}
-                    alt=""
-                    loading="lazy"
+                {(
+                  [
+                    [
+                      'Location',
+                      `${program.sublocation.name}, ${program.video.state_name}`,
+                    ],
+                    ['GPS', coords],
+                    ['Right now', here],
+                  ] as const
+                ).map(([term, value], i) => (
+                  <div
+                    key={term}
+                    className={`min-w-0 border-border px-4 py-2.5 ${
+                      i === 0
+                        ? ''
+                        : radar
+                          ? 'border-t'
+                          : 'max-sm:border-t sm:border-l'
+                    }`}
+                  >
+                    <dt className={label}>{term}</dt>
+                    <dd
+                      className={`m-0 mt-1 truncate text-sm text-text ${i ? 'num font-mono' : ''}`}
+                    >
+                      {value || '—'}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {/* Offer strip: sponsorship only at the cleared partner
+                  locations (`wallOffer`), a free camera everywhere else. */}
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] border-t border-border">
+                <Link
+                  to={offer.to}
+                  search={
+                    offer.kind === 'sponsor'
+                      ? { topic: 'sponsor', camera: program.video.title }
+                      : undefined
+                  }
+                  className="group flex min-h-12 min-w-0 items-center gap-2.5 px-4 py-2 text-text no-underline hover:bg-surface1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-5 w-[3px] shrink-0 bg-accent"
                   />
-                ) : (
-                  <span className="absolute inset-0 flex items-center justify-center text-overlay2">
-                    <VideoIcon size={28} aria-hidden="true" />
+                  <span className="min-w-0 font-display text-[16px] leading-tight font-bold tracking-[0.05em] uppercase group-hover:text-accent-ink">
+                    {offer.title}
                   </span>
-                )}
-                <span className="wall-tile-swap" aria-hidden="true">
-                  <Maximize2 size={16} />
-                </span>
-                <span className="wall-tile-label">
-                  <span className="wall-live-dot" aria-hidden="true" />
-                  <span className="line-clamp-1">{cam.video.title}</span>
-                </span>
-              </button>
-            )
-          })}
+                </Link>
+                <Link
+                  {...cameraLink(program)}
+                  className="flex min-h-12 items-center gap-2 bg-accent px-4 font-display text-[15px] font-bold tracking-[0.1em] text-on-accent uppercase no-underline transition-colors hover:bg-accent-hover"
+                >
+                  <span className="max-sm:sr-only">Watch page</span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
 
-        {main && (
-          <div className="wall-bar" aria-live="polite">
-            <div className="min-w-0 flex-1">
-              <p className="mb-0 truncate font-display text-lg leading-tight font-semibold tracking-tight text-text">
-                {main.video.title}
-              </p>
-              <p className="mb-0 truncate text-sm leading-snug text-subtext1">
-                {main.sublocation.name}, {main.video.state_name}
-              </p>
-              {conditions && (
-                <p className="num mb-0 min-h-[1lh] truncate text-xs leading-snug text-subtext1 lg:hidden">
-                  {here || '\u00A0'}
-                </p>
-              )}
-            </div>
-            {here && (
-              <p className="num mb-0 hidden shrink-0 text-sm font-medium text-text lg:block">
-                {here}
-              </p>
-            )}
-            <Link
-              {...cameraLink(main)}
-              className={buttonClasses({
-                variant: 'secondary',
-                className: 'shrink-0',
-              })}
+        {radar ? (
+          <div className="min-w-0 border-t border-border lg:col-start-1 lg:row-start-1 lg:border-t-0 [&_.camera-map]:border-0">
+            <UsCameraMap
+              cameras={pins}
+              selectedCameraId={program?.video.video_id ?? null}
+              selectedStateSlug={program?.stateSlug ?? null}
+              onSelectCamera={(pin) => {
+                const cam = network.find((c) => c.video.video_id === pin.id)
+                if (cam) cut(cam, 'map')
+              }}
+              onSelectState={cutToState}
+            />
+          </div>
+        ) : (
+          <div className="hidden min-w-0 lg:col-start-2 lg:row-start-1 lg:block">
+            <p
+              className={`mb-0 flex h-9 items-center justify-between border-b border-border px-4 ${label}`}
             >
-              <span className="max-sm:sr-only">Open camera page</span>
-              <ArrowRight size={16} aria-hidden="true" />
-            </Link>
+              Program bus
+              <span>Keys 1–0</span>
+            </p>
+            <ol
+              ref={bus}
+              className="m-0 list-none p-0"
+              aria-label="Program bus"
+              onKeyDown={busKeys}
+            >
+              {cameras.map((cam, i) => {
+                const on = cam.video.video_id === program?.video.video_id
+                return (
+                  <li key={cam.video.video_id}>
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => cut(cam, 'bus')}
+                      className={`grid min-h-[52px] w-full grid-cols-[56px_minmax(0,1fr)] items-stretch border-b border-border text-left transition-colors hover:bg-surface1 ${
+                        on
+                          ? 'bg-surface2 shadow-[inset_3px_0_0_var(--color-accent)]'
+                          : ''
+                      }`}
+                    >
+                      <span
+                        className={`num flex flex-col items-center justify-center gap-1.5 border-r border-border font-mono text-xs font-semibold ${on ? 'text-accent-ink' : 'text-subtext0'}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`size-1.5 rounded-full ${on ? 'bg-live shadow-[0_0_8px_var(--color-live)]' : 'bg-overlay1'}`}
+                        />
+                        CH {channel(i)}
+                      </span>
+                      <span className="min-w-0 self-center px-3 py-2">
+                        <span className="block truncate font-display text-[17px] leading-none font-bold tracking-[0.04em] text-text uppercase">
+                          {cam.video.title}
+                        </span>
+                        <span className="mt-1.5 block truncate font-mono text-[11px] text-subtext0">
+                          {cam.sublocation.name} · {plateOf(cam).stateAbbr}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        )}
+
+        {/* Multiviewer */}
+        {cameras.length > 1 && (
+          <div className="min-w-0 border-t border-border lg:col-span-2">
+            <p
+              className={`mb-0 flex h-9 items-center justify-between border-b border-border px-4 ${label}`}
+            >
+              Multiviewer · coast to coast
+              <span className="num">{cameras.length} feeds</span>
+            </p>
+            <ul className="m-0 flex list-none overflow-x-auto overscroll-x-contain p-0">
+              {cameras.map((cam, i) => {
+                const src = still(cam, 320, tick)
+                const on = cam.video.video_id === program?.video.video_id
+                return (
+                  <li
+                    key={cam.video.video_id}
+                    className="w-44 shrink-0 border-r border-border last:border-r-0 lg:w-auto lg:min-w-0 lg:flex-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      aria-label={`Cut to ${cam.video.title}`}
+                      onClick={() => cut(cam, 'multiviewer')}
+                      className="group relative block aspect-video w-full overflow-hidden bg-crust text-left"
+                    >
+                      {src ? (
+                        <img
+                          src={src}
+                          width={320}
+                          height={180}
+                          alt=""
+                          loading="lazy"
+                          className={`absolute inset-0 size-full object-cover transition-opacity ${on ? 'opacity-100' : 'opacity-75 group-hover:opacity-100'}`}
+                        />
+                      ) : (
+                        <span className="absolute inset-0 flex items-center justify-center text-overlay2">
+                          <VideoIcon size={24} aria-hidden="true" />
+                        </span>
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-0 z-10 ${
+                          on
+                            ? 'shadow-[inset_0_0_0_2px_var(--color-accent)]'
+                            : 'group-hover:shadow-[inset_0_0_0_1px_var(--color-subtext1)]'
+                        }`}
+                      />
+                      {on && (
+                        <span className="absolute top-1.5 left-1.5 z-10 bg-accent px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tracking-[0.12em] text-on-accent">
+                          PGM
+                        </span>
+                      )}
+                      <span className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-1.5 bg-[rgba(9,10,12,0.82)] px-2 py-1 font-mono text-[11px] leading-tight text-[#f3f2ec] uppercase">
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 shrink-0 rounded-full bg-live"
+                        />
+                        <b className="shrink-0 font-semibold text-[#ff7426]">
+                          {channel(i)} {plateOf(cam).stateAbbr}
+                        </b>
+                        <span className="truncate">{cam.video.title}</span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
           </div>
         )}
       </div>
-
-      <aside className="wall-rail" aria-label="NationCam">
-        <div className="wall-card wall-stat">
-          <h1 className="mb-0 flex items-end gap-3 font-sans text-lg leading-tight font-medium tracking-normal text-subtext1">
-            <span className="num text-[clamp(64px,5vw,96px)] leading-[0.8] font-medium text-text">
-              {stat.cameras}
-            </span>
-            <span>
-              live {plural(stat.cameras, 'camera', 'cameras')}
-              <br />
-              in {stat.states} {plural(stat.states, 'state', 'states')}
-            </span>
-          </h1>
-          <p className="mt-4 mb-0 text-sm text-subtext1">
-            Free to watch. Pick a tile to switch cameras.
-          </p>
-          {/* Top eight states in two columns of four rows; the full index sits
-              lower on the page so no hidden links are clipped in the DOM. */}
-          <ul className="wall-states">
-            {states.slice(0, 8).map((s) => (
-              <li key={s.state_id}>
-                <Link to="/locations/$slug" params={{ slug: s.slug }}>
-                  {s.name}
-                  <span className="num">{s.video_count}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <Link
-            to="/locations"
-            className="inline-flex items-center gap-1.5 pt-4 text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
-          >
-            Browse every location
-            <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-        </div>
-
-        <Link
-          to={offer.to}
-          search={
-            offer.kind === 'sponsor'
-              ? { topic: 'sponsor', camera: main?.video.title }
-              : undefined
-          }
-          className="wall-card group"
-        >
-          <strong className="block min-h-[2lh] font-display text-lg leading-tight font-semibold">
-            {offer.title}
-          </strong>
-          <span className="mt-1 block min-h-[2lh] text-sm leading-snug text-subtext1">
-            {offer.text}
-          </span>
-          <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink underline-offset-4 group-hover:underline">
-            {offer.kind === 'sponsor'
-              ? 'Advertise on this feed'
-              : 'Apply for a free camera'}
-            <ArrowRight size={16} aria-hidden="true" />
-          </span>
-        </Link>
-
-        <Link to="/pricing" className="wall-card primary group">
-          <strong className="block font-display text-lg leading-tight font-semibold">
-            Private jobsite wall, from ${getPlan('essential').monthly}/mo
-          </strong>
-          <span className="mt-1 block text-sm leading-snug text-subtext1">
-            Your own cameras on a wall like this one, for your team only, with
-            time-lapse and site weather.
-          </span>
-          {/* The card is the link; this is its button face. */}
-          <span className="mt-4 flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-on-accent transition-colors group-hover:bg-accent-hover">
-            Get private cameras
-            <ArrowRight size={16} aria-hidden="true" />
-          </span>
-        </Link>
-      </aside>
     </section>
   )
 }

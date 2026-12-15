@@ -2,6 +2,8 @@ import { Link } from '@tanstack/react-router'
 import { Pause, Video } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
+import { routePlateFor } from '@/lib/usMap'
+import { RouteSign } from '@/components/map/RouteSign'
 
 /** How often poster frames are re-fetched while the tab is visible. */
 const POSTER_REFRESH_MS = 30_000
@@ -30,7 +32,7 @@ export function usePosterTick(): number {
 
 /** A status chip in the tile's top right corner. */
 const CHIP =
-  'absolute top-2 right-2 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs leading-none font-semibold'
+  'absolute top-2 right-2 inline-flex items-center gap-1 rounded-[2px] px-1.5 py-1 font-mono text-[11px] leading-none font-semibold tracking-[0.08em] uppercase'
 
 /** The two pages a tile can lead to, with their params kept in step. */
 type LinkTarget =
@@ -99,6 +101,10 @@ export default function PosterTile({
     : poster && tick
       ? `${poster}?t=${tick}`
       : poster
+  // A route plate only where the camera's own title names a real road.
+  const plate = cam
+    ? routePlateFor(cam.slug, cam.sublocationSlug, title)
+    : undefined
   const srcSet = resized
     ? cameraStillSrcSet(cam.slug, cam.sublocationSlug, cam.cameraSlug, tick)
     : undefined
@@ -108,10 +114,10 @@ export default function PosterTile({
   // the failed address that is remembered, so the next refresh tries again.
   const [failedSrc, setFailedSrc] = useState<string>()
   const failed = failedSrc === src
-  const frame = `group relative block aspect-video overflow-hidden rounded-md bg-crust text-white no-underline outline-2 -outline-offset-2 transition-[transform,outline-color] duration-200 ${
+  const frame = `group relative block aspect-video overflow-hidden rounded-[2px] bg-crust text-white no-underline outline-2 -outline-offset-2 transition-[transform,outline-color] duration-200 ${
     selected ? 'outline-accent' : 'outline-transparent'
   }`
-  const className = `${frame} hover:-translate-y-0.5 hover:outline-accent`
+  const className = `${frame} hover:outline-accent`
   const body = (
     <>
       {src && !failed ? (
@@ -141,9 +147,16 @@ export default function PosterTile({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
       />
-      {rank !== undefined && (
-        <span className="num absolute top-2 left-2 rounded-sm bg-black/75 px-1.5 py-1 text-xs leading-none font-semibold">
-          #{rank}
+      {(rank !== undefined || plate?.route) && (
+        <span className="absolute top-2 left-2 flex items-center gap-1.5">
+          {rank !== undefined && (
+            <span className="num rounded-[2px] bg-black/75 px-1.5 py-1 font-mono text-xs leading-none font-semibold">
+              #{rank}
+            </span>
+          )}
+          {plate?.route && (
+            <RouteSign stateAbbr={plate.stateAbbr} route={plate.route} />
+          )}
         </span>
       )}
       {paused ? (
@@ -157,7 +170,7 @@ export default function PosterTile({
         )
       )}
       <span className="absolute inset-x-3 bottom-2 block">
-        <Title className="mb-0 flex items-center gap-2 font-sans text-sm leading-snug font-semibold tracking-normal text-white">
+        <Title className="mb-0 flex items-center gap-2 font-display text-[17px] leading-tight font-bold tracking-[0.03em] text-white uppercase">
           {live && !paused && (
             <>
               <span className="wall-live-dot" aria-hidden="true" />
@@ -167,7 +180,7 @@ export default function PosterTile({
           <span className="line-clamp-1">{title}</span>
         </Title>
         {meta && (
-          <span className="line-clamp-1 text-xs leading-snug text-white/80">
+          <span className="line-clamp-1 font-mono text-[11px] leading-snug tracking-[0.04em] text-white/80">
             {meta}
           </span>
         )}

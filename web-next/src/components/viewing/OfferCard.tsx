@@ -23,7 +23,10 @@ export default function OfferCard({ cam }: { cam: WallCamera | null }) {
       }
       className={`wall-card group bg-surface0 ${sponsor ? 'primary' : ''}`}
     >
-      <strong className="block font-display text-lg leading-tight font-semibold">
+      <span className="mb-2 block font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+        {sponsor ? 'Local sponsorship' : 'Public camera'}
+      </span>
+      <strong className="block font-display text-[22px] leading-none font-extrabold tracking-[0.02em] uppercase">
         {offer.title}
       </strong>
       <span className="mt-1 block text-sm leading-snug text-subtext1">
@@ -36,13 +39,13 @@ export default function OfferCard({ cam }: { cam: WallCamera | null }) {
             /mo exclusive, with counted plays and clicks.
           </span>
           {/* The card is the link; this is its button face. */}
-          <span className="mt-4 flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-on-accent transition-colors group-hover:bg-accent-hover">
+          <span className="mt-4 flex h-11 items-center justify-center gap-2 rounded-[2px] bg-accent px-4 font-display text-[15px] font-bold tracking-[0.1em] text-on-accent uppercase transition-colors group-hover:bg-accent-hover">
             Sponsor this feed
             <ArrowRight size={16} aria-hidden="true" />
           </span>
         </>
       ) : (
-        <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink underline-offset-4 group-hover:underline">
+        <span className="mt-3 inline-flex items-center gap-1.5 font-display text-[15px] font-bold tracking-[0.1em] text-accent-ink uppercase">
           Apply for a free camera
           <ArrowRight size={16} aria-hidden="true" />
         </span>

@@ -4,7 +4,9 @@ import type { WallCamera } from '@/lib/homeWall'
 import {
   WALL_SIZE,
   flagshipTier,
+  formatCoords,
   isSponsorable,
+  mapCamera,
   networkStat,
   pickMostWatched,
   pickWallCameras,
@@ -397,5 +399,48 @@ describe('networkStat', () => {
 
   it('is zero for an empty catalogue', () => {
     expect(networkStat([])).toEqual({ cameras: 0, states: 0 })
+  })
+})
+
+describe('mapCamera', () => {
+  const video = {
+    video_id: 7,
+    title: 'Harbor',
+    slug: 'harbor',
+    state_id: 1,
+    state_name: 'Louisiana',
+    status: 'active',
+    src: '/api/hls/7/index.m3u8',
+  } as Video
+  const at = (lat: number | null, lng: number | null) => ({
+    video,
+    stateSlug: 'louisiana',
+    sublocation: { slug: 'venice-marina', name: 'Venice Marina', lat, lng },
+  })
+
+  it('places a camera at its location, sponsorable only where cleared', () => {
+    expect(mapCamera(at(29.27, -89.35))).toMatchObject({
+      id: 7,
+      lat: 29.27,
+      lng: -89.35,
+      stateSlug: 'louisiana',
+      locationName: 'Venice Marina',
+      sponsorable: true,
+    })
+  })
+
+  it('leaves a location with no coordinates off the map', () => {
+    expect(mapCamera(at(null, -89.35))).toBeNull()
+    expect(mapCamera(at(29.27, null))).toBeNull()
+  })
+})
+
+describe('formatCoords', () => {
+  it('writes hemispheres instead of signs', () => {
+    expect(formatCoords(29.27661, -89.35642)).toBe('29.2766° N · 89.3564° W')
+    expect(formatCoords(-1, 2)).toBe('1.0000° S · 2.0000° E')
+  })
+  it('is empty without coordinates', () => {
+    expect(formatCoords(null, 3)).toBe('')
   })
 })

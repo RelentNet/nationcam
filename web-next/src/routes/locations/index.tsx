@@ -1,10 +1,12 @@
-import { useState } from 'react'
-import { Link, createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
+import type { MapCameraItem } from '@/lib/usMap'
 import { fetchStates, fetchSublocationsByState, fetchVideos } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo, streamPoster } from '@/lib/seo'
-import { networkStat } from '@/lib/homeWall'
+import { mapCamera, networkStat } from '@/lib/homeWall'
+import { UsCameraMap } from '@/components/map/UsCameraMap'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
 import { SearchInput } from '@/components/CameraToolbar'
@@ -36,11 +38,24 @@ export const Route = createFileRoute('/locations/')({
       statesWithVideos.map((s) => pageData(fetchSublocationsByState(s.slug))),
     )
     const sublocationSlugs: Record<number, string> = {}
+    // Where each location is, for the map: the same lists, no extra call.
+    const sublocationPoints: Record<
+      number,
+      { slug: string; name: string; lat: number | null; lng: number | null }
+    > = {}
     for (const list of sublocationLists) {
-      for (const sub of list) sublocationSlugs[sub.sublocation_id] = sub.slug
+      for (const sub of list) {
+        sublocationSlugs[sub.sublocation_id] = sub.slug
+        sublocationPoints[sub.sublocation_id] = {
+          slug: sub.slug,
+          name: sub.name,
+          lat: sub.lat,
+          lng: sub.lng,
+        }
+      }
     }
 
-    return { states, videos, sublocationSlugs }
+    return { states, videos, sublocationSlugs, sublocationPoints }
   },
   head: () =>
     seo({
@@ -65,7 +80,10 @@ function LocationsSkeleton() {
       <div className="measure" role="status" aria-label="Loading cameras">
         <CameraGrid dense>
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="aspect-video rounded-md bg-surface0" />
+            <div
+              key={i}
+              className="aspect-video rounded-[2px] border border-border bg-surface0"
+            />
           ))}
         </CameraGrid>
       </div>
@@ -74,10 +92,12 @@ function LocationsSkeleton() {
 }
 
 function LocationsPage() {
-  const { states, videos, sublocationSlugs } = Route.useLoaderData()
+  const { states, videos, sublocationSlugs, sublocationPoints } =
+    Route.useLoaderData()
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<number | 'all'>('all')
   const tick = usePosterTick()
+  const navigate = useNavigate()
 
   const counts = countByState(videos)
   const activeStates = states.filter((s) => counts.has(s.state_id))
@@ -90,6 +110,37 @@ function LocationsPage() {
     }))
     .filter((g) => g.videos.length > 0)
   const network = networkStat(videos)
+  const selectedSlug =
+    selected === 'all'
+      ? null
+      : (states.find((s) => s.state_id === selected)?.slug ?? null)
+
+  // The map shows what the search finds, in every state, so picking a state
+  // on it is always possible; the state filter is shown as the selection.
+  const pins = useMemo(
+    () =>
+      filterCameras(videos, query, 'all').flatMap((v) => {
+        const stateSlug = states.find((s) => s.state_id === v.state_id)?.slug
+        const point = v.sublocation_id
+          ? sublocationPoints[v.sublocation_id]
+          : undefined
+        const pin =
+          stateSlug && point
+            ? mapCamera({ video: v, stateSlug, sublocation: point })
+            : null
+        return pin ? [pin] : []
+      }),
+    [videos, query, states, sublocationPoints],
+  )
+  const openCamera = (pin: MapCameraItem) =>
+    navigate({
+      to: '/locations/$slug/$sublocationSlug/$cameraSlug',
+      params: {
+        slug: pin.stateSlug,
+        sublocationSlug: pin.locationSlug,
+        cameraSlug: pin.slug,
+      },
+    })
 
   return (
     <div className="wide pb-(--section-y)">
@@ -110,6 +161,27 @@ function LocationsPage() {
       />
 
       <div className="measure">
+        {pins.length > 0 && (
+          <section aria-label="Camera map" className="mb-8">
+            <p className="mb-0 flex h-9 items-center justify-between border border-b-0 border-border bg-surface0 px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+              Radar map
+              <span className="num">
+                {plural(pins.length, 'camera')} placed
+              </span>
+            </p>
+            <UsCameraMap
+              cameras={pins}
+              selectedStateSlug={selectedSlug}
+              onSelectState={(slug) =>
+                setSelected(
+                  states.find((s) => s.slug === slug)?.state_id ?? 'all',
+                )
+              }
+              onSelectCamera={openCamera}
+            />
+          </section>
+        )}
+
         {activeStates.length > 0 && (
           <section aria-label="Cameras by state">
             <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-start">
@@ -194,7 +266,7 @@ function LocationsPage() {
             ))}
 
             {groups.length === 0 && (
-              <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+              <p className="mb-0 rounded-[2px] border border-border bg-[repeating-linear-gradient(135deg,var(--color-surface0)_0_14px,var(--color-base)_14px_28px)] px-6 py-10 text-center text-subtext1">
                 No cameras match that search.{' '}
                 <button
                   type="button"
@@ -213,12 +285,18 @@ function LocationsPage() {
 
         {/* Planned states: a compact strip, not a wall of empty cards. */}
         <section
-          className="mt-10 rounded-xl border border-border bg-surface0 p-5 sm:p-6"
+          className="mt-10 rounded-[2px] border border-border bg-surface0 p-5 sm:p-6"
           aria-labelledby="locations-planned"
         >
           <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
             <div className="min-w-0">
-              <h2 id="locations-planned" className="mb-1.5 text-xl">
+              <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+                Coming soon
+              </p>
+              <h2
+                id="locations-planned"
+                className="mb-1.5 font-display text-[26px] leading-none font-extrabold tracking-[0.02em] uppercase"
+              >
                 {planned.length > 0
                   ? `Planned: ${plural(planned.length, 'more state')}`
                   : 'Put your view on the map'}
@@ -237,13 +315,16 @@ function LocationsPage() {
             </Link>
           </div>
           {planned.length > 0 && (
-            <ul className="mt-4 mb-0 flex list-none flex-wrap gap-x-4 gap-y-1.5 border-t border-border p-0 pt-4 text-sm">
+            <ul className="mt-5 mb-0 grid list-none grid-cols-2 border-t border-l border-border p-0 text-sm sm:grid-cols-3 lg:grid-cols-6">
               {planned.map((state) => (
-                <li key={state.state_id} className="m-0">
+                <li
+                  key={state.state_id}
+                  className="m-0 border-r border-b border-border"
+                >
                   <Link
                     to="/locations/$slug"
                     params={{ slug: state.slug }}
-                    className="text-subtext1 underline-offset-4 transition-colors hover:text-accent-ink hover:underline"
+                    className="flex min-h-10 items-center px-3 py-2 text-subtext1 no-underline transition-colors hover:bg-surface1 hover:text-accent-ink"
                   >
                     {state.name}
                   </Link>

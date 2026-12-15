@@ -151,7 +151,7 @@ function StatusTile({
   tone: Tone
 }) {
   return (
-    <div className={`min-w-0 rounded-sm px-3 py-2 ${toneClasses[tone]}`}>
+    <div className={`min-w-0 rounded-[2px] px-3 py-2 ${toneClasses[tone]}`}>
       <b className="num block text-sm leading-tight font-medium">{value}</b>
       <span
         className={`mt-0.5 block text-xs leading-snug break-words ${toneLabelClasses[tone]}`}
@@ -314,7 +314,7 @@ function AlertCard({ alert, mounted }: { alert: Alert; mounted: boolean }) {
   const hasDetails = Boolean(alert.description || alert.instruction)
   return (
     <div
-      className={`rounded-sm px-3.5 py-3 text-text ${alertToneClasses[alertTone(alert.event)]}`}
+      className={`rounded-[2px] px-3.5 py-3 text-text ${alertToneClasses[alertTone(alert.event)]}`}
       role="status"
     >
       <div className="flex items-center gap-2">
@@ -428,7 +428,7 @@ export function AlertsBanner({
 
   if (standalone) {
     return (
-      <div className="mb-4 overflow-hidden rounded-xl border border-border bg-surface0 p-3">
+      <div className="mb-4 overflow-hidden rounded-[2px] border border-border bg-surface0 p-3">
         {list}
       </div>
     )
@@ -572,7 +572,7 @@ export function LightningCard({
   if (result === 'unavailable') {
     return (
       <div>
-        <div className="rounded-sm bg-surface1 px-3.5 py-3 text-subtext1 shadow-[inset_2px_0_0_var(--color-overlay1)]">
+        <div className="rounded-[2px] bg-surface1 px-3.5 py-3 text-subtext1 shadow-[inset_2px_0_0_var(--color-overlay1)]">
           <div className="flex items-center gap-2">
             <Zap size={14} aria-hidden="true" />
             <span className="text-xs leading-none font-semibold">
@@ -607,7 +607,7 @@ export function LightningCard({
   return (
     <div>
       <div
-        className={`rounded-sm px-3.5 py-3 ${toneClasses[tone]}`}
+        className={`rounded-[2px] px-3.5 py-3 ${toneClasses[tone]}`}
         role="status"
         aria-live="polite"
       >
@@ -682,7 +682,7 @@ export default function NowPanel({
   return (
     <aside
       aria-label={`Current conditions at ${sublocation.name}`}
-      className="w-full min-w-0 self-start overflow-hidden rounded-xl border border-border bg-surface0"
+      className="w-full min-w-0 self-start overflow-hidden rounded-[2px] border border-border bg-surface0"
     >
       <div className="flex items-baseline justify-between gap-3 border-b border-border px-4 py-3">
         {/* A member's page names the site; a public page already has, in its

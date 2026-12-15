@@ -4,10 +4,14 @@
  * the browser pick the same wall.
  */
 import type { State, Sublocation, Video } from '@/lib/types'
+import type { MapCameraItem } from '@/lib/usMap'
 import { streamPoster } from '@/lib/seo'
 
 /** One main screen and five tiles. */
 export const WALL_SIZE = 6
+
+/** The home page's multiviewer strip and program bus: ten channels. */
+export const FILMSTRIP_SIZE = 10
 
 /** A camera with what the wall needs to link to it. */
 export interface WallCamera {
@@ -162,9 +166,10 @@ export const CLEARED_SPONSOR_LOCATIONS: ReadonlySet<string> = new Set([
  * state DOT's traveller site is a host website too), and a slug that merely
  * starts like a cleared one is another place.
  */
-export function isSponsorable(
-  cam: Pick<WallCamera, 'stateSlug' | 'sublocation'>,
-): boolean {
+export function isSponsorable(cam: {
+  stateSlug: string
+  sublocation: Pick<Sublocation, 'slug'>
+}): boolean {
   const key = `${cam.stateSlug.trim()}/${cam.sublocation.slug.trim()}`
   return CLEARED_SPONSOR_LOCATIONS.has(key.toLowerCase())
 }
@@ -209,4 +214,44 @@ export function networkStat(videos: Array<Video>): {
     cameras: live.length,
     states: new Set(live.map((v) => v.state_id)).size,
   }
+}
+
+/* ──── The map ──── */
+
+/** Where a camera stands, as the map and the program monitor need it. */
+export interface MapSource {
+  video: Video
+  stateSlug: string
+  sublocation: Pick<Sublocation, 'slug' | 'name' | 'lat' | 'lng'>
+}
+
+/**
+ * A camera as a map pin, or null when its location has no coordinates (it
+ * cannot be placed, so it is left off the map rather than guessed).
+ */
+export function mapCamera(cam: MapSource): MapCameraItem | null {
+  const { lat, lng } = cam.sublocation
+  if (lat == null || lng == null || !Number.isFinite(lat + lng)) return null
+  return {
+    id: cam.video.video_id,
+    title: cam.video.title,
+    slug: cam.video.slug,
+    stateSlug: cam.stateSlug,
+    stateName: cam.video.state_name,
+    locationSlug: cam.sublocation.slug,
+    locationName: cam.sublocation.name,
+    lat,
+    lng,
+    poster: streamPoster(cam.video.src, true, cam.video.poster_url) ?? null,
+    status: cam.video.status,
+    sponsorable: isSponsorable(cam),
+  }
+}
+
+/** "29.2766° N · 89.3564° W", or '' when the location has no coordinates. */
+export function formatCoords(lat: number | null, lng: number | null): string {
+  if (lat == null || lng == null) return ''
+  const part = (v: number, pos: string, neg: string) =>
+    `${Math.abs(v).toFixed(4)}° ${v >= 0 ? pos : neg}`
+  return `${part(lat, 'N', 'S')} · ${part(lng, 'E', 'W')}`
 }
