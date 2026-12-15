@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/analytics"
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/cache"
@@ -214,7 +215,15 @@ func run() error {
 	// whose plan records it. nil when WEATHER_RECORDER_ENABLED is off.
 	recorder := newWeatherRecorder(cfg, pool, lightningStore)
 
-	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin), weatherRecorderHealth(recorder), weatherBackfill(recorder))
+	// ── Staff analytics (Postgres + optional self-hosted Umami) ────
+	umamiClient := analytics.NewUmamiClient(cfg.UmamiAPIURL, cfg.UmamiWebsiteID, cfg.UmamiUsername, cfg.UmamiPassword)
+	slog.Info("analytics", "umami_configured", umamiClient != nil)
+	analyticsSvc := &analytics.Service{
+		Pool:    pool,
+		Traffic: umamiClient,
+	}
+
+	router := handler.NewRouter(pool, redisCache, auth, cfg.CORSOrigins, rc, cfg.StreamerAPIKey, proxyExtraHosts, cfg.AzuracastURL, uploadsDir, snapshots, logtoAdminClient, cfg.OpsAPIKey, lightningStore, cfg.SiteAPIKey, cfg.SiteRateLimit, cfg.LegacyRoutes, archiveStats, archiveUsage, payments, billingReturnOrigin(cfg.BillingReturnOrigin), weatherRecorderHealth(recorder), weatherBackfill(recorder), analyticsSvc)
 
 	// ── Snapshot archive job ───────────────────────────────────────
 	// One watermarked still per active camera every 15 minutes (every 1 or 5

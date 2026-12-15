@@ -1,5 +1,11 @@
 # Engineering decisions
 
+## 2026-12-15 · Replace PostHog with self-hosted Umami & add /admin Analytics tab
+
+- **Self-hosted Umami (`analytics.relentnet.dev`).** Deployed Umami (Postgres + Node, ~200 MB RAM) in plain Docker Compose on Hetzner alongside GlitchTip (`errors.relentnet.dev`) to serve all RelentNet & client sites under one cookieless, MIT-licensed instance with a ~3.5 KB script (replacing the 220 KB `posthog-js` bundle).
+- **Least-privilege API integration.** Created a `RelentNet` team and `team-view-only` `relentnet-reader` account for the Go API (`GET /v1/staff/analytics?days=7|30|90`), cached 60s in memory with graceful degradation when Umami is unconfigured or unreachable.
+- **Native `/admin` Analytics tab.** Combines live Umami web traffic (visitors, pageviews, referrers, top pages, custom events, online count) with exact, unsampled Postgres sponsor billing (`ad_impressions` daily series + per-campaign one-click sponsor report copy), top cameras, and lead counts.
+
 ## 2026-12-15 · Brand alignment: full ROUTE NC shield in nav & matching camera watermark
 
 - **Header/footer shield (`Logo.tsx`).** Kept the full `ROUTE NC` shield (`mode="full"`): the `nc`-only variant leaves the letters low in the shield with an empty top gap, whereas the full shield fills the silhouette cleanly.

@@ -16,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/analytics"
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
 	"github.com/brandon-relentnet/nationcam/api/internal/db"
@@ -175,6 +176,10 @@ type Deps struct {
 	// PersonalAccount returns the id of a person's own account, making it
 	// (with them as its admin) if they have none yet. nil: 503.
 	PersonalAccount func(ctx context.Context, userID string) (int32, error)
+
+	// Analytics returns the staff analytics report (Postgres ad/business
+	// counts plus Umami web traffic when configured). nil: 503.
+	Analytics func(ctx context.Context, days int) (*analytics.Report, error)
 }
 
 // Mount registers the v1 API on r, which must be the router for the /v1
@@ -252,6 +257,7 @@ func Mount(r chi.Router, d Deps) huma.API {
 	registerPayments(api, d)
 	registerStaffCatalog(api, d)
 	registerStaffUsers(api, d)
+	registerStaffAnalytics(api, d)
 	registerCatalogue(api, d)
 	registerCatalogueContent(api, d)
 	registerContent(api, d)

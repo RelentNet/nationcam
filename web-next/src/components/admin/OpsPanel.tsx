@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
   ArrowUpRight,
+  BarChart3,
   BookOpen,
   Bug,
   Cctv,
@@ -128,6 +129,12 @@ export default function OpsPanel({
             icon={Bug}
             title="Error tracking"
             body="GlitchTip: crashes and 500s from the API and the site."
+          />
+          <ToolCard
+            href={LINKS.analytics}
+            icon={BarChart3}
+            title="Web analytics"
+            body="Umami: traffic, referrers, and events across RelentNet sites."
           />
         </div>
       </section>

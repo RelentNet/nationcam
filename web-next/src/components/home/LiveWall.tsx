@@ -5,6 +5,7 @@ import type { LightningResult, State, Weather } from '@/lib/types'
 import type { WallCamera } from '@/lib/homeWall'
 import { hasPoster, promote, wallOffer } from '@/lib/homeWall'
 import { getPlan } from '@/lib/constructionPricing'
+import { trackEvent } from '@/lib/analytics'
 import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
 import { usePosterTick } from '@/components/PosterTile'
@@ -125,7 +126,10 @@ export default function LiveWall({
                 type="button"
                 className="wall-tile"
                 aria-label={`Put ${cam.video.title} on the main screen`}
-                onClick={() => setWall((w) => promote(w, i + 1))}
+                onClick={() => {
+                  trackEvent('wall_tile_promoted', { camera: cam.video.slug })
+                  setWall((w) => promote(w, i + 1))
+                }}
               >
                 {src ? (
                   <img

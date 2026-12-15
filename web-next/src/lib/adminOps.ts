@@ -7,6 +7,7 @@ import type { Ad, StreamDetail, Video } from '@/lib/types'
 export const DEFAULT_IDENTITY_ADMIN_URL = 'https://id.nationcam.com/if/admin/'
 export const DEFAULT_COMMAND_URL = 'https://command.nationcam.com'
 export const DEFAULT_ERRORS_URL = 'https://errors.relentnet.dev'
+export const DEFAULT_ANALYTICS_URL = 'https://analytics.relentnet.dev'
 
 /** An https:// or http:// URL's parsed form, or null for anything else. */
 function parseHttpUrl(url: string | null | undefined): URL | null {
@@ -51,6 +52,7 @@ export interface OpsLinks {
   identityAdmin: string | null
   command: string
   errors: string
+  analytics: string
 }
 
 export function resolveOpsLinks(
@@ -63,6 +65,7 @@ export function resolveOpsLinks(
       : authentikAdminUrl(config.authority),
     command: envUrl(env, 'VITE_COMMAND_URL', DEFAULT_COMMAND_URL),
     errors: envUrl(env, 'VITE_ERRORS_URL', DEFAULT_ERRORS_URL),
+    analytics: envUrl(env, 'VITE_ANALYTICS_URL', DEFAULT_ANALYTICS_URL),
   }
 }
 

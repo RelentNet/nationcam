@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/brandon-relentnet/nationcam/api/internal/analytics"
 	"github.com/brandon-relentnet/nationcam/api/internal/apiv1"
 	"github.com/brandon-relentnet/nationcam/api/internal/archive"
 	"github.com/brandon-relentnet/nationcam/api/internal/billing"
@@ -45,7 +46,7 @@ var v1StillClient = NewSnapshotClient()
 // weatherRecorder is the weather recorder as staff see it (DAN-587); nil
 // (tests) makes that operation answer 503. weatherBackfill is its staff gap
 // fill of one location (DAN-577 step 5); nil answers 503 the same way.
-func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string, weatherRecorder func(context.Context) (siteweather.Health, error), weatherBackfill func(ctx context.Context, locationID int32, from, to time.Time) (siteweather.FillResult, error)) *chi.Mux {
+func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []string, rc *restreamer.Client, streamerAPIKey string, proxyExtraHosts []string, azuracastURL string, uploadsDir string, snapshots *archive.Store, la *logtoadmin.Client, opsAPIKey string, lightningStore *lightning.Store, siteAPIKey string, siteRatePerMinute int, legacyRoutes bool, archiveStats *archive.Stats, archiveUsage *archive.UsageTracker, payments *billing.Payments, billingReturnOrigin string, weatherRecorder func(context.Context) (siteweather.Health, error), weatherBackfill func(ctx context.Context, locationID int32, from, to time.Time) (siteweather.FillResult, error), analyticsSvc *analytics.Service) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Global middleware.
@@ -113,6 +114,12 @@ func NewRouter(pool *pgxpool.Pool, c *cache.Cache, auth *mw.Auth, corsOrigins []
 			PersonalAccount: func(ctx context.Context, userID string) (int32, error) {
 				return ensurePersonalAccount(ctx, newOwnerStore(pool), userID)
 			},
+			Analytics: func() func(ctx context.Context, days int) (*analytics.Report, error) {
+				if analyticsSvc == nil {
+					return nil
+				}
+				return analyticsSvc.Report
+			}(),
 		}, pool, c, azuracastURL, lightningStore, submitRL))
 	})
 

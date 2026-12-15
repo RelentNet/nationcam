@@ -1,3 +1,4 @@
+import type { StaffAnalyticsReport } from '@/lib/analytics'
 import type { Projection } from '@/lib/dewarp/projection'
 import type { AccountPlanChange } from '@/lib/plans'
 import type { BillingChange } from '@/lib/billing'
@@ -113,6 +114,7 @@ import type {
   V1WeatherDayRulesAnswer,
   V1WeatherDays,
 } from '@/lib/v1/shapes'
+import { trackEvent } from '@/lib/analytics'
 import {
   API_BASE,
   ApiV1Error,
@@ -1034,7 +1036,20 @@ export function adClickUrl(adId: number, videoId?: number): string {
 export async function submitContact(
   input: SubmitContactInput,
 ): Promise<{ ok: boolean }> {
-  return cataloguePost<{ ok: boolean }>('/catalogue/submissions', input)
+  const res = await cataloguePost<{ ok: boolean }>(
+    '/catalogue/submissions',
+    input,
+  )
+  trackEvent('lead_submitted', { kind: input.kind || 'contact' })
+  return res
+}
+
+/** Combined staff analytics report (Postgres ad/business + Umami traffic). Staff. */
+export async function fetchStaffAnalytics(
+  token?: string | null,
+  days: 7 | 30 | 90 = 30,
+): Promise<StaffAnalyticsReport> {
+  return v1<StaffAnalyticsReport>('GET', `/staff/analytics?days=${days}`, token)
 }
 
 /** The newest 200 submissions (of the given kinds), newest first. Staff. */
