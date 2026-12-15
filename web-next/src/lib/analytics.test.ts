@@ -1,37 +1,177 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_UMAMI_URL,
   DEFAULT_UMAMI_WEBSITE_ID,
   formatCtr,
   formatSponsorReport,
   formatVisitDuration,
+  injectUmami,
+  nationCamBeforeSend,
   percentDelta,
   resolveUmamiConfig,
+  trackEvent,
   trafficPillLabel,
 } from './analytics'
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('resolveUmamiConfig', () => {
-  it('falls back to RelentNet Umami defaults when env is empty', () => {
+  it('uses the first-party proxy and NationCam site by default', () => {
     expect(resolveUmamiConfig({})).toEqual({
-      url: DEFAULT_UMAMI_URL,
-      websiteId: DEFAULT_UMAMI_WEBSITE_ID,
+      url: '/_rn',
+      websiteId: 'e9c3c99f-3186-479d-ae90-4540fc06e35b',
     })
   })
 
-  it('normalizes valid custom URLs and rejects invalid schemes', () => {
+  it.each([
+    ' ',
+    'https://analytics.relentnet.dev',
+    ' https://ANALYTICS.relentnet.dev:443/dashboard ',
+    'https://',
+    'http://stats.example.com',
+    'javascript:alert(1)',
+  ])('keeps the proxy for %s', (value) => {
+    expect(resolveUmamiConfig({ VITE_ANALYTICS_URL: value }).url).toBe('/_rn')
+  })
+
+  it('uses only the custom HTTPS origin and trims the site ID', () => {
     expect(
       resolveUmamiConfig({
         VITE_ANALYTICS_URL: 'https://stats.example.com/extra/path',
-        VITE_UMAMI_WEBSITE_ID: 'site-123',
+        VITE_UMAMI_WEBSITE_ID: ' site-123 ',
       }),
     ).toEqual({
       url: 'https://stats.example.com',
       websiteId: 'site-123',
     })
+  })
+})
 
+describe('injectUmami', () => {
+  function stubBrowser() {
+    const script = { dataset: {} }
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('document', {
+      querySelector: () => null,
+      createElement: () => script,
+      head: {
+        appendChild: (node: unknown) => {
+          expect(node).toBe(script)
+          expect(window.nationCamBeforeSend).toBe(nationCamBeforeSend)
+        },
+      },
+    })
+    return script
+  }
+
+  it('installs the privacy hook before loading the first-party script', () => {
+    const script = stubBrowser()
+    injectUmami(resolveUmamiConfig({}))
+    expect(script).toMatchObject({
+      src: '/_rn/m.js',
+      referrerPolicy: 'no-referrer',
+      dataset: {
+        hostUrl: '/_rn',
+        websiteId: DEFAULT_UMAMI_WEBSITE_ID,
+        domains: 'nationcam.com,www.nationcam.com',
+        excludeSearch: 'true',
+        excludeHash: 'true',
+        beforeSend: 'nationCamBeforeSend',
+      },
+    })
+  })
+
+  it('uses the custom origin for both the script and event collection', () => {
+    const script = stubBrowser()
+    injectUmami(
+      resolveUmamiConfig({
+        VITE_ANALYTICS_URL: 'https://stats.example.com/dashboard',
+        VITE_UMAMI_WEBSITE_ID: 'custom',
+      }),
+    )
+    expect(script).toMatchObject({
+      src: 'https://stats.example.com/script.js',
+      dataset: { hostUrl: 'https://stats.example.com', websiteId: 'custom' },
+    })
+  })
+})
+
+describe('nationCamBeforeSend', () => {
+  it.each([
+    '/admin',
+    '/Admin?tab=users#details',
+    'https://nationcam.com/ADMIN/users',
+    '/%61dmin/',
+  ])('drops %s and clears it as a referrer synchronously', (url) => {
+    expect(nationCamBeforeSend('event', { url })).toBeNull()
+    expect(nationCamBeforeSend('event', { url: '/', referrer: url })).toEqual({
+      url: '/',
+      referrer: '',
+    })
+  })
+
+  it('preserves public paths and event fields without query strings or hashes', () => {
+    const event = { name: 'play', data: { camera: 123 } }
     expect(
-      resolveUmamiConfig({ VITE_ANALYTICS_URL: 'javascript:alert(1)' }).url,
-    ).toBe(DEFAULT_UMAMI_URL)
+      nationCamBeforeSend('event', {
+        ...event,
+        url: 'https://nationcam.com/administrator?key=secret#hash',
+        referrer: '/locations#private?key=secret',
+      }),
+    ).toEqual({
+      ...event,
+      url: 'https://nationcam.com/administrator',
+      referrer: '/locations',
+    })
+  })
+
+  it('fails closed on malformed URLs and payloads without throwing', () => {
+    for (const payload of [
+      null,
+      undefined,
+      42,
+      {},
+      { url: 42 },
+      { url: 'https://[' },
+      {
+        get url() {
+          throw new Error('broken')
+        },
+      },
+    ]) {
+      expect(nationCamBeforeSend('event', payload)).toBeNull()
+    }
+    expect(nationCamBeforeSend('event', { url: '/', referrer: {} })).toEqual({
+      url: '/',
+      referrer: '',
+    })
+  })
+})
+
+describe('trackEvent', () => {
+  it('tolerates SSR, missing or partial clients and synchronous failures', () => {
+    expect(() => trackEvent('play')).not.toThrow()
+    for (const umami of [
+      undefined,
+      {},
+      { track: true },
+      {
+        track() {
+          throw new Error('blocked')
+        },
+      },
+    ]) {
+      vi.stubGlobal('window', { umami })
+      expect(() => trackEvent('play')).not.toThrow()
+    }
+  })
+
+  it('forwards the event and handles rejection without returning a promise', () => {
+    const track = vi.fn().mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('window', { umami: { track } })
+    expect(trackEvent('play', { camera: 123 })).toBeUndefined()
+    expect(track).toHaveBeenCalledWith('play', { camera: 123 })
   })
 })
 
