@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Field, OpenApiSpec, Operation } from '@/lib/openapi'
 import { API_BASE } from '@/lib/api'
@@ -75,9 +75,11 @@ function Code({ children }: { children: ReactNode }) {
   )
 }
 
+type CopyState = 'idle' | 'copied' | 'failed'
+
 /** A code block with a copy button (visible on every device, not on hover). */
 function Pre({ children }: { children: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<CopyState>('idle')
   return (
     <div className="relative my-4">
       <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-crust p-4 pr-14 font-mono text-[13px] leading-relaxed text-subtext1">
@@ -85,19 +87,44 @@ function Pre({ children }: { children: string }) {
       </pre>
       <button
         type="button"
-        aria-label={copied ? 'Copied' : 'Copy to clipboard'}
+        aria-label={
+          copied === 'copied'
+            ? 'Copied'
+            : copied === 'failed'
+              ? 'Copy failed: select the text to copy it'
+              : 'Copy to clipboard'
+        }
         onClick={() => {
-          navigator.clipboard
-            .writeText(children)
-            .then(() => {
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1500)
-            })
-            .catch(() => {})
+          // No clipboard (plain http, an old browser) or a refusal: say so on
+          // the button instead of throwing; the text can still be selected.
+          const done = (state: CopyState) => {
+            setCopied(state)
+            setTimeout(() => setCopied('idle'), 1500)
+          }
+          // The types say `clipboard` is always there; outside a secure
+          // context the property does not exist at all.
+          if (!('clipboard' in navigator)) {
+            done('failed')
+            return
+          }
+          try {
+            navigator.clipboard.writeText(children).then(
+              () => done('copied'),
+              () => done('failed'),
+            )
+          } catch {
+            done('failed')
+          }
         }}
         className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface0 text-subtext1 transition-colors hover:border-accent hover:text-accent-ink"
       >
-        {copied ? <Check size={16} /> : <Copy size={16} />}
+        {copied === 'copied' ? (
+          <Check size={16} />
+        ) : copied === 'failed' ? (
+          <X size={16} />
+        ) : (
+          <Copy size={16} />
+        )}
       </button>
     </div>
   )
@@ -189,7 +216,7 @@ function FieldTable({
                     </span>
                   )}
                 </td>
-                <td className="w-[24%] px-3 py-2 font-mono text-[12px] break-words text-subtext0">
+                <td className="w-[24%] px-3 py-2 font-mono text-[12px] break-words text-subtext1">
                   {f.type}
                   {showIn && f.in ? ` · ${f.in}` : ''}
                 </td>
@@ -220,7 +247,7 @@ function OperationCard({ op }: { op: Operation }) {
       </p>
       <p className="mt-3 mb-0 flex flex-wrap gap-2 font-mono text-[11px]">
         {op.sessionOnly ? null : op.scopes.length === 0 ? (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
             any credential
           </span>
         ) : (
@@ -241,7 +268,7 @@ function OperationCard({ op }: { op: Operation }) {
           </span>
         )}
         {op.tool && (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext0">
+          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
             tool: {op.tool}
           </span>
         )}
@@ -255,7 +282,7 @@ function OperationCard({ op }: { op: Operation }) {
       <FieldTable caption="Request body" fields={op.body} />
       <FieldTable caption={`Response · ${op.status}`} fields={op.response} />
       {op.response.length === 0 && (
-        <p className="mt-5 mb-0 text-sm text-subtext0">
+        <p className="mt-5 mb-0 text-sm text-subtext1">
           {op.returns === 'json'
             ? `Answers ${op.status} with no body.`
             : `Answers ${op.status} with the file itself (${op.returns}).`}
@@ -334,7 +361,7 @@ function DevelopersPage() {
                   className="block py-0.5 text-subtext1 transition-colors hover:text-accent-ink"
                 >
                   {g.tag}{' '}
-                  <span className="font-mono text-xs text-subtext0">
+                  <span className="font-mono text-xs text-subtext1">
                     {g.operations.length}
                   </span>
                 </a>
@@ -442,7 +469,7 @@ function DevelopersPage() {
                       key={code}
                       className="border-b border-border last:border-b-0"
                     >
-                      <td className="w-16 px-3 py-2 font-mono text-[13px] text-subtext0">
+                      <td className="w-16 px-3 py-2 font-mono text-[13px] text-subtext1">
                         {status}
                       </td>
                       <td className="w-[34%] px-3 py-2 font-mono text-[13px] text-text">

@@ -57,8 +57,9 @@ const tabOn =
   'bg-surface1 text-text shadow-[inset_0_-2px_0_var(--color-accent)]'
 const tabOff = 'text-subtext1 hover:bg-surface1 hover:text-accent-ink'
 
-/** Host / Sponsor switch, plus a way out to the business pricing page. The
- *  sponsor tab keeps the camera the visitor came from. */
+/** Host / Sponsor switch, plus a way out to the business pricing page. Both
+ *  tabs keep the camera the visitor came from, so switching back and forth
+ *  never loses it. */
 function ContactTabs({
   sponsor,
   camera,
@@ -71,9 +72,12 @@ function ContactTabs({
       aria-label="What you are contacting us about"
       className="mb-10 grid w-full grid-cols-3 gap-1 rounded-lg border border-border bg-surface0 p-1 sm:inline-grid sm:w-auto"
     >
+      {/* `exact` compares the whole search, so only the tab for the current
+          mode is active (and gets aria-current from the router). */}
       <Link
         to="/contact"
-        aria-current={sponsor ? undefined : 'page'}
+        search={{ camera }}
+        activeOptions={{ exact: true }}
         className={`${tabBase} ${sponsor ? tabOff : tabOn}`}
       >
         <span className="sm:hidden">Host</span>
@@ -82,7 +86,7 @@ function ContactTabs({
       <Link
         to="/contact"
         search={{ topic: 'sponsor', camera }}
-        aria-current={sponsor ? 'page' : undefined}
+        activeOptions={{ exact: true }}
         className={`${tabBase} ${sponsor ? tabOn : tabOff}`}
       >
         <span className="sm:hidden">Sponsor</span>

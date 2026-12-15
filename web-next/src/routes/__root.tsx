@@ -71,7 +71,7 @@ export const ADSENSE_CLIENT = 'ca-pub-7286243668972753'
  * construction and free-camera pages are ad-free too, see `isAdFreeSurface`.)
  */
 export function isAppSurface(pathname: string): boolean {
-  return /^\/(dashboard|admin|callback)(\/|$)/.test(pathname)
+  return /^\/(dashboard|admin|callback)(\/|$)/i.test(pathname)
 }
 
 /**
@@ -80,7 +80,7 @@ export function isAppSurface(pathname: string): boolean {
  * Kept for callers that only care about `/admin`; see `isWorkspaceSurface`.
  */
 export function isAdminSurface(pathname: string): boolean {
-  return /^\/admin(\/|$)/.test(pathname)
+  return /^\/admin(\/|$)/i.test(pathname)
 }
 
 /**
@@ -88,7 +88,7 @@ export function isAdminSurface(pathname: string): boolean {
  * not marketing pages: neither renders the marketing footer.
  */
 export function isWorkspaceSurface(pathname: string): boolean {
-  return /^\/(admin|dashboard)(\/|$)/.test(pathname)
+  return /^\/(admin|dashboard)(\/|$)/i.test(pathname)
 }
 
 /**
@@ -99,7 +99,7 @@ export function isWorkspaceSurface(pathname: string): boolean {
  * no AdSense loader, like an app surface.
  */
 export function isAdFreeSurface(pathname: string): boolean {
-  return /^\/(pricing|construction|free-camera)(\/|$)/.test(pathname)
+  return /^\/(pricing|construction|free-camera)(\/|$)/i.test(pathname)
 }
 
 /**
@@ -110,7 +110,7 @@ export function isAdFreeSurface(pathname: string): boolean {
  * instead of standing up a second document shell.
  */
 export function isEmbedSurface(pathname: string): boolean {
-  return /^\/embed(\/|$)/.test(pathname)
+  return /^\/embed(\/|$)/i.test(pathname)
 }
 
 /**
@@ -278,11 +278,15 @@ function adScopeFromMatches(matches: ReturnType<typeof useMatches>): AdScope {
 
 /**
  * Page body. Every page gets the full-width canvas (the 1440px wide measure is
- * each page's own wrapper), like the home Live Wall: no side gutter columns,
- * which used to squeeze every public page between two 160px empty strips.
- * Public pages keep one banner slot below the content, targeted from the
- * route's loader data. Dashboard/admin/auth surfaces and the ad-free pricing
- * and free-camera pages have no ad slot at all.
+ * each page's own wrapper), like the home Live Wall. The left and right banner
+ * placements sit beside the content on wide screens, but only when a campaign
+ * is served: `BannerSlot` renders nothing on an empty answer, and the gutter
+ * classes are on the slot itself, so with no side ad sold there is no gutter
+ * element at all and the page keeps its full width. One mobile slot sits below
+ * the content under 1280px (camera and state pages carry their own inline slot
+ * on desktop, so it is hidden there to avoid a second impression). The home
+ * page keeps its one slot below the wall at every width. Dashboard/admin/auth
+ * surfaces and the ad-free pricing and free-camera pages have no ad slot.
  */
 function PageBody({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -292,14 +296,35 @@ function PageBody({ children }: { children: React.ReactNode }) {
     return <main className="pt-14">{children}</main>
   }
 
+  if (pathname === '/') {
+    return (
+      <main className="pt-14">
+        {children}
+        <BannerSlot
+          placement="mobile"
+          className="mx-auto mb-10 flex justify-center px-4"
+        />
+      </main>
+    )
+  }
+
   const scope = adScopeFromMatches(matches)
+  // `self-start` + `h-fit` keep the slot shorter than the flex row, which is
+  // what lets `sticky` engage; `top-20` clears the 56px navbar with a margin.
+  const gutter =
+    'hidden h-fit w-40 shrink-0 self-start pt-3 xl:sticky xl:top-20 xl:block'
+
   return (
     <main className="pt-14">
-      {children}
+      <div className="relative mx-auto flex w-full justify-center gap-6">
+        <BannerSlot placement="left" {...scope} className={gutter} />
+        <div className="min-w-0 flex-1">{children}</div>
+        <BannerSlot placement="right" {...scope} className={gutter} />
+      </div>
       <BannerSlot
         placement="mobile"
         {...scope}
-        className="mx-auto mb-10 flex justify-center px-4"
+        className="mx-auto mb-10 flex justify-center px-4 xl:hidden"
       />
     </main>
   )

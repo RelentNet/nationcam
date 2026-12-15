@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import type { PlanId, QuoteConfig } from '@/lib/constructionPricing'
 import {
@@ -39,6 +39,12 @@ function PricingPage() {
   const [config, setConfig] = useState<QuoteConfig>(() =>
     plan ? { ...defaultConfig, plan } : defaultConfig,
   )
+  // Search-only navigation (a plan link while already here, Back/Forward)
+  // keeps this component mounted: follow the address's plan.
+  useEffect(() => {
+    if (plan)
+      setConfig((prev) => (prev.plan === plan ? prev : { ...prev, plan }))
+  }, [plan])
   const set = (patch: Partial<QuoteConfig>) =>
     setConfig((prev) => ({ ...prev, ...patch }))
 

@@ -66,6 +66,9 @@ function formatDate(iso: string | null): string {
     month: 'long',
     day: 'numeric',
     year: 'numeric',
+    // UTC on the server and in every browser, so the rendered date never
+    // differs between the two and hydration never mismatches.
+    timeZone: 'UTC',
   })
 }
 
