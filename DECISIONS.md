@@ -1,5 +1,10 @@
 # Engineering decisions
 
+## 2026-12-15 · Brand alignment: NC-only small shield & matching camera watermark
+
+- **Header/footer shield (`Logo.tsx`).** Switched the 36px `<Shield>` from `mode="full"` (with tiny `ROUTE` text that muddied at navbar size) to the cleaner `mode="nc"` already in `BrandMark.tsx`.
+- **Snapshot/poster watermark (`api/internal/handler/watermark.{svg,png}`).** Replaced the legacy yellow sun/Avenir Next `NationCam.com` pill with pure vector paths matching the `NC` shield + `NATIONCAM` wordmark (`#FFFFFF` / `#F97316` on `#0e1014` charcoal plate, 500×100 RGBA).
+
 ## 2026-12-15 · Visual polish: single orange brand accent, unobstructed hero, unified /construction
 
 Live screenshots after PR #171 surfaced six visual flaws that local text checks missed:
