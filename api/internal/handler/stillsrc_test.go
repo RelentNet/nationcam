@@ -77,7 +77,7 @@ func TestStillFor(t *testing.T) {
 	if _, err := StillFor(ctx, client, "https://elsewhere.example/live.m3u8", "", nil); !errors.Is(err, archive.ErrSkip) {
 		t.Errorf("outside camera without a still source: err = %v, want ErrSkip", err)
 	}
-	if _, err := StillFor(ctx, client, "https://elsewhere.example/live.m3u8", upstream.URL+"/dot/gone.jpg", nil); err == nil || errors.Is(err, archive.ErrSkip) {
+	if _, err := StillFor(ctx, client, upstream.URL+"/live.m3u8", upstream.URL+"/dot/gone.jpg", nil); err == nil || errors.Is(err, archive.ErrSkip) {
 		t.Errorf("a still source that answers 404: err = %v, want a failure", err)
 	}
 
