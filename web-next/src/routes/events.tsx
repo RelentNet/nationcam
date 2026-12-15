@@ -5,7 +5,7 @@ import { fetchUpcomingEvents } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo } from '@/lib/seo'
 import Reveal from '@/components/Reveal'
-import SectionHead from '@/components/ui/SectionHead'
+import PageHead, { pageShell } from '@/components/PageHead'
 import { EventWhen } from '@/components/SublocationPage'
 
 /** The page this event's attachment links to: its camera when it has one,
@@ -91,13 +91,10 @@ export const Route = createFileRoute('/events')({
 
 function EventsHeader() {
   return (
-    <Reveal variant="blur">
-      <SectionHead
-        as="h1"
-        title="Upcoming Events"
-        body="Tournaments, rodeos and festivals happening at the places NationCam watches. Times are shown in your local time."
-      />
-    </Reveal>
+    <PageHead
+      title="Upcoming events"
+      lede="Tournaments, rodeos and festivals at the places NationCam watches, with a live camera on the ones you can watch. Times are in your local time."
+    />
   )
 }
 
@@ -105,12 +102,12 @@ function EventCard({ event: e }: { event: EventItem }) {
   const target = eventScopeTarget(e)
   const placeLabel = e.video_title || e.sublocation_name
   return (
-    <article className="rounded-xl border border-border bg-surface0 p-5 transition-colors duration-150 hover:border-accent">
-      <p className="mono-label mb-2">
+    <article className="flex flex-col rounded-xl border border-border bg-surface0 p-5 transition-colors duration-150 hover:border-accent">
+      <p className="mb-3 font-mono text-sm leading-snug text-accent-ink">
         <EventWhen iso={e.starts_at} />
       </p>
-      <h3 className="mb-2 font-display text-lg font-semibold">{e.title}</h3>
-      <p className="mb-4 text-sm text-subtext1">
+      <h3 className="mb-1 text-lg leading-snug">{e.title}</h3>
+      <p className="mb-5 flex-1 text-sm text-subtext1">
         {placeLabel}, {e.state_name}
       </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -138,22 +135,28 @@ function EventCard({ event: e }: { event: EventItem }) {
 
 function EventsEmpty() {
   return (
-    <div className="rounded-xl border border-border bg-surface0 px-6 py-16 text-center">
+    <div className="mt-10 rounded-xl border border-border bg-surface0 px-6 py-16 text-center">
       <CalendarDays size={32} className="mx-auto mb-4 text-overlay1" />
-      <h3 className="mb-2">No events scheduled</h3>
-      <p className="mx-auto mb-0 max-w-[52ch] text-subtext1">
-        Check back soon — tournaments, rodeos and festivals hosted at our camera
-        locations will show up here.
+      <h2 className="mb-2 text-lg">No events scheduled</h2>
+      <p className="mx-auto mb-6 max-w-[52ch] text-subtext1">
+        Tournaments, rodeos and festivals at our camera locations show up here
+        when they are announced.
       </p>
+      <Link
+        to="/locations"
+        className="text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
+      >
+        Watch a live camera meanwhile &rarr;
+      </Link>
     </div>
   )
 }
 
 function EventsSkeleton() {
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <EventsHeader />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {Array.from({ length: 6 }).map((_, i) => (
           <div
             key={i}
@@ -178,19 +181,17 @@ function EventsPage() {
   const { groups } = Route.useLoaderData()
 
   return (
-    <div className="page-container">
+    <div className={pageShell}>
       <EventsHeader />
       {groups.length === 0 ? (
         <EventsEmpty />
       ) : (
         <Reveal stagger>
-          <div className="space-y-12">
+          <div className="mt-10 space-y-12">
             {groups.map((group) => (
-              <section key={group.key}>
-                <h2 className="mb-5 font-display text-h3 font-semibold">
-                  {group.label}
-                </h2>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <section key={group.key} aria-label={group.label}>
+                <h2 className="mb-5 text-xl">{group.label}</h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {group.events.map((e) => (
                     <EventCard key={e.event_id} event={e} />
                   ))}

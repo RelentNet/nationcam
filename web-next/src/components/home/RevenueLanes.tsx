@@ -88,7 +88,7 @@ export default function RevenueLanes() {
             ))}
             <div>
               <Link
-                to="/construction"
+                to="/pricing"
                 search={{ plan: plan.id }}
                 className={buttonClasses({
                   variant: recommended ? 'primary' : 'secondary',

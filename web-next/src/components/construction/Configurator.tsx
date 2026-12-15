@@ -173,7 +173,7 @@ function Group({
 }
 
 /**
- * The construction page's one configurator: the three plans as one choice,
+ * The pricing page's one configurator: the three plans as one choice,
  * then the camera, how many, its style and resolution, site internet and
  * add-ons, beside a running estimate. It edits the page's single
  * `QuoteConfig`, which "How it works" and the quote form below read, so the

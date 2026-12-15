@@ -77,21 +77,29 @@ export function isAppSurface(pathname: string): boolean {
 /**
  * The staff console is a full-height workspace with its own sidebar: the
  * marketing footer under it would be a second page stacked below the tool.
- * Only `/admin`; the owner dashboard keeps the footer.
+ * Kept for callers that only care about `/admin`; see `isWorkspaceSurface`.
  */
 export function isAdminSurface(pathname: string): boolean {
   return /^\/admin(\/|$)/.test(pathname)
 }
 
 /**
- * The construction sales page (DAN-204) and the free-camera application page
- * (DAN-223) are public pages with the normal navbar, footer and analytics,
- * but no ads: a network ad for a competing camera company must not sit beside
- * their forms. They render full-width with no ad slots and no AdSense loader,
- * like an app surface.
+ * The signed-in workspaces (`/admin` and the owner `/dashboard`) are tools,
+ * not marketing pages: neither renders the marketing footer.
+ */
+export function isWorkspaceSurface(pathname: string): boolean {
+  return /^\/(admin|dashboard)(\/|$)/.test(pathname)
+}
+
+/**
+ * The pricing page (DAN-204, formerly `/construction`, which now redirects
+ * here) and the free-camera application page (DAN-223) are public pages with
+ * the normal navbar, footer and analytics, but no ads: a network ad for a
+ * competing camera company must not sit beside their forms. No ad slots and
+ * no AdSense loader, like an app surface.
  */
 export function isAdFreeSurface(pathname: string): boolean {
-  return /^\/(construction|free-camera)(\/|$)/.test(pathname)
+  return /^\/(pricing|construction|free-camera)(\/|$)/.test(pathname)
 }
 
 /**
@@ -221,7 +229,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             <DeferredGrain />
             <Navbar />
             <PageBody>{children}</PageBody>
-            {!isAdminSurface(pathname) && <Footer />}
+            {!isWorkspaceSurface(pathname) && <Footer />}
           </ThemeProvider>
         </AuthBridge>
         <TanStackDevtools
@@ -269,16 +277,12 @@ function adScopeFromMatches(matches: ReturnType<typeof useMatches>): AdScope {
 }
 
 /**
- * Page body with banner ad slots in reserved in-flow gutter columns on wide
- * screens plus one mobile slot below the content. The gutter columns are
- * reserved space, never overlays: they take their own width beside the content,
- * and on wide screens they stick just below the navbar so a sold banner stays on
- * screen while the page scrolls (the same treatment the state and sublocation
- * sidebars already use). Each `BannerSlot` renders nothing until an ad is sold,
- * so empty gutters just stay empty. Dashboard/admin/auth surfaces and the
- * ad-free construction page render full-width with no ad slots. The home page
- * is the Live Wall, which runs edge to edge: it has no gutter columns and
- * keeps the one banner slot below the content at every width.
+ * Page body. Every page gets the full-width canvas (the 1440px wide measure is
+ * each page's own wrapper), like the home Live Wall: no side gutter columns,
+ * which used to squeeze every public page between two 160px empty strips.
+ * Public pages keep one banner slot below the content, targeted from the
+ * route's loader data. Dashboard/admin/auth surfaces and the ad-free pricing
+ * and free-camera pages have no ad slot at all.
  */
 function PageBody({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -288,39 +292,14 @@ function PageBody({ children }: { children: React.ReactNode }) {
     return <main className="pt-14">{children}</main>
   }
 
-  if (pathname === '/') {
-    return (
-      <main className="pt-14">
-        {children}
-        <BannerSlot
-          placement="mobile"
-          className="mx-auto mb-10 flex justify-center px-4"
-        />
-      </main>
-    )
-  }
-
   const scope = adScopeFromMatches(matches)
-  // `self-start` + `h-fit` keep the column shorter than the flex row, which is
-  // what lets `sticky` engage; `top-20` clears the 56px navbar with a margin.
-  const gutter =
-    'hidden h-fit w-40 shrink-0 self-start pt-3 xl:sticky xl:top-20 xl:block'
-
   return (
     <main className="pt-14">
-      <div className="relative mx-auto flex w-full justify-center gap-6 xl:px-6">
-        <div className={gutter}>
-          <BannerSlot placement="left" {...scope} />
-        </div>
-        <div className="min-w-0 flex-1">{children}</div>
-        <div className={gutter}>
-          <BannerSlot placement="right" {...scope} />
-        </div>
-      </div>
+      {children}
       <BannerSlot
         placement="mobile"
         {...scope}
-        className="mx-auto mb-10 flex justify-center px-4 xl:hidden"
+        className="mx-auto mb-10 flex justify-center px-4"
       />
     </main>
   )

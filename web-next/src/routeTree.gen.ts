@@ -20,6 +20,7 @@ import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FreeCameraRouteImport } from './routes/free-camera'
 import { Route as InviteRouteImport } from './routes/invite'
+import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
@@ -96,6 +97,11 @@ const FreeCameraRoute = FreeCameraRouteImport.update({
 const InviteRoute = InviteRouteImport.update({
   id: '/invite',
   path: '/invite',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PricingRoute = PricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -228,6 +234,7 @@ export interface FileRoutesByFullPath {
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
@@ -263,6 +270,7 @@ export interface FileRoutesByTo {
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
@@ -299,6 +307,7 @@ export interface FileRoutesById {
   '/events': typeof EventsRoute
   '/free-camera': typeof FreeCameraRoute
   '/invite': typeof InviteRoute
+  '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terms': typeof TermsRoute
@@ -336,6 +345,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/free-camera'
     | '/invite'
+    | '/pricing'
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
@@ -371,6 +381,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/free-camera'
     | '/invite'
+    | '/pricing'
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
@@ -406,6 +417,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/free-camera'
     | '/invite'
+    | '/pricing'
     | '/privacy'
     | '/sitemap.xml'
     | '/terms'
@@ -442,6 +454,7 @@ export interface RootRouteChildren {
   EventsRoute: typeof EventsRoute
   FreeCameraRoute: typeof FreeCameraRoute
   InviteRoute: typeof InviteRoute
+  PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TermsRoute: typeof TermsRoute
@@ -543,6 +556,13 @@ declare module '@tanstack/react-router' {
       path: '/invite'
       fullPath: '/invite'
       preLoaderRoute: typeof InviteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pricing': {
+      id: '/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PricingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -714,6 +734,7 @@ const rootRouteChildren: RootRouteChildren = {
   EventsRoute: EventsRoute,
   FreeCameraRoute: FreeCameraRoute,
   InviteRoute: InviteRoute,
+  PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   TermsRoute: TermsRoute,
