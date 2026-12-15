@@ -13,9 +13,16 @@ import {
   getStyle,
 } from '@/lib/constructionPricing'
 import Field, { Input, Select, Textarea } from '@/components/ui/Field'
-import Panel from '@/components/ui/Panel'
 import Button from '@/components/Button'
 import { submitContact } from '@/lib/api'
+import { caps, kicker, sharp } from '@/components/PageHead'
+
+/** The form's ledger surface: hairline box, orange top bar. */
+const sheet =
+  'border border-border bg-surface0 shadow-[inset_0_3px_0_var(--color-accent)]'
+
+/** Square corners on the shared controls. */
+const sq = 'rounded-[2px]!'
 
 const startOptions = [
   { value: 'asap', label: 'As soon as possible' },
@@ -164,34 +171,42 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
 
   if (submitted) {
     return (
-      <Panel
-        accentTop
-        padding="lg"
-        className="flex flex-col items-center py-12 text-center"
+      <div
+        className={`${sheet} flex flex-col items-center px-6 py-12 text-center`}
       >
         <CheckCircle size={48} className="mb-4 text-accent-fg" />
-        <h2 id="quote-heading" className="mb-2">
+        <p className={`mb-3 ${kicker}`}>Quote request received</p>
+        <h2 id="quote-heading" className={`mb-2 ${caps}`}>
           Thank you!
         </h2>
         <p className="mb-0 max-w-sm text-subtext1">
           We have received your quote request with your configuration. Our team
           will review it and get back to you soon.
         </p>
-      </Panel>
+      </div>
     )
   }
 
   const cameras = clampCameras(config.cameras)
   return (
     <form onSubmit={handleSubmit} noValidate className="min-w-0">
-      <Panel accentTop padding="lg">
+      <div className={`${sheet} p-4 sm:p-7`}>
         <div className="grid gap-5">
           {/* The full setup is on the card above; one line says it rides
               along, so the form does not list it a second time. */}
           <div className="flex flex-wrap items-end justify-between gap-x-12 gap-y-2">
-            <h2 id="quote-heading" className="mb-0">
-              Send your quote request
-            </h2>
+            <div>
+              <p className={`mb-3 ${kicker}`}>
+                <span className="text-accent-ink">Final step</span> · quote
+                request
+              </p>
+              <h2
+                id="quote-heading"
+                className={`mb-0 text-[clamp(28px,3.4vw,40px)] leading-none ${caps}`}
+              >
+                Send your quote request
+              </h2>
+            </div>
             <p className="mb-0 max-w-[60ch] text-sm text-subtext1">
               Sent with your details:{' '}
               <span className="text-text">
@@ -205,6 +220,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="Name" htmlFor="q-name" required>
               <Input
+                className={sq}
                 id="q-name"
                 value={form.name}
                 maxLength={100}
@@ -214,6 +230,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="Company" htmlFor="q-company" required>
               <Input
+                className={sq}
                 id="q-company"
                 value={form.company}
                 maxLength={120}
@@ -223,6 +240,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="Email" htmlFor="q-email" required>
               <Input
+                className={sq}
                 id="q-email"
                 type="email"
                 value={form.email}
@@ -233,6 +251,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="Phone" htmlFor="q-phone">
               <Input
+                className={sq}
                 id="q-phone"
                 type="tel"
                 value={form.phone}
@@ -243,6 +262,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="Site city" htmlFor="q-city" required>
               <Input
+                className={sq}
                 id="q-city"
                 value={form.city}
                 maxLength={100}
@@ -251,6 +271,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="Site state" htmlFor="q-state" required>
               <Input
+                className={sq}
                 id="q-state"
                 value={form.state}
                 maxLength={60}
@@ -259,6 +280,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </Field>
             <Field label="When do you want to start" htmlFor="q-start" required>
               <Select
+                className={sq}
                 id="q-start"
                 value={form.start}
                 onChange={(e) => update('start', e.target.value)}
@@ -277,6 +299,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
               className="sm:col-span-2 lg:col-span-2"
             >
               <Textarea
+                className={sq}
                 id="q-notes"
                 rows={2}
                 maxLength={NOTES_MAX_CHARS}
@@ -289,7 +312,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
           {error && (
             <p
               role="alert"
-              className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
+              className="mb-0 border-l-2 border-live bg-live-glow px-3 py-2 text-sm font-medium text-text"
             >
               {error}
             </p>
@@ -300,7 +323,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
               type="submit"
               size="marketing"
               disabled={submitting}
-              className="max-sm:w-full"
+              className={`max-sm:w-full ${sharp}`}
               text={submitting ? 'Sending...' : 'Send my quote request'}
             />
             <p className="mb-0 min-w-0 flex-1 basis-64 text-xs text-subtext1">
@@ -309,7 +332,7 @@ export default function QuoteForm({ config }: { config: QuoteConfig }) {
             </p>
           </div>
         </div>
-      </Panel>
+      </div>
     </form>
   )
 }

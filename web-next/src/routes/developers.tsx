@@ -8,7 +8,7 @@ import { v1Error } from '@/lib/v1/http'
 import { pageData } from '@/lib/v1/pageData'
 import { curlFor, readSpec } from '@/lib/openapi'
 import { SITE_URL, seo } from '@/lib/seo'
-import PageHead, { pageShell } from '@/components/PageHead'
+import PageHead, { caps, kicker, pageShell } from '@/components/PageHead'
 
 /* ════════════════════════════════════════════════
    The developers page (DAN-584). The reference half
@@ -69,7 +69,7 @@ function slug(s: string): string {
 
 function Code({ children }: { children: ReactNode }) {
   return (
-    <code className="rounded bg-surface1 px-1.5 py-0.5 font-mono text-[0.85em] text-text">
+    <code className="rounded-[2px] bg-surface1 px-1.5 py-0.5 font-mono text-[0.85em] text-text">
       {children}
     </code>
   )
@@ -82,7 +82,7 @@ function Pre({ children }: { children: string }) {
   const [copied, setCopied] = useState<CopyState>('idle')
   return (
     <div className="relative my-4">
-      <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-crust p-4 pr-14 font-mono text-[13px] leading-relaxed text-subtext1">
+      <pre className="m-0 overflow-x-auto rounded-none border border-border bg-crust shadow-[inset_3px_0_0_var(--color-accent)] p-4 pr-14 font-mono text-[13px] leading-relaxed text-subtext1">
         <code>{children}</code>
       </pre>
       <button
@@ -116,7 +116,7 @@ function Pre({ children }: { children: string }) {
             done('failed')
           }
         }}
-        className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface0 text-subtext1 transition-colors hover:border-accent hover:text-accent-ink"
+        className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-border bg-surface0 text-subtext1 transition-colors hover:border-accent hover:text-accent-ink"
       >
         {copied === 'copied' ? (
           <Check size={16} />
@@ -162,7 +162,7 @@ function Section({
       id={id}
       className="scroll-mt-24 border-t border-border pt-8 pb-12 first:border-t-0 first:pt-0"
     >
-      <h2 className="mb-5 text-h2">{title}</h2>
+      <h2 className={`mb-5 text-h2 ${caps}`}>{title}</h2>
       <div className="max-w-[72ch] [&_a]:text-accent-ink [&_a]:underline-offset-2 [&_a:hover]:underline [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_ul]:list-disc [&_ul]:pl-6">
         {children}
       </div>
@@ -178,7 +178,7 @@ const METHOD_TONE: Record<string, string> = {
 function Method({ method }: { method: string }) {
   return (
     <span
-      className={`inline-block w-[4.25rem] shrink-0 rounded border px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tracking-wide ${
+      className={`inline-block w-[4.25rem] shrink-0 rounded-[2px] border px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tracking-wide ${
         METHOD_TONE[method] ?? 'border-accent/40 text-accent-ink'
       }`}
     >
@@ -199,8 +199,12 @@ function FieldTable({
   if (fields.length === 0) return null
   return (
     <div className="mt-5">
-      <p className="mb-2 text-sm font-semibold text-text">{caption}</p>
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <p
+        className={`mb-0 border border-b-0 border-border bg-surface1 px-3 py-2.5 ${kicker}`}
+      >
+        {caption}
+      </p>
+      <div className="overflow-x-auto border border-border">
         <table className="w-full min-w-[520px] border-collapse text-left text-sm">
           <tbody>
             {fields.map((f) => (
@@ -236,7 +240,7 @@ function OperationCard({ op }: { op: Operation }) {
   return (
     <article
       id={op.id}
-      className="mt-4 scroll-mt-24 rounded-xl border border-border bg-surface0 p-5 sm:p-6"
+      className="mt-4 scroll-mt-24 border border-border bg-surface0 p-5 sm:p-6"
     >
       <h3 className="m-0 text-lg">{op.summary}</h3>
       <p className="mt-3 mb-0 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -247,28 +251,28 @@ function OperationCard({ op }: { op: Operation }) {
       </p>
       <p className="mt-3 mb-0 flex flex-wrap gap-2 font-mono text-[11px]">
         {op.sessionOnly ? null : op.scopes.length === 0 ? (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
+          <span className="rounded-[2px] border border-border px-1.5 py-0.5 text-subtext1">
             any credential
           </span>
         ) : (
           op.scopes.map((s) => (
             <span
               key={s}
-              className="rounded border border-border px-1.5 py-0.5 text-subtext1"
+              className="rounded-[2px] border border-border px-1.5 py-0.5 text-subtext1"
             >
               {s}
             </span>
           ))
         )}
         {op.sessionOnly && (
-          <span className="rounded border border-accent/40 px-1.5 py-0.5 text-accent-ink">
+          <span className="rounded-[2px] border border-accent/40 px-1.5 py-0.5 text-accent-ink">
             {op.scopes.includes('admin')
               ? 'NationCam staff, signed in; not for tokens'
               : 'signed in only, not for tokens'}
           </span>
         )}
         {op.tool && (
-          <span className="rounded border border-border px-1.5 py-0.5 text-subtext1">
+          <span className="rounded-[2px] border border-border px-1.5 py-0.5 text-subtext1">
             tool: {op.tool}
           </span>
         )}
@@ -339,26 +343,30 @@ function DevelopersPage() {
           aria-label="On this page"
           className="mb-10 hidden self-start border-r border-border pr-6 text-sm lg:sticky lg:top-24 lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto"
         >
-          <p className="mb-2 font-semibold text-text">Guide</p>
-          <ul className="m-0 mb-6 list-none p-0">
+          <p className={`mb-0 border-b border-border pb-2.5 ${kicker}`}>
+            Guide
+          </p>
+          <ul className="m-0 mb-6 list-none p-0 pt-2">
             {nav.map(([id, label]) => (
               <li key={id} className="mb-1.5">
                 <a
                   href={`#${id}`}
-                  className="block py-0.5 text-subtext1 transition-colors hover:text-accent-ink"
+                  className="block py-0.5 pl-3 text-subtext1 transition-[color,box-shadow] hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)]"
                 >
                   {label}
                 </a>
               </li>
             ))}
           </ul>
-          <p className="mb-2 font-semibold text-text">Reference</p>
-          <ul className="m-0 list-none p-0">
+          <p className={`mb-0 border-b border-border pb-2.5 ${kicker}`}>
+            Reference
+          </p>
+          <ul className="m-0 list-none p-0 pt-2">
             {api.groups.map((g) => (
               <li key={g.tag} className="mb-1.5">
                 <a
                   href={`#ref-${slug(g.tag)}`}
-                  className="block py-0.5 text-subtext1 transition-colors hover:text-accent-ink"
+                  className="block py-0.5 pl-3 text-subtext1 transition-[color,box-shadow] hover:text-accent-ink hover:shadow-[inset_3px_0_0_var(--color-accent)]"
                 >
                   {g.tag}{' '}
                   <span className="font-mono text-xs text-subtext1">
@@ -419,7 +427,7 @@ function DevelopersPage() {
               A token holds scopes, chosen when it is made. An operation that
               needs a scope the token lacks answers 403.
             </p>
-            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+            <div className="my-5 overflow-x-auto border border-border">
               <table className="w-full min-w-[480px] border-collapse text-left text-sm">
                 <tbody>
                   {api.scopes.map((s) => (
@@ -461,7 +469,7 @@ function DevelopersPage() {
     "fields": [{ "field": "body.name", "message": "is required" }]
   }
 }`}</Pre>
-            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+            <div className="my-5 overflow-x-auto border border-border">
               <table className="w-full min-w-[480px] border-collapse text-left text-sm">
                 <tbody>
                   {ERROR_CODES.map(([status, code, meaning]) => (
@@ -554,7 +562,7 @@ NationCam-Signature: t=1796400000,v1=5d41402abc4b2a76…
               <a href="#test-account-webhook">test-account-webhook</a> sends a{' '}
               <Code>webhook.test</Code> event on demand.
             </p>
-            <div className="my-5 overflow-x-auto rounded-lg border border-border">
+            <div className="my-5 overflow-x-auto border border-border">
               <table className="w-full min-w-[480px] border-collapse text-left text-sm">
                 <tbody>
                   {api.events.map((e) => (
@@ -598,7 +606,7 @@ NationCam-Signature: t=1796400000,v1=5d41402abc4b2a76…
               id={`ref-${slug(g.tag)}`}
               className="scroll-mt-24 border-t border-border pt-8 pb-12"
             >
-              <h2 className="mb-2 text-h2">{g.tag}</h2>
+              <h2 className={`mb-2 text-h2 ${caps}`}>{g.tag}</h2>
               {g.description && (
                 <p className="mt-0 mb-2 max-w-[72ch] text-subtext1">
                   {g.description}

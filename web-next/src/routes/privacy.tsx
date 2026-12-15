@@ -22,7 +22,7 @@ function PrivacyPage() {
           title="Privacy Policy"
           lede="What we collect when you watch, contact us or host a camera, how we use it, and the choices you have."
         />
-        <div className="mt-10 max-w-[65ch] [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:border-t [&_h2]:border-border [&_h2]:pt-5 [&_h2]:text-xl [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_strong]:text-text [&_ul]:mb-6 [&_ul]:list-disc [&_ul]:pl-6">
+        <div className="mt-10 max-w-[65ch] [&_h2]:mt-12 [&_h2]:mb-3 [&_h2]:border-t [&_h2]:border-border [&_h2]:pt-5 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:uppercase [&_h2]:tracking-[-0.01em] [&_li]:mb-1.5 [&_li]:text-subtext1 [&_p]:text-subtext1 [&_strong]:text-text [&_ul]:mb-6 [&_ul]:list-[square] [&_li]:marker:text-accent [&_ul]:pl-6">
           <p>
             This Privacy Policy explains what information NationCam
             (&ldquo;NationCam,&rdquo; &ldquo;we,&rdquo; &ldquo;us&rdquo;)
