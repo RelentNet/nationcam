@@ -58,9 +58,11 @@ export const CTA_CLASS = buttonClasses({ variant: 'primary' })
 /** A tight surface: the card every block under the player sits in. */
 export const CARD = 'rounded-xl border border-border bg-surface0'
 
-/** A banner in a rail: desktop only (the root layout's slot covers phones),
- *  centred in the 340px column. Renders nothing until an ad is sold. */
-export const RAIL_BANNER = 'hidden lg:flex lg:justify-center'
+/** The rail's banner: the `mobile` placement, from xl up only. Below xl the
+ *  root layout shows that same placement under the page, and from xl up it
+ *  shows `left` and `right` in the gutters, so no placement is ever asked for
+ *  (or billed) twice on one page. Renders nothing until an ad is sold. */
+export const RAIL_BANNER = 'hidden xl:flex xl:justify-center'
 
 /** A link or button in the action bar under the player. */
 const ACTION =
@@ -270,7 +272,9 @@ export default function SublocationPage({
       />
 
       <div className="measure">
-        {featured && (
+        {/* Shown whenever the place has cameras: with every one paused there
+            is no player, but the cameras and the reading stay. */}
+        {videos.length > 0 && (
           <FeaturedBlock
             video={featured}
             sublocation={sublocation}
@@ -279,7 +283,9 @@ export default function SublocationPage({
             weather={weather}
             lightning={lightning}
             alerts={alerts}
-            hasArchive={frames.length > 0 || hasPoster(featured)}
+            hasArchive={
+              frames.length > 0 || (featured !== null && hasPoster(featured))
+            }
             below={
               <>
                 {camera && frames.length > 0 && (
@@ -308,7 +314,7 @@ export default function SublocationPage({
               <>
                 {hasVisit && <PlanVisitCard sublocation={sublocation} />}
                 <BannerSlot
-                  placement="right"
+                  placement="mobile"
                   {...scope}
                   className={RAIL_BANNER}
                 />
@@ -316,8 +322,11 @@ export default function SublocationPage({
             }
           >
             {/* ── Camera strip — posters, not players ── */}
-            {videos.length > 1 && (
-              <section className="mt-8" aria-labelledby="cameras-here">
+            {(videos.length > 1 || !featured) && (
+              <section
+                className="mt-8 first:mt-0"
+                aria-labelledby="cameras-here"
+              >
                 <SectionTitle
                   id="cameras-here"
                   title={
@@ -354,7 +363,7 @@ export default function SublocationPage({
                         )}
                         live={v.status === 'active'}
                         paused={v.status === 'paused'}
-                        selected={v.video_id === featured.video_id}
+                        selected={v.video_id === featured?.video_id}
                         tick={tick}
                         link={{
                           to: '/locations/$slug/$sublocationSlug/$cameraSlug',
@@ -503,7 +512,8 @@ export function FeaturedBlock({
   children,
   below,
 }: {
-  video: Video
+  /** Null when every camera here is paused: no player, the rest stays. */
+  video: Video | null
   /** The camera's sublocation — needed for its links, the panel and the offer. */
   sublocation?: Sublocation
   stateSlug: string
@@ -527,8 +537,9 @@ export function FeaturedBlock({
     // a rail taller than it never opens a gap above `below`.
     <div className={`${RAIL_GRID} lg:grid-rows-[auto_1fr]`}>
       <div className="min-w-0 lg:col-start-1">
-        <CameraPlayer camera={video} />
-        {camera && sublocation ? (
+        {/* Keyed by camera, so the pre-roll starts fresh for each one. */}
+        {video && <CameraPlayer key={video.video_id} camera={video} />}
+        {!video ? null : camera && sublocation ? (
           <CameraActions
             camera={camera}
             sublocation={sublocation}
@@ -574,7 +585,7 @@ export function FeaturedBlock({
           />
         )}
         <OfferCard
-          cam={sublocation ? { video, stateSlug, sublocation } : null}
+          cam={video && sublocation ? { video, stateSlug, sublocation } : null}
         />
         {rail}
       </aside>

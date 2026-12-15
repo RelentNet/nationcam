@@ -142,7 +142,7 @@ function StatePage() {
       />
 
       <div className="measure">
-        {featured ? (
+        {videos.length > 0 ? (
           <FeaturedBlock
             video={featured}
             sublocation={featuredSub}
@@ -154,7 +154,7 @@ function StatePage() {
               <>
                 {locationsList}
                 <BannerSlot
-                  placement="right"
+                  placement="mobile"
                   stateId={state.state_id}
                   className={RAIL_BANNER}
                 />
@@ -162,7 +162,10 @@ function StatePage() {
             }
           >
             {/* ── Every camera in the state, grouped by location ── */}
-            <section className="mt-8" aria-labelledby="cameras-in-state">
+            <section
+              className="mt-8 first:mt-0"
+              aria-labelledby="cameras-in-state"
+            >
               <SectionTitle
                 id="cameras-in-state"
                 title={`Cameras in ${state.name}`}
@@ -222,7 +225,7 @@ function StatePage() {
                         )}
                         live={v.status === 'active'}
                         paused={v.status === 'paused'}
-                        selected={v.video_id === featured.video_id}
+                        selected={v.video_id === featured?.video_id}
                         tick={tick}
                         link={{
                           to: '/locations/$slug/$sublocationSlug/$cameraSlug',
@@ -254,7 +257,7 @@ function StatePage() {
                         )}
                         live={v.status === 'active'}
                         paused={v.status === 'paused'}
-                        selected={v.video_id === featured.video_id}
+                        selected={v.video_id === featured?.video_id}
                         tick={tick}
                       />
                     ))}

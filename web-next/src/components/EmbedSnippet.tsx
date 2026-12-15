@@ -33,7 +33,13 @@ export function embedSnippetCode({
   title,
 }: Omit<EmbedSnippetProps, 'className'>): string {
   const src = embedUrl(stateSlug, sublocationSlug, cameraSlug)
-  return `<iframe src="${src}" width="${EMBED_WIDTH}" height="${EMBED_HEIGHT}" style="border:0" loading="lazy" title="${title} — NationCam"></iframe>`
+  // The title is the owner's own text and lands inside an HTML attribute.
+  const safeTitle = title
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  return `<iframe src="${src}" width="${EMBED_WIDTH}" height="${EMBED_HEIGHT}" style="border:0" loading="lazy" title="${safeTitle} — NationCam"></iframe>`
 }
 
 /**

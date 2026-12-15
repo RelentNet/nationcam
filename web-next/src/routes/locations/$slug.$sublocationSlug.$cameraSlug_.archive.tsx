@@ -123,12 +123,17 @@ function ArchiveRoute() {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
+    // A fetch for another day may have been dropped mid-flight (its cleanup
+    // skips `finally`), so every branch settles `loading` itself.
     if (selectedDay === initialDay) {
       setFrames(initialFrames)
+      setLoading(false)
       return
     }
+    // The day before's stills never sit under the new day's name.
+    setFrames([])
     if (!selectedDay) {
-      setFrames([])
+      setLoading(false)
       return
     }
     let cancelled = false
@@ -248,11 +253,7 @@ function ArchiveRoute() {
                   : `No stills could be shown for ${dayLabel(selectedDay)}.`}
               </p>
             ) : (
-              <div
-                className={`grid items-start gap-x-4 gap-y-6 transition-opacity lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] ${
-                  loading ? 'opacity-60' : ''
-                }`}
-              >
+              <div className="grid items-start gap-x-4 gap-y-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 {/* Scrub and play the day on the left… */}
                 <div className="min-w-0 lg:sticky lg:top-20">
                   <SnapshotStrip

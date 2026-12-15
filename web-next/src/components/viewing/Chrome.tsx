@@ -184,21 +184,22 @@ export function FilterPills<T extends string | number>({
   )
 }
 
-/** `[copied, copy]`: copies text and reads true for two seconds after. */
+/** `[copied, copy]`: copies text and, once the browser has really taken it,
+ *  reads true for two seconds. */
 export function useCopy(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   const copy = (text: string) => {
-    // No clipboard on an insecure origin: the button still answers.
-    try {
-      navigator.clipboard.writeText(text).catch(() => {})
-    } catch {
-      /* nothing to copy to */
-    }
-    setCopied(true)
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(false), 2000)
+    // No clipboard (an insecure origin) or a refused write: never say copied.
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(() => {
+        setCopied(true)
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => setCopied(false), 2000)
+      })
+      .catch(() => {})
   }
   return [copied, copy]
 }

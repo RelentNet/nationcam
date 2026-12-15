@@ -134,10 +134,12 @@ export default function PosterTile({
           <Video size={28} aria-hidden="true" />
         </span>
       )}
-      {/* The scrim the title sits on, the same one the Live Wall's tiles use. */}
+      {/* The scrim the title sits on. Heavier than the Live Wall's: on a
+          180px phone tile the title and meta reach 45% up, and white text
+          must hold 4.5:1 there over a white sky. */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/40 via-35% to-transparent to-70%"
+        className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
       />
       {rank !== undefined && (
         <span className="num absolute top-2 left-2 rounded-sm bg-black/75 px-1.5 py-1 text-xs leading-none font-semibold">
