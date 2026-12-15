@@ -22,7 +22,7 @@ const PROOF_CAMERAS = [
     place: 'Clinton, Iowa',
   },
   { id: 14, name: 'Bay Bridge East Span', place: 'San Francisco, California' },
-  { id: 7, name: 'Venice 2', place: 'Venice Marina, Louisiana' },
+  { id: 42, name: 'Downtown Duluth', place: 'Duluth, Minnesota' },
   { id: 9, name: 'Venice 3', place: 'Venice Marina, Louisiana' },
 ]
 

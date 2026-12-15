@@ -8,10 +8,36 @@ import {
 } from '@/routes/__root'
 
 describe('root surfaces', () => {
-  it('match whatever the case of the address', () => {
-    expect(isAdFreeSurface('/Pricing')).toBe(true)
-    expect(isAdFreeSurface('/CONSTRUCTION/')).toBe(true)
-    expect(isAdFreeSurface('/Free-Camera')).toBe(true)
+  it.each([
+    '/Pricing',
+    '/CONSTRUCTION/',
+    '/Free-Camera',
+    '/contact',
+    '/Contact',
+    '/about',
+    '/About',
+    '/developers',
+    '/Developers',
+    '/privacy',
+    '/Privacy',
+    '/terms',
+    '/Terms',
+  ])('keeps %s ad-free', (pathname) => {
+    expect(isAdFreeSurface(pathname)).toBe(true)
+  })
+
+  it.each([
+    '/',
+    '/locations',
+    '/locations/louisiana',
+    '/cameras/popular',
+    '/events',
+    '/notes',
+  ])('keeps ads on %s', (pathname) => {
+    expect(isAdFreeSurface(pathname)).toBe(false)
+  })
+
+  it('matches app and embed routes regardless of case', () => {
     expect(isAppSurface('/Dashboard/overwatch')).toBe(true)
     expect(isAdminSurface('/ADMIN')).toBe(true)
     expect(isWorkspaceSurface('/Dashboard')).toBe(true)
@@ -21,7 +47,6 @@ describe('root surfaces', () => {
 
   it('leave other pages alone', () => {
     expect(isAdFreeSurface('/pricingx')).toBe(false)
-    expect(isAdFreeSurface('/locations')).toBe(false)
     expect(isWorkspaceSurface('/dashboards')).toBe(false)
     expect(isWorkspaceSurface('/about')).toBe(false)
   })
