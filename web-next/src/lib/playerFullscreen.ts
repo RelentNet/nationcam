@@ -10,11 +10,11 @@ export async function togglePlayerFullscreen(
     if (doc.fullscreenElement) {
       if (typeof doc.exitFullscreen === 'function') await doc.exitFullscreen()
     } else if (typeof container.requestFullscreen === 'function') {
-      resetZoom()
       await container.requestFullscreen()
-    } else if (typeof video?.webkitEnterFullscreen === 'function') {
       resetZoom()
+    } else if (typeof video?.webkitEnterFullscreen === 'function') {
       video.webkitEnterFullscreen()
+      resetZoom()
     }
   } catch {
     // A browser can throw synchronously (e.g. video not ready) or reject.

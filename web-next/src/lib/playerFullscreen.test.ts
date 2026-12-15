@@ -50,5 +50,6 @@ describe('player fullscreen', () => {
     await togglePlayerFullscreen(container, video, reset)
     expect(video.webkitEnterFullscreen).toHaveBeenCalledOnce()
     expect(container.requestFullscreen).toHaveBeenCalledOnce()
+    expect(reset).not.toHaveBeenCalled()
   })
 })
