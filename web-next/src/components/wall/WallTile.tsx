@@ -53,6 +53,10 @@ const TILE_STATE: Record<
 /** How long a running player may go without a new frame before the tile
  *  stops calling it live. */
 const STALE_PLAYBACK_MS = 6000
+/** How long a started player may take to show its first frame. A player
+ *  that never gets one (its stream token was refused, the stream is down)
+ *  reads Unavailable, not the status poll's Online. */
+const FIRST_FRAME_MS = 8000
 
 function TileState({ state }: { state: string }) {
   const c = TILE_STATE[state]
@@ -204,10 +208,16 @@ export default function WallTile({
     root.addEventListener('timeupdate', onFrame, true)
     root.addEventListener('playing', onFrame, true)
     for (const t of bad) root.addEventListener(t, onFail, true)
+    const started = Date.now()
     const timer = setInterval(() => {
-      if (last > 0 && Date.now() - last > STALE_PLAYBACK_MS)
+      const now = Date.now()
+      if (
+        last > 0
+          ? now - last > STALE_PLAYBACK_MS
+          : now - started > FIRST_FRAME_MS
+      )
         setPlayback('failed')
-    }, 2000)
+    }, 1000)
     return () => {
       root.removeEventListener('timeupdate', onFrame, true)
       root.removeEventListener('playing', onFrame, true)

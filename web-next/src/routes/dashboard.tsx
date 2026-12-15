@@ -9,6 +9,7 @@ import {
   accountFromSearch,
   accountName,
   dashboardPhase,
+  identityKey,
   leaveTargetFor,
   pickAccount,
   searchForView,
@@ -73,7 +74,7 @@ function DashboardPage() {
   // for it.
   return (
     <DashboardContent
-      key={user?.sub ?? user?.username ?? ''}
+      key={identityKey(user)}
       userName={user?.name ?? user?.username ?? null}
     />
   )
@@ -144,6 +145,12 @@ function DashboardContent({ userName }: { userName: string | null }) {
   const view = viewFor(account, viewFromSearch(search.view))
   // Back/Forward or the switcher showing another account drops the confirm.
   const leaving = leaveTargetFor(leaveTarget, account)
+  // An Add camera form opened by the shortcut belongs to the account and
+  // view it was opened in: Back/Forward to another never reopens it.
+  const shownAccountId = account?.account_id ?? null
+  useEffect(() => {
+    setOpenCreate(0)
+  }, [shownAccountId, view])
   useEffect(() => {
     if (leaveTarget !== null && leaving === null) setLeaveTarget(null)
   }, [leaveTarget, leaving])
@@ -230,7 +237,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
           first location creates the real account). Keyed by account so a
           switch starts each panel fresh. */}
       <AccountSection
-        key={account?.account_id ?? 'new'}
+        key={`account-${account?.account_id ?? 'personal'}`}
         account={account}
         view={view}
         onView={(v) => go(v)}
@@ -248,7 +255,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
 
       {leaving !== null && me?.user_id && (
         <LeaveDialog
-          key={leaving.account_id}
+          key={`leave-${leaving.account_id}`}
           accountId={leaving.account_id}
           accountName={accountName(leaving)}
           userId={me.user_id}

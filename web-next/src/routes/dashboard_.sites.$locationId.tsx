@@ -29,6 +29,7 @@ import {
 import { startPoll } from '@/lib/poll'
 import { ApiV1Error } from '@/lib/v1/http'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import Button, { buttonClasses } from '@/components/Button'
 import SiteConditions from '@/components/site/SiteConditions'
 import SiteForecast from '@/components/site/SiteForecast'
@@ -85,7 +86,7 @@ const SPANS = [14, 31, 90] as const
 
 function SiteRoute() {
   const { locationId } = Route.useParams()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
   const authSettled = useRef(false)
   if (!isLoading) authSettled.current = true
 
@@ -100,7 +101,7 @@ function SiteRoute() {
   const id = Number(locationId)
   if (!Number.isInteger(id) || id < 1) return <Missing />
   // Keyed: another location is a fresh page, nothing of the last one kept.
-  return <SitePage key={id} id={id} />
+  return <SitePage key={`${identityKey(user)}:${id}`} id={id} />
 }
 
 function crumbs(title: string) {

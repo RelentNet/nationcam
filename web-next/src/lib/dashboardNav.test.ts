@@ -5,6 +5,7 @@ import {
   accountName,
   dashboardNav,
   dashboardPhase,
+  identityKey,
   leaveTargetFor,
   meterNow,
   overviewFigures,
@@ -244,5 +245,13 @@ describe('overviewFigures', () => {
     expect(overviewFigures([], [{ status: 'approved' }]).siteNote).toBe(
       'All approved',
     )
+  })
+})
+
+describe('identityKey', () => {
+  it('keys by sub, else username, else nothing', () => {
+    expect(identityKey({ sub: 'a', username: 'b' })).toBe('a')
+    expect(identityKey({ sub: null, username: 'b' })).toBe('b')
+    expect(identityKey(null)).toBe('')
   })
 })

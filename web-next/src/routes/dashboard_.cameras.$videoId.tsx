@@ -22,6 +22,7 @@ import type { Projection } from '@/lib/dewarp/projection'
 import { isPrivateCamera } from '@/lib/types'
 import { photoEvery } from '@/lib/capture'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import { usePrivateImage } from '@/hooks/usePrivateImage'
 import { buttonClasses } from '@/components/Button'
 import Dropdown from '@/components/Dropdown'
@@ -108,7 +109,7 @@ function timeLabel(time: string): string {
 
 function PrivateCameraRoute() {
   const { videoId } = Route.useParams()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
 
   // The auth state may report loading more than once; once the first
   // check settles, never unmount the page for it (see routes/dashboard.tsx).
@@ -125,7 +126,7 @@ function PrivateCameraRoute() {
       />
     )
 
-  return <PrivateCameraPage id={Number(videoId)} />
+  return <PrivateCameraPage key={identityKey(user)} id={Number(videoId)} />
 }
 
 /* ════════════════════════════════════════════════

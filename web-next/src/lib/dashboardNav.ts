@@ -296,3 +296,13 @@ export function overviewFigures(
     siteNote,
   }
 }
+
+/** Who is signed in, as a React key: the pages below a sign-in gate are
+ *  keyed by it, so another person signing in in this tab never inherits
+ *  the last one's accounts, frames or stills. Stable through the auth
+ *  state's loading flicker. */
+export function identityKey(
+  user: { sub?: string | null; username?: string | null } | null,
+): string {
+  return user?.sub ?? user?.username ?? ''
+}

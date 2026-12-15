@@ -18,6 +18,7 @@ import type {
 } from '@/lib/types'
 import type { WallLayout } from '@/lib/wall'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import { buttonClasses } from '@/components/Button'
 import SiteBadge from '@/components/wall/SiteBadge'
 import WallTile from '@/components/wall/WallTile'
@@ -69,7 +70,7 @@ export const Route = createFileRoute('/dashboard_/overwatch')({
    ════════════════════════════════════════════════ */
 
 function OverwatchRoute() {
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
 
   // The auth state may report loading more than once; once the first
   // check settles, never unmount the page for it (see routes/dashboard.tsx).
@@ -86,7 +87,7 @@ function OverwatchRoute() {
       />
     )
 
-  return <Overwatch />
+  return <Overwatch key={identityKey(user)} />
 }
 
 /* ════════════════════════════════════════════════

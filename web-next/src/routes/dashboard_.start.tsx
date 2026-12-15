@@ -4,6 +4,7 @@ import { Check, Loader2 } from 'lucide-react'
 import type { MyAccount, OwnerSublocation, OwnerVideo, Plan } from '@/lib/types'
 import type { StartPlan, StartStep, StartStepId } from '@/lib/onboarding'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import Button, { buttonClasses } from '@/components/Button'
 import { FormField } from '@/components/dashboardUi'
 import MyLocationsPanel from '@/components/owner/MyLocationsPanel'
@@ -99,7 +100,7 @@ export const Route = createFileRoute('/dashboard_/start')({
 function StartRoute() {
   const { account, plan, fresh } = Route.useSearch()
   const navigate = useNavigate()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
 
   // A plan handed over in the address: park it, then take it out of the
   // address bar and the history entry.
@@ -142,6 +143,7 @@ function StartRoute() {
 
   return (
     <StartContent
+      key={identityKey(user)}
       wanted={account ?? null}
       fresh={fresh === true && account === undefined}
       parked={parked}

@@ -4,6 +4,7 @@ import { Loader2, Receipt } from 'lucide-react'
 import type { AccountBilling, MyAccount } from '@/lib/types'
 import type { CheckoutReturn, ReturnPhase } from '@/lib/checkout'
 import { useAuth } from '@/hooks/useAuth'
+import { identityKey } from '@/lib/dashboardNav'
 import { buttonClasses } from '@/components/Button'
 import BillingPanel from '@/components/owner/BillingPanel'
 import {
@@ -64,7 +65,7 @@ function BillingRoute() {
   const { accountId } = Route.useParams()
   const { checkout } = Route.useSearch()
   const navigate = useNavigate()
-  const { isAuthenticated, isLoading, login } = useAuth()
+  const { isAuthenticated, isLoading, login, user } = useAuth()
 
   // Where the customer came back from, kept for this visit; the marker
   // itself leaves the address so a reload does not replay it.
@@ -95,7 +96,13 @@ function BillingRoute() {
       />
     )
 
-  return <BillingPage id={Number(accountId)} returned={returned} />
+  return (
+    <BillingPage
+      key={identityKey(user)}
+      id={Number(accountId)}
+      returned={returned}
+    />
+  )
 }
 
 /* ════════════════════════════════════════════════
