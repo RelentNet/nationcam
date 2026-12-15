@@ -14,6 +14,7 @@ import type { BillingState, OwnerVideo } from '@/lib/types'
 import { stateLabel } from '@/lib/billing'
 import { ownerThumbSource } from '@/lib/dashboardNav'
 import { usePrivateImage } from '@/hooks/usePrivateImage'
+import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
    Shared — Owner dashboard primitives (DAN-41).
@@ -215,7 +216,23 @@ export function BillingStatePill({ state }: { state: BillingState }) {
  * failure is remembered against its address only, so a new address is
  * tried at once.
  */
-export function OwnerCameraThumb({
+export function OwnerCameraThumb(props: {
+  video: OwnerVideo
+  getToken: () => Promise<string | null>
+  className?: string
+}) {
+  const { user } = useAuth()
+  // Keyed by camera and by who is signed in: a private still fetched for
+  // one person or one camera is never shown for another.
+  return (
+    <CameraThumbInner
+      key={`${props.video.video_id}:${user?.sub ?? ''}`}
+      {...props}
+    />
+  )
+}
+
+function CameraThumbInner({
   video,
   getToken,
   className = 'h-12 w-[84px]',
@@ -229,7 +246,14 @@ export function OwnerCameraThumb({
     source?.kind === 'private' ? source.path : null,
     getToken,
   )
-  const url = source?.kind === 'public' ? source.url : priv.url
+  // Only the source in force now: a camera that stopped having a still
+  // (paused into review, frozen) must not keep showing the last blob.
+  const url =
+    source?.kind === 'public'
+      ? source.url
+      : source?.kind === 'private'
+        ? priv.url
+        : null
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const show = url !== null && url !== failedUrl
   const waiting = source?.kind === 'private' && priv.loading

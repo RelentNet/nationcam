@@ -29,7 +29,7 @@ export const Route = createFileRoute('/invite')({
 
 type Outcome =
   | { kind: 'working' }
-  | { kind: 'joined' }
+  | { kind: 'joined'; accountId: number }
   | { kind: 'failed'; message: string; retry: boolean }
 
 function InvitePage() {
@@ -65,9 +65,9 @@ function InvitePage() {
     setOutcome({ kind: 'working' })
     try {
       const access = await getToken()
-      await acceptInvite(inviteToken, access)
+      const member = await acceptInvite(inviteToken, access)
       clearInviteToken()
-      setOutcome({ kind: 'joined' })
+      setOutcome({ kind: 'joined', accountId: member.account_id })
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Could not accept this invite.'
@@ -134,6 +134,7 @@ function InvitePage() {
         >
           <Link
             to="/dashboard"
+            search={{ account: outcome.accountId }}
             className={buttonClasses({
               variant: 'primary',
               size: 'lg',

@@ -13,6 +13,7 @@ import {
   stateSentence,
 } from '@/lib/billing'
 import { planName } from '@/lib/plans'
+import { meterNow } from '@/lib/dashboardNav'
 import { errorText } from '@/lib/v1/http'
 
 /**
@@ -134,7 +135,11 @@ export default function BillingPanel({
                 aria-label="Paid cameras in use"
                 aria-valuemin={0}
                 aria-valuemax={billing.camera_seats}
-                aria-valuenow={billing.cameras_used}
+                aria-valuenow={meterNow(
+                  billing.cameras_used,
+                  billing.camera_seats,
+                )}
+                aria-valuetext={`${billing.cameras_used} of ${billing.camera_seats} paid cameras`}
               >
                 <span
                   className={`block h-full rounded-full ${

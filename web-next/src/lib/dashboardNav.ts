@@ -209,3 +209,90 @@ export function ownerThumbSource(v: {
     path: privateVideoPath(v.video_id, 'snapshot.jpg?w=320'),
   }
 }
+
+/* ──── Page state guards ──── */
+
+export type DashboardPhase = 'loading' | 'error' | 'ready'
+
+/** What `/dashboard` may draw. Until one load has worked the page knows
+ *  nothing about the caller's accounts, so a failed first load is an error
+ *  with a retry, never an empty Personal account (whose forms would create
+ *  one). A later reload that fails keeps the data already shown. */
+export function dashboardPhase(s: {
+  loaded: boolean
+  loadError: string | null
+}): DashboardPhase {
+  if (s.loaded) return 'ready'
+  return s.loadError ? 'error' : 'loading'
+}
+
+/** The account a "Leave" confirm is about, only while that account is still
+ *  the one in view: Back/Forward or the switcher dismisses it rather than
+ *  pointing it at another account. */
+export function leaveTargetFor<TAccount extends { account_id: number }>(
+  target: TAccount | null,
+  shown: { account_id: number } | null,
+): TAccount | null {
+  return target !== null && shown?.account_id === target.account_id
+    ? target
+    : null
+}
+
+/** A meter's `aria-valuenow`: never past its max (an account over its seats
+ *  still says "12 / 10" in text), never below 0. */
+export function meterNow(used: number, max: number): number {
+  return Math.max(0, Math.min(used, max))
+}
+
+/* ──── Overview figures ──── */
+
+interface CameraLike {
+  status: string
+  service?: string
+}
+
+/** The Overview's camera and site figures. A frozen camera is not live
+ *  whatever its status says, and "All in service" only when every camera
+ *  is live. */
+export function overviewFigures(
+  cameras: Array<CameraLike>,
+  sites: Array<{ status: string }>,
+) {
+  const frozen = cameras.filter((c) => c.service === 'frozen').length
+  const on = cameras.filter((c) => c.service !== 'frozen')
+  const count = (s: string) => on.filter((c) => c.status === s).length
+  const live = count('active')
+  const paused = count('paused')
+  const pending = count('pending')
+  const rejected = count('rejected')
+  const off = count('inactive')
+  const cameraNote =
+    [
+      frozen > 0 && `${frozen} frozen`,
+      paused > 0 && `${paused} paused`,
+      pending > 0 && `${pending} in review`,
+      rejected > 0 && `${rejected} rejected`,
+      off > 0 && `${off} switched off`,
+    ]
+      .filter(Boolean)
+      .join(' · ') ||
+    (cameras.length === 0 ? 'No cameras yet' : 'All in service')
+
+  const sitesPending = sites.filter((s) => s.status === 'pending').length
+  const sitesRejected = sites.filter((s) => s.status === 'rejected').length
+  const siteNote =
+    [
+      sitesPending > 0 && `${sitesPending} in review`,
+      sitesRejected > 0 && `${sitesRejected} rejected`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || (sites.length === 0 ? 'No sites yet' : 'All approved')
+
+  return {
+    live,
+    total: cameras.length,
+    cameraNote,
+    sites: sites.length,
+    siteNote,
+  }
+}

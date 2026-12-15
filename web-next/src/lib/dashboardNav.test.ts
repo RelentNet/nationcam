@@ -4,6 +4,10 @@ import {
   accountFromSearch,
   accountName,
   dashboardNav,
+  dashboardPhase,
+  leaveTargetFor,
+  meterNow,
+  overviewFigures,
   ownerThumbSource,
   pickAccount,
   searchForView,
@@ -189,5 +193,56 @@ describe('ownerThumbSource', () => {
     expect(ownerThumbSource({ ...cam, status: 'pending' })).toBeNull()
     expect(ownerThumbSource({ ...cam, status: 'rejected' })).toBeNull()
     expect(ownerThumbSource({ ...cam, service: 'frozen' })).toBeNull()
+  })
+})
+
+describe('page guards', () => {
+  it('never reads a failed first load as a brand-new account', () => {
+    expect(dashboardPhase({ loaded: false, loadError: null })).toBe('loading')
+    expect(dashboardPhase({ loaded: false, loadError: '503' })).toBe('error')
+    // A reload after a write that fails keeps what was shown.
+    expect(dashboardPhase({ loaded: true, loadError: '503' })).toBe('ready')
+  })
+
+  it('drops a leave confirm once another account is in view', () => {
+    const a = account({ account_id: 4 })
+    expect(leaveTargetFor(a, a)?.account_id).toBe(4)
+    expect(leaveTargetFor(a, account({ account_id: 5 }))).toBeNull()
+    expect(leaveTargetFor(a, null)).toBeNull()
+    expect(leaveTargetFor(null, a)).toBeNull()
+  })
+
+  it('clamps a meter to its range', () => {
+    expect(meterNow(12, 10)).toBe(10)
+    expect(meterNow(3, 10)).toBe(3)
+    expect(meterNow(-1, 10)).toBe(0)
+  })
+})
+
+describe('overviewFigures', () => {
+  it('counts a frozen camera as not live and says so', () => {
+    const f = overviewFigures(
+      [
+        { status: 'active' },
+        { status: 'active', service: 'frozen' },
+        { status: 'rejected' },
+      ],
+      [{ status: 'approved' }, { status: 'rejected' }],
+    )
+    expect(f.live).toBe(1)
+    expect(f.total).toBe(3)
+    expect(f.cameraNote).toBe('1 frozen · 1 rejected')
+    expect(f.siteNote).toBe('1 rejected')
+  })
+
+  it('says all in service only when every camera is live', () => {
+    expect(overviewFigures([{ status: 'active' }], []).cameraNote).toBe(
+      'All in service',
+    )
+    expect(overviewFigures([], []).cameraNote).toBe('No cameras yet')
+    expect(overviewFigures([], []).siteNote).toBe('No sites yet')
+    expect(overviewFigures([], [{ status: 'approved' }]).siteNote).toBe(
+      'All approved',
+    )
   })
 })

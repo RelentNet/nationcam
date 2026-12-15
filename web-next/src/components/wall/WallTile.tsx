@@ -14,7 +14,7 @@ import StreamPlayer from '@/components/StreamPlayer'
  *  endpoint cannot see) draws nothing. */
 const TILE_STATE: Record<
   string,
-  { label: string; className: string; dot?: string } | undefined
+  { label: string; className: string; dot: string } | undefined
 > = {
   playing: { label: 'Live', className: 'bg-live text-white', dot: 'bg-white' },
   live: {
@@ -27,10 +27,32 @@ const TILE_STATE: Record<
     className: 'bg-black/65 text-red-300',
     dot: 'bg-red-400',
   },
-  paused: { label: 'Paused', className: 'bg-black/65 text-white/80' },
-  pending: { label: 'In review', className: 'bg-black/65 text-amber-200' },
-  frozen: { label: 'Frozen', className: 'bg-black/65 text-sky-200' },
+  // The player was started but no picture is coming through.
+  unavailable: {
+    label: 'Unavailable',
+    className: 'bg-black/65 text-red-300',
+    dot: 'bg-red-400',
+  },
+  paused: {
+    label: 'Paused',
+    className: 'bg-black/65 text-white/80',
+    dot: 'bg-white/60',
+  },
+  pending: {
+    label: 'In review',
+    className: 'bg-black/65 text-amber-200',
+    dot: 'bg-amber-300',
+  },
+  frozen: {
+    label: 'Frozen',
+    className: 'bg-black/65 text-sky-200',
+    dot: 'bg-sky-300',
+  },
 }
+
+/** How long a running player may go without a new frame before the tile
+ *  stops calling it live. */
+const STALE_PLAYBACK_MS = 6000
 
 function TileState({ state }: { state: string }) {
   const c = TILE_STATE[state]
@@ -40,18 +62,17 @@ function TileState({ state }: { state: string }) {
       data-state={state}
       className={`inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[0.04em] uppercase backdrop-blur-sm ${c.className}`}
     >
-      {c.dot && (
-        <span
-          aria-hidden="true"
-          className={`h-1.5 w-1.5 rounded-full ${c.dot}`}
-          style={
-            state === 'playing'
-              ? { animation: 'pulse-live 2s ease-in-out infinite' }
-              : undefined
-          }
-        />
-      )}
-      {c.label}
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 shrink-0 rounded-full ${c.dot}`}
+        style={
+          state === 'playing'
+            ? { animation: 'pulse-live 2s ease-in-out infinite' }
+            : undefined
+        }
+      />
+      {/* A tile in the 16-up phone grid keeps the dot and drops the word. */}
+      <span className="sr-only @min-[13rem]:not-sr-only">{c.label}</span>
     </span>
   )
 }
@@ -162,6 +183,39 @@ export default function WallTile({
     !frozen && (camera.status === 'active' || camera.status === 'paused')
   const playable = canPlayLive(camera, state)
 
+  // Whether the running player is really showing pictures: frames keep
+  // coming (timeupdate), or an error emptied it. Media events do not
+  // bubble, but they do pass through the capture phase of the tile.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [playback, setPlayback] = useState<'connecting' | 'playing' | 'failed'>(
+    'connecting',
+  )
+  useEffect(() => {
+    setPlayback('connecting')
+    const root = rootRef.current
+    if (!isLive || !root) return
+    let last = 0
+    const onFrame = () => {
+      last = Date.now()
+      setPlayback('playing')
+    }
+    const onFail = () => setPlayback('failed')
+    const bad = ['error', 'emptied', 'abort', 'ended']
+    root.addEventListener('timeupdate', onFrame, true)
+    root.addEventListener('playing', onFrame, true)
+    for (const t of bad) root.addEventListener(t, onFail, true)
+    const timer = setInterval(() => {
+      if (last > 0 && Date.now() - last > STALE_PLAYBACK_MS)
+        setPlayback('failed')
+    }, 2000)
+    return () => {
+      root.removeEventListener('timeupdate', onFrame, true)
+      root.removeEventListener('playing', onFrame, true)
+      for (const t of bad) root.removeEventListener(t, onFail, true)
+      clearInterval(timer)
+    }
+  }, [isLive])
+
   // Public cameras use the public still (no bearer, shared 60 s cache);
   // private ones — and a public one whose still fails — use the
   // bearer-authenticated route.
@@ -230,11 +284,12 @@ export default function WallTile({
 
   return (
     <div
+      ref={rootRef}
       data-testid="wall-tile"
       data-video-id={camera.video_id}
       onMouseEnter={onEnter}
       onMouseLeave={cancelHover}
-      className={`group relative overflow-hidden rounded-md bg-neutral-950 ring-1 ring-white/5 transition-shadow duration-150 hover:ring-accent/70 ${
+      className={`group @container relative overflow-hidden rounded-md bg-neutral-950 ring-1 ring-white/5 transition-shadow duration-150 hover:ring-accent/70 ${
         fill ? 'h-full min-h-0' : 'aspect-video'
       }`}
     >
@@ -319,9 +374,9 @@ export default function WallTile({
       )}
 
       {/* Caption: title, location, state */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent p-2.5 pb-7">
-        <div className="min-w-0">
-          <p className="mb-0 flex items-center gap-1.5 truncate font-sans text-sm font-semibold text-white">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-1.5 bg-gradient-to-b from-black/75 to-transparent p-2 pb-6 @min-[13rem]:gap-2 @min-[13rem]:p-2.5 @min-[13rem]:pb-7">
+        <div className="min-w-0 flex-1">
+          <p className="mb-0 flex min-w-0 items-center gap-1.5 font-sans text-xs font-semibold text-white @min-[13rem]:text-sm">
             {isPrivate && (
               <Lock
                 size={12}
@@ -331,7 +386,7 @@ export default function WallTile({
             )}
             <span className="truncate">{camera.title}</span>
           </p>
-          <p className="mb-0 truncate font-mono text-[11px] text-white/70">
+          <p className="mb-0 hidden truncate font-mono text-[11px] text-white/70 @min-[11rem]:block">
             {location}
           </p>
         </div>
@@ -339,9 +394,11 @@ export default function WallTile({
           state={
             frozen
               ? 'frozen'
-              : isLive && state !== 'offline'
+              : isLive && playback === 'playing'
                 ? 'playing'
-                : (state ?? 'unknown')
+                : isLive && playback === 'failed'
+                  ? 'unavailable'
+                  : (state ?? 'unknown')
           }
         />
       </div>

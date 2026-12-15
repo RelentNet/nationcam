@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { CloudOff, RefreshCw } from 'lucide-react'
 import type { Me, MyAccount, OwnerSublocation, OwnerVideo } from '@/lib/types'
 import type { DashboardView } from '@/lib/dashboardNav'
 import { useAuth } from '@/hooks/useAuth'
@@ -7,6 +8,8 @@ import { fetchMe, fetchMySublocations, fetchMyVideos } from '@/lib/api'
 import {
   accountFromSearch,
   accountName,
+  dashboardPhase,
+  leaveTargetFor,
   pickAccount,
   searchForView,
   sortAccounts,
@@ -16,7 +19,13 @@ import {
 import AccountSection, { LeaveDialog } from '@/components/owner/AccountSection'
 import BillingBanner from '@/components/owner/BillingBanner'
 import DashboardShell from '@/components/owner/DashboardShell'
-import { AuthPending, SignInCard } from '@/components/owner/Workspace'
+import Button from '@/components/Button'
+import {
+  AuthPending,
+  SignInCard,
+  WorkspaceLoading,
+  WorkspaceNotice,
+} from '@/components/owner/Workspace'
 
 // Behind sign-in, so no crawler ever sees it and there is nothing to
 // server-render — the sign-in client is browser-only anyway.
@@ -58,7 +67,16 @@ function DashboardPage() {
       />
     )
 
-  return <DashboardContent userName={user?.name ?? user?.username ?? null} />
+  // Keyed by who is signed in: another person in this tab starts from
+  // nothing (no accounts, cameras or private stills of the last one). The
+  // sub is stable through the isLoading flicker, so this never remounts
+  // for it.
+  return (
+    <DashboardContent
+      key={user?.sub ?? user?.username ?? ''}
+      userName={user?.name ?? user?.username ?? null}
+    />
+  )
 }
 
 /* ════════════════════════════════════════════════
@@ -78,9 +96,13 @@ function DashboardContent({ userName }: { userName: string | null }) {
   const [videos, setVideos] = useState<Array<OwnerVideo>>([])
   const [locations, setLocations] = useState<Array<OwnerSublocation>>([])
   const [loading, setLoading] = useState(true)
+  // Whether one load has worked: until then nothing is known about the
+  // caller's accounts (see dashboardPhase).
+  const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [openCreate, setOpenCreate] = useState(0)
-  const [confirmLeave, setConfirmLeave] = useState(false)
+  // The account the Leave confirm is about, never "whichever is shown".
+  const [leaveTarget, setLeaveTarget] = useState<MyAccount | null>(null)
 
   // One load of everything the caller can see; each view picks out its
   // account's rows by account_id (DAN-382).
@@ -99,6 +121,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
       setAccounts(accountData)
       setVideos(vids)
       setLocations(locs)
+      setLoaded(true)
       setLoadError(null)
     } catch (err) {
       setLoadError(
@@ -119,6 +142,11 @@ function DashboardContent({ userName }: { userName: string | null }) {
   const sorted = sortAccounts(accounts)
   const account = pickAccount(sorted, search.account)
   const view = viewFor(account, viewFromSearch(search.view))
+  // Back/Forward or the switcher showing another account drops the confirm.
+  const leaving = leaveTargetFor(leaveTarget, account)
+  useEffect(() => {
+    if (leaveTarget !== null && leaving === null) setLeaveTarget(null)
+  }, [leaveTarget, leaving])
 
   const go = (next: DashboardView, accountId = account?.account_id) =>
     navigate({
@@ -129,11 +157,51 @@ function DashboardContent({ userName }: { userName: string | null }) {
       ),
     })
 
+  const phase = dashboardPhase({ loaded, loadError })
+  if (phase === 'loading')
+    return <WorkspaceLoading label="Loading your dashboard" />
+  if (phase === 'error')
+    return (
+      <WorkspaceNotice
+        icon={<CloudOff size={18} />}
+        title="Could not load your dashboard"
+        action={
+          <Button
+            disabled={loading}
+            onClick={() => {
+              setLoading(true)
+              void loadAll()
+            }}
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            Try again
+          </Button>
+        }
+      >
+        {loadError}
+      </WorkspaceNotice>
+    )
+
+  // What the caller can see of the account in view: a restricted viewer
+  // sees fewer than the account holds.
+  const shownCameras = videos.filter(
+    (v) => v.account_id === (account?.account_id ?? null),
+  ).length
+  const shownSites = locations.filter(
+    (l) => l.account_id === (account?.account_id ?? null),
+  ).length
+
   return (
     <DashboardShell
       accounts={sorted}
       account={account}
-      onAccount={(id) => go(view, id)}
+      counts={{ cameras: shownCameras, sites: shownSites }}
+      onAccount={(id) => {
+        setOpenCreate(0)
+        // A view the next account does not have (Team for a viewer) is not
+        // carried over in the address.
+        go(viewFor(sorted.find((a) => a.account_id === id) ?? null, view), id)
+      }}
       view={view}
       onView={(v) => {
         setOpenCreate(0)
@@ -143,7 +211,7 @@ function DashboardContent({ userName }: { userName: string | null }) {
         go('cameras')
         setOpenCreate((n) => n + 1)
       }}
-      onLeave={() => setConfirmLeave(true)}
+      onLeave={() => setLeaveTarget(account)}
       isStaff={!isAdminLoading && isAdmin}
       userName={userName}
     >
@@ -178,17 +246,18 @@ function DashboardContent({ userName }: { userName: string | null }) {
         openCreate={openCreate}
       />
 
-      {confirmLeave && account !== null && me?.user_id && (
+      {leaving !== null && me?.user_id && (
         <LeaveDialog
-          accountId={account.account_id}
-          accountName={accountName(account)}
+          key={leaving.account_id}
+          accountId={leaving.account_id}
+          accountName={accountName(leaving)}
           userId={me.user_id}
           onLeft={async () => {
-            setConfirmLeave(false)
+            setLeaveTarget(null)
             await navigate({ search: {} })
             await loadAll()
           }}
-          onCancel={() => setConfirmLeave(false)}
+          onCancel={() => setLeaveTarget(null)}
         />
       )}
     </DashboardShell>

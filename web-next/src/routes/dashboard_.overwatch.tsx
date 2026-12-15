@@ -96,6 +96,27 @@ function OverwatchRoute() {
 /** The wall runs edge to edge under the navbar: main is padded 56px for a
  *  64px navbar, pt-2 makes up the difference. */
 const WALL = 'flex min-h-[calc(100dvh-3.5rem)] w-full flex-col pt-2'
+/** The fullscreen wall is black in either theme, so its controls take the
+ *  dark palette whatever the site's theme is: these are the html.dark values
+ *  of every token the controls read, scoped to the wall. */
+const WALL_DARK = {
+  '--color-text': '#f4f5f7',
+  '--color-subtext1': '#9aa3b2',
+  '--color-subtext0': '#737e8e',
+  '--color-surface0': '#15181f',
+  '--color-surface1': '#1c2029',
+  '--color-base': '#0e1014',
+  '--color-border': '#262b36',
+  '--color-border-strong': '#353b48',
+  '--color-border-input': '#4b5362',
+  '--color-label': '#9aa3b2',
+  '--color-accent': '#f97316',
+  '--color-accent-fg': '#f97316',
+  '--color-accent-ink': '#f97316',
+  '--color-on-accent': '#0c0e12',
+  '--color-live': '#ef4444',
+} as React.CSSProperties
+
 /** The page below the control bar. */
 const BODY = 'w-full flex-1 px-3 py-4 sm:px-4 lg:px-6'
 
@@ -524,7 +545,12 @@ function Overwatch() {
             action={
               <Link
                 to="/dashboard"
-                search={{ view: 'cameras' }}
+                search={{
+                  view: 'cameras',
+                  ...(activeAccount
+                    ? { account: activeAccount.account_id }
+                    : {}),
+                }}
                 className={buttonClasses({ variant: 'primary' })}
               >
                 <Plus size={14} />
@@ -552,7 +578,8 @@ function Overwatch() {
       <div
         ref={wallRef}
         data-testid="wall-fullscreen"
-        className="fixed inset-0 z-[60] flex flex-col gap-2 bg-black p-2"
+        className="fixed inset-0 z-[60] flex flex-col gap-2 bg-black p-2 text-[#f4f5f7]"
+        style={WALL_DARK}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
           <Title />
@@ -585,7 +612,7 @@ function Overwatch() {
         </div>
       </ControlBar>
 
-      <div className={`${BODY} page-enter space-y-6`}>
+      <div className={`${BODY} space-y-6`}>
         <BillingBanner accounts={accounts} />
 
         {groups.map((g) => {

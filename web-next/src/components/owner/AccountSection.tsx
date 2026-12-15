@@ -27,7 +27,7 @@ import { removeAccountMember } from '@/lib/api'
 import { formatDay, retentionShort } from '@/lib/plans'
 import { isBilled } from '@/lib/billing'
 import { isPayingAccount, isUnpaidAccount } from '@/lib/onboarding'
-import { accountName, administers } from '@/lib/dashboardNav'
+import { accountName, administers, overviewFigures } from '@/lib/dashboardNav'
 import { useAuth } from '@/hooks/useAuth'
 
 /* ════════════════════════════════════════════════
@@ -85,8 +85,14 @@ export default function AccountSection({
   const myVideos = videos.filter((v) => v.account_id === accountId)
   const myLocations = locations.filter((s) => s.account_id === accountId)
 
-  const cameraCount = account?.video_count ?? myVideos.length
-  const locationCount = account?.sublocation_count ?? myLocations.length
+  // An admin's quota counts every camera the account holds; a viewer is
+  // told what they can see (a restricted viewer sees fewer).
+  const cameraCount = isAdmin
+    ? (account?.video_count ?? myVideos.length)
+    : myVideos.length
+  const locationCount = isAdmin
+    ? (account?.sublocation_count ?? myLocations.length)
+    : myLocations.length
   const limits = [
     isAdmin && maxCameras !== null
       ? `${cameraCount} of ${maxCameras} cameras${account?.limits?.from_plan ? ' on your plan' : ''}`
@@ -266,10 +272,7 @@ function Overview({
   onView: (view: DashboardView) => void
 }) {
   const { getToken } = useAuth()
-  const live = videos.filter((v) => v.status === 'active').length
-  const paused = videos.filter((v) => v.status === 'paused').length
-  const pending = videos.filter((v) => v.status === 'pending').length
-  const sitesPending = locations.filter((l) => l.status === 'pending').length
+  const figures = overviewFigures(videos, locations)
   const used = maxCameras ? Math.min(1, cameraCount / maxCameras) : 0
 
   // Newest first: what was just added is what someone comes back to check.
@@ -285,30 +288,16 @@ function Overview({
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi
           label="Cameras live"
-          value={n(live)}
-          suffix={`/ ${n(videos.length)}`}
-          note={
-            [
-              paused > 0 && `${n(paused)} paused`,
-              pending > 0 && `${n(pending)} in review`,
-            ]
-              .filter(Boolean)
-              .join(' · ') ||
-            (videos.length === 0 ? 'No cameras yet' : 'All in service')
-          }
+          value={n(figures.live)}
+          suffix={`/ ${n(figures.total)}`}
+          note={figures.cameraNote}
           loading={loading}
           onClick={() => onView('cameras')}
         />
         <Kpi
           label="Sites"
-          value={n(locations.length)}
-          note={
-            sitesPending > 0
-              ? `${n(sitesPending)} in review`
-              : locations.length === 0
-                ? 'No sites yet'
-                : 'All approved'
-          }
+          value={n(figures.sites)}
+          note={figures.siteNote}
           loading={loading}
           onClick={() => onView('locations')}
         />

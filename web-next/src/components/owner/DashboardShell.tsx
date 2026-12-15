@@ -68,6 +68,9 @@ interface ShellProps {
   accounts: Array<MyAccount>
   /** The account in view; null for a brand-new user with none yet. */
   account: MyAccount | null
+  /** What the caller can see of the account in view (a restricted viewer
+   *  sees fewer cameras than the account holds). */
+  counts: { cameras: number; sites: number }
   onAccount: (id: number) => void
   view: DashboardView
   onView: (view: DashboardView) => void
@@ -89,11 +92,11 @@ function Count({ n }: { n: number }) {
 function AccountBlock({
   accounts,
   account,
+  counts,
   onAccount,
-}: Pick<ShellProps, 'accounts' | 'account' | 'onAccount'>) {
+}: Pick<ShellProps, 'accounts' | 'account' | 'counts' | 'onAccount'>) {
   const name = accountName(account)
-  const cameras = account?.video_count ?? 0
-  const sites = account?.sublocation_count ?? 0
+  const { cameras, sites } = counts
   return (
     <div className="border-b border-border px-3 py-3">
       {accounts.length > 1 && account ? (
@@ -139,6 +142,7 @@ function AccountBlock({
 function SidebarBody({
   accounts,
   account,
+  counts: shown,
   onAccount,
   view,
   onView,
@@ -152,9 +156,10 @@ function SidebarBody({
   onClose?: () => void
 }) {
   const groups = dashboardNav({ account, isStaff })
-  const counts: Partial<Record<DashboardNavId, number>> = account
-    ? { cameras: account.video_count, locations: account.sublocation_count }
-    : {}
+  const counts: Partial<Record<DashboardNavId, number>> = {
+    cameras: shown.cameras,
+    locations: shown.sites,
+  }
 
   const row = (id: DashboardNavId) => {
     const Icon = ICONS[id]
@@ -260,6 +265,7 @@ function SidebarBody({
       <AccountBlock
         accounts={accounts}
         account={account}
+        counts={shown}
         onAccount={onAccount}
       />
 
@@ -318,6 +324,13 @@ export default function DashboardShell({
       )
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setOpen(false)
+        return
+      }
+      // The site search (Ctrl/Cmd-K) opens over everything and locks the
+      // page scroll itself; close the drawer so the two never hand the
+      // scroll lock back to each other in the wrong order.
+      if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {
         setOpen(false)
         return
       }

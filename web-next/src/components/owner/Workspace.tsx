@@ -42,10 +42,10 @@ export function WorkspacePage({
                 <li
                   key={i}
                   aria-current={last ? 'page' : undefined}
-                  className={`flex items-center gap-1.5 ${
+                  className={`flex min-w-0 items-center gap-1.5 ${
                     last
-                      ? 'min-w-0 font-semibold text-text'
-                      : 'hidden shrink-0 text-subtext1 sm:flex'
+                      ? 'font-semibold text-text'
+                      : 'hidden max-w-[45%] shrink text-subtext1 sm:flex sm:max-w-[16rem]'
                   } ${i === crumbs.length - 2 ? 'flex!' : ''}`}
                 >
                   {i > 0 && (
@@ -55,7 +55,9 @@ export function WorkspacePage({
                       className={`shrink-0 text-subtext0 ${i === crumbs.length - 2 ? 'hidden sm:block' : ''}`}
                     />
                   )}
-                  <span className={last ? 'truncate' : ''}>{c}</span>
+                  {/* A long site name is cut with an ellipsis, never pushed
+                      past the screen edge. */}
+                  <span className="block min-w-0 truncate">{c}</span>
                 </li>
               )
             })}
@@ -65,8 +67,12 @@ export function WorkspacePage({
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         )}
       </div>
+      {/* No entrance animation here: a transform on this element would
+          make it the containing block of every fixed dialog inside the page
+          (ModalShell, the rules dialog, the lightbox) and pull them off the
+          viewport. */}
       <div
-        className={`page-enter w-full min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 ${
+        className={`w-full min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 ${
           narrow ? 'mx-auto max-w-3xl' : ''
         }`}
       >
@@ -94,15 +100,19 @@ export function WorkspaceHeader({
 }) {
   return (
     <header className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-      <div className="min-w-0">
+      <div className="max-w-full min-w-0">
         {eyebrow && <p className="mono-label mb-2">{eyebrow}</p>}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="mb-0 min-w-0 font-display text-h2 font-semibold tracking-(--tracking-display) break-words text-text">
+          <h1 className="mb-0 max-w-full min-w-0 font-display text-h2 font-semibold tracking-(--tracking-display) [overflow-wrap:anywhere] text-text">
             {title}
           </h1>
           {badges}
         </div>
-        {meta && <div className="mt-2 text-sm text-subtext1">{meta}</div>}
+        {meta && (
+          <div className="mt-2 text-sm [overflow-wrap:anywhere] text-subtext1">
+            {meta}
+          </div>
+        )}
       </div>
       {actions && (
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
