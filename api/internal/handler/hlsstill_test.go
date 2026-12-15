@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -64,18 +65,20 @@ func TestStillForHLSFallback(t *testing.T) {
 		init    = "https://cdn.example/hd/init.mp4?t=1"
 		mp4     = "https://cdn.example/seg/2.m4s?t=%2F"
 		hd      = "https://cdn.example/hd/video.m3u8"
+		ftyp    = "\x00\x00\x00\x18ftypiso6"
 	)
 	for _, tc := range []struct {
 		name                 string
 		responses            map[string]string
 		wantCalls            []string
 		wantMedia            string
+		wantMP4              bool
 		projection, wantJPEG []byte
 	}{
 		{
 			"working still bypasses HLS",
 			map[string]string{stillJPEGURL: string(f.raw)},
-			[]string{stillJPEGURL}, "", nil, f.legacy,
+			[]string{stillJPEGURL}, "", false, nil, f.legacy,
 		},
 		{
 			"403 relative variant and absolute latest TS",
@@ -84,16 +87,29 @@ func TestStillForHLSFallback(t *testing.T) {
 				variant:     "#EXTM3U\n#EXTINF:2,\nold.ts\n#EXTINF:2,\n" + ts + "\n#EXT-X-ENDLIST\n",
 				ts:          "latest",
 			},
-			[]string{stillJPEGURL, stillHLSURL, variant, ts}, "latest", nil, f.legacy,
+			[]string{stillJPEGURL, stillHLSURL, variant, ts}, "latest", false, nil, f.legacy,
+		},
+		{
+			"TS with EXT-X-MAP stays MPEG-TS",
+			map[string]string{
+				stillHLSURL: "#EXTM3U\n#EXT-X-MAP:URI=\"" + init + "\"\n#EXTINF:2,\n" + ts,
+				init:        "\x47ts-init", ts: "latest",
+			},
+			[]string{stillJPEGURL, stillHLSURL, init, ts}, "\x47ts-initlatest", false, nil, f.legacy,
 		},
 		{
 			"403 absolute variant and relative fMP4 with projection",
 			map[string]string{
 				stillHLSURL: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1234\n" + hd,
 				hd:          "#EXTM3U\n#EXT-X-MAP:URI=\"old.mp4\"\n#EXTINF:2,\n1.m4s\n#EXT-X-MAP:URI=\"init.mp4?t=1\"\n#EXTINF:2,\n../seg/2.m4s?t=%2F",
-				init:        "init", mp4: "latest",
+				init:        ftyp, mp4: "latest",
 			},
-			[]string{stillJPEGURL, stillHLSURL, hd, init, mp4}, "initlatest", []byte(testProjection), f.dewarped(t),
+			[]string{stillJPEGURL, stillHLSURL, hd, init, mp4}, ftyp + "latest", true, []byte(testProjection), f.dewarped(t),
+		},
+		{
+			"ftyp in a self-contained segment without a map",
+			map[string]string{stillHLSURL: "#EXTM3U\n#EXTINF:2,\n" + mp4, mp4: ftyp + "latest"},
+			[]string{stillJPEGURL, stillHLSURL, mp4}, ftyp + "latest", true, nil, f.legacy,
 		},
 		{
 			"undecodable still and direct media playlist",
@@ -102,7 +118,7 @@ func TestStillForHLSFallback(t *testing.T) {
 				stillHLSURL:  "#EXTM3U\n#EXTINF:4,\nlast.ts?token=x",
 				"https://stream.example/cam/last.ts?token=x": "direct",
 			},
-			[]string{stillJPEGURL, stillHLSURL, "https://stream.example/cam/last.ts?token=x"}, "direct", nil, f.legacy,
+			[]string{stillJPEGURL, stillHLSURL, "https://stream.example/cam/last.ts?token=x"}, "direct", false, nil, f.legacy,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,7 +130,7 @@ func TestStillForHLSFallback(t *testing.T) {
 						t.Fatal("unbounded decoder")
 					}
 					b, err := io.ReadAll(media)
-					if err != nil || string(b) != tc.wantMedia || fragmented != strings.HasPrefix(tc.wantMedia, "init") {
+					if err != nil || string(b) != tc.wantMedia || fragmented != tc.wantMP4 {
 						t.Fatalf("media %q, fragmented %t, err %v", b, fragmented, err)
 					}
 					return f.raw, nil
@@ -126,6 +142,35 @@ func TestStillForHLSFallback(t *testing.T) {
 			}
 			if !slices.Equal(*calls, tc.wantCalls) {
 				t.Fatalf("requests %q, want %q", *calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestHLSStillVariantSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		attrs []string
+		want  string
+	}{
+		{"lowest peak in the middle", []string{
+			"AVERAGE-BANDWIDTH=100,BANDWIDTH=8000000",
+			`CODECS="avc1.42001e,mp4a.40.2",BANDWIDTH=900000,RESOLUTION=640x360`,
+			"BANDWIDTH=2000000",
+		}, "b.m3u8"},
+		{"first without bandwidth", []string{"RESOLUTION=1280x720", "AVERAGE-BANDWIDTH=100"}, "a.m3u8"},
+		{"known beats unknown", []string{"BANDWIDTH=bad", "BANDWIDTH=400", "BANDWIDTH=0"}, "b.m3u8"},
+		{"first wins tie", []string{"BANDWIDTH=200", "BANDWIDTH=200"}, "a.m3u8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "#EXTM3U\n"
+			for i, attrs := range tc.attrs {
+				body += "#EXT-X-STREAM-INF:" + attrs + "\n" + string(rune('a'+i)) + ".m3u8\n"
+			}
+			stubStillClient(t, map[string]string{stillHLSURL: body})
+			got, err := readStillPlaylist(t.Context(), externalStillClient, externalHLSPlaylist(stillHLSURL))
+			if err != nil || got.variant == nil || got.variant.Path != "/cam/"+tc.want {
+				t.Fatalf("got variant %v, err %v, want %s", got.variant, err, tc.want)
 			}
 		})
 	}
@@ -198,8 +243,13 @@ func TestHLSStillDecoderFailure(t *testing.T) {
 }
 
 func TestFFmpegFrameArgs(t *testing.T) {
+	t.Setenv("OPS_API_KEY", "must-not-be-inherited")
 	for fragmented, format := range map[bool]string{false: "mpegts", true: "mov"} {
-		args := ffmpegFrameArgs(fragmented)
+		cmd := ffmpegFrameCommand(t.Context(), fragmented)
+		if !slices.Equal(cmd.Env, []string{"PATH=" + os.Getenv("PATH")}) || cmd.WaitDelay != 2*time.Second {
+			t.Fatal("ffmpeg must receive only PATH and have a two-second wait delay")
+		}
+		args := cmd.Args
 		for key, want := range map[string]string{
 			"-protocol_whitelist": "pipe", "-f": format, "-i": "pipe:0", "-frames:v": "1", "-vcodec": "mjpeg",
 		} {
@@ -211,5 +261,17 @@ func TestFFmpegFrameArgs(t *testing.T) {
 		if slices.Contains(args, "-nostdin") || slices.Index(args, "-protocol_whitelist") > slices.Index(args, "-i") || args[len(args)-1] != "pipe:1" {
 			t.Fatalf("expected pipe-only input and output: %v", args)
 		}
+	}
+}
+
+func TestFFmpegStderrBound(t *testing.T) {
+	var stderr frameStderr
+	for _, data := range []string{"first error", strings.Repeat("x", 2048), "last error"} {
+		if n, err := io.WriteString(&stderr, data); err != nil || n != len(data) {
+			t.Fatalf("stderr write: %d, %v", n, err)
+		}
+	}
+	if len(stderr) != 1024 || !bytes.HasPrefix(stderr, []byte("first error")) || bytes.Contains(stderr, []byte("last error")) {
+		t.Fatal("expected only the first KiB of stderr")
 	}
 }

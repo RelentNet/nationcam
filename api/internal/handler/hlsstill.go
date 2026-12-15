@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,8 +18,9 @@ import (
 const hlsStillMaxBytes = 8 << 20
 
 var (
-	hlsStillSlots = make(chan struct{}, 4)
-	decodeFrame   = ffmpegFrame // replaceable in tests without ffmpeg
+	hlsStillSlots     = make(chan struct{}, 4)
+	decodeFrame       = ffmpegFrame // replaceable in tests without ffmpeg
+	errEmptyStillData = errors.New("empty HLS data")
 )
 
 func externalHLSPlaylist(src string) *url.URL {
@@ -69,7 +72,14 @@ func hlsFrameSnapshot(ctx context.Context, client *http.Client, playlist *url.UR
 	if err != nil {
 		return nil, fmt.Errorf("media segment: %w", err)
 	}
-	frame, err := decodeFrame(ctx, io.MultiReader(bytes.NewReader(init), bytes.NewReader(segment)), part.init != nil)
+	// EXT-X-MAP can also carry TS initialization data. Inspect the first
+	// bytes fed to the decoder, regardless of filenames or playlist tags.
+	header := init
+	if len(header) == 0 {
+		header = segment
+	}
+	mp4 := len(header) >= 8 && string(header[4:8]) == "ftyp"
+	frame, err := decodeFrame(ctx, io.MultiReader(bytes.NewReader(init), bytes.NewReader(segment)), mp4)
 	if err != nil {
 		return nil, fmt.Errorf("decode frame: %w", err)
 	}
@@ -106,16 +116,42 @@ func readStillBytes(r io.Reader, limit int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) == 0 || len(b) > limit {
-		return nil, errors.New("empty or oversized HLS data")
+	if len(b) == 0 {
+		return nil, errEmptyStillData
+	}
+	if len(b) > limit {
+		return nil, errors.New("oversized HLS data")
 	}
 	return b, nil
 }
 
-// A master selects its first variant. A media playlist selects its last
+// A master selects its lowest-bandwidth variant to fit the segment budget,
+// or the first if no rates are given. A media playlist selects its last
 // complete segment and the initialization section in force for that segment.
 type stillPlaylist struct {
 	variant, init, segment *url.URL
+}
+
+// Ignore AVERAGE-BANDWIDTH and commas inside quoted attributes like CODECS.
+// Zero means the variant has no usable peak bandwidth.
+func stillBandwidth(attrs string) uint64 {
+	for attrs != "" {
+		name, value, ok := strings.Cut(attrs, "=")
+		if !ok {
+			break
+		}
+		if strings.HasPrefix(value, `"`) {
+			_, value, _ = strings.Cut(value[1:], `"`)
+		}
+		var field string
+		field, attrs, _ = strings.Cut(value, ",")
+		if strings.TrimSpace(name) == "BANDWIDTH" {
+			if n, err := strconv.ParseUint(strings.TrimSpace(field), 10, 64); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func readStillPlaylist(ctx context.Context, client *http.Client, base *url.URL) (stillPlaylist, error) {
@@ -130,12 +166,15 @@ func readStillPlaylist(ctx context.Context, client *http.Client, base *url.URL) 
 	// Resolve only selected URIs. A long variant URL must not be expanded
 	// once for every entry in a large media playlist.
 	var init, segmentInit, segment string
+	var selected string
+	var bandwidth, lowest uint64
 	var variant, media bool
 	for line := range strings.Lines(rest) {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "#EXT-X-STREAM-INF:"):
 			variant = true
+			bandwidth = stillBandwidth(strings.TrimPrefix(line, "#EXT-X-STREAM-INF:"))
 		case strings.HasPrefix(line, "#EXTINF:"):
 			media = true
 		case strings.HasPrefix(line, "#EXT-X-MAP:"):
@@ -151,18 +190,25 @@ func readStillPlaylist(ctx context.Context, client *http.Client, base *url.URL) 
 			continue
 		default:
 			if variant && !media && segment == "" {
-				u, err := base.Parse(line)
-				if err != nil {
-					return stillPlaylist{}, errors.New("invalid HLS variant URL")
+				if selected == "" || (bandwidth > 0 && (lowest == 0 || bandwidth < lowest)) {
+					selected, lowest = line, bandwidth
 				}
-				return stillPlaylist{variant: u}, nil
+				variant = false
+				continue
 			}
-			if !media || variant {
+			if !media || variant || selected != "" {
 				return stillPlaylist{}, errors.New("unexpected HLS URI")
 			}
 			segment, segmentInit = line, init
 			media = false
 		}
+	}
+	if selected != "" && !variant && !media {
+		u, err := base.Parse(selected)
+		if err != nil {
+			return stillPlaylist{}, errors.New("invalid HLS variant URL")
+		}
+		return stillPlaylist{variant: u}, nil
 	}
 	if segment == "" || variant || media {
 		return stillPlaylist{}, errors.New("missing HLS segment")
@@ -183,22 +229,35 @@ func readStillPlaylist(ctx context.Context, client *http.Client, base *url.URL) 
 
 // Force a media demuxer so even a playlist disguised as a segment cannot
 // trigger playlist handling. The only permitted input protocol is pipe.
-func ffmpegFrameArgs(fragmentedMP4 bool) []string {
+func ffmpegFrameCommand(ctx context.Context, fragmentedMP4 bool) *exec.Cmd {
 	format := "mpegts"
 	if fragmentedMP4 {
 		format = "mov"
 	}
-	return []string{
+	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error", "-filter_threads", "1",
 		"-protocol_whitelist", "pipe", "-f", format, "-threads", "1", "-max_pixels", "9437184",
 		"-i", "pipe:0", "-map", "0:v:0", "-frames:v", "1",
 		"-f", "image2pipe", "-vcodec", "mjpeg", "-threads", "1", "-q:v", "3", "pipe:1",
-	}
+	)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
+}
+
+// Drain all stderr to avoid blocking ffmpeg, retaining only the first KiB.
+type frameStderr []byte
+
+func (s *frameStderr) Write(p []byte) (int, error) {
+	*s = append(*s, p[:min(len(p), 1024-len(*s))]...)
+	return len(p), nil
 }
 
 func ffmpegFrame(ctx context.Context, media io.Reader, fragmentedMP4 bool) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "ffmpeg", ffmpegFrameArgs(fragmentedMP4)...)
+	cmd := ffmpegFrameCommand(ctx, fragmentedMP4)
 	cmd.Stdin = media
+	var stderr frameStderr
+	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -207,12 +266,21 @@ func ffmpegFrame(ctx context.Context, media io.Reader, fragmentedMP4 bool) ([]by
 		return nil, err
 	}
 	frame, readErr := readStillBytes(out, hlsStillMaxBytes)
-	if readErr != nil {
-		_ = cmd.Process.Kill() // oversized output may still be blocking on the pipe
+	// Empty stdout usually means a decoder failure. Let it finish reporting
+	// the cause. For oversized output, stop it and preserve the limit error.
+	stop := readErr != nil && readErr != errEmptyStillData
+	if stop {
+		_ = cmd.Process.Kill()
 	}
 	err = cmd.Wait()
-	if readErr != nil {
-		return nil, readErr
+	if err == nil || stop {
+		err = readErr
 	}
-	return frame, err
+	if err != nil {
+		if detail := strings.TrimSpace(string(stderr)); detail != "" {
+			return nil, fmt.Errorf("%w: %q", err, detail)
+		}
+		return nil, err
+	}
+	return frame, nil
 }
