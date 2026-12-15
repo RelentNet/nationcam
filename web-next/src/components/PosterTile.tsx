@@ -1,7 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Pause, Video } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import LiveBadge from '@/components/LiveBadge'
 import { cameraStill, cameraStillSrcSet } from '@/lib/stills'
 
 /** How often poster frames are re-fetched while the tab is visible. */
@@ -29,6 +28,10 @@ export function usePosterTick(): number {
   return tick
 }
 
+/** A status chip in the tile's top right corner. */
+const CHIP =
+  'absolute top-2 right-2 inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs leading-none font-semibold'
+
 /** The two pages a tile can lead to, with their params kept in step. */
 type LinkTarget =
   | {
@@ -42,13 +45,13 @@ type LinkTarget =
 
 interface PosterTileProps {
   title: string
-  /** One short line under the title (tagline, camera count, …). */
+  /** One short line under the title (location, camera count, views, …). */
   meta?: string
   /** Poster JPEG from `streamPoster`; undefined draws a placeholder. */
   poster?: string
   live?: boolean
-  /** Owner has paused this camera — shows a muted "Paused" badge instead of
-   *  the live pulse, while the tile stays clickable (DAN-40). Takes priority
+  /** Owner has paused this camera — shows a "Paused" chip instead of
+   *  the live dot, while the tile stays clickable (DAN-40). Takes priority
    *  over `live` when both are set. */
   paused?: boolean
   /** Highlighted as the camera currently in the featured player. */
@@ -57,7 +60,7 @@ interface PosterTileProps {
   tick?: number
   /** Where the tile goes; omit for a camera with no page of its own. */
   link?: LinkTarget
-  /** Popularity rank — draws the accent "#n" chip beside the title. */
+  /** Popularity rank: draws the "#n" chip in the top left corner. */
   rank?: number
   /** Heading level of the title; h3 by default, h2 directly under the page
    *  h1 (no section heading between), h4 beneath an h3. */
@@ -65,9 +68,11 @@ interface PosterTileProps {
 }
 
 /**
- * A poster-frame tile (never a player) linking to a camera or sublocation page.
- * Restreamer refreshes the JPEG beside each HLS manifest, so re-requesting it
- * with a new `?t=` every 30s keeps the strip roughly live.
+ * A poster-frame tile (never a player) linking to a camera or sublocation
+ * page: a 16:9 still with the title on a scrim along its bottom edge and a red
+ * dot when the camera is live, the Live Wall's tile. Restreamer refreshes the
+ * JPEG beside each HLS manifest, so re-requesting it with a new `?t=` every
+ * 30s keeps the strip roughly live.
  */
 export default function PosterTile({
   title,
@@ -97,63 +102,84 @@ export default function PosterTile({
   const srcSet = resized
     ? cameraStillSrcSet(cam.slug, cam.sublocationSlug, cam.cameraSlug, tick)
     : undefined
-  const className = `group block overflow-hidden rounded-xl border bg-surface0 no-underline transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-accent hover:shadow-[0_0_0_3px_var(--color-accent-glow)] ${
-    selected
-      ? 'border-accent shadow-[0_0_0_3px_var(--color-accent-glow)]'
-      : 'border-border'
+  // A still that will not load (a camera whose source has none right now)
+  // falls back to the icon, never an empty black tile. The ref catches one
+  // that already failed before the page hydrated, which fires no event. It is
+  // the failed address that is remembered, so the next refresh tries again.
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const failed = failedSrc === src
+  const frame = `group relative block aspect-video overflow-hidden rounded-md bg-crust text-white no-underline outline-2 -outline-offset-2 transition-[transform,outline-color] duration-200 ${
+    selected ? 'outline-accent' : 'outline-transparent'
   }`
+  const className = `${frame} hover:-translate-y-0.5 hover:outline-accent`
   const body = (
     <>
-      <div className="relative aspect-video bg-crust">
-        {src ? (
-          <img
-            src={src}
-            srcSet={srcSet}
-            sizes="(min-width: 960px) 33vw, (min-width: 560px) 50vw, 100vw"
-            width={640}
-            height={360}
-            alt={`${title} live view`}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-overlay1">
-            <Video size={28} />
-          </div>
-        )}
-        {paused ? (
-          <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-md bg-live-bg px-2 py-[5px] font-mono text-[11px] leading-none font-semibold tracking-[0.05em] text-subtext1 uppercase shadow-[0_0_0_1px_var(--color-border)]">
-            <Pause size={10} />
-            Paused
-          </span>
-        ) : (
-          live && <LiveBadge className="absolute top-2 left-2" />
-        )}
-      </div>
-      <div className="px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <Title className="mb-0 line-clamp-1 font-display text-[15px] leading-[1.3] font-semibold tracking-tight text-text transition-colors group-hover:text-accent-ink">
-            {title}
-          </Title>
-          {rank !== undefined && (
-            <span className="shrink-0 rounded-full bg-accent px-[7px] py-[5px] font-mono text-xs leading-none font-bold text-on-accent">
-              #{rank}
-            </span>
+      {src && !failed ? (
+        <img
+          ref={(img) => {
+            if (img?.complete && img.naturalWidth === 0) setFailedSrc(src)
+          }}
+          onError={() => setFailedSrc(src)}
+          src={src}
+          srcSet={srcSet}
+          sizes="(min-width: 960px) 33vw, (min-width: 560px) 50vw, 100vw"
+          width={640}
+          height={360}
+          alt={`${title} live view`}
+          loading="lazy"
+          className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 ease-(--spring-ease-out) group-hover:scale-[1.03]"
+        />
+      ) : (
+        <span className="absolute inset-0 flex items-center justify-center text-overlay2">
+          <Video size={28} aria-hidden="true" />
+        </span>
+      )}
+      {/* The scrim the title sits on. Heavier than the Live Wall's: on a
+          180px phone tile the title and meta reach 45% up, and white text
+          must hold 4.5:1 there over a white sky. */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
+      />
+      {rank !== undefined && (
+        <span className="num absolute top-2 left-2 rounded-sm bg-black/75 px-1.5 py-1 text-xs leading-none font-semibold">
+          #{rank}
+        </span>
+      )}
+      {paused ? (
+        <span className={`${CHIP} bg-black/75`}>
+          <Pause size={12} aria-hidden="true" />
+          Paused
+        </span>
+      ) : (
+        selected && (
+          <span className={`${CHIP} bg-accent text-on-accent`}>On screen</span>
+        )
+      )}
+      <span className="absolute inset-x-3 bottom-2 block">
+        <Title className="mb-0 flex items-center gap-2 font-sans text-sm leading-snug font-semibold tracking-normal text-white">
+          {live && !paused && (
+            <>
+              <span className="wall-live-dot" aria-hidden="true" />
+              <span className="sr-only">Live:</span>
+            </>
           )}
-        </div>
+          <span className="line-clamp-1">{title}</span>
+        </Title>
         {meta && (
-          <p className="mt-0.5 mb-0 line-clamp-1 font-mono text-xs leading-[1.4] tracking-[0.02em] text-subtext1">
+          <span className="line-clamp-1 text-xs leading-snug text-white/80">
             {meta}
-          </p>
+          </span>
         )}
-      </div>
+      </span>
     </>
   )
-  if (!link) return <div className={className}>{body}</div>
+  if (!link) return <div className={frame}>{body}</div>
   return (
     <Link
       {...link}
       aria-current={selected ? 'true' : undefined}
+      title={title}
       className={className}
     >
       {body}

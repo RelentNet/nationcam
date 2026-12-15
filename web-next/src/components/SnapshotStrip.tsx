@@ -21,7 +21,7 @@ import {
   thumbWindow,
 } from '@/lib/thumbWindow'
 import { usePrivateImages } from '@/hooks/usePrivateImages'
-import SectionHead from '@/components/ui/SectionHead'
+import { SectionTitle } from '@/components/viewing/Chrome'
 import FrameConditionsRow from '@/components/FrameConditionsRow'
 
 /** A `Frame` that also knows whether it came from yesterday's archive. */
@@ -134,6 +134,9 @@ interface PublicStripProps extends StripBaseProps {
   stateSlug: string
   sublocationSlug: string
   cameraSlug: string
+  /** The archive page: the frames are one named day ("Sat, Sep 26"), so the
+   *  strip drops its own heading and archive link and labels itself by day. */
+  dayLabel?: string
   member?: undefined
 }
 
@@ -163,6 +166,8 @@ export default function SnapshotStrip(props: SnapshotStripProps) {
 
 function SnapshotViewer(props: SnapshotStripProps) {
   const { sublocationName, frames, sunrise, sunset, member } = props
+  // The one named day the frames are from, when the page says so.
+  const dayLabel = member ? member.dayLabel : props.dayLabel
   const [selection, setIndex] = useState(frames.length - 1)
   // A shorter list can arrive without a remount. Use a valid index on this
   // render and forget the old selection so it won't return as the list grows.
@@ -378,18 +383,17 @@ function SnapshotViewer(props: SnapshotStripProps) {
   return (
     <section
       aria-label={
-        member
-          ? `Stills at ${sublocationName} on ${member.dayLabel}`
+        dayLabel
+          ? `Stills at ${sublocationName} on ${dayLabel}`
           : hasYesterday
             ? `Last 24 hours of stills at ${sublocationName}`
             : `Today's stills at ${sublocationName}`
       }
     >
-      {!props.member && (
-        <SectionHead
-          stacked
+      {!props.member && !props.dayLabel && (
+        <SectionTitle
           title={`${hasYesterday ? 'Last 24 hours at' : 'Today at'} ${sublocationName}`}
-          body={
+          aside={
             <Link
               to="/locations/$slug/$sublocationSlug/$cameraSlug/archive"
               params={{
@@ -397,9 +401,9 @@ function SnapshotViewer(props: SnapshotStripProps) {
                 sublocationSlug: props.sublocationSlug,
                 cameraSlug: props.cameraSlug,
               }}
-              className="inline-flex items-center gap-1 font-mono text-xs font-medium text-accent-ink hover:underline"
+              className="inline-flex items-center gap-1 text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
             >
-              Browse the archive <ArrowRight size={12} />
+              Browse the archive <ArrowRight size={14} aria-hidden="true" />
             </Link>
           }
         />
@@ -409,19 +413,26 @@ function SnapshotViewer(props: SnapshotStripProps) {
         ref={containerRef}
         tabIndex={0}
         onKeyDown={handleKeyDown}
-        className="overflow-hidden rounded-xl border border-border bg-surface0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-base"
+        className="overflow-hidden rounded-xl border border-border bg-surface0"
       >
         <div className="relative aspect-video bg-crust">
           {!member ? (
-            <img
-              key={selected.url}
-              src={archiveStill(selected.url, 640)}
-              alt={selectedAlt}
-              width={PREVIEW_W}
-              height={PREVIEW_H}
-              loading="lazy"
-              className="h-full w-full object-cover"
-            />
+            <picture key={selected.url}>
+              {/* 640 is the widest resized copy; a paused still on a wide
+                  screen gets the frame as captured. Playback stays on 640,
+                  which is what the preloader fetched. */}
+              {!playing && (
+                <source media="(min-width: 1024px)" srcSet={selected.url} />
+              )}
+              <img
+                src={archiveStill(selected.url, 640)}
+                alt={selectedAlt}
+                width={PREVIEW_W}
+                height={PREVIEW_H}
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            </picture>
           ) : (
             <>
               {selectedFailed ? (
@@ -429,13 +440,13 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   role="alert"
                   className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
                 >
-                  <p className="mb-0 font-mono text-xs text-subtext0">
+                  <p className="mb-0 text-sm text-subtext1">
                     The {timeLabel(selected.time)} still could not be loaded.
                   </p>
                   <button
                     type="button"
                     onClick={() => retryMember(selectedPath)}
-                    className="rounded-md border border-border px-3 py-1.5 font-mono text-xs text-text transition-colors hover:bg-surface1/60 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-text transition-colors hover:bg-surface1"
                   >
                     Try again
                   </button>
@@ -449,7 +460,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full items-center justify-center font-mono text-xs text-subtext0">
+                <div className="flex h-full items-center justify-center text-sm text-subtext1">
                   Loading…
                 </div>
               )}
@@ -460,7 +471,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                   aria-label={`Open the ${timeLabel(selected.time)} still full size`}
                   className="group absolute inset-0 cursor-zoom-in focus:outline-none"
                 >
-                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 font-mono text-xs text-white transition-colors group-hover:bg-black/80 group-focus-visible:ring-2 group-focus-visible:ring-accent">
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white transition-colors group-hover:bg-black/80 group-focus-visible:ring-2 group-focus-visible:ring-accent">
                     <Maximize2 size={12} /> Full size
                   </span>
                 </button>
@@ -472,17 +483,20 @@ function SnapshotViewer(props: SnapshotStripProps) {
         {member && <FrameConditionsRow frame={selected} />}
 
         <div className="px-5 py-4">
-          <div className="mb-2 flex items-center justify-between font-mono text-sm text-text">
-            <span className="flex items-center gap-1.5 tabular-nums">
-              {timeLabel(selected.time)}
+          <div className="mb-3 flex items-center justify-between text-text">
+            <span className="flex items-baseline gap-2">
+              <span className="num text-lg leading-none font-medium">
+                {timeLabel(selected.time)}
+              </span>
               {selected.yesterday && (
-                <span className="rounded-full bg-overlay0/40 px-1.5 py-0.5 text-[10px] font-medium text-subtext0 uppercase">
-                  Yesterday
-                </span>
+                <span className="text-xs text-subtext1">Yesterday</span>
               )}
+              <span className="num text-xs text-subtext1">
+                {index + 1} of {frames.length}
+              </span>
             </span>
             {(sunriseIndex === index || sunsetIndex === index) && (
-              <span className="inline-flex items-center gap-1 text-xs text-subtext0">
+              <span className="inline-flex items-center gap-1 text-xs text-subtext1">
                 {sunriseIndex === index ? (
                   <>
                     <Sunrise size={13} className="text-accent" /> Sunrise
@@ -504,16 +518,16 @@ function SnapshotViewer(props: SnapshotStripProps) {
                 aria-label={
                   playing
                     ? 'Pause timelapse'
-                    : member
-                      ? `Play ${member.dayLabel} as a timelapse`
+                    : dayLabel
+                      ? `Play ${dayLabel} as a timelapse`
                       : 'Play last 24 hours as a timelapse'
                 }
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-colors hover:bg-accent-hover"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors hover:bg-accent-hover"
               >
                 {playing ? (
-                  <Pause size={14} fill="currentColor" />
+                  <Pause size={16} fill="currentColor" />
                 ) : (
-                  <Play size={14} fill="currentColor" className="ml-0.5" />
+                  <Play size={16} fill="currentColor" className="ml-0.5" />
                 )}
               </button>
             )}
@@ -526,8 +540,8 @@ function SnapshotViewer(props: SnapshotStripProps) {
               onChange={(e) => setIndex(Number(e.target.value))}
               className="snapshot-scrubber w-full"
               aria-label={
-                member
-                  ? `Scrub through the stills from ${member.dayLabel}`
+                dayLabel
+                  ? `Scrub through the stills from ${dayLabel}`
                   : hasYesterday
                     ? 'Scrub through the last 24 hours of stills'
                     : "Scrub through today's stills"
@@ -536,14 +550,14 @@ function SnapshotViewer(props: SnapshotStripProps) {
           </div>
 
           {playable && (
-            <div className="mt-2 flex items-center justify-end gap-3 font-mono text-xs text-subtext1">
+            <div className="num mt-2 flex items-center justify-end gap-3 text-xs text-subtext1">
               <button
                 type="button"
                 onClick={() => setLoop((l) => !l)}
                 aria-pressed={loop}
                 aria-label={loop ? 'Disable loop' : 'Enable loop'}
-                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors ${
-                  loop ? 'text-accent-ink' : 'hover:text-text'
+                className={`inline-flex h-8 items-center gap-1 rounded-md px-2 transition-colors ${
+                  loop ? 'bg-surface2 text-text' : 'hover:text-text'
                 }`}
               >
                 <Repeat size={13} /> Loop
@@ -560,10 +574,8 @@ function SnapshotViewer(props: SnapshotStripProps) {
                     onClick={() => setSpeed(s)}
                     aria-pressed={speed === s}
                     aria-label={`${s}× speed`}
-                    className={`rounded-md px-1.5 py-1 transition-colors ${
-                      speed === s
-                        ? 'bg-overlay0/40 text-text'
-                        : 'hover:text-text'
+                    className={`h-8 min-w-8 rounded-md px-2 transition-colors ${
+                      speed === s ? 'bg-surface2 text-text' : 'hover:text-text'
                     }`}
                   >
                     {s}×
@@ -596,7 +608,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                 onClick={() => selectThumb(i)}
                 aria-current={i === index ? 'true' : undefined}
                 aria-label={`View still from ${timeLabel(frame.time)}${frame.yesterday ? ' yesterday' : ''}`}
-                className={`relative shrink-0 overflow-hidden rounded-lg border transition-colors ${
+                className={`relative shrink-0 overflow-hidden rounded-sm border transition-colors ${
                   i === index
                     ? 'border-accent'
                     : 'border-transparent hover:border-overlay0'
@@ -620,7 +632,7 @@ function SnapshotViewer(props: SnapshotStripProps) {
                     className="block h-[54px] w-24 object-cover"
                   />
                 ) : (
-                  <span className="flex h-[54px] w-24 items-center justify-center bg-crust font-mono text-[10px] text-subtext0 tabular-nums">
+                  <span className="num flex h-[54px] w-24 items-center justify-center bg-crust text-xs text-subtext1">
                     {timeLabel(frame.time)}
                   </span>
                 )}

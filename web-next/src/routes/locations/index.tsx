@@ -1,16 +1,21 @@
 import { useState } from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { Radio } from 'lucide-react'
-import type { State, Video } from '@/lib/types'
+import { ArrowRight } from 'lucide-react'
 import { fetchStates, fetchSublocationsByState, fetchVideos } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
 import { seo, streamPoster } from '@/lib/seo'
-import Reveal from '@/components/Reveal'
+import { networkStat } from '@/lib/homeWall'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
+import { SearchInput } from '@/components/CameraToolbar'
+import LocationsHeroSection from '@/components/LocationsHeroSection'
 import { buttonClasses } from '@/components/Button'
-import SectionHead from '@/components/ui/SectionHead'
-import Panel from '@/components/ui/Panel'
+import { FilterPills, LiveDot, SectionTitle } from '@/components/viewing/Chrome'
+import {
+  countByState,
+  filterCameras,
+  plural,
+} from '@/components/viewing/directory'
 
 export const Route = createFileRoute('/locations/')({
   loader: async () => {
@@ -48,233 +53,206 @@ export const Route = createFileRoute('/locations/')({
   pendingComponent: LocationsSkeleton,
 })
 
-/* ──── Cameras — grouped by state, filterable by chip ──── */
-
-function CamerasSection({
-  states,
-  videos,
-  sublocationSlugs,
-}: {
-  states: Array<State>
-  videos: Array<Video>
-  sublocationSlugs: Record<number, string>
-}) {
-  const activeStates = states.filter((s) => s.video_count > 0)
-  const [selected, setSelected] = useState<number | 'all'>('all')
-  const tick = usePosterTick()
-
-  if (activeStates.length === 0) return null
-
-  const groups = activeStates
-    .filter((s) => selected === 'all' || s.state_id === selected)
-    .map((state) => ({
-      state,
-      videos: videos.filter((v) => v.state_id === state.state_id),
-    }))
-    .filter((g) => g.videos.length > 0)
-
-  return (
-    <section className="section-y" aria-label="Cameras by state">
-      <Reveal variant="blur">
-        <div className="mb-10 flex flex-wrap gap-2">
-          <StateChip
-            active={selected === 'all'}
-            onClick={() => setSelected('all')}
-          >
-            All
-          </StateChip>
-          {activeStates.map((state) => (
-            <StateChip
-              key={state.state_id}
-              active={selected === state.state_id}
-              onClick={() => setSelected(state.state_id)}
-            >
-              {state.name}
-            </StateChip>
-          ))}
-        </div>
-      </Reveal>
-
-      {groups.map(({ state, videos: stateVideos }) => (
-        <div key={state.state_id} className="mb-12 last:mb-0">
-          <div className="mb-4 flex items-baseline gap-3">
-            <Link
-              to="/locations/$slug"
-              params={{ slug: state.slug }}
-              className="group inline-flex items-baseline gap-2"
-            >
-              <h2 className="mb-0 font-display text-[16px] leading-[1.35] font-semibold tracking-[var(--tracking-display)] transition-colors group-hover:text-accent-ink">
-                {state.name}
-              </h2>
-              <span className="font-mono text-xs text-label opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                View all &rarr;
-              </span>
-            </Link>
-            <div className="flex items-center gap-1.5">
-              <Radio size={10} className="text-live" />
-              <span className="font-mono text-xs text-label">
-                {stateVideos.length} camera{stateVideos.length !== 1 ? 's' : ''}
-              </span>
-            </div>
-          </div>
-          <Reveal stagger>
-            <CameraGrid>
-              {stateVideos.map((v) => {
-                const sublocationSlug = v.sublocation_id
-                  ? sublocationSlugs[v.sublocation_id]
-                  : undefined
-                return (
-                  <PosterTile
-                    key={v.video_id}
-                    title={v.title}
-                    meta={v.sublocation_name || undefined}
-                    poster={streamPoster(
-                      v.src,
-                      v.status === 'active',
-                      v.poster_url,
-                    )}
-                    live={v.status === 'active'}
-                    tick={tick}
-                    link={
-                      sublocationSlug
-                        ? {
-                            to: '/locations/$slug/$sublocationSlug/$cameraSlug',
-                            params: {
-                              slug: state.slug,
-                              sublocationSlug,
-                              cameraSlug: v.slug,
-                            },
-                          }
-                        : undefined
-                    }
-                  />
-                )
-              })}
-            </CameraGrid>
-          </Reveal>
-        </div>
-      ))}
-    </section>
-  )
-}
-
-function StateChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`rounded-full border px-4 py-1.5 font-mono text-xs font-medium transition-colors ${
-        active
-          ? 'border-accent bg-accent text-on-accent'
-          : 'border-border-input bg-surface0 text-text hover:border-accent hover:text-accent-ink'
-      }`}
-    >
-      {children}
-    </button>
-  )
-}
-
-/* ──── Coming soon — a compact strip, not a wall of empty cards ──── */
-
-function ComingSoonSection({ states }: { states: Array<State> }) {
-  const comingSoon = states.filter((s) => s.video_count === 0)
-  if (comingSoon.length === 0) return null
-
-  return (
-    <section className="section-y" aria-labelledby="locations-coming-soon">
-      <Reveal variant="blur">
-        <SectionHead
-          id="locations-coming-soon"
-          title={`Planned — ${comingSoon.length} more state${
-            comingSoon.length === 1 ? '' : 's'
-          }`}
-          body="We’re adding cameras state by state. Know a marina, waterfront, or landmark worth watching? You could host the first camera in your state — it costs nothing."
-        />
-        <Panel>
-          <div className="flex flex-wrap gap-2">
-            {comingSoon.map((state) => (
-              <Link
-                key={state.state_id}
-                to="/locations/$slug"
-                params={{ slug: state.slug }}
-                className="rounded-full border border-border-input px-3 py-1 font-mono text-xs text-label transition-colors hover:border-accent hover:text-accent-ink"
-              >
-                {state.name}
-              </Link>
-            ))}
-          </div>
-          <Link
-            to="/contact"
-            className={buttonClasses({ variant: 'primary', className: 'mt-5' })}
-          >
-            Host a camera &rarr;
-          </Link>
-        </Panel>
-      </Reveal>
-    </section>
-  )
-}
-
-/* ──── Page header, shared by the page and its pending state ──── */
-
-function LocationsHeader() {
-  return (
-    <Reveal variant="blur">
-      <SectionHead
-        as="h1"
-        title="Locations"
-        body="Browse live cameras across the United States. Select a state to view available cameras."
-      />
-    </Reveal>
-  )
+/** The masthead, shared by the page and its pending state. */
+function LocationsHeader({ stats }: { stats?: React.ReactNode }) {
+  return <LocationsHeroSection title="Locations" stats={stats} />
 }
 
 function LocationsSkeleton() {
   return (
-    <div className="page-container">
+    <div className="wide pb-(--section-y)">
       <LocationsHeader />
-      <CameraGrid>
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div
-            key={i}
-            className="aspect-video rounded-xl border border-border bg-surface0"
-            style={{
-              opacity: 0,
-              animation: `fade-in 400ms var(--spring-ease-out) ${i * 60}ms forwards`,
-            }}
-          >
-            <div
-              className="h-full w-full rounded-xl bg-gradient-to-r from-surface0 via-mantle to-surface0 bg-[length:200%_100%]"
-              style={{ animation: 'shimmer 1.5s ease-in-out infinite' }}
-            />
-          </div>
-        ))}
-      </CameraGrid>
+      <div className="measure" role="status" aria-label="Loading cameras">
+        <CameraGrid dense>
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="aspect-video rounded-md bg-surface0" />
+          ))}
+        </CameraGrid>
+      </div>
     </div>
   )
 }
 
 function LocationsPage() {
   const { states, videos, sublocationSlugs } = Route.useLoaderData()
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<number | 'all'>('all')
+  const tick = usePosterTick()
+
+  const counts = countByState(videos)
+  const activeStates = states.filter((s) => counts.has(s.state_id))
+  const planned = states.filter((s) => !counts.has(s.state_id))
+  const shown = filterCameras(videos, query, selected)
+  const groups = activeStates
+    .map((state) => ({
+      state,
+      videos: shown.filter((v) => v.state_id === state.state_id),
+    }))
+    .filter((g) => g.videos.length > 0)
+  const network = networkStat(videos)
 
   return (
-    <div className="page-container">
-      <LocationsHeader />
-      <CamerasSection
-        states={states}
-        videos={videos}
-        sublocationSlugs={sublocationSlugs}
+    <div className="wide pb-(--section-y)">
+      <LocationsHeader
+        stats={
+          network.cameras > 0 && (
+            <span className="inline-flex items-center gap-2">
+              <LiveDot />
+              <span>
+                <span className="num">{network.cameras}</span> live{' '}
+                {network.cameras === 1 ? 'camera' : 'cameras'} across{' '}
+                <span className="num">{network.states}</span>{' '}
+                {network.states === 1 ? 'state' : 'states'}
+              </span>
+            </span>
+          )
+        }
       />
-      <ComingSoonSection states={states} />
+
+      <div className="measure">
+        {activeStates.length > 0 && (
+          <section aria-label="Cameras by state">
+            <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-start">
+              <SearchInput
+                value={query}
+                onChange={setQuery}
+                placeholder="Search cameras, places or states"
+                className="w-full shrink-0 lg:w-80"
+              />
+              <FilterPills
+                label="Filter by state"
+                options={activeStates.map((s) => ({
+                  value: s.state_id,
+                  name: s.name,
+                  count: counts.get(s.state_id) ?? 0,
+                }))}
+                total={videos.length}
+                selected={selected}
+                onSelect={setSelected}
+              />
+            </div>
+
+            {groups.map(({ state, videos: stateVideos }) => (
+              <div key={state.state_id} className="mb-10 last:mb-0">
+                <SectionTitle
+                  title={
+                    <Link
+                      to="/locations/$slug"
+                      params={{ slug: state.slug }}
+                      className="group inline-flex items-center gap-1.5 text-text no-underline transition-colors hover:text-accent-ink"
+                    >
+                      {state.name}
+                      <ArrowRight
+                        size={16}
+                        aria-hidden="true"
+                        className="text-subtext1 transition-transform group-hover:translate-x-0.5 group-hover:text-accent-ink"
+                      />
+                    </Link>
+                  }
+                  aside={
+                    <span className="num">
+                      {plural(stateVideos.length, 'camera')}
+                    </span>
+                  }
+                />
+                <CameraGrid dense>
+                  {stateVideos.map((v) => {
+                    const sublocationSlug = v.sublocation_id
+                      ? sublocationSlugs[v.sublocation_id]
+                      : undefined
+                    return (
+                      <PosterTile
+                        key={v.video_id}
+                        as="h3"
+                        title={v.title}
+                        meta={v.sublocation_name || undefined}
+                        poster={streamPoster(
+                          v.src,
+                          v.status === 'active',
+                          v.poster_url,
+                        )}
+                        live={v.status === 'active'}
+                        paused={v.status === 'paused'}
+                        tick={tick}
+                        link={
+                          sublocationSlug
+                            ? {
+                                to: '/locations/$slug/$sublocationSlug/$cameraSlug',
+                                params: {
+                                  slug: state.slug,
+                                  sublocationSlug,
+                                  cameraSlug: v.slug,
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                    )
+                  })}
+                </CameraGrid>
+              </div>
+            ))}
+
+            {groups.length === 0 && (
+              <p className="mb-0 rounded-xl border border-border bg-surface0 px-6 py-10 text-center text-subtext1">
+                No cameras match that search.{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('')
+                    setSelected('all')
+                  }}
+                  className="font-semibold text-accent-ink underline-offset-4 hover:underline"
+                >
+                  Show every camera
+                </button>
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Planned states: a compact strip, not a wall of empty cards. */}
+        <section
+          className="mt-10 rounded-xl border border-border bg-surface0 p-5 sm:p-6"
+          aria-labelledby="locations-planned"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+            <div className="min-w-0">
+              <h2 id="locations-planned" className="mb-1.5 text-xl">
+                {planned.length > 0
+                  ? `Planned: ${plural(planned.length, 'more state')}`
+                  : 'Put your view on the map'}
+              </h2>
+              <p className="mb-0 max-w-[65ch] text-sm text-subtext1">
+                We add cameras state by state. Run a marina, a waterfront or a
+                landmark worth watching? You could host the first camera in your
+                state. It costs nothing.
+              </p>
+            </div>
+            <Link
+              to="/free-camera"
+              className={buttonClasses({ variant: 'primary' })}
+            >
+              Host a free camera &rarr;
+            </Link>
+          </div>
+          {planned.length > 0 && (
+            <ul className="mt-4 mb-0 flex list-none flex-wrap gap-x-4 gap-y-1.5 border-t border-border p-0 pt-4 text-sm">
+              {planned.map((state) => (
+                <li key={state.state_id} className="m-0">
+                  <Link
+                    to="/locations/$slug"
+                    params={{ slug: state.slug }}
+                    className="text-subtext1 underline-offset-4 transition-colors hover:text-accent-ink hover:underline"
+                  >
+                    {state.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

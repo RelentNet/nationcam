@@ -1,10 +1,13 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
+  ArrowRight,
+  Check,
   ChevronLeft,
   ChevronRight,
+  CloudSun,
   Code,
-  Eye,
-  MapPin,
+  History,
+  Share2,
   Video as VideoIcon,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -19,22 +22,30 @@ import type {
   Video,
   Weather,
 } from '@/lib/types'
-import { streamPoster } from '@/lib/seo'
+import type { WallCamera } from '@/lib/homeWall'
+import { SITE_URL, streamPoster } from '@/lib/seo'
+import { hasPoster, isSponsorable } from '@/lib/homeWall'
 import LocationsHeroSection from '@/components/LocationsHeroSection'
 import CameraPlayer from '@/components/CameraPlayer'
 import CameraToolbar from '@/components/CameraToolbar'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
 import { buttonClasses } from '@/components/Button'
-import SectionHead from '@/components/ui/SectionHead'
-import Panel from '@/components/ui/Panel'
 import RuledGrid, { RuledCell } from '@/components/ui/RuledGrid'
 import NowPanel, { LocalClock, sinceLabel } from '@/components/NowPanel'
 import SnapshotStrip from '@/components/SnapshotStrip'
 import BannerSlot from '@/components/BannerSlot'
-import Reveal from '@/components/Reveal'
-import { AboutSection } from '@/components/EditorialText'
+import EditorialText from '@/components/EditorialText'
 import EmbedSnippet from '@/components/EmbedSnippet'
+import OfferCard from '@/components/viewing/OfferCard'
+import {
+  LiveDot,
+  LocationCrumbs,
+  RAIL_GRID,
+  SectionTitle,
+  useCopy,
+} from '@/components/viewing/Chrome'
+import { plural } from '@/components/viewing/directory'
 import { useCameraFilter } from '@/hooks/useCameraFilter'
 import { useArrowKeyNav } from '@/hooks/useArrowKeyNav'
 import { recordRecentCamera } from '@/hooks/useRecentCameras'
@@ -44,6 +55,22 @@ const TOOLBAR_MIN = 12
 
 /** The primary button look, for a `<Link>`. */
 export const CTA_CLASS = buttonClasses({ variant: 'primary' })
+
+/** A tight surface: the card every block under the player sits in. */
+export const CARD = 'rounded-xl border border-border bg-surface0'
+
+/** The rail's banner: the `mobile` placement, from xl up only. Below xl the
+ *  root layout shows that same placement under the page, and from xl up it
+ *  shows `left` and `right` in the gutters, so no placement is ever asked for
+ *  (or billed) twice on one page. Renders nothing until an ad is sold. */
+export const RAIL_BANNER = 'hidden xl:flex xl:justify-center'
+
+/** A link or button in the action bar under the player. */
+const ACTION =
+  'inline-flex h-8 items-center gap-1.5 text-sm font-medium text-text underline-offset-4 transition-colors hover:text-accent-ink'
+
+const MORE_LINK =
+  'inline-flex items-center gap-1 font-semibold text-accent-ink underline-offset-4 hover:underline'
 
 interface SublocationPageProps {
   stateSlug: string
@@ -74,9 +101,11 @@ interface SublocationPageProps {
 }
 
 /**
- * One view for the sublocation hub and the camera page: compact hero, the
- * single live player beside the "Right now" panel, a poster strip of every
- * camera here, About copy with a side column, then the state's other spots.
+ * One view for the sublocation hub and the camera page, video first: a compact
+ * masthead, then one two-column stage. Left: the live player with its action
+ * bar, the cameras here, the day's stills, About, events and notes. Right: the
+ * "Right now" rail with the offer and the visit card. The state's other spots
+ * run full width under both.
  */
 export default function SublocationPage({
   stateSlug,
@@ -95,16 +124,21 @@ export default function SublocationPage({
   const tick = usePosterTick()
   const { search, setSearch, sort, setSort, filtered } = useCameraFilter(videos)
   const liveCount = videos.filter((v) => v.status === 'active').length
+  // A camera's own page has its camera even if the list of the place's
+  // cameras came back empty.
+  const hasAnyCamera = Boolean(featured || videos.length > 0)
+  // The rule reads only the two slugs, so it needs no camera to ask.
+  const sponsorable = isSponsorable({ stateSlug, sublocation } as WallCamera)
   const others = siblings.filter(
     (s) => s.sublocation_id !== sublocation.sublocation_id,
   )
   const hasVisit = Boolean(
     sublocation.address || sublocation.host_name || sublocation.lat != null,
   )
-  const crumbLink = 'transition-colors hover:text-accent'
-  const hasAbout = Boolean(
-    (camera && camera.about.trim()) || sublocation.about.trim(),
-  )
+  const abouts = [
+    { title: `About ${camera?.title}`, text: camera?.about ?? '' },
+    { title: `About ${sublocation.name}`, text: sublocation.about },
+  ].filter((a) => a.text.trim())
 
   // Previous/next camera within this sublocation, following the same order
   // as the poster strip below. Wraps at the ends. Hidden when there's only
@@ -157,11 +191,18 @@ export default function SublocationPage({
     })
   }, [camera, stateSlug, sublocation])
 
+  const views = camera?.view_count ?? 0
+  const scope = camera
+    ? { videoId: camera.video_id }
+    : { sublocationId: sublocation.sublocation_id }
+
   return (
-    <div>
+    <div className="wide pb-(--section-y)">
       <LocationsHeroSection
-        title={sublocation.name}
-        branding={sublocation}
+        title={camera ? camera.title : sublocation.name}
+        // The location's wordmark stands for the location, not for one camera.
+        branding={camera ? { ...sublocation, title_url: '' } : sublocation}
+        allowSponsorBranding={sponsorable}
         fallbackTourism={
           sublocation.state_tourism_url
             ? {
@@ -170,69 +211,77 @@ export default function SublocationPage({
               }
             : undefined
         }
-        tagline={sublocation.description || undefined}
+        tagline={camera ? undefined : sublocation.description || undefined}
         breadcrumb={
+          <LocationCrumbs
+            state={{ slug: stateSlug, name: sublocation.state_name }}
+            sublocation={sublocation}
+            camera={camera}
+          />
+        }
+        stats={
           <>
-            <Link
-              to="/locations"
-              activeOptions={{ exact: true }}
-              className={crumbLink}
-            >
-              Locations
-            </Link>
-            <ChevronRight size={12} />
-            <Link
-              to="/locations/$slug"
-              params={{ slug: stateSlug }}
-              activeOptions={{ exact: true }}
-              className={crumbLink}
-            >
-              {sublocation.state_name}
-            </Link>
-            <ChevronRight size={12} />
             {camera ? (
-              <>
-                <Link
-                  to="/locations/$slug/$sublocationSlug"
-                  params={{
-                    slug: stateSlug,
-                    sublocationSlug: sublocation.slug,
-                  }}
-                  activeOptions={{ exact: true }}
-                  className={crumbLink}
-                >
-                  {sublocation.name}
-                </Link>
-                <ChevronRight size={12} />
-                <span aria-current="page" className="text-text">
-                  {camera.title}
+              camera.status === 'active' ? (
+                <span className="inline-flex items-center gap-2 font-medium text-text">
+                  <LiveDot />
+                  Live
                 </span>
-              </>
+              ) : (
+                <span>Paused</span>
+              )
             ) : (
-              <span aria-current="page" className="text-text">
-                {sublocation.name}
+              <span className="inline-flex items-center gap-2">
+                {liveCount > 0 && <LiveDot />}
+                <span>
+                  <span className="num">{liveCount}</span> live{' '}
+                  {liveCount === 1 ? 'camera' : 'cameras'}
+                </span>
+              </span>
+            )}
+            {views > 0 && (
+              <span>
+                <span className="num">{views.toLocaleString('en-US')}</span>{' '}
+                {views === 1 ? 'view' : 'views'}
+              </span>
+            )}
+            {weather && (
+              <span className="inline-flex items-baseline gap-1.5">
+                <LocalClock
+                  timeZone={weather.timezone}
+                  initial={weather.fetched_at}
+                  className="num"
+                />
+                local time
               </span>
             )}
           </>
         }
-        stats={
-          <>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-live shadow-[0_0_0_3px_rgba(220,38,38,0.25)]" />
-              {liveCount} live camera{liveCount === 1 ? '' : 's'}
-            </span>
-            {weather && (
-              <LocalClock
-                timeZone={weather.timezone}
-                initial={weather.fetched_at}
+        actions={
+          prevVideo &&
+          nextVideo && (
+            <div className="flex gap-2">
+              <CameraStep
+                video={prevVideo}
+                stateSlug={stateSlug}
+                sublocationSlug={sublocation.slug}
+                dir="prev"
               />
-            )}
-          </>
+              <CameraStep
+                video={nextVideo}
+                stateSlug={stateSlug}
+                sublocationSlug={sublocation.slug}
+                dir="next"
+              />
+            </div>
+          )
         }
       />
 
-      <div className="measure pb-[var(--section-y)]">
-        {featured && (
+      <div className="measure">
+        {/* Shown whenever the place has cameras: with every one paused there
+            is no player, but the cameras and the reading stay. */}
+        {hasAnyCamera && (
           <FeaturedBlock
             video={featured}
             sublocation={sublocation}
@@ -241,17 +290,62 @@ export default function SublocationPage({
             weather={weather}
             lightning={lightning}
             alerts={alerts}
-            prevVideo={prevVideo}
-            nextVideo={nextVideo}
+            hasArchive={
+              frames.length > 0 || (featured !== null && hasPoster(featured))
+            }
+            below={
+              <>
+                {camera && frames.length > 0 && (
+                  <SnapshotStrip
+                    sublocationName={sublocation.name}
+                    stateSlug={stateSlug}
+                    sublocationSlug={sublocation.slug}
+                    cameraSlug={camera.slug}
+                    frames={frames}
+                    sunrise={weather?.sunrise}
+                    sunset={weather?.sunset}
+                  />
+                )}
+                {abouts.map((a) => (
+                  <AboutBlock key={a.title} title={a.title} text={a.text} />
+                ))}
+                <UpcomingSection
+                  events={events}
+                  stateSlug={stateSlug}
+                  currentVideoId={camera?.video_id}
+                />
+                <FieldNotesSection posts={relatedPosts} />
+              </>
+            }
+            rail={
+              <>
+                {hasVisit && <PlanVisitCard sublocation={sublocation} />}
+                <BannerSlot
+                  placement="mobile"
+                  {...scope}
+                  className={RAIL_BANNER}
+                />
+              </>
+            }
           >
             {/* ── Camera strip — posters, not players ── */}
-            {videos.length > 0 && (
-              <section className="mt-12" aria-labelledby="cameras-here">
-                <SectionHead
+            {(videos.length > 1 || !featured) && (
+              <section
+                className="mt-8 first:mt-0"
+                aria-labelledby="cameras-here"
+              >
+                <SectionTitle
                   id="cameras-here"
-                  stacked
-                  title={`Cameras at ${sublocation.name}`}
-                  body={`${liveCount} live · tap to switch`}
+                  title={
+                    camera
+                      ? 'Other cameras here'
+                      : `Cameras at ${sublocation.name}`
+                  }
+                  aside={
+                    <>
+                      <span className="num">{liveCount}</span> live
+                    </>
+                  }
                 />
                 {videos.length > TOOLBAR_MIN && (
                   <CameraToolbar
@@ -263,10 +357,11 @@ export default function SublocationPage({
                   />
                 )}
                 {filtered.length > 0 ? (
-                  <CameraGrid>
+                  <CameraGrid dense>
                     {filtered.map((v) => (
                       <PosterTile
                         key={v.video_id}
+                        as="h3"
                         title={v.title}
                         poster={streamPoster(
                           v.src,
@@ -274,7 +369,8 @@ export default function SublocationPage({
                           v.poster_url,
                         )}
                         live={v.status === 'active'}
-                        selected={v.video_id === featured.video_id}
+                        paused={v.status === 'paused'}
+                        selected={v.video_id === featured?.video_id}
                         tick={tick}
                         link={{
                           to: '/locations/$slug/$sublocationSlug/$cameraSlug',
@@ -288,7 +384,7 @@ export default function SublocationPage({
                     ))}
                   </CameraGrid>
                 ) : (
-                  <p className="mb-0 text-subtext0">
+                  <p className="mb-0 text-sm text-subtext1">
                     No cameras matching &ldquo;{search}&rdquo;
                   </p>
                 )}
@@ -297,76 +393,28 @@ export default function SublocationPage({
           </FeaturedBlock>
         )}
 
-        {/* ── Today at <sublocation> — camera page only ── */}
-        {camera && frames.length > 0 && (
-          <div className="section-y">
-            <SnapshotStrip
-              sublocationName={sublocation.name}
-              stateSlug={stateSlug}
-              sublocationSlug={sublocation.slug}
-              cameraSlug={camera.slug}
-              frames={frames}
-              sunrise={weather?.sunrise}
-              sunset={weather?.sunset}
-            />
-          </div>
-        )}
-
-        {/* ── About + side column ── */}
-        <div
-          className={`grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px] ${
-            hasAbout || hasVisit ? 'section-y' : 'pt-12'
-          }`}
-        >
-          <div>
-            {camera && (
-              <AboutSection
-                title={`About ${camera.title}`}
-                text={camera.about}
-              />
-            )}
-            <AboutSection
-              title={`About ${sublocation.name}`}
-              text={sublocation.about}
-            />
-          </div>
-          <aside className="flex flex-col gap-4 lg:sticky lg:top-24">
-            {hasVisit && <PlanVisitCard sublocation={sublocation} />}
-            {/* Third distinct creative on desktop: the 320px column takes the
-                mobile unit, so the right-rail ad is not repeated. Hidden below
-                xl, where the root layout already shows the mobile slot. */}
-            <BannerSlot
-              placement="mobile"
-              videoId={camera?.video_id}
-              sublocationId={camera ? undefined : sublocation.sublocation_id}
-              className="hidden xl:block"
-            />
-          </aside>
-        </div>
-
-        {/* ── Upcoming events ── */}
-        {events.length > 0 && (
-          <UpcomingSection
-            events={events}
-            stateSlug={stateSlug}
-            currentVideoId={camera?.video_id}
-          />
-        )}
-
-        {/* ── Field notes ── */}
-        {relatedPosts.length > 0 && <FieldNotesSection posts={relatedPosts} />}
-
         {/* ── More in this state ── */}
         {others.length > 0 && (
-          <section className="section-y" aria-labelledby="more-in-state">
-            <SectionHead
+          <section className="mt-10" aria-labelledby="more-in-state">
+            <SectionTitle
               id="more-in-state"
               title={`More in ${sublocation.state_name}`}
+              aside={
+                <Link
+                  to="/locations/$slug"
+                  params={{ slug: stateSlug }}
+                  className={MORE_LINK}
+                >
+                  All of {sublocation.state_name}
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              }
             />
-            <CameraGrid>
+            <CameraGrid dense>
               {others.map((s) => (
                 <PosterTile
                   key={s.sublocation_id}
+                  as="h3"
                   title={s.name}
                   meta={sublocationMeta(s)}
                   poster={s.poster_url || undefined}
@@ -383,33 +431,80 @@ export default function SublocationPage({
         )}
 
         {/* Empty state — framed as an invitation (the page is noindex'd). */}
-        {videos.length === 0 && (
-          <Reveal variant="scale">
-            <Panel padding="lg" className="mt-12 py-12 text-center">
-              <VideoIcon size={32} className="mx-auto mb-4 text-overlay1" />
-              <h3>Coming to {sublocation.name}</h3>
-              <p className="mx-auto max-w-lg">
-                We don&rsquo;t have a live camera at {sublocation.name} yet.
-                Know a spot here worth watching? You could host the first one
-                &mdash; it costs nothing.
-              </p>
-              <Link to="/contact" className={CTA_CLASS}>
-                Host a camera here &rarr;
-              </Link>
-            </Panel>
-          </Reveal>
+        {!hasAnyCamera && (
+          <ComingSoon title={`Coming to ${sublocation.name}`}>
+            <p className="mx-auto max-w-[65ch] text-subtext1">
+              We don&rsquo;t have a live camera at {sublocation.name} yet. Know
+              a spot here worth watching? You could host the first one. It costs
+              nothing.
+            </p>
+            <Link to="/free-camera" className={CTA_CLASS}>
+              Host a camera here &rarr;
+            </Link>
+          </ComingSoon>
         )}
       </div>
     </div>
   )
 }
 
+/** The card a place with no camera yet shows in place of the stage. */
+export function ComingSoon({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className={`${CARD} mt-2 px-6 py-10 text-center`}>
+      <VideoIcon
+        size={32}
+        className="mx-auto mb-4 text-overlay2"
+        aria-hidden="true"
+      />
+      <h2 className="mb-2 text-xl">{title}</h2>
+      {children}
+    </div>
+  )
+}
+
+/** Previous / next camera here, in the masthead. The arrow keys do the same. */
+function CameraStep({
+  video,
+  stateSlug,
+  sublocationSlug,
+  dir,
+}: {
+  video: Video
+  stateSlug: string
+  sublocationSlug: string
+  dir: 'prev' | 'next'
+}) {
+  const label = `${dir === 'prev' ? 'Previous' : 'Next'} camera: ${video.title}`
+  return (
+    <Link
+      to="/locations/$slug/$sublocationSlug/$cameraSlug"
+      params={{ slug: stateSlug, sublocationSlug, cameraSlug: video.slug }}
+      aria-label={label}
+      title={label}
+      className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+    >
+      {dir === 'prev' && <ChevronLeft size={16} aria-hidden="true" />}
+      {dir === 'prev' ? 'Prev' : 'Next'}
+      {dir === 'next' && <ChevronRight size={16} aria-hidden="true" />}
+    </Link>
+  )
+}
+
 /**
- * The page's one live player (pre-roll gated) with title and meta beneath, the
- * "Right now" panel beside it when there is weather, and a "Watch full page"
- * link on hub pages. `children` (the camera strip) render in the player's
- * column, so they sit under the picture on desktop and above the panel when
- * the two stack on mobile. Shared with the state page.
+ * The stage: the page's one live player (pre-roll gated) with its action bar
+ * and `children` (the camera strip), then `below`, on the left, and the rail
+ * on the right:
+ * the "Right now" panel when there is weather, the offer for this camera
+ * (sponsor a cleared location, host a free camera anywhere else), then `rail`.
+ * The rail drops under the left column below 1024px. Shared with the state
+ * page, which features a camera without being its page.
  */
 export function FeaturedBlock({
   video,
@@ -419,124 +514,209 @@ export function FeaturedBlock({
   weather = null,
   lightning = null,
   alerts = [],
-  prevVideo = null,
-  nextVideo = null,
+  hasArchive = false,
+  rail,
   children,
+  below,
 }: {
-  video: Video
-  /** The camera's sublocation — needed for the full-page link and the panel. */
+  /** Null when every camera here is paused: no player, the rest stays. */
+  video: Video | null
+  /** The camera's sublocation — needed for its links, the panel and the offer. */
   sublocation?: Sublocation
   stateSlug: string
+  /** Set on the camera's own page: the bar gets archive, embed and share. */
   camera?: Camera
   weather?: Weather | null
   lightning?: LightningResult
   alerts?: Array<Alert>
-  /** The previous/next camera in the sublocation's poster-strip order. */
-  prevVideo?: Video | null
-  nextVideo?: Video | null
+  /** Whether the camera has archived stills to link to. */
+  hasArchive?: boolean
+  /** More rail blocks, under the offer. */
+  rail?: React.ReactNode
+  /** The strip under the player's bar. */
   children?: React.ReactNode
+  /** The rest of the left column. On a phone the rail comes before it, so
+   *  the conditions are not pushed under the long reading. */
+  below?: React.ReactNode
 }) {
-  const panel = weather && sublocation
-  const showCameraNav = Boolean(camera && sublocation && prevVideo && nextVideo)
   return (
-    <div
-      className={`pt-12 ${
-        panel ? 'grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(300px,1fr)]' : ''
-      }`}
-    >
-      <div>
-        <CameraPlayer camera={video} />
-        {showCameraNav && sublocation && prevVideo && nextVideo && (
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <Link
-              to="/locations/$slug/$sublocationSlug/$cameraSlug"
-              params={{
-                slug: stateSlug,
-                sublocationSlug: sublocation.slug,
-                cameraSlug: prevVideo.slug,
-              }}
-              aria-label={`Previous camera: ${prevVideo.title}`}
-              title={`Previous camera: ${prevVideo.title}`}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-border-input px-3 py-1.5 text-sm text-label transition-colors hover:border-accent hover:text-accent-ink"
-            >
-              <ChevronLeft size={16} className="shrink-0" />
-              <span className="truncate">{prevVideo.title}</span>
-            </Link>
-            <Link
-              to="/locations/$slug/$sublocationSlug/$cameraSlug"
-              params={{
-                slug: stateSlug,
-                sublocationSlug: sublocation.slug,
-                cameraSlug: nextVideo.slug,
-              }}
-              aria-label={`Next camera: ${nextVideo.title}`}
-              title={`Next camera: ${nextVideo.title}`}
-              className="inline-flex min-w-0 items-center justify-end gap-1.5 rounded-lg border border-border-input px-3 py-1.5 text-sm text-label transition-colors hover:border-accent hover:text-accent-ink"
-            >
-              <span className="truncate">{nextVideo.title}</span>
-              <ChevronRight size={16} className="shrink-0" />
-            </Link>
-          </div>
-        )}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="mb-0 font-display text-h2">{video.title}</h2>
-            <p className="mt-1 mb-0 flex flex-wrap items-center gap-3 font-mono text-xs text-label">
-              <span className="inline-flex items-center gap-1">
-                <MapPin size={11} className="text-overlay2" />
+    // `auto 1fr`: the first row is exactly as tall as the player's block, so
+    // a rail taller than it never opens a gap above `below`.
+    <div className={`${RAIL_GRID} lg:grid-rows-[auto_1fr]`}>
+      <div className="min-w-0 lg:col-start-1">
+        {/* Keyed by camera, so the pre-roll starts fresh for each one. */}
+        {video && <CameraPlayer key={video.video_id} camera={video} />}
+        {!video ? null : camera && sublocation ? (
+          <CameraActions
+            camera={camera}
+            sublocation={sublocation}
+            stateSlug={stateSlug}
+            hasArchive={hasArchive}
+          />
+        ) : (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-sm border border-border bg-surface0 px-4 py-3">
+            <div className="min-w-0">
+              <h2 className="mb-0 truncate font-display text-lg leading-tight font-semibold tracking-tight">
+                {video.title}
+              </h2>
+              <p className="mt-0.5 mb-0 truncate text-sm leading-snug text-subtext1">
                 {video.sublocation_name
                   ? `${video.sublocation_name}, ${video.state_name}`
                   : video.state_name}
-              </span>
-              {camera && (
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  <Eye size={12} className="text-overlay2" />
-                  {(camera.view_count ?? 0).toLocaleString('en-US')} view
-                  {camera.view_count === 1 ? '' : 's'}
-                </span>
-              )}
-            </p>
+              </p>
+            </div>
+            {sublocation && (
+              <Link
+                to="/locations/$slug/$sublocationSlug/$cameraSlug"
+                params={{
+                  slug: stateSlug,
+                  sublocationSlug: sublocation.slug,
+                  cameraSlug: video.slug,
+                }}
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              >
+                Open camera page &rarr;
+              </Link>
+            )}
           </div>
-          {!camera && sublocation && (
-            <Link
-              to="/locations/$slug/$sublocationSlug/$cameraSlug"
-              params={{
-                slug: stateSlug,
-                sublocationSlug: sublocation.slug,
-                cameraSlug: video.slug,
-              }}
-              className={CTA_CLASS}
-            >
-              Watch full page &rarr;
-            </Link>
-          )}
-        </div>
-        {camera && sublocation && (
-          <details className="group mt-2">
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 font-mono text-xs text-label transition-colors hover:text-accent-ink">
-              <Code size={13} />
-              Embed this camera
-            </summary>
-            <EmbedSnippet
-              className="mt-2"
-              stateSlug={stateSlug}
-              sublocationSlug={sublocation.slug}
-              cameraSlug={camera.slug}
-              title={camera.title}
-            />
-          </details>
         )}
         {children}
       </div>
-      {panel && (
-        <NowPanel
-          weather={weather}
-          sublocation={sublocation}
-          lightning={lightning}
-          alerts={alerts}
+      <aside className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        {weather && sublocation && (
+          <NowPanel
+            weather={weather}
+            sublocation={sublocation}
+            lightning={lightning}
+            alerts={alerts}
+          />
+        )}
+        <OfferCard
+          cam={video && sublocation ? { video, stateSlug, sublocation } : null}
         />
+        {rail}
+      </aside>
+      <div className="flex min-w-0 flex-col gap-10 empty:hidden lg:col-start-1 lg:mt-4">
+        {below}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The bar under the player on a camera's own page: its archive, the place's
+ * conditions, the embed code (opens in place), a share link, and who hosts it.
+ */
+function CameraActions({
+  camera,
+  sublocation,
+  stateSlug,
+  hasArchive,
+}: {
+  camera: Camera
+  sublocation: Sublocation
+  stateSlug: string
+  hasArchive: boolean
+}) {
+  const [embedOpen, setEmbedOpen] = useState(false)
+  const [copied, copy] = useCopy()
+  const params = { slug: stateSlug, sublocationSlug: sublocation.slug }
+  return (
+    <div className="mt-2 rounded-sm border border-border bg-surface0">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2">
+        {hasArchive && (
+          <Link
+            to="/locations/$slug/$sublocationSlug/$cameraSlug/archive"
+            params={{ ...params, cameraSlug: camera.slug }}
+            className={ACTION}
+          >
+            <History size={16} aria-hidden="true" />
+            Archive
+          </Link>
+        )}
+        {sublocation.lat != null && sublocation.lng != null && (
+          <Link
+            to="/locations/$slug/$sublocationSlug/conditions"
+            params={params}
+            className={ACTION}
+          >
+            <CloudSun size={16} aria-hidden="true" />
+            Conditions
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={() => setEmbedOpen((open) => !open)}
+          aria-expanded={embedOpen}
+          aria-controls="embed-panel"
+          className={`${ACTION} ${embedOpen ? 'text-accent-ink' : ''}`}
+        >
+          <Code size={16} aria-hidden="true" />
+          Embed
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            copy(
+              `${SITE_URL}/locations/${stateSlug}/${sublocation.slug}/${camera.slug}`,
+            )
+          }
+          // Fixed width: the label changes, the bar must not shift.
+          className={`${ACTION} w-28`}
+        >
+          {copied ? (
+            <Check size={16} aria-hidden="true" />
+          ) : (
+            <Share2 size={16} aria-hidden="true" />
+          )}
+          <span aria-live="polite">
+            {copied ? 'Link copied' : 'Share link'}
+          </span>
+        </button>
+        {sublocation.host_name && (
+          <span className="text-sm text-subtext1 sm:ml-auto">
+            Hosted by{' '}
+            {sublocation.host_url ? (
+              <a
+                href={sublocation.host_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-accent-ink underline-offset-4 hover:underline"
+              >
+                {sublocation.host_name} ↗
+              </a>
+            ) : (
+              <span className="font-medium text-text">
+                {sublocation.host_name}
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+      {embedOpen && (
+        <div id="embed-panel" className="border-t border-border p-4">
+          <EmbedSnippet
+            stateSlug={stateSlug}
+            sublocationSlug={sublocation.slug}
+            cameraSlug={camera.slug}
+            title={camera.title}
+          />
+        </div>
       )}
     </div>
+  )
+}
+
+/** Editorial copy in a tight card, the prose capped at a readable measure. */
+export function AboutBlock({ title, text }: { title: string; text: string }) {
+  if (!text.trim()) return null
+  return (
+    <section className={`${CARD} p-5 sm:p-6`}>
+      <h2 className="mb-3 text-xl leading-tight">{title}</h2>
+      <div className="max-w-[65ch] [&_h2]:mt-6 [&_h2]:text-lg [&_p:last-child]:mb-0 [&_ul:last-child]:mb-0">
+        <EditorialText text={text} />
+      </div>
+    </section>
   )
 }
 
@@ -567,8 +747,7 @@ export function EventWhen({ iso }: { iso: string }) {
 
 /**
  * Up to 3 upcoming events, shown on a camera or sublocation page. Renders
- * nothing when there are none — the caller already guards this, but the
- * guard lives here too since the component is exported nowhere else.
+ * nothing when there are none.
  */
 export function UpcomingSection({
   events,
@@ -582,16 +761,18 @@ export function UpcomingSection({
 }) {
   if (events.length === 0) return null
   return (
-    <section className="section-y" aria-labelledby="upcoming-events">
-      <SectionHead id="upcoming-events" title="Upcoming" />
+    <section aria-labelledby="upcoming-events">
+      <SectionTitle id="upcoming-events" title="Upcoming" />
       <RuledGrid cols={3}>
         {events.map((e) => (
-          <RuledCell key={e.event_id}>
-            <p className="mono-label mb-2 leading-none">
+          <RuledCell key={e.event_id} className="p-5">
+            <p className="mb-1.5 text-xs leading-none text-subtext1">
               <EventWhen iso={e.starts_at} />
             </p>
-            <h3 className="mb-2 line-clamp-2 text-h3 text-text">{e.title}</h3>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 className="mb-2 line-clamp-2 text-body leading-snug text-text">
+              {e.title}
+            </h3>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               {e.video_id != null &&
                 e.video_slug &&
                 e.video_id !== currentVideoId && (
@@ -602,7 +783,7 @@ export function UpcomingSection({
                       sublocationSlug: e.sublocation_slug,
                       cameraSlug: e.video_slug,
                     }}
-                    className="text-xs font-medium text-accent-ink hover:underline"
+                    className={`text-sm ${MORE_LINK}`}
                   >
                     Watch here &rarr;
                   </Link>
@@ -612,7 +793,7 @@ export function UpcomingSection({
                   href={e.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs font-medium text-accent-ink hover:underline"
+                  className={`text-sm ${MORE_LINK}`}
                 >
                   Event site ↗
                 </a>
@@ -625,24 +806,28 @@ export function UpcomingSection({
   )
 }
 
-/**
- * Up to 3 related published Field notes, shown on a camera or sublocation
- * page. Renders nothing when there are none — the caller already guards this,
- * but the guard lives here too since the component is exported nowhere else.
- */
+/** Up to 3 related published Field notes. Renders nothing when there are none. */
 function FieldNotesSection({ posts }: { posts: Array<RelatedPost> }) {
   if (posts.length === 0) return null
   return (
-    <section className="section-y" aria-labelledby="field-notes">
-      <SectionHead id="field-notes" title="Field notes" />
+    <section aria-labelledby="field-notes">
+      <SectionTitle
+        id="field-notes"
+        title="Field notes"
+        aside={
+          <Link to="/notes" className={MORE_LINK}>
+            All notes <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        }
+      />
       <RuledGrid cols={3}>
         {posts.map((p) => (
           <RuledCell
             key={p.post_id}
-            className="relative transition-colors hover:bg-surface1"
+            className="relative p-5 transition-colors hover:bg-surface1"
           >
             {p.published_at && (
-              <p className="mono-label mb-2 leading-none">
+              <p className="num mb-1.5 text-xs leading-none text-subtext1">
                 {new Date(p.published_at).toLocaleDateString('en-US', {
                   month: 'short',
                   day: 'numeric',
@@ -650,7 +835,7 @@ function FieldNotesSection({ posts }: { posts: Array<RelatedPost> }) {
                 })}
               </p>
             )}
-            <h3 className="mb-1.5 line-clamp-2 text-h3 text-text">
+            <h3 className="mb-1.5 line-clamp-2 text-body leading-snug text-text">
               <Link
                 to="/notes/$slug"
                 params={{ slug: p.slug }}
@@ -673,31 +858,36 @@ function FieldNotesSection({ posts }: { posts: Array<RelatedPost> }) {
 
 /** One-line tile meta for a sublocation: its tagline and/or camera count. */
 export function sublocationMeta(s: Sublocation): string {
-  const count = `${s.video_count} camera${s.video_count === 1 ? '' : 's'}`
+  const count = plural(s.video_count, 'camera')
   return s.description ? `${s.description} · ${count}` : count
 }
 
 function PlanVisitCard({ sublocation: s }: { sublocation: Sublocation }) {
   return (
-    <Panel>
-      <p className="mono-label mb-3 leading-none">Plan a visit</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+    <section className={`${CARD} p-4`} aria-labelledby="plan-a-visit">
+      <h2
+        id="plan-a-visit"
+        className="mb-3 font-display text-body leading-tight font-semibold tracking-tight"
+      >
+        Plan a visit
+      </h2>
+      <dl className="mb-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {s.address && (
           <>
-            <dt className="text-label">Address</dt>
+            <dt className="text-subtext1">Address</dt>
             <dd className="mb-0 whitespace-pre-line text-text">{s.address}</dd>
           </>
         )}
         {s.host_name && (
           <>
-            <dt className="text-label">Host</dt>
+            <dt className="text-subtext1">Host</dt>
             <dd className="mb-0 text-text">
               {s.host_url ? (
                 <a
                   href={s.host_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent-ink hover:underline"
+                  className="text-accent-ink underline-offset-4 hover:underline"
                 >
                   {s.host_name}
                 </a>
@@ -709,7 +899,7 @@ function PlanVisitCard({ sublocation: s }: { sublocation: Sublocation }) {
         )}
         {s.host_since && (
           <>
-            <dt className="text-label">Since</dt>
+            <dt className="text-subtext1">Since</dt>
             <dd className="mb-0 text-text">{sinceLabel(s.host_since)}</dd>
           </>
         )}
@@ -721,11 +911,11 @@ function PlanVisitCard({ sublocation: s }: { sublocation: Sublocation }) {
           href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address || `${s.lat},${s.lng}`)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-3 inline-block text-sm font-medium text-accent-ink hover:underline"
+          className="mt-3 inline-block text-sm font-semibold text-accent-ink underline-offset-4 hover:underline"
         >
           Open in Maps ↗
         </a>
       )}
-    </Panel>
+    </section>
   )
 }
