@@ -12,10 +12,10 @@ import { buttonClasses } from '@/components/Button'
  * line-up starts to change.
  */
 const PROOF_CAMERAS = [
+  { id: 20, name: 'Las Vegas Blvd at Bellagio', place: 'Las Vegas, Nevada' },
+  { id: 14, name: 'Bay Bridge East Span', place: 'San Francisco, California' },
   { id: 7, name: 'Venice 2', place: 'Venice Marina, Louisiana' },
   { id: 9, name: 'Venice 3', place: 'Venice Marina, Louisiana' },
-  { id: 14, name: 'Bay Bridge East Span', place: 'San Francisco, California' },
-  { id: 20, name: 'Las Vegas Blvd at Bellagio', place: 'Las Vegas, Nevada' },
 ]
 
 /**
@@ -37,7 +37,7 @@ export default function ConstructionHero() {
         >
           See every job site from one wall.
         </h1>
-        <p className="mb-8 max-w-[50ch] text-lg text-subtext1">
+        <p className="mb-8 max-w-[50ch] text-lg text-pretty text-subtext1">
           Live view, time-lapse and site weather for your whole team. Use an
           RTSP camera you already have, or we ship an Axis kit that arrives set
           up, with no PC to run on site.
@@ -45,7 +45,11 @@ export default function ConstructionHero() {
         <div className="flex flex-wrap gap-3">
           <a
             href="#configure"
-            className={buttonClasses({ variant: 'primary', size: 'lg' })}
+            className={buttonClasses({
+              variant: 'primary',
+              size: 'lg',
+              className: 'max-sm:w-full',
+            })}
           >
             Price your site
             <ArrowDown size={16} aria-hidden="true" />
@@ -53,7 +57,11 @@ export default function ConstructionHero() {
           <Link
             to="/locations/$slug/$sublocationSlug"
             params={{ slug: 'louisiana', sublocationSlug: 'venice-marina' }}
-            className={buttonClasses({ variant: 'secondary', size: 'lg' })}
+            className={buttonClasses({
+              variant: 'secondary',
+              size: 'lg',
+              className: 'max-sm:w-full',
+            })}
           >
             See a live camera
             <ArrowRight size={16} aria-hidden="true" />

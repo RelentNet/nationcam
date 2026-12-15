@@ -53,7 +53,7 @@ export default function RevenueLanes() {
   ]
 
   return (
-    <section className="measure section-y" aria-labelledby="home-lanes">
+    <section className="measure pt-14 sm:pt-16" aria-labelledby="home-lanes">
       <h2 id="home-lanes" className="mb-2">
         Put NationCam to work
       </h2>

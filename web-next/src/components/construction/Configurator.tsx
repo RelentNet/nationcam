@@ -116,11 +116,11 @@ function Pick({
         value={value}
         checked={checked}
         onChange={onChange}
-        className="peer sr-only"
+        className="peer sr-only forced-colors:not-sr-only forced-colors:mt-1 forced-colors:h-4 forced-colors:w-4"
       />
       <span
         aria-hidden="true"
-        className={`mt-1 h-4 w-4 border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface2)] ${
+        className={`mt-1 h-4 w-4 border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_3px_var(--color-surface2)] forced-colors:hidden ${
           type === 'radio' ? 'rounded-full' : 'rounded-sm'
         }`}
       />
@@ -230,13 +230,13 @@ export default function Configurator({ config, set }: ConfigProps) {
                   value={p.id}
                   checked={config.plan === p.id}
                   onChange={() => set({ plan: p.id })}
-                  className="peer sr-only"
+                  className="peer sr-only forced-colors:not-sr-only forced-colors:mt-1 forced-colors:h-5 forced-colors:w-5"
                 />
                 {/* Drawn, not the native control: an unpicked native radio
                     is a white disc on charcoal. */}
                 <span
                   aria-hidden="true"
-                  className="mt-1 h-5 w-5 shrink-0 rounded-full border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_4px_var(--color-surface1)]"
+                  className="mt-1 h-5 w-5 shrink-0 rounded-full border border-border-input peer-checked:border-accent peer-checked:bg-accent peer-checked:shadow-[inset_0_0_0_4px_var(--color-surface1)] forced-colors:hidden"
                 />
               </span>
               <span>
@@ -275,6 +275,7 @@ export default function Configurator({ config, set }: ConfigProps) {
             <Group
               id="cfg-camera"
               title="Camera"
+              role="group"
               aside={
                 <div
                   role="group"
@@ -288,7 +289,11 @@ export default function Configurator({ config, set }: ConfigProps) {
                 </div>
               }
             >
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div
+                role="radiogroup"
+                aria-labelledby="cfg-camera"
+                className="grid gap-2 sm:grid-cols-3"
+              >
                 {acquisitions.map((a) => (
                   <Pick
                     key={a.id}

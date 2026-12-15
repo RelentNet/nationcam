@@ -167,11 +167,15 @@ export default function LiveWall({
               </p>
               <p className="mb-0 truncate text-sm leading-snug text-subtext1">
                 {main.sublocation.name}, {main.video.state_name}
-                {here && <span className="sm:hidden"> · {here}</span>}
               </p>
+              {conditions && (
+                <p className="num mb-0 min-h-[1lh] truncate text-xs leading-snug text-subtext1 lg:hidden">
+                  {here || '\u00A0'}
+                </p>
+              )}
             </div>
             {here && (
-              <p className="num mb-0 hidden shrink-0 text-sm font-medium text-text sm:block">
+              <p className="num mb-0 hidden shrink-0 text-sm font-medium text-text lg:block">
                 {here}
               </p>
             )}
@@ -204,10 +208,10 @@ export default function LiveWall({
           <p className="mt-4 mb-0 text-sm text-subtext1">
             Free to watch. Pick a tile to switch cameras.
           </p>
-          {/* Two columns, as many rows as the card has room for (at least
-              four); the full list is further down the page. */}
+          {/* Top eight states in two columns of four rows; the full index sits
+              lower on the page so no hidden links are clipped in the DOM. */}
           <ul className="wall-states">
-            {states.map((s) => (
+            {states.slice(0, 8).map((s) => (
               <li key={s.state_id}>
                 <Link to="/locations/$slug" params={{ slug: s.slug }}>
                   {s.name}
@@ -232,13 +236,19 @@ export default function LiveWall({
               ? { topic: 'sponsor', camera: main?.video.title }
               : undefined
           }
-          className="wall-card"
+          className="wall-card group"
         >
           <strong className="block min-h-[2lh] font-display text-lg leading-tight font-semibold">
             {offer.title}
           </strong>
-          <span className="mt-1 block min-h-[3lh] text-sm leading-snug text-subtext1">
+          <span className="mt-1 block min-h-[2lh] text-sm leading-snug text-subtext1">
             {offer.text}
+          </span>
+          <span className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-ink underline-offset-4 group-hover:underline">
+            {offer.kind === 'sponsor'
+              ? 'Advertise on this feed'
+              : 'Apply for a free camera'}
+            <ArrowRight size={16} aria-hidden="true" />
           </span>
         </Link>
 

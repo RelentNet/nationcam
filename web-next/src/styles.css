@@ -819,22 +819,36 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 .stream-controls .volume-slider {
+  display: flex;
+  align-items: center;
   width: 0;
   overflow: hidden;
   transition: width 200ms ease;
 }
 
-.stream-controls .volume-group:hover .volume-slider {
+.stream-controls .volume-group:hover .volume-slider,
+.stream-controls .volume-group:focus-within .volume-slider {
   width: 64px;
 }
 
 .stream-controls input[type='range'] {
   appearance: none;
   -webkit-appearance: none;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.stream-controls input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.3);
-  cursor: pointer;
+}
+
+.stream-controls input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .stream-controls input[type='range']::-webkit-slider-thumb {
@@ -842,6 +856,15 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   -webkit-appearance: none;
   width: 12px;
   height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: white;
+}
+
+.stream-controls input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: none;
   border-radius: 50%;
   background: white;
 }
@@ -1014,9 +1037,9 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: var(--wall-bar);
+  min-height: var(--wall-bar);
   margin-top: var(--wall-gap);
-  padding: 0 12px 0 16px;
+  padding: 10px 12px 10px 16px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface0);
@@ -1069,27 +1092,22 @@ a.wall-card.primary:hover {
   background: var(--color-surface0);
 }
 
-/* The state list: two columns that take whatever height the card has left.
-   As many whole rows as fit are shown and they share the height between
-   them, so the card has no empty band; rows past the last one that fits are
-   0 tall and clipped. Never fewer than four rows (eight states). */
+/* The state list: top eight states in two columns of four rows. Every row is
+   visible in the DOM with no clipped links; the full list sits lower on the page. */
 .wall-states {
   display: grid;
   flex: 1 1 160px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(auto-fill, minmax(40px, 1fr));
-  grid-auto-rows: 0;
+  grid-template-rows: repeat(4, minmax(38px, 1fr));
   column-gap: 20px;
-  min-height: 160px;
+  min-height: 152px;
   margin: 16px 0 0;
   padding: 0;
-  overflow: hidden;
   list-style: none;
 }
 
 .wall-states li {
   min-height: 0;
-  overflow: hidden;
 }
 
 .wall-states a {
@@ -1135,11 +1153,11 @@ a.wall-card.primary:hover {
 }
 
 @media (max-width: 639px) {
-  /* Phone: the main screen full width, its bar right under it, then two
-     tiles and three. The mosaic box dissolves so the bar can sit between. */
+  /* Phone: the main screen full width, its bar right under it, then two rows
+     of two tiles plus a wide fifth tile so every camera title stays legible. */
   .wall-screen {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--wall-gap);
   }
   .wall-mosaic {
@@ -1157,16 +1175,16 @@ a.wall-card.primary:hover {
   }
   .wall-tile {
     order: 2;
-    grid-column: span 3;
     aspect-ratio: 16 / 9;
   }
-  .wall-tile:nth-of-type(n + 3) {
-    grid-column: span 2;
-    aspect-ratio: 4 / 3;
+  .wall-tile:nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
+    aspect-ratio: 21 / 9;
   }
   .wall-tile-label {
     right: 8px;
     left: 8px;
+    font-size: 13px;
   }
   .wall-rail {
     grid-template-columns: minmax(0, 1fr);
