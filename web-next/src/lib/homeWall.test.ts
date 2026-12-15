@@ -5,6 +5,7 @@ import {
   WALL_SIZE,
   flagshipTier,
   formatCoords,
+  isFlakySource,
   isSponsorable,
   mapCamera,
   networkStat,
@@ -240,6 +241,44 @@ describe('the wall puts the best-looking cameras first', () => {
   it('still uses a road camera when nothing better is left', () => {
     expect(ids(pickWallCameras(venice1, [iowa, vegas], states, subs))).toEqual([
       6, 20, 58,
+    ])
+  })
+})
+
+describe('the wall keeps flaky feeds off while healthy ones are left', () => {
+  // Nevada DOT's real stream hosts, which often answer with a black still.
+  const nv = (id: number, host: string) =>
+    cam(id, 5, 50, {
+      src: `https://${host}:443/vegasxcd02/${id}/playlist.m3u8`,
+      poster_url: `/api/hls/${id}/poster.jpg`,
+    })
+  const bellagio = nv(20, 'd1wse2.its.nv.gov')
+  const sphere = nv(21, 'd1wse2.its.nv.gov')
+
+  it('knows the Nevada DOT hosts, and only those', () => {
+    expect(isFlakySource(bellagio)).toBe(true)
+    expect(isFlakySource({ src: 'https://www.nvroads.com/cam/1.m3u8' })).toBe(
+      true,
+    )
+    expect(isFlakySource(donner)).toBe(false)
+    expect(isFlakySource(venice1)).toBe(false)
+    expect(isFlakySource({ src: 'https://its.nv.gov.example/x.m3u8' })).toBe(
+      false,
+    )
+  })
+
+  it('puts every healthy camera with a still on the wall first', () => {
+    // The Strip is scenic and the most watched, yet it waits for the rest.
+    const byViews = [bellagio, sphere, iowa, donner, copper, pickleball]
+    expect(ids(pickWallCameras(venice1, byViews, states, subs, 5))).toEqual([
+      6, 12, 15, 24, 58,
+    ])
+  })
+
+  it('uses a flaky feed to fill a wall that would otherwise be short', () => {
+    const byViews = [bellagio, donner, copper]
+    expect(ids(pickWallCameras(venice1, byViews, states, subs))).toEqual([
+      6, 15, 24, 20,
     ])
   })
 })

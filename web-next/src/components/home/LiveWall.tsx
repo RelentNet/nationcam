@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Video as VideoIcon } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { LightningResult, Weather } from '@/lib/types'
@@ -10,7 +10,7 @@ import { routePlateFor } from '@/lib/usMap'
 import { trackEvent } from '@/lib/analytics'
 import { cameraStill } from '@/lib/stills'
 import StreamPlayer from '@/components/StreamPlayer'
-import { usePosterTick } from '@/components/PosterTile'
+import { READOUT, SignalSlate, usePosterTick } from '@/components/PosterTile'
 import { UsCameraMap } from '@/components/map/UsCameraMap'
 import { OnAirBadge, RouteSign } from '@/components/map/RouteSign'
 
@@ -92,6 +92,34 @@ const brackets = [
   'right-3 bottom-3 border-r-[1.5px] border-b-[1.5px]',
 ]
 
+/** The two ways on: the full directory and private cameras. */
+function NextSteps({
+  cameras,
+  className,
+}: {
+  cameras: number
+  className: string
+}) {
+  return (
+    <nav aria-label="Next steps" className={`flex ${className}`}>
+      <Link
+        to="/locations"
+        className={`${strip} grow justify-center border-border text-text no-underline hover:bg-surface1 hover:text-accent-ink sm:border-l`}
+      >
+        All <span className="num">{cameras}</span> cameras
+        <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+      <Link
+        to="/pricing"
+        className={`${strip} grow justify-center border-l border-border text-accent-ink no-underline hover:bg-surface1`}
+      >
+        Private Overwatch
+        <ArrowRight size={16} aria-hidden="true" />
+      </Link>
+    </nav>
+  )
+}
+
 /**
  * The home page's control room. RADAR MAP (default): every placeable camera
  * on the US map beside the program monitor. MASTER WALL: the program monitor
@@ -112,6 +140,19 @@ export default function LiveWall({
   const [mapState, setMapState] = useState<string | null | undefined>()
   const tick = usePosterTick()
   const bus = useRef<HTMLOListElement>(null)
+  // Cameras whose still would not load (a feed refusing or down right now),
+  // for this refresh only: the next tick tries every camera again.
+  const [failedAt, setFailedAt] = useState({ tick, ids: new Set<number>() })
+  const failed = failedAt.tick === tick ? failedAt.ids : new Set<number>()
+  const fail = (id: number) =>
+    setFailedAt((prev) =>
+      prev.tick === tick && prev.ids.has(id)
+        ? prev
+        : {
+            tick,
+            ids: new Set(prev.tick === tick ? prev.ids : []).add(id),
+          },
+    )
 
   const pins = useMemo(
     () => network.map(mapCamera).filter((c): c is MapCameraItem => c !== null),
@@ -177,8 +218,8 @@ export default function LiveWall({
       aria-label="Live camera control room"
     >
       {/* Control strip */}
-      <div className="flex flex-wrap items-stretch border border-border bg-surface0">
-        <h1 className="mb-0 flex min-h-11 items-center gap-2.5 border-r border-border px-3 font-mono text-sm font-semibold tracking-[0.12em] whitespace-nowrap text-subtext1 uppercase sm:px-4">
+      <div className="flex items-stretch border border-border bg-surface0 sm:flex-wrap">
+        <h1 className="mb-0 flex min-h-11 min-w-0 items-center gap-2.5 border-r border-border px-3 max-sm:flex-1 font-mono text-sm font-semibold tracking-[0.12em] whitespace-nowrap text-subtext1 uppercase sm:px-4">
           <span
             aria-hidden="true"
             className="size-2 rounded-full bg-live shadow-[0_0_8px_var(--color-live-glow)]"
@@ -193,14 +234,14 @@ export default function LiveWall({
         <div
           role="group"
           aria-label="View"
-          className="flex border-r border-border"
+          className="flex shrink-0 border-border sm:border-r"
         >
           {(
             [
-              ['map', 'Radar map'],
-              ['wall', 'Master wall'],
+              ['map', 'Radar', 'Radar map'],
+              ['wall', 'Wall', 'Master wall'],
             ] as const
-          ).map(([value, name]) => (
+          ).map(([value, short, name]) => (
             <button
               key={value}
               type="button"
@@ -216,29 +257,14 @@ export default function LiveWall({
                 aria-hidden="true"
                 className={`size-1.5 ${mode === value ? 'bg-accent shadow-[0_0_8px_var(--color-accent)]' : 'bg-overlay1'}`}
               />
-              {name}
+              <span className="sm:hidden">{short}</span>
+              <span className="max-sm:hidden">{name}</span>
             </button>
           ))}
         </div>
-        <nav
-          aria-label="Next steps"
-          className="flex grow basis-full border-t border-border sm:ml-auto sm:grow-0 sm:basis-auto sm:border-t-0"
-        >
-          <Link
-            to="/locations"
-            className={`${strip} grow justify-center text-text no-underline hover:bg-surface1 hover:text-accent-ink sm:border-l sm:border-border`}
-          >
-            All <span className="num">{stat.cameras}</span> cameras
-            <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-          <Link
-            to="/pricing"
-            className={`${strip} grow justify-center border-l border-border text-accent-ink no-underline hover:bg-surface1`}
-          >
-            Private Overwatch
-            <ArrowRight size={16} aria-hidden="true" />
-          </Link>
-        </nav>
+        {/* On a phone these sit under the program monitor instead, so the
+            picture starts right under this one bar. */}
+        <NextSteps cameras={stat.cameras} className="ml-auto max-sm:hidden" />
       </div>
 
       <div
@@ -381,6 +407,10 @@ export default function LiveWall({
               </div>
             </div>
           )}
+          <NextSteps
+            cameras={stat.cameras}
+            className="border-t border-border sm:hidden"
+          />
         </div>
 
         {radar ? (
@@ -476,8 +506,15 @@ export default function LiveWall({
                       onClick={() => cut(cam, 'multiviewer')}
                       className="group relative block aspect-video w-full overflow-hidden bg-crust text-left"
                     >
-                      {src ? (
+                      {src && !failed.has(cam.video.video_id) ? (
                         <img
+                          ref={(img) => {
+                            // A still that failed before hydration fires no
+                            // error event.
+                            if (img?.complete && img.naturalWidth === 0)
+                              fail(cam.video.video_id)
+                          }}
+                          onError={() => fail(cam.video.video_id)}
                           src={src}
                           width={320}
                           height={180}
@@ -486,9 +523,16 @@ export default function LiveWall({
                           className={`absolute inset-0 size-full object-cover transition-opacity ${on ? 'opacity-100' : 'opacity-75 group-hover:opacity-100'}`}
                         />
                       ) : (
-                        <span className="absolute inset-0 flex items-center justify-center text-overlay2">
-                          <VideoIcon size={24} aria-hidden="true" />
-                        </span>
+                        <>
+                          <SignalSlate className="pb-5" />
+                          {!on && (
+                            <span
+                              className={`absolute top-1.5 left-1.5 z-10 ${READOUT} text-[10px]!`}
+                            >
+                              {src ? 'Signal lost' : 'No still'}
+                            </span>
+                          )}
+                        </>
                       )}
                       <span
                         aria-hidden="true"
