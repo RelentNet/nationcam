@@ -28,6 +28,14 @@ Following a 3-world visual bake-off (Live Map Radar vs Interstate Highway Broadc
 - **Row actions are always visible** in every admin list (they were hover-only, which hides them on touch). Streams sort by health by default: failed, then other non-running, then running.
 - **Accounts has one primary action** (`New customer`); `Create Account` is secondary.
 
+## 2026-12-15 · Route browser analytics through NationCam
+
+Existing builds can set `VITE_ANALYTICS_URL` to the RelentNet dashboard.
+Treat that origin like an empty setting so both use Traefik's `/_rn` routes
+without changing the Ops link. A different HTTPS origin still selects a
+custom tracker. Filter each event before sending so client-side navigation
+into or out of `/admin` keeps staff URLs out of page views and referrers.
+
 ## 2026-12-15 · Replace PostHog with self-hosted Umami & add /admin Analytics tab
 
 - **Self-hosted Umami (`analytics.relentnet.dev`).** Deployed Umami (Postgres + Node, ~200 MB RAM) in plain Docker Compose on Hetzner alongside GlitchTip (`errors.relentnet.dev`) to serve all RelentNet & client sites under one cookieless, MIT-licensed instance with a ~3.5 KB script (replacing the 220 KB `posthog-js` bundle).

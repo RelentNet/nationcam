@@ -1,16 +1,18 @@
 import { useEffect } from 'react'
+import { DEFAULT_ANALYTICS_URL } from '@/lib/adminOps'
 import { afterLoadIdle } from '@/lib/afterLoadIdle'
 
-export const DEFAULT_UMAMI_URL = 'https://analytics.relentnet.dev'
+export const DEFAULT_UMAMI_URL = '/_rn'
 export const DEFAULT_UMAMI_WEBSITE_ID = 'e9c3c99f-3186-479d-ae90-4540fc06e35b'
 
 declare global {
   interface Window {
+    nationCamBeforeSend?: typeof nationCamBeforeSend
     umami?: {
       track: (
         eventOrPayload?: string | Record<string, unknown>,
         data?: Record<string, string | number | boolean>,
-      ) => void
+      ) => void | Promise<unknown>
     }
   }
 }
@@ -20,15 +22,16 @@ export interface UmamiConfig {
   websiteId: string
 }
 
-/** Resolve Umami script host + website ID from Vite env with safe defaults. */
+/** The default dashboard origin also selects Traefik, even when set explicitly. */
 export function resolveUmamiConfig(
   env: Record<string, string | undefined>,
 ): UmamiConfig {
   const rawUrl = env.VITE_ANALYTICS_URL?.trim()
   let url = DEFAULT_UMAMI_URL
-  if (rawUrl && /^https?:\/\//i.test(rawUrl)) {
+  if (rawUrl && /^https:\/\//i.test(rawUrl)) {
     try {
-      url = new URL(rawUrl).origin
+      const { origin } = new URL(rawUrl)
+      if (origin !== DEFAULT_ANALYTICS_URL) url = origin
     } catch {
       url = DEFAULT_UMAMI_URL
     }
@@ -38,28 +41,61 @@ export function resolveUmamiConfig(
   return { url, websiteId }
 }
 
+/** Keep Umami's absolute URL or relative path, without search or fragment. */
+function publicUrl(value: unknown): string {
+  if (typeof value !== 'string' || !value) return ''
+  try {
+    const { pathname } = new URL(value, 'https://nationcam.com')
+    if (/^\/+admin(?:\/|$)/i.test(decodeURIComponent(pathname))) return ''
+    return value.split(/[?#]/, 1)[0]
+  } catch {
+    return ''
+  }
+}
+
+/** Umami calls this synchronously for page views and custom events, including SPA navigation. */
+export function nationCamBeforeSend(_type: string, payload: unknown) {
+  try {
+    if (!payload || typeof payload !== 'object' || !('url' in payload))
+      return null
+    const url = publicUrl(payload.url)
+    if (!url) return null
+    const referrer = 'referrer' in payload ? publicUrl(payload.referrer) : ''
+    return { ...payload, url, referrer }
+  } catch {
+    // Even a payload with a throwing getter must not interrupt the caller.
+    return null
+  }
+}
+
+export function injectUmami({ url, websiteId }: UmamiConfig) {
+  if (document.querySelector('script[data-umami-nationcam]')) return
+  const script = document.createElement('script')
+  script.defer = true
+  script.src = url === DEFAULT_UMAMI_URL ? '/_rn/m.js' : `${url}/script.js`
+  script.referrerPolicy = 'no-referrer'
+  script.dataset.hostUrl = url
+  script.dataset.websiteId = websiteId
+  script.dataset.domains = 'nationcam.com,www.nationcam.com'
+  script.dataset.excludeSearch = 'true'
+  script.dataset.excludeHash = 'true'
+  script.dataset.umamiNationcam = '1'
+  window.nationCamBeforeSend = nationCamBeforeSend
+  script.dataset.beforeSend = 'nationCamBeforeSend'
+  document.head.appendChild(script)
+}
+
 let injected = false
 
 /**
- * Client-only Umami bootstrap (~3.5 KB gzip, cookieless, self-hosted at
- * analytics.relentnet.dev). Runs only in production builds after load+idle so
+ * Client-only Umami bootstrap. Runs only in production builds after load+idle so
  * SSR never touches `window` and local dev traffic never pollutes prod.
  */
 export default function UmamiInit() {
   useEffect(() => {
     if (injected || !import.meta.env.PROD) return
     injected = true
-    const { url, websiteId } = resolveUmamiConfig(import.meta.env)
-    afterLoadIdle(() => {
-      if (document.querySelector('script[data-umami-nationcam]')) return
-      const s = document.createElement('script')
-      s.defer = true
-      s.src = `${url}/script.js`
-      s.dataset.websiteId = websiteId
-      s.dataset.domains = 'nationcam.com,www.nationcam.com'
-      s.dataset.umamiNationcam = '1'
-      document.head.appendChild(s)
-    })
+    afterLoadIdle(() => injectUmami(resolveUmamiConfig(import.meta.env)))
   }, [])
   return null
 }
@@ -74,7 +110,8 @@ export function trackEvent(
 ): void {
   if (typeof window === 'undefined') return
   try {
-    window.umami?.track(name, data)
+    if (typeof window.umami?.track !== 'function') return
+    void Promise.resolve(window.umami.track(name, data)).catch(() => {})
   } catch {
     /* analytics is best-effort */
   }
