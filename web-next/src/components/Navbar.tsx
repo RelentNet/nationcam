@@ -62,7 +62,7 @@ export default function Navbar() {
   return (
     <nav
       aria-label="Main"
-      className={`fixed top-0 right-0 left-0 z-40 border-b border-border transition-shadow duration-300 ${
+      className={`wide fixed top-0 right-0 left-0 z-40 border-b border-border transition-shadow duration-300 ${
         scrolled ? 'shadow-lg' : ''
       }`}
     >
@@ -73,7 +73,7 @@ export default function Navbar() {
         {/* Left: Logo */}
         <Logo />
 
-        {/* Desktop nav links — orange underline marks the current page */}
+        {/* Desktop nav links: an accent underline marks the current page */}
         <ul className="ml-2 hidden items-center gap-1 lg:flex">
           {navLinks.map(({ to, label }) => {
             const isActive =

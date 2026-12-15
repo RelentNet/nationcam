@@ -28,16 +28,13 @@ const footerSections = [
 
 export default function Footer() {
   return (
-    <footer className="border-t border-border bg-mantle">
+    <footer className="wide border-t border-border bg-mantle">
       <div className="measure pt-14 pb-8">
         <div className="grid grid-cols-1 gap-10 sm:grid-cols-[2fr_1fr_1fr]">
           {/* Brand column */}
           <div>
             <Logo />
-            <p className="mt-3.5 mb-0 font-mono text-[11px] leading-none tracking-[0.2em] text-subtext1 uppercase">
-              Live views. Anywhere.
-            </p>
-            <p className="mt-3 mb-0 max-w-[40ch] text-sm leading-[1.55] text-subtext1">
+            <p className="mt-4 mb-0 max-w-[40ch] text-sm leading-[1.55] text-subtext1">
               Live cameras from across the United States. Explore cities,
               landmarks, and communities through real-time video feeds.
             </p>
@@ -46,7 +43,9 @@ export default function Footer() {
           {/* Link columns */}
           {footerSections.map((section) => (
             <div key={section.title}>
-              <h2 className="mono-label mb-3.5">{section.title}</h2>
+              <h2 className="mb-3.5 font-sans text-sm leading-none font-semibold tracking-normal text-text">
+                {section.title}
+              </h2>
               <ul className="grid gap-2.5">
                 {section.links.map((link) => (
                   <li key={link.label}>
@@ -64,7 +63,7 @@ export default function Footer() {
         </div>
 
         {/* Bottom bar */}
-        <div className="mt-12 flex flex-wrap justify-between gap-2 border-t border-border pt-5 font-mono text-xs leading-[1.4] text-subtext1">
+        <div className="mt-12 flex flex-wrap justify-between gap-2 border-t border-border pt-5 text-sm leading-[1.4] text-subtext1">
           <span>
             &copy; {new Date().getFullYear()} NationCam. All rights reserved.
           </span>

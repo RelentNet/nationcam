@@ -1,5 +1,51 @@
 # Engineering decisions
 
+## 2026-12-15 · Live Wall redesign (Direction C) and pricing page
+
+Brandon picked Direction C of the redesign mockups: the home page opens on a
+six-camera wall. What that settled:
+
+- **Theme.** Dark charcoal is the default (base `#121417`, sky accent
+  `#38BDF8`); light is off-white with a cobalt accent (`#0052CC`). Space
+  Grotesk for display and figures, Inter for text, JetBrains Mono for data.
+  Three families is one more than REVIEW M08 allows; the brief asked for it.
+  The logo keeps its orange through `--color-brand`, so it still matches the
+  favicon and the watermark on every still. Gold is used for one thing, the
+  "Recommended" badge.
+- **Two measures.** Prose stays at 1080px. Put `wide` on a wrapper and
+  everything inside uses 1440px (navbar, footer, home, construction). The wall
+  itself runs edge to edge.
+- **No side ad columns on the home page.** The wall needs the width, so `/`
+  has one banner slot under the content at every width. Every other public
+  page keeps its two 160px columns.
+- **The sponsor offer is shown only on cameras we may sell.** `isSponsorable`
+  in `lib/homeWall.ts`: a location in `CLEARED_SPONSOR_LOCATIONS` or one with
+  a host website, and never a public agency's (state DOT, 511, `.gov`). Every
+  other camera offers "Host a free camera". Sponsoring is $150 a month shared
+  or $300 exclusive, the figures in the approved mockup; they are constants in
+  that file, not a price list in the API.
+- **`/contact?topic=sponsor`** is the sponsor inquiry. `/contact` alone is
+  still the host application, which asks for a camera's address and would
+  have been a dead end for a sponsor. It posts to the same submissions
+  endpoint as kind `contact`, so it shows in the existing Contact inbox.
+- **Prices are monthly only and come from `constructionPricing.ts`.** A plan
+  is software ($79 / $229 / $349 per camera); the camera is a separate line
+  (your own for $0, an Axis kit rented or bought). Nothing says a plan
+  includes hardware, and no annual price exists. Recorded video stays "Coming
+  soon".
+- **"Recommended", not "Most popular".** We have no sales count to back the
+  second.
+- **Other services' prices** on `/construction` are only the published
+  figures in `docs/overwatch-vs-earthcam.md` (TrueLook, Evercam; EarthCam
+  publishes none), with the date they were read. No savings claim is made.
+- **One quote configuration per page.** `ConstructionPage` owns it; the plan
+  cards and estimator at the top and the builder and quote form below edit
+  the same object, so the total a visitor sees is the one that is sent. The
+  quote request's payload did not change.
+- **Section numbers and decorative eyebrows are gone** from public pages
+  (`SectionHead` lost `number`). Step numbers stay where the steps really are
+  a sequence.
+
 ## 2026-12-15 · Recover failed external stills from HLS (REL-1244)
 
 Nevada 511 blocks the API's still requests while its streams remain accessible.

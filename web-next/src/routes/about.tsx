@@ -16,17 +16,15 @@ export const Route = createFileRoute('/about')({
 })
 
 function AboutSectionBlock({
-  number,
   title,
   children,
 }: {
-  number: string
   title: string
   children: ReactNode
 }) {
   return (
     <section className="section-y">
-      <SectionHead eyebrow="About" number={number} title={title} stacked />
+      <SectionHead title={title} stacked />
       <div className="max-w-[65ch] [&_p]:text-subtext1">{children}</div>
     </section>
   )
@@ -36,7 +34,7 @@ function AboutPage() {
   return (
     <div className="page-container">
       <article>
-        <SectionHead as="h1" eyebrow="About" title="About NationCam" stacked />
+        <SectionHead as="h1" title="About NationCam" stacked />
         <div className="max-w-[65ch]">
           <p className="text-lede text-subtext1">
             NationCam is a free network of live cameras across the United
@@ -46,7 +44,7 @@ function AboutPage() {
           </p>
         </div>
 
-        <AboutSectionBlock number="01" title="Why we built it">
+        <AboutSectionBlock title="Why we built it">
           <p>
             Some of the most useful information about a place is simply what it
             looks like today. An angler wants to see the water at the marina
@@ -62,7 +60,7 @@ function AboutPage() {
           </p>
         </AboutSectionBlock>
 
-        <AboutSectionBlock number="02" title="Where we are">
+        <AboutSectionBlock title="Where we are">
           <p>
             We started in Louisiana, on the Gulf, with cameras at Venice Marina
             — one of the most active sport-fishing marinas in the country. From
@@ -73,7 +71,7 @@ function AboutPage() {
           </p>
         </AboutSectionBlock>
 
-        <AboutSectionBlock number="03" title="How the cameras get here">
+        <AboutSectionBlock title="How the cameras get here">
           <p>
             Every feed is hosted by a real business or property owner who wants
             to share their view. Hosting is free. NationCam supplies the camera;
@@ -97,7 +95,7 @@ function AboutPage() {
           </p>
         </AboutSectionBlock>
 
-        <AboutSectionBlock number="04" title="Get in touch">
+        <AboutSectionBlock title="Get in touch">
           <p className="mb-0">
             Questions, press, partnerships, or a camera you think belongs on the
             network — reach us through our{' '}

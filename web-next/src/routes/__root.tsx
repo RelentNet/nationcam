@@ -35,7 +35,7 @@ export const Route = createRootRoute({
       // AdSense site-ownership verification ("Meta tag" method). Harmless on
       // app surfaces, and a <meta> is hoisted, so it never disturbs hydration.
       { name: 'google-adsense-account', content: 'ca-pub-7286243668972753' },
-      { name: 'theme-color', content: '#0a2f50' },
+      { name: 'theme-color', content: '#121417' },
     ],
     links: [
       { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
@@ -50,7 +50,7 @@ export const Route = createRootRoute({
       },
       {
         rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Saira:wght@600;700;800;900&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap',
+        href: 'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap',
       },
       { rel: 'stylesheet', href: appCss },
     ],
@@ -267,7 +267,9 @@ function adScopeFromMatches(matches: ReturnType<typeof useMatches>): AdScope {
  * screen while the page scrolls (the same treatment the state and sublocation
  * sidebars already use). Each `BannerSlot` renders nothing until an ad is sold,
  * so empty gutters just stay empty. Dashboard/admin/auth surfaces and the
- * ad-free construction page render full-width with no ad slots.
+ * ad-free construction page render full-width with no ad slots. The home page
+ * is the Live Wall, which runs edge to edge: it has no gutter columns and
+ * keeps the one banner slot below the content at every width.
  */
 function PageBody({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -275,6 +277,18 @@ function PageBody({ children }: { children: React.ReactNode }) {
 
   if (isAppSurface(pathname) || isAdFreeSurface(pathname)) {
     return <main className="pt-14">{children}</main>
+  }
+
+  if (pathname === '/') {
+    return (
+      <main className="pt-14">
+        {children}
+        <BannerSlot
+          placement="mobile"
+          className="mx-auto mb-10 flex justify-center px-4"
+        />
+      </main>
+    )
   }
 
   const scope = adScopeFromMatches(matches)

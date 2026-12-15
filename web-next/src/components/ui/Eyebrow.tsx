@@ -2,8 +2,6 @@ import type { ReactNode } from 'react'
 
 interface EyebrowProps {
   children: ReactNode
-  /** Section number shown first in accent ink ("01"). Plain variant only. */
-  number?: string
   /** `plain` = mono label above a heading; `pill` = the hero's accent pill
    *  with a glowing dot. */
   variant?: 'plain' | 'pill'
@@ -14,7 +12,6 @@ interface EyebrowProps {
 /** Mono uppercase eyebrow (12px JetBrains Mono, label colour). */
 export default function Eyebrow({
   children,
-  number,
   variant = 'plain',
   as: Tag = 'p',
   className = '',
@@ -36,9 +33,6 @@ export default function Eyebrow({
     <Tag
       className={`mono-label mb-3 flex flex-wrap items-center gap-2.5 ${className}`}
     >
-      {number && (
-        <span className="font-semibold text-accent-ink">{number}</span>
-      )}
       {children}
     </Tag>
   )

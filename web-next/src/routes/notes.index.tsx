@@ -106,7 +106,6 @@ function NotesHeader() {
     <Reveal variant="blur">
       <SectionHead
         as="h1"
-        eyebrow="Field notes"
         title="Field Notes"
         body="Dispatches from the marinas, waterfronts and communities on NationCam."
       />

@@ -5,11 +5,27 @@ import Button from '@/components/Button'
 import Reveal from '@/components/Reveal'
 import Panel from '@/components/ui/Panel'
 import SectionHead from '@/components/ui/SectionHead'
-import Field, { Input, Select } from '@/components/ui/Field'
+import Field, { Input, Select, Textarea } from '@/components/ui/Field'
 import { seo } from '@/lib/seo'
 import { submitContact } from '@/lib/api'
+import { formatUSD } from '@/lib/constructionPricing'
+import {
+  SPONSOR_EXCLUSIVE_MONTHLY,
+  SPONSOR_SHARED_MONTHLY,
+} from '@/lib/homeWall'
 
 export const Route = createFileRoute('/contact')({
+  // `?topic=sponsor` swaps the host application for the sponsor inquiry;
+  // `camera` names the camera the visitor came from. Anything else is ignored.
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { topic?: 'sponsor'; camera?: string } => ({
+    topic: search.topic === 'sponsor' ? 'sponsor' : undefined,
+    camera:
+      typeof search.camera === 'string'
+        ? search.camera.slice(0, 120)
+        : undefined,
+  }),
   head: () =>
     seo({
       title: 'Add Your Camera | NationCam',
@@ -36,6 +52,8 @@ const perks = [
 ]
 
 function ContactPage() {
+  const { topic, camera } = Route.useSearch()
+  if (topic === 'sponsor') return <SponsorPage camera={camera} />
   return (
     <div className="page-container">
       <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
@@ -43,7 +61,6 @@ function ContactPage() {
           <div>
             <SectionHead
               as="h1"
-              eyebrow="Join the network"
               title="Get Your Camera on NationCam"
               body="Fill out the form and our team will review your submission and get back to you about getting your camera live on the platform."
               stacked
@@ -82,6 +99,181 @@ function ContactPage() {
         </Reveal>
       </div>
     </div>
+  )
+}
+
+const sponsorOptions = [
+  {
+    title: `Shared, ${formatUSD(SPONSOR_SHARED_MONTHLY)} a month`,
+    body: 'Your video shares the camera with one other local sponsor.',
+  },
+  {
+    title: `Exclusive, ${formatUSD(SPONSOR_EXCLUSIVE_MONTHLY)} a month`,
+    body: 'You are the only sponsor on that camera.',
+  },
+  {
+    title: 'Counted, not guessed',
+    body: 'We count every play of your video and every click on your link.',
+  },
+]
+
+/** /contact?topic=sponsor: a business asking to sponsor a public camera. */
+function SponsorPage({ camera }: { camera?: string }) {
+  return (
+    <div className="page-container">
+      <div className="grid grid-cols-1 gap-10 min-[960px]:grid-cols-[4fr_7fr] min-[960px]:gap-16">
+        <div>
+          <SectionHead
+            as="h1"
+            title="Sponsor a camera"
+            body="Your 10-second video plays before the live feed on a camera local people already watch, with a link to your business."
+            stacked
+            className="mb-8"
+          />
+          <ul className="border-t border-border">
+            {sponsorOptions.map((p) => (
+              <li key={p.title} className="border-b border-border py-4">
+                <p className="mb-0 font-sans text-sm font-medium text-text">
+                  {p.title}
+                </p>
+                <p className="mb-0 text-sm text-subtext1">{p.body}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <SponsorForm camera={camera} />
+      </div>
+    </div>
+  )
+}
+
+function SponsorForm({ camera }: { camera?: string }) {
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [error, setError] = useState('')
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const data = new FormData(e.currentTarget)
+    const get = (key: string) => String(data.get(key) ?? '').trim()
+    const note = get('note')
+    setStatus('sending')
+    setError('')
+    try {
+      // Lands in the dashboard's Contact inbox; the message says what it is.
+      await submitContact({
+        name: get('name'),
+        email: get('email'),
+        kind: 'contact',
+        company: get('business'),
+        message: [
+          'Sponsorship inquiry',
+          `Business: ${get('business')}`,
+          `Camera or location: ${get('camera')}`,
+          `Option: ${get('option')}`,
+          get('website') && `Website: ${get('website')}`,
+          note && `\n${note}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        details: {
+          topic: 'sponsorship',
+          camera: get('camera'),
+          option: get('option'),
+          website: get('website'),
+        },
+      })
+      setStatus('sent')
+    } catch {
+      setStatus('idle')
+      setError('Something went wrong sending your request. Please try again.')
+    }
+  }
+
+  if (status === 'sent') {
+    return (
+      <Panel
+        accentTop
+        padding="lg"
+        className="flex flex-col items-center text-center"
+      >
+        <CheckCircle size={48} className="mb-4 text-accent-fg" />
+        <h2 className="mb-2 text-xl">Thank you</h2>
+        <p className="mb-0 max-w-sm text-subtext1">
+          We have your request and will get back to you about the camera and a
+          start date.
+        </p>
+      </Panel>
+    )
+  }
+
+  return (
+    <Panel accentTop padding="lg">
+      <form onSubmit={handleSubmit} className="grid gap-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Your name" htmlFor="sp-name" required>
+            <Input id="sp-name" name="name" required maxLength={200} />
+          </Field>
+          <Field label="Email" htmlFor="sp-email" required>
+            <Input
+              id="sp-email"
+              name="email"
+              type="email"
+              required
+              maxLength={320}
+            />
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Business" htmlFor="sp-business" required>
+            <Input id="sp-business" name="business" required maxLength={200} />
+          </Field>
+          <Field label="Website" htmlFor="sp-website">
+            <Input id="sp-website" name="website" maxLength={300} />
+          </Field>
+        </div>
+        <Field label="Camera or location" htmlFor="sp-camera" required>
+          <Input
+            id="sp-camera"
+            name="camera"
+            required
+            maxLength={200}
+            defaultValue={camera}
+          />
+        </Field>
+        <Field label="Option" htmlFor="sp-option" required>
+          <Select id="sp-option" name="option" required defaultValue="">
+            <option value="" disabled>
+              Select…
+            </option>
+            <option>Shared, {formatUSD(SPONSOR_SHARED_MONTHLY)} a month</option>
+            <option>
+              Exclusive, {formatUSD(SPONSOR_EXCLUSIVE_MONTHLY)} a month
+            </option>
+            <option>Not sure yet</option>
+          </Select>
+        </Field>
+        <Field label="Anything else" htmlFor="sp-note">
+          <Textarea id="sp-note" name="note" maxLength={2000} />
+        </Field>
+
+        {error && (
+          <p
+            role="alert"
+            className="mb-0 rounded-r-md border-l-2 border-live bg-live-glow px-3 py-2.5 text-sm font-medium text-text"
+          >
+            {error}
+          </p>
+        )}
+
+        <Button
+          text={status === 'sending' ? 'Sending...' : 'Send request'}
+          type="submit"
+          block
+          size="lg"
+          disabled={status === 'sending'}
+        />
+      </form>
+    </Panel>
   )
 }
 

@@ -57,7 +57,7 @@ interface PosterTileProps {
   tick?: number
   /** Where the tile goes; omit for a camera with no page of its own. */
   link?: LinkTarget
-  /** Popularity rank — draws the orange "#n" chip beside the title. */
+  /** Popularity rank — draws the accent "#n" chip beside the title. */
   rank?: number
   /** Heading level of the title; h3 by default, h2 directly under the page
    *  h1 (no section heading between), h4 beneath an h3. */

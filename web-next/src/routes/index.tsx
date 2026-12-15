@@ -1,6 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ArrowRight, ChevronDown } from 'lucide-react'
 import type { State, Sublocation, Video } from '@/lib/types'
 import {
   fetchAlerts,
@@ -11,17 +11,15 @@ import {
   fetchWeather,
 } from '@/lib/api'
 import { pageData } from '@/lib/v1/pageData'
-import StreamPlayer from '@/components/StreamPlayer'
-import PrerollGate from '@/components/PrerollGate'
 import PosterTile, { usePosterTick } from '@/components/PosterTile'
 import CameraGrid from '@/components/CameraGrid'
 import NowPanel from '@/components/NowPanel'
+import LiveWall from '@/components/home/LiveWall'
+import RevenueLanes from '@/components/home/RevenueLanes'
 import { buttonClasses } from '@/components/Button'
-import Eyebrow from '@/components/ui/Eyebrow'
 import Panel from '@/components/ui/Panel'
-import RuledGrid, { RuledCell } from '@/components/ui/RuledGrid'
-import SectionHead from '@/components/ui/SectionHead'
 import { pickFeatured } from '@/lib/featured'
+import { networkStat, pickWallCameras } from '@/lib/homeWall'
 import { seo, streamPoster } from '@/lib/seo'
 
 /** The ranked row shows a handful of tiles — /cameras/popular has the rest. */
@@ -99,27 +97,34 @@ function HomePage() {
     lightning,
     alerts,
   } = Route.useLoaderData()
+  // Most watched first; the plain list when that optional read failed.
+  const ranked = popularVideos.length > 0 ? popularVideos : videos
   return (
-    <div>
-      <HomeHero
-        featured={featured}
-        states={states}
-        sublocations={sublocations}
+    <div className="wide pb-(--section-y)">
+      <LiveWall
+        cameras={pickWallCameras(featured, ranked, states, sublocations)}
+        stat={networkStat(videos)}
+        states={liveStates(states)}
+        conditions={
+          featuredSub && {
+            sublocationId: featuredSub.sublocation_id,
+            weather,
+            lightning,
+          }
+        }
       />
+      <RevenueLanes />
       <MostWatchedSection
         videos={popularVideos}
         states={states}
         sublocations={sublocations}
       />
+      <StateIndex states={states} />
       {featuredSub && weather && (
         <section className="measure section-y" aria-labelledby="home-cond">
-          <SectionHead
-            id="home-cond"
-            number="02"
-            eyebrow="Conditions"
-            title={`Right now at ${featured?.title ?? featuredSub.name}`}
-            body="The same conditions row that sits on every camera and sublocation page."
-          />
+          <h2 id="home-cond" className="mb-8">
+            Right now at {featured?.title ?? featuredSub.name}
+          </h2>
           <NowPanel
             weather={weather}
             sublocation={featuredSub}
@@ -128,9 +133,7 @@ function HomePage() {
           />
         </section>
       )}
-      <NetworkSection videos={videos} />
       <FAQSection />
-      <JoinCTA />
     </div>
   )
 }
@@ -155,105 +158,6 @@ function cameraLinkFor(video: Video, { states, sublocations }: RowProps) {
   }
 }
 
-/* ──────────────────── Hero ──────────────────── */
-
-function HomeHero({
-  featured,
-  states,
-  sublocations,
-}: RowProps & { featured: Video | null }) {
-  const link = featured
-    ? cameraLinkFor(featured, { states, sublocations })
-    : undefined
-
-  return (
-    <section className="measure pt-10 pb-4 sm:pt-16 lg:pt-20">
-      <div className="grid items-center gap-10 lg:grid-cols-[7fr_6fr] lg:gap-14">
-        <div className="min-w-0">
-          <div
-            aria-hidden="true"
-            className="mb-7 h-[3px] w-16 bg-gradient-to-r from-accent to-accent-hover"
-          />
-          <Eyebrow variant="pill" className="mb-6">
-            Live cameras across America
-          </Eyebrow>
-          <h1 className="max-w-3xl text-balance text-text">
-            See America <span className="text-accent-fg">in real time</span>
-          </h1>
-          <p className="mt-5 mb-0 max-w-xl text-lede text-subtext1">
-            Explore cities, landmarks, and communities through live camera feeds
-            from coast to coast.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3 max-[480px]:flex-col max-[480px]:items-stretch">
-            <Link
-              to="/locations"
-              className={buttonClasses({
-                variant: 'primary',
-                size: 'marketing',
-              })}
-            >
-              Explore Locations <span aria-hidden="true">&rarr;</span>
-            </Link>
-            <Link
-              to="/free-camera"
-              className={buttonClasses({
-                variant: 'secondary',
-                size: 'marketing',
-              })}
-            >
-              Add Your Camera
-            </Link>
-          </div>
-        </div>
-
-        <figure className="m-0 min-w-0">
-          <Panel glow padding="none">
-            {featured ? (
-              <PrerollGate videoId={featured.video_id}>
-                <StreamPlayer
-                  src={featured.src}
-                  type={featured.type}
-                  autoplay
-                  muted
-                  live={featured.status === 'active'}
-                  projection={featured.projection}
-                  fluid
-                  audioChannels
-                />
-              </PrerollGate>
-            ) : (
-              // No public camera to feature: an empty frame rather than a
-              // hand-built Restreamer URL (DAN-242: every stream is signed
-              // through the API, so a hard-coded one would never play).
-              <div className="stream-player aspect-video">
-                <div className="absolute inset-0 flex items-center justify-center bg-crust">
-                  <p className="mb-0 font-mono text-xs text-subtext0">
-                    No live camera right now
-                  </p>
-                </div>
-              </div>
-            )}
-            <figcaption className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 font-mono text-xs tracking-[0.02em] text-label uppercase">
-              <span className="min-w-0 truncate">Featured camera</span>
-              {link ? (
-                <Link
-                  to={link.to}
-                  params={link.params}
-                  className="shrink-0 text-accent-ink hover:underline"
-                >
-                  Watch now
-                </Link>
-              ) : (
-                <span className="shrink-0">Watch now</span>
-              )}
-            </figcaption>
-          </Panel>
-        </figure>
-      </div>
-    </section>
-  )
-}
-
 /* ──────────────────── Most watched ──────────────────── */
 
 function MostWatchedSection({
@@ -267,13 +171,9 @@ function MostWatchedSection({
 
   return (
     <section className="measure section-y" aria-labelledby="home-popular">
-      <SectionHead
-        id="home-popular"
-        number="01"
-        eyebrow="Most watched"
-        title="Fan favorites"
-        body="The cameras our viewers keep coming back to."
-      />
+      <h2 id="home-popular" className="mb-8">
+        Most watched
+      </h2>
       <CameraGrid>
         {top.map((video, index) => (
           <PosterTile
@@ -293,60 +193,59 @@ function MostWatchedSection({
           to="/cameras/popular"
           className={buttonClasses({ variant: 'secondary' })}
         >
-          See the full ranking &rarr;
+          See the full ranking
+          <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     </section>
   )
 }
 
-/* ──────────────────── Our growing network ──────────────────── */
+/* ──────────────────── Browse by state ──────────────────── */
 
-function NetworkSection({ videos }: { videos: Array<Video> }) {
-  const activeVideos = videos.filter((v) => v.status === 'active')
-  const stateCount = new Set(activeVideos.map((v) => v.state_id)).size
-  const locationCount = new Set(
-    activeVideos
-      .filter((v) => v.sublocation_id !== null)
-      .map((v) => v.sublocation_id),
-  ).size
+/** States with a live camera, most cameras first. */
+function liveStates(states: Array<State>) {
+  return states
+    .filter((s) => s.video_count > 0)
+    .sort((a, b) => b.video_count - a.video_count)
+}
 
-  const stats = [
-    {
-      value: activeVideos.length,
-      label: `Live Camera${activeVideos.length === 1 ? '' : 's'}`,
-    },
-    {
-      value: stateCount,
-      label: `State${stateCount === 1 ? '' : 's'} With Cameras`,
-    },
-    {
-      value: locationCount,
-      label: `Location${locationCount === 1 ? '' : 's'} Hosting Cameras`,
-    },
-  ]
-
+function StateIndex({ states }: { states: Array<State> }) {
+  const live = states.filter((s) => s.video_count > 0)
+  if (live.length === 0) return null
   return (
-    <section className="measure section-y" aria-labelledby="home-network">
-      <SectionHead
-        id="home-network"
-        number="03"
-        eyebrow="Coverage"
-        title="Our Growing Network"
-        body="Building a nationwide network of live cameras, one location at a time."
-      />
-      <RuledGrid cols={3}>
-        {stats.map((stat) => (
-          <RuledCell key={stat.label}>
-            <div className="font-display text-h1 leading-none font-extrabold tracking-tight text-accent-fg tabular-nums">
-              {stat.value}
-            </div>
-            <div className="mt-3 font-mono text-xs tracking-[0.02em] text-label uppercase">
-              {stat.label}
-            </div>
-          </RuledCell>
+    <section className="measure section-y" aria-labelledby="home-states">
+      <h2 id="home-states" className="mb-8">
+        Browse by state
+      </h2>
+      <ul className="m-0 grid list-none grid-cols-2 gap-x-6 border-t border-border p-0 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        {live.map((s) => (
+          <li key={s.state_id} className="border-b border-border">
+            <Link
+              to="/locations/$slug"
+              params={{ slug: s.slug }}
+              className="flex min-h-12 items-baseline justify-between gap-3 py-3 text-text no-underline transition-colors hover:text-accent-ink"
+            >
+              <span className="font-medium">{s.name}</span>
+              <span className="num text-sm text-subtext1">
+                {s.video_count}
+                <span className="sr-only">
+                  {s.video_count === 1 ? ' camera' : ' cameras'}
+                </span>
+              </span>
+            </Link>
+          </li>
         ))}
-      </RuledGrid>
+      </ul>
+      <div className="mt-8">
+        <Link
+          to="/locations"
+          className={buttonClasses({ variant: 'secondary' })}
+        >
+          All locations
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      </div>
     </section>
   )
 }
@@ -381,11 +280,9 @@ function FAQSection() {
 
   return (
     <section className="measure section-y" aria-labelledby="home-faq">
-      <SectionHead
-        id="home-faq"
-        title="Frequently Asked Questions"
-        body="Everything you need to know about NationCam."
-      />
+      <h2 id="home-faq" className="mb-8">
+        Questions people ask
+      </h2>
       <Panel padding="none">
         {faqItems.map((item, index) => (
           <div key={index} className="border-t border-border first:border-t-0">
@@ -415,35 +312,6 @@ function FAQSection() {
             </div>
           </div>
         ))}
-      </Panel>
-    </section>
-  )
-}
-
-/* ──────────────────── Bottom call to action ──────────────────── */
-
-function JoinCTA() {
-  return (
-    <section className="measure section-y pb-[var(--section-y)]">
-      <Panel accentTop padding="lg">
-        <div className="grid items-center gap-4 md:grid-cols-[1fr_auto] md:gap-8">
-          <div>
-            <p className="mono-label mb-2">Join the network</p>
-            <h2 className="mb-2 font-display text-h2 font-bold tracking-tight text-text">
-              Want your camera on our site?
-            </h2>
-            <p className="mb-0 max-w-[60ch] text-body text-subtext1">
-              We are building a nationwide network of live cameras. If you have
-              a camera you would like to share, we would love to hear from you.
-            </p>
-          </div>
-          <Link
-            to="/contact"
-            className={buttonClasses({ variant: 'primary', size: 'marketing' })}
-          >
-            Get in touch
-          </Link>
-        </div>
       </Panel>
     </section>
   )

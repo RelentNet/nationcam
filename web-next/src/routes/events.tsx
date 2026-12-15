@@ -94,7 +94,6 @@ function EventsHeader() {
     <Reveal variant="blur">
       <SectionHead
         as="h1"
-        eyebrow="Events"
         title="Upcoming Events"
         body="Tournaments, rodeos and festivals happening at the places NationCam watches. Times are shown in your local time."
       />

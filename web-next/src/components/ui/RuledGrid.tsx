@@ -36,9 +36,9 @@ export default function RuledGrid({
 
 interface RuledCellProps {
   children?: ReactNode
-  /** Index label with the orange tick ("01"). */
+  /** Index label with the accent tick ("01"). */
   index?: string
-  /** Saira 600 16px cell title (rendered as h3). */
+  /** Display 600 16px cell title (rendered as h3). */
   title?: ReactNode
   as?: 'div' | 'li'
   className?: string

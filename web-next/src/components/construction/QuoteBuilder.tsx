@@ -1,27 +1,23 @@
-import { useState } from 'react'
-import { Minus, Plus } from 'lucide-react'
 import FieldOfView from './FieldOfView'
 import OptionCard, { OptionGroup } from './OptionCard'
 import { Section } from './ConstructionIntro'
 import { SummaryBar, SummarySidebar } from './QuoteSummary'
 import HowItWorks from './HowItWorks'
 import QuoteForm from './QuoteForm'
-import type { Acquisition, QuoteConfig } from '@/lib/constructionPricing'
+import { CameraStepper, SoonTag } from './PlanPicker'
+import type { PickerProps as StepProps } from './PlanPicker'
+import type { Acquisition } from '@/lib/constructionPricing'
 import StartNow from '@/components/billing/StartNow'
 import SectionHead from '@/components/ui/SectionHead'
 import {
   MAX_CAMERAS,
-  MIN_CAMERAS,
   WEATHER_STATION_MONTHLY,
   WEATHER_STATION_UPFRONT,
   acquisitions,
-  clampCameras,
-  defaultConfig,
   formatUSD,
   getStyle,
   internetOptions,
   lowestPrices,
-  plans,
   styleFromPrice,
   styles,
 } from '@/lib/constructionPricing'
@@ -32,31 +28,25 @@ const COLS_3 = 'sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3'
 const COLS_2 = 'sm:grid-cols-2'
 
 /**
- * The construction quote builder: six steps on one page, a running estimate,
+ * The construction quote builder: five steps on one page, a running estimate,
  * "How it works" written from the picks and the contact form that sends it
- * all. One configuration, times a camera count; nothing leaves the browser
- * until the form is submitted.
+ * all. One configuration, times a camera count, owned by the page (the plan
+ * is picked in PlanPicker above); nothing leaves the browser until the form is
+ * submitted.
  */
-export default function QuoteBuilder() {
-  const [config, setConfig] = useState<QuoteConfig>(defaultConfig)
-  const set = (patch: Partial<QuoteConfig>) =>
-    setConfig((prev) => ({ ...prev, ...patch }))
-
+export default function QuoteBuilder({ config, set }: StepProps) {
   return (
     <>
       <Section id="builder" labelledBy="builder-heading">
         <SectionHead
           id="builder-heading"
-          number="03"
-          eyebrow="Quote builder"
           title="Build your quote"
-          body="Pick a plan, a camera, internet and add-ons. The estimate updates as you go, and you can send the whole setup to us at the end."
+          body="Pick the camera, internet and add-ons for the plan you chose. The estimate updates as you go, and you can send the whole setup to us at the end."
         />
 
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,1fr)_300px]">
           <div className="min-w-0">
             <div className="grid min-w-0 gap-16">
-              <PlanStep config={config} set={set} />
               <CameraStep config={config} set={set} />
               <StyleStep config={config} set={set} />
               <ResolutionStep config={config} set={set} />
@@ -78,8 +68,6 @@ export default function QuoteBuilder() {
       <Section id="quote" labelledBy="quote-heading">
         <SectionHead
           id="quote-heading"
-          number="05"
-          eyebrow="Quote request"
           title="Make it happen"
           body="Send us your setup and your details, and we will get back to you with a quote."
         />
@@ -87,11 +75,6 @@ export default function QuoteBuilder() {
       </Section>
     </>
   )
-}
-
-interface StepProps {
-  config: QuoteConfig
-  set: (patch: Partial<QuoteConfig>) => void
 }
 
 function Step({
@@ -109,7 +92,7 @@ function Step({
     <fieldset className="m-0 min-w-0 border-0 p-0">
       <legend className="mb-5 grid w-full grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 p-0">
         <span className="rounded-sm border border-accent bg-accent-glow px-1.5 py-[5px] font-mono text-xs leading-none font-semibold tracking-[0.02em] text-accent-ink">
-          {n}/6
+          {n}/5
         </span>
         <span className="font-display text-lg leading-tight font-bold tracking-tight text-text">
           {title}
@@ -139,14 +122,6 @@ function Body({ children }: { children: React.ReactNode }) {
   )
 }
 
-function SoonTag() {
-  return (
-    <span className="inline-block rounded-sm border border-border px-1.5 py-[3px] font-mono text-[10px] leading-none font-semibold tracking-[0.02em] text-subtext1 uppercase">
-      Coming soon
-    </span>
-  )
-}
-
 function PriceLine({ children }: { children: React.ReactNode }) {
   return (
     <span className="mt-auto block pt-3.5">
@@ -154,59 +129,6 @@ function PriceLine({ children }: { children: React.ReactNode }) {
         {children}
       </span>
     </span>
-  )
-}
-
-function PlanStep({ config, set }: StepProps) {
-  return (
-    <Step n={1} title="Plan" hint="Priced per camera, per month.">
-      <OptionGroup className={COLS_3}>
-        {plans.map((p) => (
-          <OptionCard
-            key={p.id}
-            type="radio"
-            name="plan"
-            value={p.id}
-            checked={config.plan === p.id}
-            onChange={() => set({ plan: p.id })}
-          >
-            <Title>{p.name}</Title>
-            <span className="mt-3.5 mb-4 flex flex-wrap items-baseline gap-x-1.5">
-              <span className="text-sm text-subtext1">from</span>
-              <span
-                className={`font-display text-[40px] leading-none font-extrabold tracking-tight ${
-                  config.plan === p.id ? 'text-accent-fg' : 'text-text'
-                }`}
-              >
-                {formatUSD(p.monthly)}
-              </span>
-              <span className="font-mono text-xs text-subtext1">
-                per camera / month
-              </span>
-            </span>
-            {p.lead && (
-              <span className="mb-2 block text-sm font-medium text-text">
-                {p.lead}
-              </span>
-            )}
-            <span className="grid gap-2">
-              {p.features.map((f) => (
-                <span
-                  key={f}
-                  className="grid grid-cols-[14px_1fr] gap-2.5 text-sm leading-snug text-subtext1 before:mt-2.5 before:h-px before:w-2.5 before:bg-accent before:content-['']"
-                >
-                  {f}
-                </span>
-              ))}
-            </span>
-            <span className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-label">
-              <SoonTag />
-              <span>{p.recordedVideoDays} days of recorded video</span>
-            </span>
-          </OptionCard>
-        ))}
-      </OptionGroup>
-    </Step>
   )
 }
 
@@ -218,9 +140,8 @@ function CameraStep({ config, set }: StepProps) {
       : id === 'buy'
         ? `Cameras from ${formatUSD(low.buy)}`
         : 'No camera cost'
-  const cameras = clampCameras(config.cameras)
   return (
-    <Step n={2} title="Camera" hint="Buy it, rent it, or use one you have.">
+    <Step n={1} title="Camera" hint="Buy it, rent it, or use one you have.">
       <OptionGroup className={COLS_3}>
         {acquisitions.map((a) => (
           <OptionCard
@@ -255,55 +176,9 @@ function CameraStep({ config, set }: StepProps) {
             for more.
           </div>
         </div>
-        <div className="flex items-center gap-1">
-          <StepperButton
-            label="One camera fewer"
-            disabled={cameras <= MIN_CAMERAS}
-            onClick={() => set({ cameras: clampCameras(cameras - 1) })}
-          >
-            <Minus size={16} />
-          </StepperButton>
-          <output
-            aria-live="polite"
-            aria-label={`${cameras} ${cameras === 1 ? 'camera' : 'cameras'}`}
-            className="w-11 text-center font-display text-2xl leading-none font-extrabold tracking-tight text-accent-fg tabular-nums"
-          >
-            {cameras}
-          </output>
-          <StepperButton
-            label="One camera more"
-            disabled={cameras >= MAX_CAMERAS}
-            onClick={() => set({ cameras: clampCameras(cameras + 1) })}
-          >
-            <Plus size={16} />
-          </StepperButton>
-        </div>
+        <CameraStepper config={config} set={set} />
       </div>
     </Step>
-  )
-}
-
-function StepperButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string
-  disabled: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-border-input bg-surface0 text-text transition-colors hover:border-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-border-input disabled:hover:text-text"
-    >
-      {children}
-    </button>
   )
 }
 
@@ -320,7 +195,7 @@ function StyleStep({ config, set }: StepProps) {
   const mode = config.acquisition === 'buy' ? 'buy' : 'rent'
   return (
     <Step
-      n={3}
+      n={2}
       title="Style"
       hint={
         own
@@ -381,7 +256,7 @@ function ResolutionStep({ config, set }: StepProps) {
   const buy = config.acquisition === 'buy'
   return (
     <Step
-      n={4}
+      n={3}
       title="Resolution"
       hint={own ? undefined : `The options for ${style.title}.`}
     >
@@ -417,7 +292,7 @@ function ResolutionStep({ config, set }: StepProps) {
 function InternetStep({ config, set }: StepProps) {
   return (
     <Step
-      n={5}
+      n={4}
       title="Internet"
       hint="Charged once per site, whatever the camera count."
     >
@@ -448,7 +323,7 @@ function InternetStep({ config, set }: StepProps) {
 function AddOnsStep({ config, set }: StepProps) {
   const premium = config.plan === 'premium'
   return (
-    <Step n={6} title="Add-ons" hint="Optional. Pick any, or none.">
+    <Step n={5} title="Add-ons" hint="Optional. Pick any, or none.">
       <OptionGroup className={COLS_2}>
         {/* Not selectable: recorded video is not built yet (P8), so it
             never reaches the estimate or the quote request. */}

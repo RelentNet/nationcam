@@ -1,12 +1,15 @@
+import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import type { QuoteConfig } from '@/lib/constructionPricing'
 import {
   ComparePlans,
-  ConstructionHero,
   FaqSection,
   FreeCameraLink,
   IncludedSection,
 } from '@/components/construction/ConstructionIntro'
+import PlanPicker from '@/components/construction/PlanPicker'
 import QuoteBuilder from '@/components/construction/QuoteBuilder'
+import { defaultConfig } from '@/lib/constructionPricing'
 import { seo } from '@/lib/seo'
 
 export const Route = createFileRoute('/construction')({
@@ -21,12 +24,18 @@ export const Route = createFileRoute('/construction')({
 })
 
 function ConstructionPage() {
+  // One configuration for the whole page: the plan cards and estimator at the
+  // top, the builder and the quote form below all edit and read this.
+  const [config, setConfig] = useState<QuoteConfig>(defaultConfig)
+  const set = (patch: Partial<QuoteConfig>) =>
+    setConfig((prev) => ({ ...prev, ...patch }))
+
   return (
-    <div className="pb-[var(--section-y)]">
-      <ConstructionHero />
+    <div className="wide pb-(--section-y)">
+      <PlanPicker config={config} set={set} />
       <IncludedSection />
       <ComparePlans />
-      <QuoteBuilder />
+      <QuoteBuilder config={config} set={set} />
       <FaqSection />
       <FreeCameraLink />
     </div>

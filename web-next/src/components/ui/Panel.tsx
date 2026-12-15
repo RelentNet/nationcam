@@ -4,7 +4,7 @@ interface PanelProps {
   children: ReactNode
   /** Accent glow ring (glow-accent) instead of the plain hairline ring. */
   glow?: boolean
-  /** 3px orange rule along the top edge (the draft's form card). */
+  /** 3px accent rule along the top edge (the draft's form card). */
   accentTop?: boolean
   /** Inner padding; `none` for panels whose children bring their own. */
   padding?: 'none' | 'md' | 'lg'
