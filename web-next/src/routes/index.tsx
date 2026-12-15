@@ -206,7 +206,7 @@ function MostWatchedSection({
             title={video.title}
             meta={video.sublocation_name || video.state_name}
             poster={streamPoster(video.src, true, video.poster_url)}
-            live
+            live={video.status === 'active'}
             rank={rank}
             tick={tick}
             link={cameraLinkFor(video, { states, sublocations })}

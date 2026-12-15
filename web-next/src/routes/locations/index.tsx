@@ -132,6 +132,19 @@ function LocationsPage() {
       }),
     [videos, query, states, sublocationPoints],
   )
+  // Search wins over a state that has nothing matching it, so the pills, the
+  // map's state and the results never disagree.
+  const search = (q: string) => {
+    setQuery(q)
+    if (selected !== 'all' && filterCameras(videos, q, selected).length === 0)
+      setSelected('all')
+  }
+  // Picking a state with nothing matching the search clears the search.
+  const pick = (stateId: number | 'all') => {
+    setSelected(stateId)
+    if (stateId !== 'all' && filterCameras(videos, query, stateId).length === 0)
+      setQuery('')
+  }
   const openCamera = (pin: MapCameraItem) =>
     navigate({
       to: '/locations/$slug/$sublocationSlug/$cameraSlug',
@@ -161,47 +174,55 @@ function LocationsPage() {
       />
 
       <div className="measure">
-        {pins.length > 0 && (
-          <section aria-label="Camera map" className="mb-8">
-            <p className="mb-0 flex h-9 items-center justify-between border border-b-0 border-border bg-surface0 px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
-              Radar map
-              <span className="num">
-                {plural(pins.length, 'camera')} placed
-              </span>
-            </p>
-            <UsCameraMap
-              cameras={pins}
-              selectedStateSlug={selectedSlug}
-              onSelectState={(slug) =>
-                setSelected(
-                  states.find((s) => s.slug === slug)?.state_id ?? 'all',
-                )
-              }
-              onSelectCamera={openCamera}
-            />
-          </section>
-        )}
-
         {activeStates.length > 0 && (
           <section aria-label="Cameras by state">
-            <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-start">
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                placeholder="Search cameras, places or states"
-                className="w-full shrink-0 lg:w-80"
-              />
-              <FilterPills
-                label="Filter by state"
-                options={activeStates.map((s) => ({
-                  value: s.state_id,
-                  name: s.name,
-                  count: counts.get(s.state_id) ?? 0,
-                }))}
-                total={videos.length}
-                selected={selected}
-                onSelect={setSelected}
-              />
+            {/* The map beside its filters: both fit in one desktop screen, and
+                a phone gets the filters first, then the map. */}
+            <div className="mb-8 grid gap-6 lg:grid-cols-[minmax(0,640px)_minmax(0,1fr)] lg:items-start">
+              <div className="flex min-w-0 flex-col gap-3 lg:order-2">
+                <SearchInput
+                  value={query}
+                  onChange={search}
+                  placeholder="Search cameras, places or states"
+                  className="w-full"
+                />
+                <FilterPills
+                  label="Filter by state"
+                  options={activeStates.map((s) => ({
+                    value: s.state_id,
+                    name: s.name,
+                    count: counts.get(s.state_id) ?? 0,
+                  }))}
+                  total={videos.length}
+                  selected={selected}
+                  onSelect={pick}
+                />
+              </div>
+              {pins.length > 0 && (
+                <div
+                  className="min-w-0 lg:order-1"
+                  aria-label="Camera map"
+                  role="region"
+                >
+                  <p className="mb-0 flex h-9 items-center justify-between border border-b-0 border-border bg-surface0 px-4 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
+                    Radar map
+                    <span className="num">
+                      {plural(pins.length, 'camera')} placed
+                    </span>
+                  </p>
+                  <UsCameraMap
+                    compact
+                    cameras={pins}
+                    selectedStateSlug={selectedSlug}
+                    onSelectState={(slug) =>
+                      setSelected(
+                        states.find((s) => s.slug === slug)?.state_id ?? 'all',
+                      )
+                    }
+                    onSelectCamera={openCamera}
+                  />
+                </div>
+              )}
             </div>
 
             {groups.map(({ state, videos: stateVideos }) => (

@@ -105,6 +105,7 @@ export default function PosterTile({
   const plate = cam
     ? routePlateFor(cam.slug, cam.sublocationSlug, title)
     : undefined
+  const showPlate = plate?.route && !paused && !selected ? plate : null
   const srcSet = resized
     ? cameraStillSrcSet(cam.slug, cam.sublocationSlug, cam.cameraSlug, tick)
     : undefined
@@ -147,15 +148,21 @@ export default function PosterTile({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/90 via-black/65 via-50% to-transparent to-80%"
       />
-      {(rank !== undefined || plate?.route) && (
+      {(rank !== undefined || showPlate) && (
         <span className="absolute top-2 left-2 flex items-center gap-1.5">
           {rank !== undefined && (
             <span className="num rounded-[2px] bg-black/75 px-1.5 py-1 font-mono text-xs leading-none font-semibold">
               #{rank}
             </span>
           )}
-          {plate?.route && (
-            <RouteSign stateAbbr={plate.stateAbbr} route={plate.route} />
+          {/* Off on a phone tile and beside a right-hand chip, so the
+              badges never meet. */}
+          {showPlate && (
+            <RouteSign
+              stateAbbr={showPlate.stateAbbr}
+              route={showPlate.route}
+              className="max-sm:hidden"
+            />
           )}
         </span>
       )}

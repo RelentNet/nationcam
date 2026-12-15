@@ -57,21 +57,29 @@ const plateOf = (cam: WallCamera) =>
 
 const channel = (i: number) => String(i + 1).padStart(2, '0')
 
-/** "72° Clear · Wind 8 mph SE · No lightning nearby", from what is known. */
-function readout(weather: Weather | null, lightning: LightningResult) {
-  const parts: Array<string> = []
-  if (weather) {
-    parts.push(`${Math.round(weather.temp_f)}° ${weather.condition}`)
-    parts.push(`Wind ${Math.round(weather.wind_mph)} mph ${weather.wind_dir}`)
-  }
-  if (lightning && lightning !== 'unavailable') {
-    parts.push(
-      lightning.status === 'clear'
+/** "72° Clear · Wind 8 mph SE", or '' with no reading. */
+function weatherLine(weather: Weather | null) {
+  return weather
+    ? `${Math.round(weather.temp_f)}° ${weather.condition} · Wind ${Math.round(weather.wind_mph)} mph ${weather.wind_dir}`
+    : ''
+}
+
+/** The lightning status on its own line, coloured by severity, never cut. */
+function LightningLine({ lightning }: { lightning: LightningResult }) {
+  if (!lightning || lightning === 'unavailable') return null
+  const tone =
+    lightning.status === 'alert'
+      ? 'text-live'
+      : lightning.status === 'caution'
+        ? 'text-accent-ink'
+        : 'text-subtext1'
+  return (
+    <span className={`mt-1 block text-sm font-semibold ${tone}`}>
+      {lightning.status === 'clear'
         ? 'No lightning nearby'
-        : `Lightning ${lightning.status}`,
-    )
-  }
-  return parts.join(' · ')
+        : `Lightning ${lightning.status}`}
+    </span>
+  )
 }
 
 const strip =
@@ -99,6 +107,9 @@ export default function LiveWall({
 }: LiveWallProps) {
   const [mode, setMode] = useState<Mode>('map')
   const [pgmId, setPgmId] = useState(cameras.at(0)?.video.video_id)
+  // The map's highlighted state: undefined follows the program camera, null
+  // is "no state" after the map's All USA / Reset.
+  const [mapState, setMapState] = useState<string | null | undefined>()
   const tick = usePosterTick()
   const bus = useRef<HTMLOListElement>(null)
 
@@ -116,21 +127,26 @@ export default function LiveWall({
   const coords = program
     ? formatCoords(program.sublocation.lat, program.sublocation.lng)
     : ''
-  const here =
-    program && conditions?.sublocationId === program.sublocation.sublocation_id
-      ? readout(conditions.weather, conditions.lightning)
-      : ''
+  const atFeatured =
+    !!program &&
+    conditions?.sublocationId === program.sublocation.sublocation_id
+  const here = atFeatured ? weatherLine(conditions.weather) : ''
+  const lightning = atFeatured ? conditions.lightning : null
   const onBus = cameras.findIndex((c) => c.video.video_id === pgmId)
   const radar = mode === 'map'
 
   function cut(cam: WallCamera, from: string) {
+    setMapState(undefined)
     if (cam.video.video_id === program?.video.video_id) return
     trackEvent('wall_tile_promoted', { camera: cam.video.slug, from })
     setPgmId(cam.video.video_id)
   }
 
   function cutToState(stateSlug: string | null) {
-    if (!stateSlug || program?.stateSlug === stateSlug) return
+    if (!stateSlug || program?.stateSlug === stateSlug) {
+      setMapState(stateSlug ?? null)
+      return
+    }
     const cam =
       cameras.find((c) => c.stateSlug === stateSlug) ??
       network.find((c) => c.stateSlug === stateSlug && hasPoster(c.video)) ??
@@ -140,6 +156,8 @@ export default function LiveWall({
 
   // Arrow keys step through the channels, digits jump (0 is CH 10).
   function busKeys(e: KeyboardEvent) {
+    // Never take a browser shortcut (Ctrl+0 zoom, Cmd+1 tab, Alt+arrow back).
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
     const n = cameras.length
     let next = -1
     if (e.key === 'ArrowDown') next = (Math.max(onBus, -1) + 1) % n
@@ -322,10 +340,13 @@ export default function LiveWall({
                     }`}
                   >
                     <dt className={label}>{term}</dt>
-                    <dd
-                      className={`m-0 mt-1 truncate text-sm text-text ${i ? 'num font-mono' : ''}`}
-                    >
-                      {value || '—'}
+                    <dd className="m-0 mt-1">
+                      <span
+                        className={`block truncate text-sm text-text ${i ? 'num font-mono' : ''}`}
+                      >
+                        {value || (i === 2 && lightning ? '' : '—')}
+                      </span>
+                      {i === 2 && <LightningLine lightning={lightning} />}
                     </dd>
                   </div>
                 ))}
@@ -367,7 +388,9 @@ export default function LiveWall({
             <UsCameraMap
               cameras={pins}
               selectedCameraId={program?.video.video_id ?? null}
-              selectedStateSlug={program?.stateSlug ?? null}
+              selectedStateSlug={
+                mapState === undefined ? (program?.stateSlug ?? null) : mapState
+              }
               onSelectCamera={(pin) => {
                 const cam = network.find((c) => c.video.video_id === pin.id)
                 if (cam) cut(cam, 'map')

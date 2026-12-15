@@ -219,7 +219,7 @@ export function ViewingPending() {
       aria-label="Loading"
     >
       <div
-        className="h-8 w-8 rounded-[2px] border-2 border-accent border-t-transparent"
+        className="h-8 w-8 rounded-full border-2 border-accent border-t-transparent"
         style={{ animation: 'spin 800ms linear infinite' }}
       />
     </div>
