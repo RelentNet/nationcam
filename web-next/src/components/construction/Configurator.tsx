@@ -54,7 +54,7 @@ const ruled = 'grid gap-px border border-border bg-border'
 
 function SoonTag() {
   return (
-    <span className="inline-block bg-text px-1.5 py-1 font-mono text-[10px] leading-none font-semibold tracking-[0.12em] text-(--color-base) uppercase">
+    <span className="inline-block rounded-[2px] border border-border-strong bg-surface1 px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-[0.06em] text-subtext1 uppercase">
       Coming soon
     </span>
   )
