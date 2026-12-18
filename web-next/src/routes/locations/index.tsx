@@ -459,14 +459,14 @@ function LocationsPage() {
           <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
             <div className="min-w-0">
               <p className="mb-2 font-mono text-[11px] tracking-[0.12em] text-subtext0 uppercase">
-                Coming soon
+                Planned
               </p>
               <h2
                 id="locations-planned"
                 className="mb-1.5 font-display text-[26px] leading-none font-extrabold tracking-[0.02em] uppercase"
               >
                 {planned.length > 0
-                  ? `Planned: ${plural(planned.length, 'more state')}`
+                  ? plural(planned.length, 'more state')
                   : 'Put your view on the map'}
               </h2>
               <p className="mb-0 max-w-[65ch] text-sm text-subtext1">
