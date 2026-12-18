@@ -351,7 +351,7 @@ function LocationsList({
                 <span className="num">
                   {s.video_count > 0
                     ? plural(s.video_count, 'camera')
-                    : 'Coming soon'}
+                    : 'Planned'}
                 </span>
                 <ArrowRight
                   size={14}
